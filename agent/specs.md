@@ -141,7 +141,7 @@ Mode: In-pod HTTP/HTTPS sidecar (runs as a container sidecar or as a pod share-p
 | `--data-root` | `/data` | — | Root path for file operations (agent restricts all I/O here) |
 | `--rcon-host` | `127.0.0.1` | — | RCON server host (loopback in-pod) |
 | `--rcon-port` | `25575` | — | RCON server port (game-specific default) |
-| `--rcon-password-file` | `` | — | Regular file of up to 1 MiB, reopened on authentication. Paths under the game data mount resolve on that volume with Linux 5.6+ `openat2`. Separate Kubernetes Secret mounts support projected key rotation. |
+| `--rcon-password-file` | `` | — | Regular file of up to 1 MiB, reopened on authentication. Paths under the game data mount resolve on that volume with Linux 5.6+ `openat2`. Separate Kubernetes Secret mounts support projected key rotation. When the Secret mount lies under the data directory, the operator sets `GAMEPLANE_RCON_PROJECTED_PASSWORD=true` so the agent opens `/etc/gameplane/rcon/password` from the Secret mount. |
 | `--rcon-enabled` | `true` (from env) | `GAMEPLANE_RCON_ENABLED` | Whether the game exposes RCON; `false` degrades RCON-backed endpoints gracefully |
 | `--rcon-protocol` | `source` (from env) | `GAMEPLANE_RCON_PROTOCOL` | RCON wire protocol: `source` (Valve/Minecraft), `telnet` (7 Days to Die), `websocket` (Rust), `battleye` (DayZ/Arma), `satisfactory` (Satisfactory), `palworld` (Palworld), `nuclearoption` (Nuclear Option), `rest` (generic HTTP/JSON admin API, e.g. FiveM txAdmin or Farming Simulator 25), `cli` (container stdin/PTY); unrecognized falls back to `source` |
 | `--game-log-path` | `` | — | Regular game log file for `/logs/tail` and `/logs/download`; absolute inside `--data-root`, or relative to it; no symlinks below root |

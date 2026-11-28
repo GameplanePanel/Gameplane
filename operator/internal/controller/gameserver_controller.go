@@ -3061,6 +3061,11 @@ func buildAgentContainer(
 		// its own per-container cgroup (which shows only the idle sidecar).
 		{Name: "GAMEPLANE_USAGE_PROC", Value: "1"},
 	}
+	// A Secret can be a separate mount inside the game data directory. Only
+	// that layout needs a signal to distinguish it from a game-managed file.
+	if rc.secretName != "" && strings.HasPrefix(rconAuthMountPath+"/password", strings.TrimSuffix(path.Clean(mountPath), "/")+"/") {
+		env = append(env, corev1.EnvVar{Name: "GAMEPLANE_RCON_PROJECTED_PASSWORD", Value: "true"})
+	}
 	// Only when explicitly configured — the env change rolls every game
 	// StatefulSet, so an unset flag must not differ from the old pod spec.
 	if logLevel != "" {

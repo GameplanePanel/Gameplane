@@ -148,7 +148,7 @@ func main() {
 		modsSpec = capSpec.Mods
 	}
 
-	password := rcon.PasswordFromFile(dataRoot, rconPassFile)
+	password := rcon.PasswordFromFile(dataRoot, rconPassFile, os.Getenv("GAMEPLANE_RCON_PROJECTED_PASSWORD") == "true")
 	var transport rcon.Executor
 	switch {
 	case !rconEnabled:

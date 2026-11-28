@@ -13,34 +13,14 @@ import (
 // Kubernetes permits at most 1 MiB of data in a Secret.
 const maxPasswordFileBytes = 1 << 20
 
+const projectedPasswordPath = "/etc/gameplane/rcon/password"
+
 // PasswordFromFile reopens the configured credential on each authentication.
 // Game-managed paths resolve beneath the data mount. The operator supplies a
 // path on a separate read-only volume when it projects a Kubernetes Secret.
-func PasswordFromFile(dataRoot, path string) PassFn {
+func PasswordFromFile(dataRoot, path string, nestedProjection bool) PassFn {
 	return func() (string, error) {
-		if path == "" || filepath.Clean(path) == "." {
-			return "", errors.New("no rcon password file configured")
-		}
-		root, err := filepath.Abs(dataRoot)
-		if err != nil {
-			return "", err
-		}
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			return "", err
-		}
-		relative, err := filepath.Rel(root, abs)
-		if err != nil {
-			return "", err
-		}
-		var f *os.File
-		if filepath.IsLocal(relative) {
-			f, err = openGamePassword(root, relative)
-		} else {
-			// This path comes from the agent configuration and is outside
-			// the writable game volume. Follow the projected key on rotation.
-			f, err = os.OpenFile(abs, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
-		}
+		f, err := openPasswordFile(dataRoot, path, nestedProjection)
 		if err != nil {
 			return "", err
 		}
@@ -49,8 +29,41 @@ func PasswordFromFile(dataRoot, path string) PassFn {
 	}
 }
 
-func openGamePassword(root, relative string) (*os.File, error) {
-	dir, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+func openPasswordFile(dataRoot, path string, nestedProjection bool) (*os.File, error) {
+	if nestedProjection {
+		if path != projectedPasswordPath {
+			return nil, errors.New("invalid projected RCON password path")
+		}
+		// The Secret mount's ancestors can be on the writable game volume.
+		// Refuse symlinks on the way to the mount descriptor.
+		return openVolumePassword(filepath.Dir(path), "password", unix.RESOLVE_NO_SYMLINKS)
+	}
+	if path == "" || filepath.Clean(path) == "." {
+		return nil, errors.New("no rcon password file configured")
+	}
+	root, err := filepath.Abs(dataRoot)
+	if err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if abs == root {
+		return nil, errors.New("rcon password file must be below the data root")
+	}
+	if relative, inside := strings.CutPrefix(abs, strings.TrimSuffix(root, "/")+"/"); inside {
+		return openVolumePassword(root, relative, 0)
+	}
+	// A separately configured credential outside the game volume can follow
+	// kubelet's projected key on each rotation.
+	return os.OpenFile(filepath.Clean(abs), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+}
+
+func openVolumePassword(root, relative string, resolveRoot uint64) (*os.File, error) {
+	dir, err := unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
+		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: resolveRoot,
+	})
 	if err != nil {
 		return nil, err
 	}
