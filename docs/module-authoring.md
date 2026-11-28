@@ -1142,7 +1142,9 @@ rcon:
 ```
 
 In this mode, the operator does not generate a Secret or inject any env var.
-The agent reads the password directly from the file on every connection.
+The agent reopens the file on every connection. Use a regular file of at most
+1 MiB on the game data volume. Resolving game-managed files requires Linux 5.6+
+and any relative symlinks must stay on that volume.
 
 The password source is chosen by precedence: `passwordSecretRef` (external
 Secret) > `passwordFile` (game-managed) > operator-generated Secret (default).
