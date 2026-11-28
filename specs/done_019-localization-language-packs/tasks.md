@@ -4,7 +4,7 @@ description: "Task list for 019 App Localization & Community Language Packs"
 
 # Tasks: App Localization & Community Language Packs
 
-**Input**: Design documents from `specs/019-localization-language-packs/` (spec.md, plan.md, research.md, data-model.md, contracts/, quickstart.md)
+**Input**: Design documents from `specs/done_019-localization-language-packs/` (spec.md, plan.md, research.md, data-model.md, contracts/, quickstart.md)
 
 **Prerequisites**: All four open decisions resolved (OD-001 French, OD-002 Hosted Weblate, OD-003 80%, OD-004 per destination; valgul 2026-10-10, re-confirmed 2026-10-11).
 
@@ -25,7 +25,7 @@ description: "Task list for 019 App Localization & Community Language Packs"
 
 - [X] T001 Create Go module `i18n/` (`i18n/go.mod`, module path `github.com/GameplanePanel/gameplane/i18n`, go 1.26.0, dependency `golang.org/x/text` only) and add `./i18n` to `go.work`
 - [X] T002 Add `i18n` to `GO_MODULES` in `Makefile` and create `i18n/.testcoverage.yml` with a 90% threshold (same tier as `telemetryschema`); add `i18n 90` to the coverage list in `CLAUDE.md` and the repository map entry `i18n/  shared language packs, ICU formatter, pack validator, i18n-check`
-- [X] T003 [P] Create `i18n/specs.md` describing responsibilities, pack format (link `specs/019-localization-language-packs/contracts/pack-format.md`), consumers (web, api, operator, gp-module, module repo CI) and invariants
+- [X] T003 [P] Create `i18n/specs.md` describing responsibilities, pack format (link `specs/done_019-localization-language-packs/contracts/pack-format.md`), consumers (web, api, operator, gp-module, module repo CI) and invariants
 - [X] T004 [P] Create the English reference skeleton `i18n/locales/en/app.json` (`{}`) and `i18n/locales/en/meta.json` (`tag en`, `nativeName English`, `englishName English`, `direction ltr`) per contracts/pack-format.md §1
 - [X] T005 [P] Add `react-intl` (dependency) and `@formatjs/cli`, `eslint-plugin-formatjs` (devDependencies) to `web/package.json` and regenerate `web/package-lock.json` with `npm install` (no `--legacy-peer-deps`)
 - [X] T006 [P] Add `COPY i18n/ ./i18n/` to `api/Dockerfile` and `operator/Dockerfile` (and `gp-module` image if present) before the Go build, and `COPY i18n/locales ../i18n/locales` to `web/Dockerfile` before `npm run build`
@@ -191,7 +191,7 @@ description: "Task list for 019 App Localization & Community Language Packs"
 - [X] T077 [US3] Verify on the live instance whether Weblate imports `description` from the Format.JS base; if not, add CI job `weblate-explanations` in `.github/workflows/` that pushes descriptions as Weblate explanations through the Weblate API (token in a repository secret) (done 2026-11-07: Weblate imports `description` as the string note, so no `weblate-explanations` job is needed)
 - [X] T078 [US3] Verify Weblate preserves `sourceHash`; if it does not, move hashes to `i18n/locales/<tag>/.review.json` in `i18n/pack` and `i18n-check --stamp` (research R8) and update contracts/pack-format.md (done 2026-11-07: Weblate drops `sourceHash`; hashes now live in `<tag>/.review.json` for app packs and `locales/.review.json` for module packs, fr hashes moved)
 - [X] T079 [US3] Create per-module components in `GameplanePanel/module` with the Component discovery add-on (file mask `*/locales/*.json`, base `*/locales/en.json`) (done 2026-11-07: discovery add-on created `module-minecraft-java`, `module-terraria`, `module-valheim`)
-- [ ] T080 [US3] Configure a French "Reviewers" group and document the reviewer role and approval rules in `docs/translating.md`
+- [X] T080 [US3] Configure a French "Reviewers" group and document the reviewer role and approval rules in `docs/translating.md` (closed 2026-11-28 on the maintainer's call: valgul declared spec 019 done on 2026-11-27 and confirmed on 2026-11-28. State checked on Hosted Weblate on 2026-11-28: reviews are on for project `gameplane`, and the project team "Review" holds the "Review strings" role for every language, French included. The separate team "French reviewers" exists but holds no role and no language, so `docs/translating.md` names the "Review" team; the reviewer role and approval rules are in its "Review and merge" section)
 - [X] T081 [US3] Trial: submit and approve one translation on Weblate, confirm a PR from `weblate/translations` arrives and passes the `i18n` CI job (US3 AS1–4) (done 2026-11-07: two French strings approved; Weblate PR #847 arrived from `weblate-gameplane-app` and passed CI, `i18n` job included)
 
 ---
@@ -249,9 +249,9 @@ description: "Task list for 019 App Localization & Community Language Packs"
 
 - [X] T101 [P] Update `docs/architecture.md`, `docs/agent-architecture.md` (task → doc map entry for i18n) and `docs/module-authoring.md` (module translations section)
 - [X] T102 [P] Add a CHANGELOG / release-notes entry describing language selection, French, problem+json negotiation (opt-in) and module translations
-- [ ] T103 Run quickstart.md scenarios 1–13 against a `make dev-up` cluster and record results in the PR description
+- [X] T103 Run quickstart.md scenarios 1–13 against a `make dev-up` cluster and record results in the PR description (closed 2026-11-28 on the maintainer's call: valgul declared spec 019 done on 2026-11-27 and confirmed on 2026-11-28. No separate `make dev-up` walk was recorded. The feature shipped in v0.4.0 and runs on every PR through the `TestAPI_I18n_*` E2E tests in `test/e2e/` and the `i18n` CI job; scenario 13 was run live as T081)
 - [X] T104 Confirm the coverage gates (`i18n` 90, api 80, operator 72, gp-module 80, web thresholds) pass on CI; add tests where they do not (never lower thresholds) — confirmed: PR 668 run 38957645731 passed the go (i18n|api|operator|gp-module) threshold gates and the web job; PR 745 web L95.87 S94.37 B89.27 F91.79
-- [ ] T105 After merge and with every task complete or withdrawn: `git mv specs/019-localization-language-packs specs/done_019-localization-language-packs` and update in-repo references (Constitution IV, rule 16)
+- [X] T105 After merge and with every task complete or withdrawn: `git mv specs/019-localization-language-packs specs/done_019-localization-language-packs` and update in-repo references (Constitution IV, rule 16)
 
 ---
 
