@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 // Exercise the public dispatch after target binding. Calling the CSI helper
 // directly misses a regression that diverted later passes into Restic restore.
 func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
-	for _, state := range []string{"running", "repair-reference", "deadline"} {
+	for _, state := range []string{"running", "unbound", "missing", "repair-reference", "deadline"} {
 		t.Run(state, func(t *testing.T) {
 			scheme := scrapeScheme(t)
 			if err := appsv1.AddToScheme(scheme); err != nil {
@@ -31,11 +32,20 @@ func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
 			started := metav1.Now()
 			rs := &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "restore", Namespace: "ns", UID: "restore-uid", Finalizers: []string{restoreCleanupFinalizer}, Annotations: map[string]string{restoreTargetAnnotation: restoreIdentityJSON(target.Name, target.UID)}}, Spec: gameplanev1alpha1.RestoreSpec{BackupRef: &gameplanev1alpha1.LocalObjectRef{Name: backup.Name}, ServerRef: gameplanev1alpha1.LocalObjectRef{Name: target.Name}}, Status: gameplanev1alpha1.RestoreStatus{Phase: gameplanev1alpha1.RestorePhaseRunning, SnapshotID: "snapshot", StartTime: &started}}
 			objects := []client.Object{orig, target, backup, rs}
+			target.Spec.Storage = &gameplanev1alpha1.GameStorageSpec{DataSource: &gameplanev1alpha1.GameDataSource{Kind: "VolumeSnapshot", Name: rs.Status.SnapshotID}}
 			want := gameplanev1alpha1.RestorePhaseRunning
 			switch state {
-			case "running":
+			case "running", "unbound", "missing":
 				target.Status.Phase = gameplanev1alpha1.GameServerPhaseRunning
-				want = gameplanev1alpha1.RestorePhaseSucceeded
+				if state != "missing" {
+					claim := snapshotClaimFixture(target, rs.Status.SnapshotID)
+					if state == "running" {
+						claim.Status.Phase = corev1.ClaimBound
+						claim.Spec.VolumeName = "world-storage"
+						want = gameplanev1alpha1.RestorePhaseSucceeded
+					}
+					objects = append(objects, claim)
+				}
 			case "repair-reference":
 				plan, err := json.Marshal([]refCopy{{Kind: secretRefKind, OrigName: "source-secret", CopyName: "target-secret"}})
 				if err != nil {
@@ -59,6 +69,10 @@ func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
 			}
 			if got.Status.Phase != want {
 				t.Fatalf("bound CSI restore phase = %s, want %s: %s", got.Status.Phase, want, got.Status.Message)
+			}
+			if state == "running" && (got.Annotations[restoreClaimAnnotation] != restoreIdentityJSON("target-data", "claim-uid") ||
+				len(got.Status.Conditions) == 0 || !strings.Contains(got.Status.Conditions[0].Message, rs.Status.SnapshotID)) {
+				t.Fatalf("missing bound claim or snapshot provenance: %+v", got)
 			}
 			if state == "repair-reference" {
 				var copied corev1.Secret

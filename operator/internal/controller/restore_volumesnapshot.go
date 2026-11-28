@@ -65,16 +65,23 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 
 	newKey := types.NamespacedName{Name: rs.Spec.ServerRef.Name, Namespace: rs.Namespace}
 	var newGS gameplanev1alpha1.GameServer
-	err := r.Get(ctx, newKey, &newGS)
+	err := r.apiReader().Get(ctx, newKey, &newGS)
 	switch {
 	case err == nil:
 		// A server with the target name exists. If we created it, wait for
 		// it to come up; otherwise it's a collision — volume-snapshot
 		// restores must create a fresh server, never overwrite one.
-		if newGS.Annotations[annoRestoreCreatedBy] != rs.Name {
+		if newGS.Annotations[annoRestoreCreatedBy] != rs.Name ||
+			newGS.Annotations[restoreGuardAnnotation] != restoreIdentityJSON(rs.Name, rs.UID) {
 			return r.fail(ctx, rs, fmt.Sprintf(
 				"target server %q already exists; volume-snapshot restores create a new server",
 				rs.Spec.ServerRef.Name))
+		}
+		if pinned := rs.Annotations[restoreTargetAnnotation]; pinned != "" && pinned != restoreIdentityJSON(newGS.Name, newGS.UID) {
+			return r.fail(ctx, rs, fmt.Sprintf("CSI restore target %s (UID %s) replaced recorded server %s", newKey, newGS.UID, pinned))
+		}
+		if _, err := r.observeSnapshotClaim(ctx, rs, &newGS); err != nil {
+			return r.failOrRequeue(ctx, rs, err)
 		}
 		ready, err := r.prepareSnapshotRestoreTarget(ctx, rs, &newGS)
 		if errors.Is(err, errLifecycleGenerationChanged) {
@@ -86,6 +93,29 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		return r.awaitRestoredServer(ctx, rs, src, &newGS)
 	case !apierrors.IsNotFound(err):
 		return ctrl.Result{}, err
+	}
+
+	if pinned := rs.Annotations[restoreTargetAnnotation]; pinned != "" {
+		if rs.Status.StartTime != nil && time.Since(rs.Status.StartTime.Time) > VolumeSnapshotRestoreDeadline {
+			return r.fail(ctx, rs, fmt.Sprintf("recorded CSI restore target %s is missing", pinned))
+		}
+		return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
+	}
+	claim, err := readSnapshotTargetClaim(ctx, r.apiReader(), newKey)
+	if err != nil {
+		return r.failOrRequeue(ctx, rs, err)
+	}
+	if claim != nil {
+		// A concurrent reconcile may have created and bound our target since
+		// the first read. Let the existing-server path verify both identities.
+		err := r.apiReader().Get(ctx, newKey, &newGS)
+		if err == nil {
+			return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
+		}
+		if !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, err
+		}
+		return r.fail(ctx, rs, fmt.Sprintf("target PVC %s (UID %s) already exists; choose a new server name", client.ObjectKeyFromObject(claim), claim.UID))
 	}
 
 	// Target doesn't exist yet — build it from the original server's spec.
@@ -104,7 +134,8 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 			Name:      rs.Spec.ServerRef.Name,
 			Namespace: rs.Namespace,
 			Annotations: map[string]string{
-				annoRestoreCreatedBy: rs.Name,
+				annoRestoreCreatedBy:      rs.Name,
+				restoreSnapshotAnnotation: rs.Status.SnapshotID,
 				// Reserve the target atomically with creation. Once its UID is
 				// assigned, bind the full shared owner before permitting startup.
 				restoreGuardAnnotation: restoreIdentityJSON(rs.Name, rs.UID),
@@ -393,6 +424,16 @@ func (r *RestoreReconciler) awaitRestoredServer(
 			return r.fail(ctx, rs, finalRefsErr.Error())
 		}
 		if finalRefsErr == nil && refsErr == nil {
+			claim, err := r.observeSnapshotClaim(ctx, rs, gs)
+			if err != nil {
+				return r.failOrRequeue(ctx, rs, err)
+			}
+			if claim == nil || claim.Status.Phase != corev1.ClaimBound || claim.Spec.VolumeName == "" {
+				if rs.Status.StartTime != nil && time.Since(rs.Status.StartTime.Time) > VolumeSnapshotRestoreDeadline {
+					return r.fail(ctx, rs, fmt.Sprintf("target PVC %s/%s-data did not bind before the restore deadline", gs.Namespace, gs.Name))
+				}
+				return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
+			}
 			now := metav1.Now()
 			rs.Status.Phase = gameplanev1alpha1.RestorePhaseSucceeded
 			if rs.Status.CompletionTime == nil {
@@ -402,6 +443,7 @@ func (r *RestoreReconciler) awaitRestoredServer(
 				Type:               "Completed",
 				Status:             metav1.ConditionTrue,
 				Reason:             "Succeeded",
+				Message:            fmt.Sprintf("PVC %s (UID %s) bound to %s from VolumeSnapshot %s", client.ObjectKeyFromObject(claim), claim.UID, claim.Spec.VolumeName, rs.Status.SnapshotID),
 				ObservedGeneration: rs.Generation,
 			})
 			if err := r.Status().Update(ctx, rs); err != nil {
@@ -712,7 +754,7 @@ func rewriteRefs(spec *gameplanev1alpha1.GameServerSpec, copies []refCopy) {
 func (r *RestoreReconciler) failOrRequeue(
 	ctx context.Context, rs *gameplanev1alpha1.Restore, err error,
 ) (ctrl.Result, error) {
-	if errors.Is(err, errRefNotOwned) {
+	if errors.Is(err, errRefNotOwned) || errors.Is(err, errSnapshotClaimConflict) {
 		return r.fail(ctx, rs, err.Error())
 	}
 	if rs.Status.StartTime != nil && time.Since(rs.Status.StartTime.Time) > VolumeSnapshotRestoreDeadline {

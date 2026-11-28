@@ -174,6 +174,10 @@ contents with `Delete` policy.
 
 CSI restores create a new target and reserve it for the Restore. Initial startup
 is allowed under that reservation so storage using WaitForFirstConsumer can bind.
+Choose a target whose `<server>-data` PVC name is free. If a PVC already uses
+that name, the Restore reports the claim name and UID and leaves it untouched.
+Successful restores record the bound PVC's UID, volume and source snapshot in
+the Restore's Completed condition.
 Other operations wait until the restore completes. Existing data-PVC restores
 continue to require an observed stopped workload and drained writers.
 
