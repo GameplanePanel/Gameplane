@@ -82,7 +82,7 @@ func resolveRCON(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameT
 	return r
 }
 
-var errExternalRCONNotGranted = errors.New("Secret owner has not authorized this RCON key for the GameServer")
+var errExternalRCONNotGranted = errors.New("external Secret owner has not authorized this RCON key for the GameServer")
 
 // reconcileExternalRCON checks the Secret owner's grant before replacing a
 // generated credential. Only Secret metadata is needed to authorize a projection.

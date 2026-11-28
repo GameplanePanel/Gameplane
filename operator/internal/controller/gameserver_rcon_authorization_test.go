@@ -84,10 +84,13 @@ func TestExternalRCONGrantAppliesToPinnedModuleTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: gs.Namespace}}
+	reconcile := func() error { return r.reconcileStatefulSet(t.Context(), gs, pinned, nil, &materializedConfig{}, 1) }
+	if err := reconcile(); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected the missing external Secret to block the workload: %v", err)
+	}
 	if err := r.Create(t.Context(), sec); err != nil {
 		t.Fatal(err)
 	}
-	reconcile := func() error { return r.reconcileStatefulSet(t.Context(), gs, pinned, nil, &materializedConfig{}, 1) }
 	if err := reconcile(); !errors.Is(err, errExternalRCONNotGranted) {
 		t.Fatalf("expected pinned module to require a grant, got %v", err)
 	}
