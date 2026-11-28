@@ -942,8 +942,11 @@ func (r *BackupReconciler) maybeUnquiesce(ctx context.Context, b *gameplanev1alp
 			return err
 		}
 		if op.NeedsUnquiesce {
-			gone, err := resumeBackupProcess(ctx, r.backupAPIReader(), r.AgentClient, b.Namespace, gs.Name,
-				op.QuiescePodUID, op.QuiesceContainerID, op.QuiesceRestartCount)
+			gone, err := r.prepareOwnedResume(ctx, b, gs, &op)
+			if err == nil && !gone {
+				gone, err = resumeBackupProcess(ctx, r.backupAPIReader(), r.AgentClient, b.Namespace, gs.Name,
+					op.QuiescePodUID, op.QuiesceContainerID, op.QuiesceRestartCount)
+			}
 			if err != nil {
 				return err
 			}
@@ -953,6 +956,7 @@ func (r *BackupReconciler) maybeUnquiesce(ctx context.Context, b *gameplanev1alp
 			// Clear this exact owner's debt with the resourceVersion read before
 			// the RPC. A conflict leaves a new leader free to retry save-on.
 			op.NeedsUnquiesce = false
+			op.ResumeStarted = false
 			gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
 			return r.Update(ctx, gs)
 		}
@@ -988,6 +992,31 @@ func (r *BackupReconciler) maybeUnquiesce(ctx context.Context, b *gameplanev1alp
 		return err
 	}
 	return r.recordBackupUnquiesced(ctx, b, gone)
+}
+
+// Before the first resume RPC, corroborate the owner's Pod UID with the
+// original preparation. Legacy captures without that binding may retire on
+// process exit. A lost reply retries the already bound operation.
+func (r *BackupReconciler) prepareOwnedResume(ctx context.Context, b *gameplanev1alpha1.Backup, gs *gameplanev1alpha1.GameServer, op *lifecycleOperation) (gone bool, err error) {
+	if op.ResumeStarted {
+		return false, nil
+	}
+	preparation, parseErr := parseBackupPreparation(b)
+	if parseErr == nil && preparation != nil && preparation.Outcome == "live" &&
+		preparation.TargetUID == gs.UID && preparation.PodUID == op.QuiescePodUID {
+		op.ResumeStarted = true
+		gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(*op)
+		return false, r.Update(ctx, gs)
+	}
+	state, err := backupGameState(ctx, r.backupAPIReader(), b.Namespace, gs.Name,
+		op.QuiescePodUID, op.QuiesceContainerID, op.QuiesceRestartCount)
+	if err != nil || state == gameGone {
+		return state == gameGone, err
+	}
+	if parseErr != nil {
+		return false, parseErr
+	}
+	return false, fmt.Errorf("waiting for the original process to exit: backup preparation does not confirm the resume target")
 }
 
 func (r *BackupReconciler) recordBackupUnquiesced(ctx context.Context, b *gameplanev1alpha1.Backup, gone bool) error {

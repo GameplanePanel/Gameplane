@@ -39,6 +39,9 @@ type lifecycleIdentity struct {
 	QuiescePodUID       types.UID      `json:"quiescePodUID,omitempty"`
 	QuiesceContainerID  string         `json:"quiesceContainerID,omitempty"`
 	QuiesceRestartCount *int32         `json:"quiesceRestartCount,omitempty"`
+	// ResumeStarted records that the Backup's preparation corroborated this
+	// owner's process before save-on. A retry uses that same process identity.
+	ResumeStarted bool `json:"resumeStarted,omitempty"`
 	// InitialStartup permits only the first workload of a CSI restore's new
 	// target (including WaitForFirstConsumer PVCs), while other operations wait.
 	InitialStartup bool `json:"initialStartup,omitempty"`
