@@ -31,6 +31,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
 
@@ -1298,6 +1299,9 @@ func buildAgentHTTPClient(caBundle, clientCert, clientKey string) *http.Client {
 		Timeout: 0,
 		Transport: &http.Transport{
 			TLSClientConfig: tlsCfg,
+			// Without a dial timeout a dropped connection attempt hangs for
+			// the kernel's connect timeout (about two minutes).
+			DialContext: (&net.Dialer{Timeout: workerconn.DialTimeout}).DialContext,
 		},
 	}
 }

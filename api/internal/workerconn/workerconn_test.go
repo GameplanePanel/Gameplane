@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -159,5 +160,39 @@ func TestDoReturnsRequestBuildErrors(t *testing.T) {
 	}
 	if !errors.Is(err, bad) || !errors.Is(err, ErrBuildRequest) {
 		t.Fatalf("err = %v, want %v", err, bad)
+	}
+}
+
+func TestDoRetriesDialTimeout(t *testing.T) {
+	calls := 0
+	send := func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls < 3 {
+			return nil, &url.Error{Op: "Put", URL: "https://worker:9443/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ETIMEDOUT}}
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}
+	resp, err := do(context.Background(), send, getRequest, nil, time.Second, time.Millisecond)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK || calls != 3 {
+		t.Fatalf("status %d after %d calls, want 200 after 3", resp.StatusCode, calls)
+	}
+}
+
+func TestDoStopsOnTimeoutAfterConnect(t *testing.T) {
+	calls := 0
+	send := func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ETIMEDOUT}
+	}
+	resp, err := do(context.Background(), send, getRequest, nil, time.Second, time.Millisecond)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, syscall.ETIMEDOUT) || calls != 1 {
+		t.Fatalf("err = %v after %d calls, want the read timeout after 1", err, calls)
 	}
 }

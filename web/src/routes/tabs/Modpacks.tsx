@@ -180,7 +180,9 @@ export function ModpacksTab({
 
   const install = (p: RegistryProject, provider: string) => {
     if (declFor(provider)?.modpacks?.refEnv) {
-      const project = p.slug || p.id;
+      // The reference the game image installs by: FTB takes the numeric pack
+      // id, Modrinth and CurseForge take the slug.
+      const project = provider === "ftb" ? p.id : p.slug || p.id;
       setPicker({ provider, project, title: p.title, pinnedVersionId: pinnedFor(provider, project), allLoaders });
       return;
     }
