@@ -1311,6 +1311,46 @@
     "defaultMessage": "telemetry notice is not pending",
     "description": "API error from the telemetry API (telemetry.go:postNotice)."
   },
+  "server.themes.already_installed": {
+    "defaultMessage": "theme is already installed",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): the user already installed this theme from this source."
+  },
+  "server.themes.entry_not_valid": {
+    "defaultMessage": "theme is not valid and cannot be installed",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): the catalog entry has a status other than valid, or its CSS fails the sanitizer."
+  },
+  "server.themes.install_limit": {
+    "defaultMessage": "you have reached the limit of installed themes",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): install refused because the user already holds the maximum number of installed themes."
+  },
+  "server.themes.no_update": {
+    "defaultMessage": "no newer version of this theme is available",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): update refused because no newer valid version exists from the same source."
+  },
+  "server.themes.not_found": {
+    "defaultMessage": "theme not found",
+    "description": "API error from the theme catalog API (handlers/themes_catalog.go): unknown or hidden catalog entry, bad id, or no preview for the mode."
+  },
+  "server.themes.source_builtin": {
+    "defaultMessage": "the built-in theme source cannot be deleted; disable it instead",
+    "description": "API error from the theme sources API (handlers/theme_sources.go): delete refused for the built-in official source, which can only be disabled."
+  },
+  "server.themes.source_disabled": {
+    "defaultMessage": "the theme source is disabled",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): install or update refused because the theme's source is disabled."
+  },
+  "server.themes.source_exists": {
+    "defaultMessage": "a theme source with this name already exists",
+    "description": "API error from the theme sources API (handlers/theme_sources.go): create refused because the name is taken."
+  },
+  "server.themes.source_not_found": {
+    "defaultMessage": "theme source not found",
+    "description": "API error from the theme sources API (handlers/theme_sources.go): no theme source has the name in the path."
+  },
+  "server.themes.source_removed": {
+    "defaultMessage": "the theme source was removed",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): update refused because the installed copy's source was deleted."
+  },
   "server.tunnel.credentials_in_use": {
     "defaultMessage": "cannot delete tunnel credentials while tunnel is enabled; disable the tunnel first or use PUT to rotate credentials",
     "description": "API error from the tunnel credentials API (tunnelcreds.go:delete)."
@@ -1382,6 +1422,14 @@
   "server.users.custom_surface_invalid": {
     "defaultMessage": "customColors.surface must be a #RRGGBB hex color",
     "description": "API error from the users API (users.go:putPreferences). Quoted words and tokens in the text are API keywords; keep them as written."
+  },
+  "server.users.installed_theme_id_required": {
+    "defaultMessage": "installedThemeId is required when themeType is \"installed\"",
+    "description": "API error from the users API (users.go:putPreferences). Quoted words and tokens in the text are API keywords; keep them as written."
+  },
+  "server.users.installed_theme_not_found": {
+    "defaultMessage": "installedThemeId is not one of your installed themes",
+    "description": "API error from the users API (users.go:putPreferences): the selected installed theme is missing or belongs to another user."
   },
   "server.users.invalid_email": {
     "defaultMessage": "invalid email",
@@ -1863,6 +1911,62 @@
     "defaultMessage": "Started",
     "description": "Backup details drawer: field label above the time the backup started, shown in relative time"
   },
+  "web.components.backups.backup_download_dialog.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Download dialog: button that closes the dialog; keep it short"
+  },
+  "web.components.backups.backup_download_dialog.contains_everything": {
+    "defaultMessage": "This archive contains every server file",
+    "description": "Download dialog: warning heading saying the archive holds all server files"
+  },
+  "web.components.backups.backup_download_dialog.contains_everything_hint": {
+    "defaultMessage": "It includes configs that may hold passwords. Keep it private.",
+    "description": "Download dialog: warning text under the heading; anyone who can view backups can download them"
+  },
+  "web.components.backups.backup_download_dialog.download": {
+    "defaultMessage": "Download",
+    "description": "Download dialog: button that starts the download; keep it short"
+  },
+  "web.components.backups.backup_download_dialog.estimated_size": {
+    "defaultMessage": "Estimated size",
+    "description": "Download dialog: label before the estimated size of the archive"
+  },
+  "web.components.backups.backup_download_dialog.format": {
+    "defaultMessage": "Format",
+    "description": "Download dialog: label of the archive format choice (.tar.gz or .zip)"
+  },
+  "web.components.backups.backup_download_dialog.preparing": {
+    "defaultMessage": "Preparing download…",
+    "description": "Download dialog: heading shown after Download was pressed while the backup worker starts"
+  },
+  "web.components.backups.backup_download_dialog.preparing_failure_hint": {
+    "defaultMessage": "If the download fails, your browser's download list shows the reason.",
+    "description": "Download dialog: tells the user where to look when the download fails, because the page cannot see the error"
+  },
+  "web.components.backups.backup_download_dialog.preparing_hint": {
+    "defaultMessage": "The backup worker can take up to about 30 seconds before bytes flow.",
+    "description": "Download dialog: explains why the download has not started yet"
+  },
+  "web.components.backups.backup_download_dialog.tar_gz": {
+    "defaultMessage": ".tar.gz (default)",
+    "description": "Download dialog: option label for the .tar.gz archive format; keep the .tar.gz extension as is"
+  },
+  "web.components.backups.backup_download_dialog.tar_gz_hint": {
+    "defaultMessage": "Keeps file permissions",
+    "description": "Download dialog: hint under the .tar.gz option"
+  },
+  "web.components.backups.backup_download_dialog.title": {
+    "defaultMessage": "Download backup",
+    "description": "Download dialog: title of the dialog for downloading one backup as an archive file"
+  },
+  "web.components.backups.backup_download_dialog.zip": {
+    "defaultMessage": ".zip",
+    "description": "Download dialog: option label for the .zip archive format; keep the .zip extension as is"
+  },
+  "web.components.backups.backup_download_dialog.zip_hint": {
+    "defaultMessage": "Opens everywhere. Permissions reset on restore.",
+    "description": "Download dialog: hint under the .zip option; a zip archive loses file permissions when it is restored"
+  },
   "web.components.backups.backup_filters.all_phases": {
     "defaultMessage": "All phases",
     "description": "Backup filters: first phase dropdown option that clears the phase filter so backups in every phase show; keep it short"
@@ -1954,6 +2058,14 @@
   "web.components.backups.backup_row.restore": {
     "defaultMessage": "Restore",
     "description": "Backup row: button in each backup table row that starts restoring that backup; keep it short"
+  },
+  "web.components.backups.download_action.download": {
+    "defaultMessage": "Download",
+    "description": "Backups list: row button that opens the download dialog for one backup; keep it short"
+  },
+  "web.components.backups.download_action.snapshot_note": {
+    "defaultMessage": "Snapshot backups stay inside the storage system.",
+    "description": "Backups list: tooltip on the dash shown instead of a Download button for a volume snapshot backup"
   },
   "web.components.backups.restore_dialog.a_server_named_target_already_exists": {
     "defaultMessage": "A server named \"{target}\" already exists — choose a new name.",
@@ -2126,6 +2238,266 @@
   "web.components.backups.schedule_form.volume_snapshot_csi": {
     "defaultMessage": "Volume snapshot (CSI)",
     "description": "Schedule form: option in the backup type dropdown for a cluster volume snapshot that needs no repository; CSI is a technical term, usually left untranslated; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.bad_file": {
+    "defaultMessage": "Choose a .tar.gz or .zip file.",
+    "description": "Upload dialog: error when the chosen file is not a .tar.gz or .zip archive; keep the extensions as is"
+  },
+  "web.components.backups.upload_backup_dialog.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Upload dialog: button that closes the dialog without restoring; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.cancel_failed": {
+    "defaultMessage": "The upload could not be cancelled. Try again.",
+    "description": "Upload dialog: fallback error when deleting the unconfirmed upload fails"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check": {
+    "defaultMessage": "Gameplane cannot check the contents",
+    "description": "Upload dialog: warning heading for a plain archive"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check_archive": {
+    "defaultMessage": "Gameplane cannot check this archive",
+    "description": "Upload dialog: warning heading for a plain archive before upload"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check_archive_hint": {
+    "defaultMessage": "Only the safety checks run: paths, links, device files and size.",
+    "description": "Upload dialog: warning text for a plain archive before upload"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check_hint": {
+    "defaultMessage": "Only the safety checks ran. The archive is written onto the primary data volume as-is.",
+    "description": "Upload dialog: warning text for a plain archive"
+  },
+  "web.components.backups.upload_backup_dialog.captured_at": {
+    "defaultMessage": "Captured at",
+    "description": "Upload dialog: review row label for when the archive was captured"
+  },
+  "web.components.backups.upload_backup_dialog.checking": {
+    "defaultMessage": "Checking archive…",
+    "description": "Upload dialog: heading while the archive is checked"
+  },
+  "web.components.backups.upload_backup_dialog.checking_hint": {
+    "defaultMessage": "Checks format, completeness, paths, links, device files and size. Nothing is written to the server.",
+    "description": "Upload dialog: text while the archive is checked"
+  },
+  "web.components.backups.upload_backup_dialog.choose": {
+    "defaultMessage": "Choose a .tar.gz or .zip file",
+    "description": "Upload dialog: file picker label; keep the .tar.gz and .zip extensions as is"
+  },
+  "web.components.backups.upload_backup_dialog.choose_hint": {
+    "defaultMessage": "Gameplane backups or plain data-folder archives.",
+    "description": "Upload dialog: hint under the file picker"
+  },
+  "web.components.backups.upload_backup_dialog.close": {
+    "defaultMessage": "Close",
+    "description": "Upload dialog: button that closes the dialog after an outcome; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.confirm": {
+    "defaultMessage": "Confirm restore",
+    "description": "Upload dialog: button that confirms and starts the restore; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.confirm_failed": {
+    "defaultMessage": "The restore could not be confirmed.",
+    "description": "Upload dialog: fallback error when confirming fails"
+  },
+  "web.components.backups.upload_backup_dialog.done": {
+    "defaultMessage": "Done",
+    "description": "Upload dialog: button that closes the dialog after the restore finished; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.failed": {
+    "defaultMessage": "Restore failed",
+    "description": "Upload dialog: title of the screen shown when the restore failed after it started"
+  },
+  "web.components.backups.upload_backup_dialog.failed_heading": {
+    "defaultMessage": "The restore failed",
+    "description": "Upload dialog: fallback heading when a restore failed without a reason"
+  },
+  "web.components.backups.upload_backup_dialog.failed_hint": {
+    "defaultMessage": "The server's data may be partly replaced and the server stays stopped.",
+    "description": "Upload dialog: text under the failed heading, after the copy onto the server began"
+  },
+  "web.components.backups.upload_backup_dialog.failed_subtitle": {
+    "defaultMessage": "Data may be partly replaced",
+    "description": "Upload dialog: subtitle saying the server's data may have been partly overwritten"
+  },
+  "web.components.backups.upload_backup_dialog.finished": {
+    "defaultMessage": "Restore finished",
+    "description": "Upload dialog: title of the screen shown when the restore finished"
+  },
+  "web.components.backups.upload_backup_dialog.game": {
+    "defaultMessage": "Game",
+    "description": "Upload dialog: review row label for the game the archive is for"
+  },
+  "web.components.backups.upload_backup_dialog.game_version": {
+    "defaultMessage": "Game version",
+    "description": "Upload dialog: review row label for the game version the archive was captured with"
+  },
+  "web.components.backups.upload_backup_dialog.keeps_running": {
+    "defaultMessage": "The server keeps running while the file is uploaded and checked.",
+    "description": "Upload dialog: note during the upload that the server is not stopped"
+  },
+  "web.components.backups.upload_backup_dialog.next": {
+    "defaultMessage": "Next",
+    "description": "Upload dialog: button that uploads the chosen file and moves to the next step; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.no_storage_class": {
+    "defaultMessage": "No staging storage class is set",
+    "description": "Upload dialog: heading when the cluster has no storage class for the temporary upload volume"
+  },
+  "web.components.backups.upload_backup_dialog.no_storage_class_hint": {
+    "defaultMessage": "Set backups.uploadStagingStorageClass in the Helm values, then try again.",
+    "description": "Upload dialog: text under the no-storage-class heading; backups.uploadStagingStorageClass is a Helm value name and stays as is"
+  },
+  "web.components.backups.upload_backup_dialog.not_gameplane": {
+    "defaultMessage": "This is not a Gameplane backup",
+    "description": "Upload dialog: checkbox for an archive made outside Gameplane, which has no manifest"
+  },
+  "web.components.backups.upload_backup_dialog.not_restored": {
+    "defaultMessage": "Restore not started",
+    "description": "Upload dialog: title of the screen shown when the restore never started"
+  },
+  "web.components.backups.upload_backup_dialog.not_started": {
+    "defaultMessage": "Upload not started",
+    "description": "Upload dialog: title of an outcome screen shown when the upload was refused before it began"
+  },
+  "web.components.backups.upload_backup_dialog.nothing_changed": {
+    "defaultMessage": "Nothing was changed",
+    "description": "Upload dialog: subtitle of an outcome screen saying the server was not touched"
+  },
+  "web.components.backups.upload_backup_dialog.nothing_uploaded": {
+    "defaultMessage": "Nothing was uploaded",
+    "description": "Upload dialog: subtitle saying no data was uploaded"
+  },
+  "web.components.backups.upload_backup_dialog.primary_volume": {
+    "defaultMessage": "Primary data volume",
+    "description": "Upload dialog: review value, the server's main data volume"
+  },
+  "web.components.backups.upload_backup_dialog.progress": {
+    "defaultMessage": "{loaded} of {total} · {percent}%",
+    "description": "Upload dialog: upload progress; {loaded} and {total} are sizes with units and {percent} is a whole number"
+  },
+  "web.components.backups.upload_backup_dialog.refused": {
+    "defaultMessage": "Upload refused",
+    "description": "Upload dialog: title of the screen shown when the archive failed its checks"
+  },
+  "web.components.backups.upload_backup_dialog.refused_heading": {
+    "defaultMessage": "Refused: {reason}",
+    "description": "Upload dialog: heading with the reason the archive was refused; {reason} is the checker's message"
+  },
+  "web.components.backups.upload_backup_dialog.refused_hint": {
+    "defaultMessage": "Nothing was written to {server} and the server was not stopped.",
+    "description": "Upload dialog: text under the refused heading; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.refused_unknown": {
+    "defaultMessage": "the archive failed its checks",
+    "description": "Upload dialog: fallback reason when the checker gave none"
+  },
+  "web.components.backups.upload_backup_dialog.replaces": {
+    "defaultMessage": "This replaces all data on {server}",
+    "description": "Upload dialog: danger heading before confirming; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.replaces_partial": {
+    "defaultMessage": "If the copy fails partway, data may be partly replaced and the server stays stopped.",
+    "description": "Upload dialog: second line of the danger note; the risk of a failed copy"
+  },
+  "web.components.backups.upload_backup_dialog.replaces_stop": {
+    "defaultMessage": "The server stops during the restore.",
+    "description": "Upload dialog: first line of the danger note"
+  },
+  "web.components.backups.upload_backup_dialog.restore_running": {
+    "defaultMessage": "Restore running",
+    "description": "Upload dialog: subtitle while the restore runs"
+  },
+  "web.components.backups.upload_backup_dialog.restored": {
+    "defaultMessage": "{server} restored",
+    "description": "Upload dialog: heading when the restore finished; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.restored_hint": {
+    "defaultMessage": "Data was replaced from {file}. The server is running again.",
+    "description": "Upload dialog: text under the restored heading; {file} is the uploaded file name"
+  },
+  "web.components.backups.upload_backup_dialog.restores_onto": {
+    "defaultMessage": "Restores onto",
+    "description": "Upload dialog: review row label for where the archive is written"
+  },
+  "web.components.backups.upload_backup_dialog.restoring": {
+    "defaultMessage": "Restoring {server}",
+    "description": "Upload dialog: title while the restore runs; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.restoring_hint": {
+    "defaultMessage": "The server is stopped. Keep this window open until the restore finishes.",
+    "description": "Upload dialog: text while the restore runs"
+  },
+  "web.components.backups.upload_backup_dialog.result": {
+    "defaultMessage": "Result",
+    "description": "Upload dialog: subtitle of the finished screen"
+  },
+  "web.components.backups.upload_backup_dialog.select_game": {
+    "defaultMessage": "Select a game…",
+    "description": "Upload dialog: placeholder of the game dropdown"
+  },
+  "web.components.backups.upload_backup_dialog.source": {
+    "defaultMessage": "Source",
+    "description": "Upload dialog: review row label for where the archive came from"
+  },
+  "web.components.backups.upload_backup_dialog.source_plain": {
+    "defaultMessage": "Plain archive, no Gameplane manifest",
+    "description": "Upload dialog: review value for an archive without a Gameplane manifest"
+  },
+  "web.components.backups.upload_backup_dialog.source_server": {
+    "defaultMessage": "Source server",
+    "description": "Upload dialog: review row label for the server the archive was taken from"
+  },
+  "web.components.backups.upload_backup_dialog.status_failed": {
+    "defaultMessage": "The restore status could not be read.",
+    "description": "Upload dialog: fallback heading when the restore cannot be read after the upload"
+  },
+  "web.components.backups.upload_backup_dialog.step": {
+    "defaultMessage": "Step {n} of 4 · {label}",
+    "description": "Upload dialog: subtitle naming the current step; {n} is the step number from 1 to 4 and {label} its name (File, Upload, Check or Review)"
+  },
+  "web.components.backups.upload_backup_dialog.step_check": {
+    "defaultMessage": "Check",
+    "description": "Upload dialog: name of step 3, checking the archive"
+  },
+  "web.components.backups.upload_backup_dialog.step_file": {
+    "defaultMessage": "File",
+    "description": "Upload dialog: name of step 1, choosing the archive file"
+  },
+  "web.components.backups.upload_backup_dialog.step_review": {
+    "defaultMessage": "Review",
+    "description": "Upload dialog: name of step 4, reviewing the checked archive"
+  },
+  "web.components.backups.upload_backup_dialog.step_upload": {
+    "defaultMessage": "Upload",
+    "description": "Upload dialog: name of step 2, sending the file"
+  },
+  "web.components.backups.upload_backup_dialog.timed_out": {
+    "defaultMessage": "Confirmation timed out",
+    "description": "Upload dialog: subtitle when the user did not confirm in time"
+  },
+  "web.components.backups.upload_backup_dialog.timed_out_hint": {
+    "defaultMessage": "Nothing was restored. The partial upload was deleted and the server is running as before.",
+    "description": "Upload dialog: text under the timed-out heading"
+  },
+  "web.components.backups.upload_backup_dialog.title": {
+    "defaultMessage": "Upload backup",
+    "description": "Upload dialog: title of the dialog for restoring a server from an uploaded archive file"
+  },
+  "web.components.backups.upload_backup_dialog.too_large": {
+    "defaultMessage": "File is larger than the upload limit",
+    "description": "Upload dialog: heading when the chosen file is bigger than the configured upload limit"
+  },
+  "web.components.backups.upload_backup_dialog.too_large_hint": {
+    "defaultMessage": "This file is {size}. Ask an administrator to raise backups.maxUploadSize in the Helm values, or use a smaller archive.",
+    "description": "Upload dialog: text under the too-large heading; {size} is the file size including its unit; backups.maxUploadSize is a Helm value name and stays as is"
+  },
+  "web.components.backups.upload_backup_dialog.upload_failed": {
+    "defaultMessage": "The upload failed. Try again.",
+    "description": "Upload dialog: fallback error when the upload fails"
+  },
+  "web.components.backups.upload_backup_dialog.volumes": {
+    "defaultMessage": "Volumes",
+    "description": "Upload dialog: review row label for the volumes inside the archive"
   },
   "web.components.capture_widget.actions": {
     "defaultMessage": "Actions",
@@ -4539,6 +4911,182 @@
     "defaultMessage": "Your SFTP password",
     "description": "SFTP shown-once dialog: heading"
   },
+  "web.components.themes.installed_themes_card.badge_installed": {
+    "defaultMessage": "Installed",
+    "description": "Settings theme: badge on an installed theme that is up to date"
+  },
+  "web.components.themes.installed_themes_card.badge_source_removed": {
+    "defaultMessage": "Source removed",
+    "description": "Settings theme: badge on an installed theme whose source was removed"
+  },
+  "web.components.themes.installed_themes_card.badge_update": {
+    "defaultMessage": "Update available",
+    "description": "Settings theme: badge on an installed theme with a newer version"
+  },
+  "web.components.themes.installed_themes_card.browse": {
+    "defaultMessage": "Browse themes",
+    "description": "Settings theme: button linking to the theme catalog"
+  },
+  "web.components.themes.installed_themes_card.installed_count": {
+    "defaultMessage": "{count, plural, one {# theme installed} other {# themes installed}}",
+    "description": "Settings theme: summary of installed themes"
+  },
+  "web.components.themes.installed_themes_card.mode_dark": {
+    "defaultMessage": "Dark",
+    "description": "Settings theme: name of the dark mode in an installed theme's mode list"
+  },
+  "web.components.themes.installed_themes_card.mode_light": {
+    "defaultMessage": "Light",
+    "description": "Settings theme: name of the light mode in an installed theme's mode list"
+  },
+  "web.components.themes.installed_themes_card.modes_version": {
+    "defaultMessage": "{modes} · v{version}",
+    "description": "Settings theme: caption under an installed theme in the theme picker; modes are the comma-separated mode names, version the installed version"
+  },
+  "web.components.themes.installed_themes_card.remove": {
+    "defaultMessage": "Remove",
+    "description": "Settings theme: button that removes an installed theme"
+  },
+  "web.components.themes.installed_themes_card.remove_confirm": {
+    "defaultMessage": "Remove theme",
+    "description": "Settings theme: destructive confirm button for removing an installed theme"
+  },
+  "web.components.themes.installed_themes_card.remove_text": {
+    "defaultMessage": "The theme is removed from your account. You can install it again from the catalog.",
+    "description": "Settings theme: confirm dialog text for removing an installed theme"
+  },
+  "web.components.themes.installed_themes_card.remove_title": {
+    "defaultMessage": "Remove “{name}”?",
+    "description": "Settings theme: confirm dialog title for removing an installed theme"
+  },
+  "web.components.themes.installed_themes_card.removed_count": {
+    "defaultMessage": "{count, plural, one {# source removed} other {# sources removed}}",
+    "description": "Settings theme: summary of installed themes whose source was removed"
+  },
+  "web.components.themes.installed_themes_card.retention": {
+    "defaultMessage": "Installed themes are saved to your account only. Other users keep the theme they chose.",
+    "description": "Settings theme: note that installed themes are per user"
+  },
+  "web.components.themes.installed_themes_card.selected_removed": {
+    "defaultMessage": "{name} was removed, you are back on Modern Pink",
+    "description": "Settings theme: one-time notice after the selected installed theme was removed; name is the theme display name"
+  },
+  "web.components.themes.installed_themes_card.source_removed_caption": {
+    "defaultMessage": "Source removed · v{version}",
+    "description": "Settings theme: caption of an installed theme whose source was removed; version is the installed version"
+  },
+  "web.components.themes.installed_themes_card.subtitle": {
+    "defaultMessage": "Themes installed for your account. Update or remove them here.",
+    "description": "Settings theme: subtitle under the installed themes heading"
+  },
+  "web.components.themes.installed_themes_card.title": {
+    "defaultMessage": "Installed themes",
+    "description": "Settings theme: heading of the installed themes card"
+  },
+  "web.components.themes.installed_themes_card.update": {
+    "defaultMessage": "Update",
+    "description": "Settings theme: button that updates an installed theme"
+  },
+  "web.components.themes.installed_themes_card.update_count": {
+    "defaultMessage": "{count, plural, one {# update available} other {# updates available}}",
+    "description": "Settings theme: summary of installed themes with an update"
+  },
+  "web.components.themes.installed_themes_card.update_line": {
+    "defaultMessage": "Update available: v{from} to v{to}",
+    "description": "Settings theme: line shown under an installed theme with an update"
+  },
+  "web.components.themes.installed_themes_card.version_modes": {
+    "defaultMessage": "v{version} · {modes}",
+    "description": "Settings theme: caption of an installed theme; version is the installed version, modes the comma-separated mode names"
+  },
+  "web.components.themes.theme_card.badge_installed": {
+    "defaultMessage": "Installed",
+    "description": "Theme badge: the theme is installed and up to date"
+  },
+  "web.components.themes.theme_card.badge_invalid": {
+    "defaultMessage": "Invalid",
+    "description": "Theme badge: the theme package failed validation"
+  },
+  "web.components.themes.theme_card.badge_low_contrast": {
+    "defaultMessage": "Low contrast",
+    "description": "Theme badge: the theme fails the contrast check"
+  },
+  "web.components.themes.theme_card.badge_source_removed": {
+    "defaultMessage": "Source removed",
+    "description": "Theme badge: the theme source was removed; the installed copy is kept"
+  },
+  "web.components.themes.theme_card.badge_unverified": {
+    "defaultMessage": "Not verified",
+    "description": "Theme badge: the theme package signature is not verified"
+  },
+  "web.components.themes.theme_card.badge_update": {
+    "defaultMessage": "Update available",
+    "description": "Theme badge: a newer version of the installed theme exists"
+  },
+  "web.components.themes.theme_card.by_author": {
+    "defaultMessage": "by {author} · v{version}",
+    "description": "Theme card: mono meta line with the author and version"
+  },
+  "web.components.themes.theme_card.by_author_update": {
+    "defaultMessage": "by {author} · v{from} → v{to}",
+    "description": "Theme card: mono meta line with the author and the installed and available versions when an update is available"
+  },
+  "web.components.themes.theme_card.dark_only": {
+    "defaultMessage": "Dark only",
+    "description": "Theme preview placeholder: the theme has only a dark mode"
+  },
+  "web.components.themes.theme_card.install": {
+    "defaultMessage": "Install",
+    "description": "Theme card and detail: button that installs the theme for the user"
+  },
+  "web.components.themes.theme_card.light_only": {
+    "defaultMessage": "Light only",
+    "description": "Theme preview placeholder: the theme has only a light mode"
+  },
+  "web.components.themes.theme_card.mode_dark": {
+    "defaultMessage": "Dark",
+    "description": "Theme mode label: dark mode"
+  },
+  "web.components.themes.theme_card.mode_light": {
+    "defaultMessage": "Light",
+    "description": "Theme mode label: light mode"
+  },
+  "web.components.themes.theme_card.preview": {
+    "defaultMessage": "Preview",
+    "description": "Theme card and detail: button that previews the theme in place"
+  },
+  "web.components.themes.theme_card.remove": {
+    "defaultMessage": "Remove",
+    "description": "Theme card and detail: button that removes an installed theme"
+  },
+  "web.components.themes.theme_card.removed_placeholder": {
+    "defaultMessage": "Removed {name}",
+    "description": "Theme preview placeholder for an installed theme whose source was removed; name is the theme name"
+  },
+  "web.components.themes.theme_card.unverified_source": {
+    "defaultMessage": "Signature not verified",
+    "description": "Theme card: source line when the package signature is not verified"
+  },
+  "web.components.themes.theme_card.update": {
+    "defaultMessage": "Update",
+    "description": "Theme card and detail: button that updates an installed theme"
+  },
+  "web.components.themes.theme_card.verified_source": {
+    "defaultMessage": "Signature verified",
+    "description": "Theme card: source line when the package signature is verified"
+  },
+  "web.components.themes.theme_preview_banner.exit": {
+    "defaultMessage": "Exit preview",
+    "description": "Preview banner: button that ends the preview and restores the saved theme"
+  },
+  "web.components.themes.theme_preview_banner.keep": {
+    "defaultMessage": "Keep",
+    "description": "Preview banner: button that installs and selects the previewed theme"
+  },
+  "web.components.themes.theme_preview_banner.previewing": {
+    "defaultMessage": "Previewing {name}",
+    "description": "Preview banner: text naming the theme being previewed"
+  },
   "web.components.ui.admin.edit_user_dialog.cancel": {
     "defaultMessage": "Cancel",
     "description": "Edit user dialog: button that closes the dialog without saving; keep it short"
@@ -5083,6 +5631,10 @@
     "defaultMessage": "Asleep",
     "description": "Phase badge: label for a suspended server that is asleep (derived display state)"
   },
+  "web.components.ui.phase_chip.awaiting_confirmation": {
+    "defaultMessage": "Awaiting confirmation",
+    "description": "Phase badge: label for an uploaded restore that was checked and waits for the user to confirm it"
+  },
   "web.components.ui.phase_chip.awaiting_snapshot": {
     "defaultMessage": "Awaiting snapshot ID",
     "description": "Phase badge: label for a backup whose copy finished but whose snapshot ID is not recorded yet, so it cannot be restored yet (derived display state)"
@@ -5094,6 +5646,10 @@
   "web.components.ui.phase_chip.pending": {
     "defaultMessage": "Pending",
     "description": "Phase badge: label for a resource that is waiting to start"
+  },
+  "web.components.ui.phase_chip.receiving": {
+    "defaultMessage": "Receiving",
+    "description": "Phase badge: label for a restore that is receiving an uploaded archive"
   },
   "web.components.ui.phase_chip.resuming": {
     "defaultMessage": "Resuming",
@@ -5274,6 +5830,10 @@
   "web.components.ui.settings_nav.theme": {
     "defaultMessage": "Theme",
     "description": "Settings nav: label of the Theme settings page"
+  },
+  "web.components.ui.settings_nav.theme_sources": {
+    "defaultMessage": "Theme sources",
+    "description": "Settings nav: label of the Theme sources settings page (admins with themes:manage)"
   },
   "web.components.ui.settings_nav.updates": {
     "defaultMessage": "Updates",
@@ -5478,6 +6038,14 @@
   "web.lib.theme_export.custom_css_too_long": {
     "defaultMessage": "invalid theme export: preferences.customCss exceeds the maximum length of {max} characters",
     "description": "Theme import error: the imported custom CSS is longer than the limit; {max} is the maximum number of characters"
+  },
+  "web.lib.theme_export.installed_fallback": {
+    "defaultMessage": "This export used the installed theme {name} {version} from {source}, which is not installed here. Modern Pink is used instead.",
+    "description": "Theme import notice: the exported installed theme is missing on this instance, so Modern Pink is applied; {name} is the theme name, {version} its version, {source} the theme source name"
+  },
+  "web.lib.theme_export.installed_object": {
+    "defaultMessage": "invalid theme export: preferences.installed must be an object with source, name and version strings",
+    "description": "Theme import error: an installed theme export lacks its source, name or version"
   },
   "web.lib.theme_export.missing_field": {
     "defaultMessage": "invalid theme export: missing required field \"{field}\"",
@@ -7335,6 +7903,14 @@
     "defaultMessage": "{count, plural, one {{count} cluster} other {{count} clusters}} available · Status reports Kubernetes API connectivity, not game or gateway health.",
     "description": "Clusters: count of registered clusters followed by a note that status reflects Kubernetes API connectivity; {count} is the number of clusters"
   },
+  "web.routes.clusters.card_view_nodes": {
+    "defaultMessage": "View Nodes",
+    "description": "Clusters: button on a cluster card that opens the node inventory for that cluster; shown only when the user can view inventory; keep it short"
+  },
+  "web.routes.clusters.card_view_servers": {
+    "defaultMessage": "View Servers",
+    "description": "Clusters: button on a cluster card that opens the server list for that cluster; keep it short; its screen-reader name also includes the cluster name"
+  },
   "web.routes.clusters.central_cluster": {
     "defaultMessage": "Central cluster",
     "description": "Clusters: note on the cluster card of the built-in local cluster that the panel itself runs in"
@@ -7368,12 +7944,12 @@
     "description": "Clusters: heading of the empty-state card shown when no cluster is registered or visible to the user"
   },
   "web.routes.clusters.open_cluster": {
-    "defaultMessage": "Open cluster",
-    "description": "Open cluster details button"
+    "defaultMessage": "View Details",
+    "description": "Clusters: button on a cluster card that opens its overview"
   },
   "web.routes.clusters.open_cluster_named": {
-    "defaultMessage": "Open cluster {name}",
-    "description": "Accessible cluster details button label"
+    "defaultMessage": "View Details for {name}",
+    "description": "Clusters: accessible label of the View Details button; {name} is the cluster display name"
   },
   "web.routes.clusters.phase_healthy": {
     "defaultMessage": "Healthy",
@@ -7424,16 +8000,16 @@
     "description": "Clusters: button on a cluster card that opens the node inventory for that cluster; shown only when the user can view inventory; keep it short"
   },
   "web.routes.clusters.view_nodes_in": {
-    "defaultMessage": "View nodes in {name}",
-    "description": "Clusters: accessible label of the View nodes button; {name} is the cluster display name"
+    "defaultMessage": "View Nodes in {name}",
+    "description": "Clusters: accessible label of the View Nodes button; {name} is the cluster display name"
   },
   "web.routes.clusters.view_servers": {
     "defaultMessage": "View servers",
     "description": "Clusters: button on a cluster card that opens the server list for that cluster; keep it short; its screen-reader name also includes the cluster name"
   },
   "web.routes.clusters.view_servers_in": {
-    "defaultMessage": "View servers in {name}",
-    "description": "Clusters: accessible label of the View servers button; {name} is the cluster display name"
+    "defaultMessage": "View Servers in {name}",
+    "description": "Clusters: accessible label of the View Servers button; {name} is the cluster display name"
   },
   "web.routes.create_server.add_port_mapping": {
     "defaultMessage": "Add port mapping",
@@ -8657,11 +9233,15 @@
   },
   "web.routes.modules.all_sources": {
     "defaultMessage": "All sources",
-    "description": "Modules: source filter chip that shows every source"
+    "description": "Modules: source filter option that shows every source"
   },
   "web.routes.modules.catalog_entry_the_entry_can_be_re": {
     "defaultMessage": "catalog entry. The entry can be re-uploaded later.",
     "description": "Modules: end of the remove-upload dialog text saying the catalog entry can be re-uploaded later"
+  },
+  "web.routes.modules.categories": {
+    "defaultMessage": "Categories",
+    "description": "Modules: accessible label for the group of category filters"
   },
   "web.routes.modules.create_module": {
     "defaultMessage": "Create module",
@@ -8682,6 +9262,10 @@
   "web.routes.modules.failed_to_load_module_sources": {
     "defaultMessage": "Failed to load module sources.",
     "description": "Modules: error text shown when the module sources panel fails to load; a retry button sits next to it"
+  },
+  "web.routes.modules.filters": {
+    "defaultMessage": "Filters",
+    "description": "Modules: button and popover for choosing the workload cluster and module source"
   },
   "web.routes.modules.loading_module_catalog": {
     "defaultMessage": "Loading module catalog…",
@@ -8722,6 +9306,10 @@
   "web.routes.modules.search_modules_2": {
     "defaultMessage": "Search modules",
     "description": "Modules: accessible name of the module search field"
+  },
+  "web.routes.modules.source": {
+    "defaultMessage": "Source",
+    "description": "Modules: label for the source selector in the Filters popover"
   },
   "web.routes.modules.uninstall": {
     "defaultMessage": "Uninstall",
@@ -9638,6 +10226,10 @@
   "web.routes.tabs.backups.unavailable": {
     "defaultMessage": "Unavailable",
     "description": "Backups: stat value shown when the backup or schedule data could not be loaded"
+  },
+  "web.routes.tabs.backups.upload_backup": {
+    "defaultMessage": "Upload backup",
+    "description": "Backups tab: button that opens the dialog for restoring this server from an uploaded .tar.gz or .zip archive; keep it short"
   },
   "web.routes.tabs.console.loading_console": {
     "defaultMessage": "Loading console…",
@@ -12247,6 +12839,126 @@
     "defaultMessage": "You need permission to change this server's settings.",
     "description": "Settings tab: footer text shown to users who can view but not change this server's settings"
   },
+  "web.routes.theme_catalog.all_sources": {
+    "defaultMessage": "All sources",
+    "description": "Theme catalog: source filter option that shows every source"
+  },
+  "web.routes.theme_catalog.all_tags": {
+    "defaultMessage": "All tags",
+    "description": "Theme catalog: tag filter option that clears the tag filter"
+  },
+  "web.routes.theme_catalog.clear_filters": {
+    "defaultMessage": "Clear filters",
+    "description": "Theme catalog: button that resets the search, tag and source filters"
+  },
+  "web.routes.theme_catalog.description": {
+    "defaultMessage": "Browse themes from your sources, preview them, and install them for your account.",
+    "description": "Theme catalog page: intro text under the heading"
+  },
+  "web.routes.theme_catalog.empty_text": {
+    "defaultMessage": "Themes come from theme sources. Enable a source to browse themes. Administrators can manage sources in Theme sources.",
+    "description": "Theme catalog empty state: explanation text"
+  },
+  "web.routes.theme_catalog.empty_title": {
+    "defaultMessage": "No theme sources enabled",
+    "description": "Theme catalog empty state: title when no source is enabled"
+  },
+  "web.routes.theme_catalog.go_to_sources": {
+    "defaultMessage": "Go to Theme sources",
+    "description": "Theme catalog empty state: button linking to the theme sources page (admins only)"
+  },
+  "web.routes.theme_catalog.no_results_text": {
+    "defaultMessage": "Try a different search term, another tag, or all sources.",
+    "description": "Theme catalog: empty state text when filters hide every theme"
+  },
+  "web.routes.theme_catalog.no_results_title": {
+    "defaultMessage": "No themes match your filters",
+    "description": "Theme catalog: empty state title when filters hide every theme"
+  },
+  "web.routes.theme_catalog.search_themes": {
+    "defaultMessage": "Search themes…",
+    "description": "Theme catalog: placeholder of the search input"
+  },
+  "web.routes.theme_catalog.source_unreachable": {
+    "defaultMessage": "Source {name} could not be refreshed: {error}. Showing the last synced themes.",
+    "description": "Theme catalog: warning per source whose last refresh failed; name is the source name, error the last error"
+  },
+  "web.routes.theme_catalog.title": {
+    "defaultMessage": "Theme catalog",
+    "description": "Theme catalog page: page heading"
+  },
+  "web.routes.theme_detail.author": {
+    "defaultMessage": "Author",
+    "description": "Theme detail page: label of the author field"
+  },
+  "web.routes.theme_detail.back_to_catalog": {
+    "defaultMessage": "Back to catalog",
+    "description": "Theme detail page: link back to the theme catalog"
+  },
+  "web.routes.theme_detail.changelog_title": {
+    "defaultMessage": "Changelog",
+    "description": "Theme detail page: heading of the changelog card"
+  },
+  "web.routes.theme_detail.description": {
+    "defaultMessage": "Preview a theme, then install it for your account.",
+    "description": "Theme detail page: intro text under the heading"
+  },
+  "web.routes.theme_detail.description_title": {
+    "defaultMessage": "Description",
+    "description": "Theme detail page: heading of the description card"
+  },
+  "web.routes.theme_detail.homepage": {
+    "defaultMessage": "Homepage",
+    "description": "Theme detail page: label of the homepage link"
+  },
+  "web.routes.theme_detail.install_unavailable": {
+    "defaultMessage": "Install is unavailable: this theme has {count, plural, one {# problem} other {# problems}}. Ask the author to fix them and refresh the source.",
+    "description": "Theme detail page: helper text under the disabled Install button for an invalid theme"
+  },
+  "web.routes.theme_detail.license": {
+    "defaultMessage": "License",
+    "description": "Theme detail page: label of the license field"
+  },
+  "web.routes.theme_detail.preview_dark": {
+    "defaultMessage": "Dark",
+    "description": "Theme detail page: label of the dark preview panel"
+  },
+  "web.routes.theme_detail.preview_light": {
+    "defaultMessage": "Light",
+    "description": "Theme detail page: label of the light preview panel"
+  },
+  "web.routes.theme_detail.problem_line": {
+    "defaultMessage": ":{line}",
+    "description": "Theme detail: line number appended to a validation rule name, e.g. css.url:12"
+  },
+  "web.routes.theme_detail.problems_found": {
+    "defaultMessage": "{count, plural, one {# problem found} other {# problems found}}",
+    "description": "Theme detail page: danger notice title for an invalid theme"
+  },
+  "web.routes.theme_detail.problems_notice": {
+    "defaultMessage": "{name} cannot be installed until its author fixes these.",
+    "description": "Theme detail page: danger notice text for an invalid theme; name is the theme display name"
+  },
+  "web.routes.theme_detail.problems_title": {
+    "defaultMessage": "Problems",
+    "description": "Theme detail page: heading of the problems card"
+  },
+  "web.routes.theme_detail.title": {
+    "defaultMessage": "Theme details",
+    "description": "Theme detail page: page heading"
+  },
+  "web.routes.theme_detail.update_from": {
+    "defaultMessage": "Update from {from} to {to}",
+    "description": "Theme detail page: helper text shown next to Update"
+  },
+  "web.routes.theme_detail.version": {
+    "defaultMessage": "Version",
+    "description": "Theme detail page: label of the version field"
+  },
+  "web.routes.theme_detail.version_installed": {
+    "defaultMessage": "{version} (installed {installed})",
+    "description": "Theme detail page: version value when an older version is installed"
+  },
   "web.routes.theme_settings.a_stylesheet_layered_on_top_of_the": {
     "defaultMessage": "A stylesheet layered on top of the active base theme.",
     "description": "Theme settings: subtitle under the custom CSS overlay title: a stylesheet layered on top of the active base theme"
@@ -12598,6 +13310,346 @@
   "web.routes.theme_settings.your_saved_accent_and_surface": {
     "defaultMessage": "Your saved accent and surface",
     "description": "Theme settings: caption under the colour preview, naming the accent and surface colors you saved"
+  },
+  "web.routes.theme_sources.add_description": {
+    "defaultMessage": "Where the API discovers and pulls theme packages from.",
+    "description": "Theme sources dialog: text under the title when adding a source"
+  },
+  "web.routes.theme_sources.add_source": {
+    "defaultMessage": "Add source",
+    "description": "Theme sources page: button that opens the add source dialog"
+  },
+  "web.routes.theme_sources.add_title": {
+    "defaultMessage": "Add theme source",
+    "description": "Theme sources dialog: title when adding a source"
+  },
+  "web.routes.theme_sources.admin_description": {
+    "defaultMessage": "Platform-wide configuration for this Gameplane instance.",
+    "description": "Theme sources page: intro text under the heading"
+  },
+  "web.routes.theme_sources.admin_title": {
+    "defaultMessage": "Admin settings",
+    "description": "Theme sources page: page heading"
+  },
+  "web.routes.theme_sources.builtin": {
+    "defaultMessage": "Built-in",
+    "description": "Theme sources table: badge on the built-in official source"
+  },
+  "web.routes.theme_sources.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Theme sources dialog: button that closes the dialog without saving"
+  },
+  "web.routes.theme_sources.card_description": {
+    "defaultMessage": "OCI registries, git repositories, HTTP indexes, and local folders the API pulls theme packages from. Installed copies stay with each user when a source is removed.",
+    "description": "Theme sources page: explanation under the sources card heading"
+  },
+  "web.routes.theme_sources.card_title": {
+    "defaultMessage": "Theme sources",
+    "description": "Theme sources page: heading of the sources card"
+  },
+  "web.routes.theme_sources.col_actions": {
+    "defaultMessage": "Actions",
+    "description": "Theme sources table: column header for the row action buttons"
+  },
+  "web.routes.theme_sources.col_enabled": {
+    "defaultMessage": "On",
+    "description": "Theme sources table: column header for the enabled switch"
+  },
+  "web.routes.theme_sources.col_last_sync": {
+    "defaultMessage": "Last sync",
+    "description": "Theme sources table: column header for the last sync time"
+  },
+  "web.routes.theme_sources.col_name": {
+    "defaultMessage": "Name",
+    "description": "Theme sources table: column header for the source name"
+  },
+  "web.routes.theme_sources.col_status": {
+    "defaultMessage": "Status",
+    "description": "Theme sources table: column header for the sync status"
+  },
+  "web.routes.theme_sources.col_themes": {
+    "defaultMessage": "Themes",
+    "description": "Theme sources table: column header for the number of themes"
+  },
+  "web.routes.theme_sources.col_type": {
+    "defaultMessage": "Type",
+    "description": "Theme sources table: column header for the source type"
+  },
+  "web.routes.theme_sources.delete_confirm": {
+    "defaultMessage": "Delete source",
+    "description": "Theme sources: destructive confirm button for deleting a source"
+  },
+  "web.routes.theme_sources.delete_for": {
+    "defaultMessage": "Delete {name}",
+    "description": "Theme sources table: screen-reader name of the delete button of a source; name is the source name"
+  },
+  "web.routes.theme_sources.delete_text": {
+    "defaultMessage": "The source and its catalog entries are removed. Installed copies stay with each user.",
+    "description": "Theme sources: confirm dialog text for deleting a source"
+  },
+  "web.routes.theme_sources.delete_title": {
+    "defaultMessage": "Delete source “{name}”?",
+    "description": "Theme sources: confirm dialog title for deleting a source; name is the source name"
+  },
+  "web.routes.theme_sources.edit_description": {
+    "defaultMessage": "Change how the API reaches and verifies this source. The type cannot be changed.",
+    "description": "Theme sources dialog: text under the title when editing a source"
+  },
+  "web.routes.theme_sources.edit_for": {
+    "defaultMessage": "Edit {name}",
+    "description": "Theme sources table: screen-reader name of the edit button of a source; name is the source name"
+  },
+  "web.routes.theme_sources.edit_title": {
+    "defaultMessage": "Edit theme source",
+    "description": "Theme sources dialog: title when editing a source"
+  },
+  "web.routes.theme_sources.field_allow": {
+    "defaultMessage": "Allow list",
+    "description": "Theme sources dialog: label of the theme name filter field"
+  },
+  "web.routes.theme_sources.field_credentials_secret": {
+    "defaultMessage": "Credentials secret",
+    "description": "Theme sources dialog: label of the credentials Secret name field for git and HTTP sources"
+  },
+  "web.routes.theme_sources.field_git_url": {
+    "defaultMessage": "Repository URL",
+    "description": "Theme sources dialog: label of the git repository URL field"
+  },
+  "web.routes.theme_sources.field_http_url": {
+    "defaultMessage": "Index URL",
+    "description": "Theme sources dialog: label of the HTTP index URL field"
+  },
+  "web.routes.theme_sources.field_identity": {
+    "defaultMessage": "Cosign identity",
+    "description": "Theme sources dialog: label of the keyless identity field"
+  },
+  "web.routes.theme_sources.field_insecure": {
+    "defaultMessage": "Allow plain HTTP (local registries only)",
+    "description": "Theme sources dialog: switch label for plain HTTP registries"
+  },
+  "web.routes.theme_sources.field_interval": {
+    "defaultMessage": "Refresh interval",
+    "description": "Theme sources dialog: label of the refresh interval field"
+  },
+  "web.routes.theme_sources.field_issuer": {
+    "defaultMessage": "Cosign issuer",
+    "description": "Theme sources dialog: label of the keyless issuer field"
+  },
+  "web.routes.theme_sources.field_local_path": {
+    "defaultMessage": "Folder path",
+    "description": "Theme sources dialog: label of the local folder path field"
+  },
+  "web.routes.theme_sources.field_name": {
+    "defaultMessage": "Name",
+    "description": "Theme sources dialog: label of the source name field"
+  },
+  "web.routes.theme_sources.field_path": {
+    "defaultMessage": "Path in repository",
+    "description": "Theme sources dialog: label of the optional path inside a git repository field"
+  },
+  "web.routes.theme_sources.field_public_key": {
+    "defaultMessage": "Public key (PEM)",
+    "description": "Theme sources dialog: label of the cosign public key field"
+  },
+  "web.routes.theme_sources.field_pull_secret": {
+    "defaultMessage": "Pull secret",
+    "description": "Theme sources dialog: label of the OCI pull secret name field; the Secret holds registry credentials"
+  },
+  "web.routes.theme_sources.field_ref": {
+    "defaultMessage": "Git ref",
+    "description": "Theme sources dialog: label of the optional git branch or tag field"
+  },
+  "web.routes.theme_sources.field_registry_url": {
+    "defaultMessage": "Registry URL",
+    "description": "Theme sources dialog: label of the OCI registry URL field"
+  },
+  "web.routes.theme_sources.field_required": {
+    "defaultMessage": "Fill in the required fields.",
+    "description": "Theme sources dialog: validation error when a required field is empty"
+  },
+  "web.routes.theme_sources.field_themes": {
+    "defaultMessage": "Themes",
+    "description": "Theme sources dialog: label of the OCI theme names field"
+  },
+  "web.routes.theme_sources.field_type": {
+    "defaultMessage": "Type",
+    "description": "Theme sources dialog: label of the source type select"
+  },
+  "web.routes.theme_sources.field_verify": {
+    "defaultMessage": "Signature verification",
+    "description": "Theme sources dialog: label of the signature verification select"
+  },
+  "web.routes.theme_sources.footer": {
+    "defaultMessage": "The official source is built in. It can be disabled but not deleted.",
+    "description": "Theme sources page: info line under the table about the built-in source"
+  },
+  "web.routes.theme_sources.hint_allow": {
+    "defaultMessage": "Optional theme name filter, exact names or globs, comma-separated.",
+    "description": "Theme sources dialog: hint under the allow list field"
+  },
+  "web.routes.theme_sources.hint_git_secret": {
+    "defaultMessage": "Secret with token or username+password. Optional.",
+    "description": "Theme sources dialog: hint under the git credentials Secret name field"
+  },
+  "web.routes.theme_sources.hint_http_secret": {
+    "defaultMessage": "Secret with token (Bearer) or username+password. Optional.",
+    "description": "Theme sources dialog: hint under the HTTP credentials Secret name field"
+  },
+  "web.routes.theme_sources.hint_identity": {
+    "defaultMessage": "Signer identity to match, exact or regexp.",
+    "description": "Theme sources dialog: hint under the identity field"
+  },
+  "web.routes.theme_sources.hint_interval": {
+    "defaultMessage": "How often the catalog re-indexes. Defaults to 1h.",
+    "description": "Theme sources dialog: hint under the refresh interval field"
+  },
+  "web.routes.theme_sources.hint_issuer": {
+    "defaultMessage": "OIDC issuer that signed the packages.",
+    "description": "Theme sources dialog: hint under the issuer field"
+  },
+  "web.routes.theme_sources.hint_name": {
+    "defaultMessage": "DNS label identifying this source.",
+    "description": "Theme sources dialog: hint under the name field"
+  },
+  "web.routes.theme_sources.hint_public_key": {
+    "defaultMessage": "Paste the PEM public key that signed the packages.",
+    "description": "Theme sources dialog: hint under the public key field"
+  },
+  "web.routes.theme_sources.hint_pull_secret": {
+    "defaultMessage": "Credentials for private registries (optional).",
+    "description": "Theme sources dialog: hint under the OCI pull secret name field"
+  },
+  "web.routes.theme_sources.hint_themes": {
+    "defaultMessage": "Comma-separated theme names (registries can't be enumerated).",
+    "description": "Theme sources dialog: hint under the OCI theme names field"
+  },
+  "web.routes.theme_sources.hint_verify": {
+    "defaultMessage": "Require a valid cosign signature on every theme package from this source.",
+    "description": "Theme sources dialog: hint under the signature verification select"
+  },
+  "web.routes.theme_sources.interval_invalid": {
+    "defaultMessage": "Use a duration such as 30m or 1h, at least 5m.",
+    "description": "Theme sources dialog: validation error for the refresh interval"
+  },
+  "web.routes.theme_sources.ph_allow": {
+    "defaultMessage": "aurora-*",
+    "description": "Theme sources dialog: example glob in the empty allow list field; not translated"
+  },
+  "web.routes.theme_sources.ph_git_path": {
+    "defaultMessage": "themes",
+    "description": "Theme sources dialog: example folder in the empty path field; not translated"
+  },
+  "web.routes.theme_sources.ph_git_ref": {
+    "defaultMessage": "main",
+    "description": "Theme sources dialog: example git branch in the empty ref field; not translated"
+  },
+  "web.routes.theme_sources.ph_git_secret": {
+    "defaultMessage": "gh-creds",
+    "description": "Theme sources dialog: example Secret name in the empty git credentials field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_git_url": {
+    "defaultMessage": "github.com/community/gp-themes",
+    "description": "Theme sources dialog: example git URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_http_secret": {
+    "defaultMessage": "archive-creds",
+    "description": "Theme sources dialog: example Secret name in the empty HTTP credentials field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_http_url": {
+    "defaultMessage": "themes.example.org/index.json",
+    "description": "Theme sources dialog: example HTTP index URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_identity": {
+    "defaultMessage": "github.com/gameplane/themes",
+    "description": "Theme sources dialog: example signer identity in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_interval": {
+    "defaultMessage": "1h",
+    "description": "Theme sources dialog: example refresh interval in the empty field; h means hours"
+  },
+  "web.routes.theme_sources.ph_issuer": {
+    "defaultMessage": "https://token.actions.githubusercontent.com",
+    "description": "Theme sources dialog: example OIDC issuer URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_local_path": {
+    "defaultMessage": "/srv/gameplane/themes",
+    "description": "Theme sources dialog: example folder path in the empty local path field; not translated"
+  },
+  "web.routes.theme_sources.ph_name": {
+    "defaultMessage": "community",
+    "description": "Theme sources dialog: example source name shown in the empty name field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_pull_secret": {
+    "defaultMessage": "registry-creds",
+    "description": "Theme sources dialog: example Secret name in the empty pull secret field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_registry_url": {
+    "defaultMessage": "ghcr.io/gameplane/themes",
+    "description": "Theme sources dialog: example registry URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_themes": {
+    "defaultMessage": "aurora-night, paper-light",
+    "description": "Theme sources dialog: example theme names in the empty field; not translated"
+  },
+  "web.routes.theme_sources.refresh_for": {
+    "defaultMessage": "Refresh {name}",
+    "description": "Theme sources table: screen-reader name of the refresh button of a source; name is the source name"
+  },
+  "web.routes.theme_sources.status_failed": {
+    "defaultMessage": "Sync failed: {error}",
+    "description": "Theme sources table: status of a source whose last sync failed; error is the last error"
+  },
+  "web.routes.theme_sources.status_never": {
+    "defaultMessage": "Never synced",
+    "description": "Theme sources table: status of a source that has not synced yet"
+  },
+  "web.routes.theme_sources.status_synced": {
+    "defaultMessage": "Synced",
+    "description": "Theme sources table: status of a source that synced successfully"
+  },
+  "web.routes.theme_sources.submit_add": {
+    "defaultMessage": "Add source",
+    "description": "Theme sources dialog: submit button when adding a source"
+  },
+  "web.routes.theme_sources.submit_save": {
+    "defaultMessage": "Save changes",
+    "description": "Theme sources dialog: submit button when editing a source"
+  },
+  "web.routes.theme_sources.toggle_for": {
+    "defaultMessage": "{name}: On",
+    "description": "Theme sources table: screen-reader name of a source's enabled switch; name is the source name"
+  },
+  "web.routes.theme_sources.type_git": {
+    "defaultMessage": "Git repository",
+    "description": "Theme sources dialog: source type option for a git repository"
+  },
+  "web.routes.theme_sources.type_http": {
+    "defaultMessage": "HTTP index",
+    "description": "Theme sources dialog: source type option for an HTTP index"
+  },
+  "web.routes.theme_sources.type_local": {
+    "defaultMessage": "Local folder",
+    "description": "Theme sources dialog: source type option for a local folder"
+  },
+  "web.routes.theme_sources.type_oci": {
+    "defaultMessage": "OCI registry",
+    "description": "Theme sources dialog: source type option for an OCI registry"
+  },
+  "web.routes.theme_sources.verify_key": {
+    "defaultMessage": "Public key",
+    "description": "Theme sources dialog: signature verification option for a public key"
+  },
+  "web.routes.theme_sources.verify_keyless": {
+    "defaultMessage": "Keyless (issuer + identity)",
+    "description": "Theme sources dialog: signature verification option for keyless signing"
+  },
+  "web.routes.theme_sources.verify_none": {
+    "defaultMessage": "None",
+    "description": "Theme sources dialog: signature verification option for no verification"
+  },
+  "web.routes.themes.preview_unavailable_safe_mode": {
+    "defaultMessage": "Previews are unavailable in safe mode.",
+    "description": "Theme pages: error shown when a preview is requested while safe mode is active, which suspends installed themes"
   },
   "web.routes.users.account_is_oidc_managed": {
     "defaultMessage": "Account is OIDC-managed",

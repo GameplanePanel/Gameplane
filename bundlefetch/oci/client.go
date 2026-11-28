@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"time"
@@ -29,6 +30,43 @@ type Client struct {
 	credentials CredentialFunc
 	insecure    bool
 	httpClient  *http.Client
+	// artifactType is the manifest artifactType Pull accepts. Empty manifests
+	// are always accepted. Defaults to ArtifactType (module bundles).
+	artifactType string
+	// maxLayerBytes caps the size of each non-locale layer Pull reads; zero
+	// means no cap. The cap is checked against the manifest's declared size
+	// before any byte is fetched.
+	maxLayerBytes int64
+	// maxTotalBytes caps the sum of the declared sizes of the layers Pull reads;
+	// zero means no cap. It bounds the memory a manifest with many layers can
+	// make the caller hold.
+	maxTotalBytes int64
+}
+
+// WithMaxTotalBytes caps the total declared size of the layers Pull reads and
+// returns c. A manifest whose layers would exceed the cap makes Pull fail
+// before the next blob is read, so a hostile registry cannot force the caller
+// to hold N layers of the per-layer cap each. Zero (the default) disables it.
+func (c *Client) WithMaxTotalBytes(n int64) *Client {
+	c.maxTotalBytes = n
+	return c
+}
+
+// WithArtifactType sets the manifest artifactType that Pull accepts and returns
+// c. Theme packages use their own artifact type; module bundles keep the
+// default.
+func (c *Client) WithArtifactType(artifactType string) *Client {
+	c.artifactType = artifactType
+	return c
+}
+
+// WithMaxLayerBytes caps the declared size of each non-locale layer Pull reads
+// and returns c. A layer over the cap makes Pull fail before the blob is read,
+// so a hostile registry cannot make the caller allocate arbitrary memory. Zero
+// (the default) disables the cap.
+func (c *Client) WithMaxLayerBytes(n int64) *Client {
+	c.maxLayerBytes = n
+	return c
 }
 
 // New constructs a Client. credentials may be nil — anonymous pulls are
@@ -39,8 +77,9 @@ type Client struct {
 // TLS verification.
 func New(credentials CredentialFunc, insecure bool) *Client {
 	c := &Client{
-		credentials: credentials,
-		insecure:    insecure,
+		credentials:  credentials,
+		insecure:     insecure,
+		artifactType: ArtifactType,
 	}
 	// Registry dials go through the same guard as the git and http module
 	// sources: cloud-metadata, link-local and other reserved addresses are
@@ -132,9 +171,9 @@ func (c *Client) Pull(ctx context.Context, ref, reference string) (string, map[s
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		return "", nil, fmt.Errorf("parse manifest %s@%s: %w", ref, reference, err)
 	}
-	if manifest.ArtifactType != "" && manifest.ArtifactType != ArtifactType {
+	if manifest.ArtifactType != "" && manifest.ArtifactType != c.artifactType {
 		return "", nil, fmt.Errorf("unexpected artifactType %q at %s@%s; want %q",
-			manifest.ArtifactType, ref, reference, ArtifactType)
+			manifest.ArtifactType, ref, reference, c.artifactType)
 	}
 
 	files := map[string][]byte{}
@@ -145,6 +184,12 @@ func (c *Client) Pull(ctx context.Context, ref, reference string) (string, map[s
 		return layers[i].Annotations[AnnotationTitle] < layers[j].Annotations[AnnotationTitle]
 	})
 	var budget LocaleBudget
+	// The per-title caps and MaxBundleSize describe module bundles. Other
+	// artifact types (theme packages) define their own files and are bounded
+	// by WithMaxLayerBytes and WithMaxTotalBytes instead.
+	moduleBundle := c.artifactType == ArtifactType
+	var total int64
+	var totalBytes int64
 	for _, layer := range layers {
 		title := layer.Annotations[AnnotationTitle]
 		if title == "" {
@@ -162,6 +207,33 @@ func (c *Client) Pull(ctx context.Context, ref, reference string) (string, map[s
 				files[title] = OversizedLocale
 				continue
 			}
+		} else if moduleBundle {
+			// Only the layers the module bundle format defines are read; each
+			// is size-checked before any byte is fetched.
+			limit, known := layerSizeLimit(title)
+			if !known {
+				continue
+			}
+			if layer.Size > limit {
+				return "", nil, fmt.Errorf("layer %s is %d bytes, over the %d-byte limit", title, layer.Size, limit)
+			}
+		}
+		if layer.Size < 0 {
+			return "", nil, fmt.Errorf("layer %s declares a negative size", title)
+		}
+		if moduleBundle {
+			if total += layer.Size; total > MaxBundleSize {
+				return "", nil, fmt.Errorf("bundle layers exceed the %d-byte limit", int64(MaxBundleSize))
+			}
+		}
+		if c.maxLayerBytes > 0 && layer.Size > c.maxLayerBytes {
+			return "", nil, fmt.Errorf("layer %s is %d bytes; limit is %d", title, layer.Size, c.maxLayerBytes)
+		}
+		if c.maxTotalBytes > 0 {
+			if layer.Size > c.maxTotalBytes-totalBytes {
+				return "", nil, fmt.Errorf("layers exceed the %d byte total limit at %s", c.maxTotalBytes, title)
+			}
+			totalBytes += layer.Size
 		}
 		blob, err := readBlob(ctx, r, layer)
 		if err != nil {
@@ -180,7 +252,9 @@ func readBlob(ctx context.Context, r *remote.Repository, desc ocispec.Descriptor
 		return nil, err
 	}
 	defer func() { _ = rc.Close() }()
-	data, err := content.ReadAll(rc, desc)
+	// The declared size was bounded by the caller; the LimitReader keeps a
+	// server that sends more than it declared from growing the read.
+	data, err := content.ReadAll(io.LimitReader(rc, desc.Size+1), desc)
 	if err != nil {
 		return nil, fmt.Errorf("check blob %s: %w", desc.Digest, err)
 	}

@@ -114,6 +114,15 @@ In the Gameplane web dashboard:
 
 ---
 
+## Theme packages
+
+Themes (colors plus an optional sanitized CSS overlay) are a separate kind of
+package with their own authoring commands, `gp-module theme init`,
+`from-export`, `validate`, `preview` and `package`. See
+[`docs/themes.md`](themes.md).
+
+---
+
 ## Source layout
 
 The official modules live in the standalone **`GameplanePanel/module`** repo, which
@@ -1085,7 +1094,7 @@ The agent automatically selects the appropriate adapter based on game identifier
 #### CLI (Container Stdin / Local Execution)
 
 Console access over the container's stdin/PTY or local process execution.
-Per the resolution recorded in `OPEN-DECISIONS.md` (Option A):
+Per the resolution recorded in `specs/done_015-top-steam-game-modules/OPEN-DECISIONS.md` (Option A):
 - The web dashboard console continues to attach directly via Kubernetes pod-attach / PTY (`consoleMode: pty`).
 - The agent executes lifecycle stop sequences, health checks, and scheduled commands locally via standard input (Unix FIFO pipe or local process execution) without requiring remote TCP networking or an external password secret:
 
@@ -1112,6 +1121,13 @@ The operator mints a password secret per GameServer, injects it into the
 game container via `passwordEnv`, and mounts the same value for the agent
 — the dashboard's console tab (and every RCON-backed capability) then
 works automatically.
+
+If the template's `configSchema` also has an env field that exports the
+same variable as `passwordEnv` (for example a `RCON_PASSWORD` password
+field), a value the user types there becomes the server's RCON password:
+the operator stores it in the `<server>-rcon` Secret, so the game and the
+agent still agree. The field's `default` is never used for this, and
+clearing the field switches back to a freshly generated password.
 
 #### Password source precedence
 

@@ -138,7 +138,7 @@ same way a dashboard password reset does.
 ### Client IP extraction from forwarded headers
 
 The API records a client IP for every request. Login rate limiting
-(per-IP caps) and audit records key on it. The IP comes from the TCP peer
+(per-IP caps) and audit records key on it. The per-IP limiter buckets key on the IPv6 /64 prefix (`auth.LimiterSourceKey`) while IPv4 stays per address; audit records keep the full address. The IP comes from the TCP peer
 and, only when that peer is a trusted proxy, from the `X-Forwarded-For`
 header. Trusted proxies are set by `api.trustedProxies` (default:
 loopback and private ranges `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`,
@@ -210,8 +210,8 @@ api:
   trustedProxies: "203.0.113.1/32"
 ```
 
-The client IP is used for login rate limiting (per-IP caps) and audit
-records, so misconfiguring this can either record a proxy instead of the
+The client IP is used for login rate limiting (per-IP caps, grouped by IPv6 /64) and audit
+records (full address), so misconfiguring this can either record a proxy instead of the
 client in audit logs or group legitimate users behind one proxy address
 in a single rate-limit bucket.
 
@@ -296,7 +296,11 @@ transfer, and collaborator list edits. Only the server's owner or an admin (a
 role holding `*` in the server's cluster and namespace) can perform owner-only
 operations. The namespace `servers:write` permission alone does not grant them,
 and a server with no recorded owner (for example one created with kubectl or
-GitOps) can be transferred, wiped or deleted only by an admin. The transfer,
+GitOps) can be transferred, wiped or deleted only by an admin. Generic POST/PUT never take
+`metadata.ownerReferences` or `metadata.finalizers` from the client (POST clears
+them, PUT keeps the stored values), so the owner-only delete rule cannot be
+bypassed by planting a dangling ownerReference that makes the garbage collector
+delete the object, or a finalizer that blocks its deletion. The transfer,
 collaborator-edit and wipe patches are conditional on the server's
 `resourceVersion` as read by the ownership check: if the server changes in
 between (for example its ownership is transferred), the API re-reads it and
@@ -340,6 +344,8 @@ Kubernetes API (kubectl, GitOps tooling, the optional read-only `mcp-server`)
 still sees the stored values; restrict that with cluster RBAC.
 
 ## Share links
+
+Anyone with a valid link can see the panel’s configured instance name, the server name, and the description entered in the server’s **Settings → General**. When the server is online, the page shows its published connection address and available player count. A configured server or template hostname appears with its game port when the operator publishes it.
 
 The server owner can change an active link's **Can start** permission under **Settings → Share links**. Use the **Link ID** shown at creation to identify its row later. Enabling wake access lets anyone who already has that URL wake the server from idle sleep. Disabling it removes that permission on the next request. The URL and expiry stay the same.
 
@@ -905,7 +911,7 @@ through the Steam Web API (`ISteamUser/GetPlayerSummaries/v2`, batched up to
   moderation: kick, ban and unban key on the Steam ID alone, so a name change
   or a spoofed display name cannot change who is acted on.
 - **Failure mode.** If the key is unset, Steam is unreachable, or a call times
-  out (the lookup has a per-request budget of about 1.5 seconds), the player
+  out (the lookup has a per-request budget of 2 seconds by default, set by `GAMEPLANE_STEAM_TIMEOUT`), the player
   list falls back to raw Steam IDs. The player list is never blocked or failed
   by the lookup.
 
@@ -1030,7 +1036,7 @@ termination is not clean.
 Default timeout budget is ≤30 minutes. Documented exceptions with inline
 justification comments:
 
-- The e2e jobs in ci.yaml run at 45 to 105 minutes: most buckets at 60 or 75 minutes (the `e2e-go` jobs use a
+- The e2e jobs in ci.yaml run at 15 to 105 minutes: most buckets at 60 or 75 minutes (the `e2e-go` jobs use a
   `job_timeout` matrix value), `e2e-upgrade` at 85 and `e2e-postgres` at 105.
   E2E test suites on kind clusters are inherently slow; the budgets are measured
   from prior runs.
@@ -1366,7 +1372,7 @@ deployments.
 
 Secrets Gameplane reads or creates, by convention:
 
-- `gameplane-<gameserver>-rcon` — per-game RCON password, created by operator
+- `<gameserver>-rcon` — per-game RCON password, created by operator
 - `gameplane-agent-ca` — CA bundle the API trusts
 - `gameplane-agent-client` — API's client cert/key
 - `gameplane-oidc` — OIDC client secret (user-supplied)
