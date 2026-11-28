@@ -44,8 +44,43 @@ func (g *curseforgeGame) Search(ctx context.Context, q SearchQuery) ([]Project, 
 	return g.cf.search(ctx, q, g.gameID)
 }
 
+// Versions accepts the project's numeric CurseForge id or its slug. A modpack
+// is recorded by slug (the game image installs it with CF_SLUG), while the
+// files endpoint only takes the numeric id, so a slug is resolved first.
 func (g *curseforgeGame) Versions(ctx context.Context, projectID string, f Filter) ([]Version, error) {
-	return g.cf.Versions(ctx, projectID, f)
+	id, err := g.cf.modID(ctx, projectID, f, g.gameID)
+	if err != nil {
+		return nil, err
+	}
+	return g.cf.Versions(ctx, id, f)
+}
+
+// modID returns the numeric CurseForge id of a project given as that id or as
+// a slug. A slug is looked up with the search endpoint's exact slug filter,
+// scoped to the game and (for Minecraft) the mod or modpack class, where a slug
+// is unique.
+func (c *Curseforge) modID(ctx context.Context, project string, f Filter, gameID int32) (string, error) {
+	if isDigits(project) {
+		return project, nil
+	}
+	params := url.Values{}
+	params.Set("gameId", strconv.Itoa(int(gameID)))
+	if classID := c.classID(SearchQuery{ProjectType: f.ProjectType}, gameID); classID != 0 {
+		params.Set("classId", strconv.Itoa(classID))
+	}
+	params.Set("slug", project)
+	var resp struct {
+		Data []cfMod `json:"data"`
+	}
+	if err := c.get(ctx, c.baseURL+"/mods/search?"+params.Encode(), &resp); err != nil {
+		return "", fmt.Errorf("curseforge slug %q: %w", project, err)
+	}
+	for _, m := range resp.Data {
+		if strings.EqualFold(m.Slug, project) {
+			return strconv.Itoa(m.ID), nil
+		}
+	}
+	return "", fmt.Errorf("curseforge: no project with slug %q", project)
 }
 
 // ModpackDeps is a no-op: a CurseForge modpack installs through the game
