@@ -8,7 +8,7 @@
 
 Shared language packs for the dashboard, the API, the operator and the module tooling. One module owns the English reference catalog, the translated packs, the ICU message formatter, the pack validator and the `i18n-check` CI command, so every consumer reads the same messages and the same rules decide which translations ship.
 
-The feature's design is in [`../specs/019-localization-language-packs/spec.md`](../specs/019-localization-language-packs/spec.md).
+The feature's design is in [`../specs/done_019-localization-language-packs/spec.md`](../specs/done_019-localization-language-packs/spec.md).
 
 ## Responsibilities
 
@@ -64,4 +64,4 @@ i18n/
 
 ## Pack format and check tool
 
-The pack format and the `i18n-check` behaviour are defined by the binding contracts [`pack-format.md`](../specs/019-localization-language-packs/contracts/pack-format.md) and [`check-tool.md`](../specs/019-localization-language-packs/contracts/check-tool.md). One addition to `check-tool.md`: `--sync-server` and `--check-server` read the API message registry from `--registry <file>` (the JSON array written by `api/cmd/messages-export`).
+The pack format and the `i18n-check` behaviour are defined by the binding contracts [`pack-format.md`](../specs/done_019-localization-language-packs/contracts/pack-format.md) and [`check-tool.md`](../specs/done_019-localization-language-packs/contracts/check-tool.md). One addition to `check-tool.md`: `--sync-server` and `--check-server` read the API message registry from `--registry <file>` (the JSON array written by `api/cmd/messages-export`).

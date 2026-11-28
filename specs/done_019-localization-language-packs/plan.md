@@ -2,7 +2,7 @@
 
 **Branch**: `019-localization-language-packs` | **Date**: 2026-10-11 | **Spec**: [spec.md](./spec.md)
 
-**Input**: Feature specification from `specs/019-localization-language-packs/spec.md`
+**Input**: Feature specification from `specs/done_019-localization-language-packs/spec.md`
 
 Settled decisions (valgul, 2026-10-10, re-confirmed in thread 2026-10-11): French pilot (OD-001), Hosted Weblate (OD-002), 80% listing threshold (OD-003), per-destination notification language (OD-004). No open decisions remain; see [OPEN-DECISIONS.md](./OPEN-DECISIONS.md).
 
@@ -62,7 +62,7 @@ Gameplane gets one translation system shared by the dashboard, the API and game 
 ### Documentation (this feature)
 
 ```text
-specs/019-localization-language-packs/
+specs/done_019-localization-language-packs/
 ├── spec.md
 ├── OPEN-DECISIONS.md        # all four resolved 2026-10-10
 ├── plan.md                  # this file

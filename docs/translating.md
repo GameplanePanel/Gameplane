@@ -204,9 +204,10 @@ shows English.
    gets `type: docs`. Add a `docs:` prefix to be sure.
 
 You can also translate in the browser on Hosted Weblate:
-<https://hosted.weblate.org/projects/gameplane/>. Reviews are on: members of a
-language's reviewers team in Weblate (for example "French reviewers", which
-has the "Review strings" role for French) approve strings there. Weblate
+<https://hosted.weblate.org/projects/gameplane/>. Reviews are on: members of
+the project's "Review" team in Weblate, which has the "Review strings" role
+for every language, approve strings there. A maintainer adds reviewers to that
+team. Weblate
 sends its changes as a pull request from its `weblate-gameplane-app` branch.
 That pull request passes the same checks and needs one maintainer approval
 before it merges. Weblate rewrites `app.json` and drops keys it does not know,
