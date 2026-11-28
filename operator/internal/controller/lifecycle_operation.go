@@ -211,6 +211,9 @@ func claimLifecycleOperation(ctx context.Context, c client.Client, reader client
 			return false, errLifecycleGenerationChanged
 		}
 		if gs.Annotations[lifecycleOperationAnnotation] == "" {
+			// A legacy Backup guard already owes cleanup. Migrating it must
+			// preserve that obligation even if Backup annotations disagree.
+			want.NeedsUnquiesce = want.NeedsUnquiesce || op.NeedsUnquiesce
 			op.lifecycleIdentity = want
 		}
 	} else {
@@ -462,6 +465,9 @@ func clearLifecycleOperation(ctx context.Context, c client.Client, reader client
 	}
 	if !sameLifecycleOwner(op.lifecycleIdentity, want) || len(op.Recovery) != 0 {
 		return fmt.Errorf("cannot release lifecycle ownership before recovery completes")
+	}
+	if op.NeedsUnquiesce {
+		return fmt.Errorf("cannot release lifecycle ownership while autosave recovery is pending")
 	}
 	var ss appsv1.StatefulSet
 	err = reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss)

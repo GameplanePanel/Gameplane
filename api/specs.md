@@ -155,6 +155,7 @@ The HTTP server listens on `:8000` (configurable) with these route groups. Prome
 - `/templates` — GET, POST: list and create GameTemplate CRDs
 - `/templates/{name}` — GET, PUT, DELETE: manage GameTemplate CRDs (cluster-scoped)
 - Generic POST/PUT never take `metadata.ownerReferences` or `metadata.finalizers` from the client: POST clears them and PUT keeps the stored values, so a caller cannot make the garbage collector delete an object or block its deletion. This applies to servers, templates, backups, schedules and restores.
+- For Backups and Restores, POST drops annotations in the `backup.gameplane.local/` and `restore.gameplane.local/` domains. PUT preserves the operator's stored values in those domains.
 - `/backups` — GET, POST: list and create Backup CRDs. POST drops any client-supplied `spec.origin`: only the operator's BackupSchedule controller records a Backup's provenance, which retention prunes by (#960).
 - `/backups/{name}` — GET, PUT, DELETE: manage Backup CRDs (namespaced, cluster-dispatch)
 - `/schedules` — GET, POST: list and create BackupSchedule CRDs

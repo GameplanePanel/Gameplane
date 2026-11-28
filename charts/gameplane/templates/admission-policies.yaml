@@ -48,6 +48,57 @@ spec:
         - key: kubernetes.io/metadata.name
           operator: In
           values: {{ uniq $protected | toJson }}
+{{- if $operator }}
+{{- $lifecycle := printf "backup-restore-metadata.%s.%s" .Release.Name .Release.Namespace }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $lifecycle }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gameplane.local"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["backups", "restores"]
+        scope: Namespaced
+  matchConditions:
+    - name: caller-is-not-operator
+      expression: "request.userInfo.username != 'system:serviceaccount:{{ .Release.Namespace }}:gameplane-operator'"
+  variables:
+    - name: previous
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: desired
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: previousKeys
+      expression: "variables.previous.filter(k, k.startsWith('backup.gameplane.local/') || k.startsWith('restore.gameplane.local/'))"
+    - name: desiredKeys
+      expression: "variables.desired.filter(k, k.startsWith('backup.gameplane.local/') || k.startsWith('restore.gameplane.local/'))"
+  validations:
+    - expression: >-
+        variables.previousKeys.size() == variables.desiredKeys.size() &&
+        variables.previousKeys.all(k, k in variables.desired && variables.previous[k] == variables.desired[k])
+      message: "Only the Gameplane operator can change Backup and Restore lifecycle annotations."
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $lifecycle }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $lifecycle }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ $games | toJson }}
+{{- end }}
 {{- if and $operator .Values.podSecurity.enforceRestricted }}
 {{- $restricted := printf "restricted-games.%s.%s" .Release.Name .Release.Namespace }}
 ---
