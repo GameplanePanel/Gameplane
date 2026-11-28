@@ -1898,6 +1898,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 	if err := r.validateTemplateEnvSources(ctx, gs, tmpl, ver); err != nil {
 		return err
 	}
+	if err := r.reconcileExternalRCON(ctx, gs, resolveRCON(gs, tmpl)); err != nil {
+		return err
+	}
 
 	ss := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},

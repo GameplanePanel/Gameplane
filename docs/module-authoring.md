@@ -1168,6 +1168,29 @@ official modules:
 - the image manages its own RCON password in a file the operator can't
   inject into — use `passwordFile` to read from the data volume.
 
+#### Authorize an external RCON Secret
+
+Before upgrading a server that uses `rcon.passwordSecretRef`, the Secret
+owner must grant that GameServer access to the selected key. Add the grant
+to the Secret in the server's namespace. For example, grant the server
+`survival` access to the `console` key of `shared-rcon`:
+
+```sh
+server_uid=$(kubectl -n games get gameserver survival -o jsonpath='{.metadata.uid}')
+kubectl -n games annotate secret shared-rcon "gameplane.local/rcon-server-${server_uid}=console" --overwrite
+```
+
+For a new GameServer, create the server first to obtain its UID. The
+operator retries until the grant matches. Each server needs its own
+annotation, including a server recreated with the same name. A template
+that explicitly references `<server>-rcon` also requires a grant. Generated
+credentials continue to work automatically.
+
+Removing the annotation blocks future workload reconciliation for that
+reference. To retire a share, switch the server to another credential,
+apply the template revision and wait for the old pods to terminate.
+Then remove the annotation and rotate the retired credential.
+
 ### Console mode and game log
 
 ```yaml

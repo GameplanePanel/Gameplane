@@ -1,0 +1,140 @@
+package controller
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+	"github.com/GameplanePanel/gameplane/operator/internal/modsrc"
+)
+
+func TestExternalRCONNeedsSecretGrant(t *testing.T) {
+	for _, tc := range []struct {
+		name, uid, key string
+		foreignOwner   bool
+	}{
+		{name: "ownerless destination"},
+		{name: "different server", foreignOwner: true},
+		{name: "previous server identity", uid: "old-uid", key: "password"},
+		{name: "different key", uid: "server-uid", key: "account"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, gs, tmpl := revisionFixture(t)
+			sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "credential", Namespace: gs.Namespace}}
+			if tc.uid != "" {
+				sec.Annotations = map[string]string{"gameplane.local/rcon-server-" + tc.uid: tc.key}
+			}
+			if tc.foreignOwner {
+				sec.OwnerReferences = []metav1.OwnerReference{{Kind: "GameServer", Name: "other", UID: "other-uid"}}
+			}
+			if err := r.Create(t.Context(), sec); err != nil {
+				t.Fatal(err)
+			}
+			tmpl.Spec.RCON = &gameplanev1alpha1.RCONSpec{Protocol: "source", PasswordEnv: "GAME_PASSWORD",
+				PasswordSecretRef: &gameplanev1alpha1.SecretKeySelector{Name: sec.Name, Key: "password"}}
+			if err := r.reconcileStatefulSet(t.Context(), gs, tmpl, nil, &materializedConfig{}, 1); !errors.Is(err, errExternalRCONNotGranted) {
+				t.Fatalf("expected a Secret grant refusal, got %v", err)
+			}
+			var sts appsv1.StatefulSet
+			if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), &sts); !apierrors.IsNotFound(err) {
+				t.Fatalf("unexpected StatefulSet lookup after refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestExternalRCONGrantAppliesToPinnedModuleTemplate(t *testing.T) {
+	r, gs, tmpl := revisionFixture(t)
+	tmpl.Spec.RCON = &gameplanev1alpha1.RCONSpec{Protocol: "source"}
+	if err := r.reconcileRCONSecret(t.Context(), gs, tmpl); err != nil {
+		t.Fatal(err)
+	}
+	generated := client.ObjectKey{Namespace: gs.Namespace, Name: rconSecretName(gs)}
+	ref := &gameplanev1alpha1.SecretKeySelector{Name: "shared", Key: "console"}
+	tmpl.Spec.RCON = &gameplanev1alpha1.RCONSpec{Protocol: "source", PasswordEnv: "GAME_PASSWORD", PasswordSecretRef: ref}
+	content, err := json.Marshal(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := &gameplanev1alpha1.Module{ObjectMeta: metav1.ObjectMeta{Name: "module", UID: "module-uid"}}
+	installer := &ModuleReconciler{Client: r.Client, Scheme: r.Scheme}
+	installed, err := installer.applyTemplate(t.Context(), module, &modsrc.Bundle{TemplateYAML: content}, "1.0.0", "catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs.Spec.TemplateRef.Name = installed.Name
+	digest, err := r.saveTemplateSnapshot(t.Context(), gs, installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs.Annotations[effectiveTemplateAnnotation] = digest
+	if err := r.Update(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := loadTemplateSnapshot(t.Context(), r.Client, gs, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: gs.Namespace}}
+	if err := r.Create(t.Context(), sec); err != nil {
+		t.Fatal(err)
+	}
+	reconcile := func() error { return r.reconcileStatefulSet(t.Context(), gs, pinned, nil, &materializedConfig{}, 1) }
+	if err := reconcile(); !errors.Is(err, errExternalRCONNotGranted) {
+		t.Fatalf("expected pinned module to require a grant, got %v", err)
+	}
+	if err := r.Get(t.Context(), generated, &corev1.Secret{}); err != nil {
+		t.Fatalf("previous generated credential was lost before authorization: %v", err)
+	}
+	sec.Annotations = map[string]string{"gameplane.local/rcon-server-" + string(gs.UID): ref.Key}
+	if err := r.Update(t.Context(), sec); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(t.Context(), generated, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("unexpected lookup of replaced generated credential: %v", err)
+	}
+	var sts appsv1.StatefulSet
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), &sts); err != nil {
+		t.Fatal(err)
+	}
+	pod := sts.Spec.Template.Spec
+	if !slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool {
+		return v.Name == "rcon-password" && v.Secret != nil && v.Secret.SecretName == ref.Name &&
+			len(v.Secret.Items) == 1 && v.Secret.Items[0].Key == ref.Key && v.Secret.Items[0].Path == "password"
+	}) {
+		t.Fatal("agent volume did not select the authorized key")
+	}
+	if !slices.ContainsFunc(pod.Containers[1].VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.Name == "rcon-password" && m.MountPath == rconAuthMountPath && m.ReadOnly
+	}) {
+		t.Fatal("agent did not mount the authorized volume read-only")
+	}
+	if !slices.ContainsFunc(pod.Containers[0].Env, func(e corev1.EnvVar) bool {
+		return e.Name == "GAME_PASSWORD" && e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil &&
+			e.ValueFrom.SecretKeyRef.Name == ref.Name && e.ValueFrom.SecretKeyRef.Key == ref.Key
+	}) {
+		t.Fatal("game environment did not select the authorized key")
+	}
+	sec.Annotations = nil
+	if err := r.Update(t.Context(), sec); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcile(); !errors.Is(err, errExternalRCONNotGranted) {
+		t.Fatalf("existing workload accepted a revoked grant: %v", err)
+	}
+	var after appsv1.StatefulSet
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), &after); err != nil || after.ResourceVersion != sts.ResourceVersion {
+		t.Fatalf("workload changed after refusal: %v", err)
+	}
+}
