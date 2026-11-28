@@ -1056,9 +1056,42 @@ themes:
   officialSource:
     enabled: true
     url: ghcr.io/gameplanepanel/gameplane-themes
-    # Theme names the official source indexes. Empty for now; GameplanePanel/themes releases
-    # add names here (like the module list above).
-    themes: []
+    # Theme names the official source indexes, one per folder in GameplanePanel/themes
+    # (like the module list above). A new official theme is added here after its release.
+    themes:
+      - arcade-neon
+      - arctic-blue
+      - blueprint-board
+      - brutalist
+      - catppuccin
+      - compact-density
+      - cyberpunk-neon
+      - dashboard-bento
+      - deep-ocean
+      - dracula
+      - elegant-serif
+      - ember-forge
+      - flat-workbench
+      - forest-camp
+      - glass-observatory
+      - gruvbox
+      - high-contrast-focus
+      - kinetic-hover
+      - large-type
+      - lavender-dream
+      - no-motion
+      - nord
+      - ocean-deep
+      - paper-map
+      - pastel-sakura
+      - phosphor-terminal
+      - rounded-playful
+      - sepia-paper
+      - sidebar-right
+      - soft-3d-controls
+      - solarized
+      - terminal-green
+      - top-nav-blue
     # Cosign signature verification (keyed, offline). Off by default, as for official modules.
     verify:
       enabled: false
