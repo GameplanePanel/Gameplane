@@ -60,7 +60,7 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, target: expli
     >
       <Drawer.Backdrop>
         <Drawer.Content placement="right" className="me-4">
-          <Drawer.Dialog className="flex flex-col w-[440px] h-[760px] p-0">
+          <Drawer.Dialog className="flex flex-col w-[440px] p-0">
             <Drawer.Header className="shrink-0 border-b border-border p-5 flex flex-row items-center justify-between gap-3">
               <div className="space-y-1">
                 <Drawer.Heading className="text-base font-semibold">{intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.backup_details", defaultMessage: "Backup details", description: "Backup details drawer: heading at the top of the side panel for one backup; the backup name is shown below it" })}</Drawer.Heading>
