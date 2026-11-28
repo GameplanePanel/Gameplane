@@ -192,6 +192,13 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T070 Update contracts/api-modpack.md, contracts/ui-modpacks-tab.md, api/specs.md and web/specs.md for FR-014; add the changelog/unreleased entry
 ---
 
+## Phase 10: Reinstall a pack whose mods are gone (research R5a)
+
+- [X] T071 Add `installMarkers` to `ModpackSpec` in operator/api/v1alpha1/gametemplate_types.go, regenerate deepcopy and CRDs, and render the `modpack-markers` init step in operator/internal/controller/gameserver_modpack.go
+- [ ] T072 Unit and envtest coverage for the `modpack-markers` init step (operator/internal/controller/)
+- [X] T073 Document `installMarkers` in docs/module-authoring.md and data-model.md; add the changelog/unreleased entry
+- [ ] T074 Declare `installMarkers: [.ftb-installed]` on the ftb provider of the minecraft-java module (GameplanePanel/module) and bump the `modules` pointer
+
 ## Dependencies & execution order
 
 - Phase 1 → Phase 2. T003–T004 → T005 → T006 → T007 → T008. T009 needs T005 (CRD enum). T010 needs T005.

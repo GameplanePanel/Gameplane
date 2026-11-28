@@ -15,6 +15,7 @@ No database tables change. All state lives on Kubernetes objects.
 | `needsKeyImageTags` | []string | max 8 items, each max 64 | Image tags (the part after `:` and before `@`) that have no built-in key. Servers on these images get the provider only while key sharing is on. |
 | `missingFilesPath` | string | max 128, relative path, no `..` | File (relative to the data mount) where the image lists files needing a manual download (`MODS_NEED_DOWNLOAD.txt`). |
 | `adoptVersionFile` | object {`path`, `field`} | path relative, no `..`; field max 64 | Where the image records the installed version, used to adopt legacy unpinned packs (`.modrinth-modpack-manifest.json` / `versionId`). |
+| `installMarkers` | []string | max 4 items, each 1 to 128, relative path, no `..` | Files (relative to the data mount) in which the image records a finished install without checking the mods (`.ftb-installed`). The operator deletes them before a start when a pack of this provider is applied and the mods mount is empty, so the pack installs again (research R5a). |
 
 `ModProvider` gains `modpacksOnly` (bool): the provider is hidden in the Mods tab (FTB).
 
@@ -100,6 +101,7 @@ providers:
     modpacks:
       refEnv: FTB_MODPACK_ID
       versionEnv: FTB_MODPACK_VERSION_ID
+      installMarkers: [.ftb-installed]
       env: [{ name: TYPE, value: FTBA }]
   - provider: hangar
 ```

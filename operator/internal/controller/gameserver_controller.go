@@ -2214,6 +2214,11 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		if wipe := modpackWipeInit(r.ConfigInitImage, gs, tmpl, ver, r.AgentResources); wipe != nil {
 			initContainers = append(initContainers, *wipe)
 		}
+		// An applied pack whose mods are gone is installed again: the
+		// image's install markers are dropped when the mods mount is empty.
+		if markers := modpackMarkersInit(r.ConfigInitImage, gs, tmpl, ver, r.AgentResources); markers != nil {
+			initContainers = append(initContainers, *markers)
+		}
 		if len(mc.files) > 0 {
 			items := make([]corev1.KeyToPath, 0, len(mc.files))
 			for _, f := range mc.files {
