@@ -2,7 +2,8 @@
 // worker (spec 041). The operator reports a worker ready as soon as its Pod
 // is Ready, but the worker's ClusterIP Service only routes to it once its
 // endpoints are published and programmed on the node, so the first dial can
-// be refused for a moment. Do retries that refusal for a short window.
+// be refused, or dropped until it times out, for a moment. Do retries both
+// for a short window.
 package workerconn
 
 import (
@@ -10,14 +11,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"syscall"
 	"time"
 )
 
 const (
-	// RetryWindow bounds how long Do keeps retrying a refused connection.
+	// RetryWindow bounds how long Do keeps retrying a refused or timed-out
+	// dial.
 	RetryWindow = 15 * time.Second
+	// DialTimeout is the dial timeout for a transport handed to Do: a dropped
+	// dial then fails early enough to be retried inside RetryWindow instead
+	// of hanging for the kernel's connect timeout (about two minutes).
+	DialTimeout = 5 * time.Second
 	// RetryInterval is the pause between two attempts.
 	RetryInterval = 250 * time.Millisecond
 )
@@ -26,7 +33,7 @@ const (
 var ErrBuildRequest = errors.New("build worker request")
 
 // Do sends the request newRequest builds with ctx and retries it while the worker
-// refuses the connection, for at most RetryWindow. body, when not nil, is
+// refuses the connection or the dial times out, for at most RetryWindow. body, when not nil, is
 // handed to every request it builds and is retried only while none of it has
 // been read, so a streamed upload is never sent twice. The returned error is
 // the last attempt's; an error from newRequest is wrapped in ErrBuildRequest.
@@ -64,7 +71,7 @@ func do(
 		if err == nil {
 			return resp, nil
 		}
-		if !errors.Is(err, syscall.ECONNREFUSED) || (tracked != nil && tracked.read) || !time.Now().Add(interval).Before(deadline) {
+		if !dialFailed(err) || (tracked != nil && tracked.read) || !time.Now().Add(interval).Before(deadline) {
 			return nil, err
 		}
 		timer := time.NewTimer(interval)
@@ -75,6 +82,16 @@ func do(
 		case <-timer.C:
 		}
 	}
+}
+
+// dialFailed reports whether err is a refused connection or a dial that timed
+// out: in both cases no connection was made, so nothing reached the worker.
+func dialFailed(err error) bool {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial" && op.Timeout()
 }
 
 // readTracker records whether any byte of the body was read. It is not an
