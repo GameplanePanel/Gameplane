@@ -126,3 +126,57 @@ func TestCurseforgeModVersionsNotFilteredClientSide(t *testing.T) {
 		t.Errorf("len = %d, want 5 (no client-side filtering for mods)", len(got))
 	}
 }
+
+// TestCurseforgeVersionsResolvesSlug checks that a modpack given by slug is
+// looked up once (game, modpack class, exact slug) and its files are then
+// listed by the numeric id; a numeric id skips the lookup and an unknown slug
+// is an error.
+func TestCurseforgeVersionsResolvesSlug(t *testing.T) {
+	var searches []string
+	var filePaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mods/search" {
+			searches = append(searches, r.URL.Query().Encode())
+			if r.URL.Query().Get("slug") == "all-the-mods-10" {
+				_, _ = w.Write([]byte(`{"data":[{"id":925200,"name":"All the Mods 10","slug":"all-the-mods-10"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		filePaths = append(filePaths, r.URL.Path)
+		_, _ = w.Write([]byte(cfFilePage(1, 2)))
+	}))
+	defer srv.Close()
+	game := testCurseforgeGame(srv.URL, cfGameMinecraft)
+
+	got, err := game.Versions(context.Background(), "all-the-mods-10", Filter{ProjectType: "modpack"})
+	if err != nil {
+		t.Fatalf("Versions by slug: %v", err)
+	}
+	if want := []string{"1", "2"}; !reflect.DeepEqual(versionIDs(got), want) {
+		t.Errorf("versions = %v, want %v", versionIDs(got), want)
+	}
+	if want := []string{"classId=4471&gameId=432&slug=all-the-mods-10"}; !reflect.DeepEqual(searches, want) {
+		t.Errorf("slug lookups = %v, want %v", searches, want)
+	}
+	if want := []string{"/mods/925200/files"}; !reflect.DeepEqual(filePaths, want) {
+		t.Errorf("files paths = %v, want %v", filePaths, want)
+	}
+
+	searches, filePaths = nil, nil
+	if _, err := game.Versions(context.Background(), "925200", Filter{ProjectType: "modpack"}); err != nil {
+		t.Fatalf("Versions by id: %v", err)
+	}
+	if len(searches) != 0 || !reflect.DeepEqual(filePaths, []string{"/mods/925200/files"}) {
+		t.Errorf("by id: lookups = %v, files paths = %v; want no lookup and /mods/925200/files", searches, filePaths)
+	}
+
+	filePaths = nil
+	if _, err := game.Versions(context.Background(), "no-such-pack", Filter{ProjectType: "modpack"}); err == nil {
+		t.Error("Versions with an unknown slug: want an error")
+	}
+	if len(filePaths) != 0 {
+		t.Errorf("unknown slug: files paths = %v, want none", filePaths)
+	}
+}
