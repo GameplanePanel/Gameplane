@@ -262,6 +262,12 @@ Common flags: `--uid` (required; the worker serves only paths carrying its own U
 
 **Tests:** `*_test.go` and `*_gaps_test.go` next to each file; the unsafe-archive cases of spec SC-005 are covered by the unpack tests.
 
+### Installed game build
+
+`/agent recovery-build <primary-mount>` calls `internal/recoverybuild` to read the installed build. A valid module marker takes precedence over a completed Steam app manifest. The command prints the identity on success. Missing or ambiguous evidence yields empty output. Malformed evidence makes a live or restore inspection fail. Backup capture can record the build as unavailable and still preserve the world. [Module marker and Steam manifest contract](../docs/module-authoring.md#installed-game-build)
+
+For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspects the target primary volume before it clears any destination. An inspection error or a different build of the same identity kind returns a failed copy with an empty `copiedVolumes` list. A blank target or two different identity kinds permit the copy with compatibility unknown.
+
 ## Key invariants
 
 - **Every protected request is authenticated**: The `auth` package gates all protected game-data routes (`/files`, `/logs`, `/console`, `/players`, RCON) with either mTLS verification or bearer-token matching. The documented public endpoints (`/healthz` on the control mux, `/metrics` on its separate listener) are the only exceptions; see above.

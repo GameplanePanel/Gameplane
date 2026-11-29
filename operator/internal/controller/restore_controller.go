@@ -10,6 +10,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -53,7 +54,7 @@ type RestoreReconciler struct {
 	// upload restore is received and checked on. Empty uses the cluster default
 	// class (spec 041, --backup-upload-staging-storage-class).
 	UploadStagingStorageClass string
-	// AgentImage runs the archive-worker receive and copy subcommands for upload restores.
+	// AgentImage runs upload workers and inspects the installed build for all-data restores.
 	AgentImage string
 	// AgentImagePullPolicy is the pull policy for AgentImage.
 	AgentImagePullPolicy corev1.PullPolicy
@@ -145,6 +146,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			return ctrl.Result{}, err
 		}
 		rs.Status.SnapshotID = src.Status.SnapshotID
+		if !all {
+			markPrimaryRestoreRuntimeUnknown(&rs)
+		}
 		if src.Spec.Strategy == "volume-snapshot" {
 			// Volume-snapshot restores stand up a brand-new server rather
 			// than suspending and overwriting an existing one, so they skip
@@ -174,8 +178,15 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// Binding the target does not change the restore strategy. CSI's own
 	// preparation path checks that binding before awaiting startup, repairing
 	// references and enforcing the deadline on every subsequent reconcile.
-	if _, err := recoveryCaptureMode(&src); err != nil {
+	all, err := recoveryCaptureMode(&src)
+	if err != nil {
 		return r.fail(ctx, &rs, err.Error())
+	}
+	if !all && rs.Annotations[restoreFormatAnnotation] != "all-data-v2" && meta.FindStatusCondition(rs.Status.Conditions, "RuntimeCompatible") == nil {
+		markPrimaryRestoreRuntimeUnknown(&rs)
+		if err := r.Status().Update(ctx, &rs); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if rs.Annotations[restoreFormatAnnotation] == "all-data-v2" && src.Spec.Strategy == "volume-snapshot" {
 		return r.fail(ctx, &rs, "recovery mode changed")
@@ -317,6 +328,12 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
 		if err := controllerutil.SetControllerReference(&rs, job, r.Scheme); err != nil {
 			return ctrl.Result{}, err
+		}
+		if rs.Status.RecoveryPlan == nil {
+			// Legacy workers may write as soon as their Job is created.
+			if err := stampRecoveryDataRevision(ctx, r.Client, r.apiReader(), &gs, restoreGuardAnnotation, restoreIdentityJSON(rs.Name, rs.UID)); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		if err := r.Create(ctx, job); err != nil {
 			if apierrors.IsAlreadyExists(err) {
@@ -530,6 +547,7 @@ func (r *RestoreReconciler) buildRestorePodSpec(
 	}
 	if rs.Status.RecoveryPlan != nil {
 		recoveryWorkerVolumes(&spec, rs.Status.RecoveryPlan.Volumes, false)
+		addRecoveryBuildReader(&spec, r.AgentImage, r.AgentImagePullPolicy, false)
 		// Restore the archive subtree itself so restic never applies the
 		// archived /volumes ancestor metadata to the read-only container root.
 		// Includes are relative to that subtree; physical PVC paths stay fixed.

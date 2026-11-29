@@ -67,6 +67,10 @@ func (r *GameServerReconciler) reconcileStatus(
 		return 0, ssErr
 	}
 	ssExists := ssErr == nil
+	gs.Status.LastGameImage, _, ssErr = observedGameImage(ctx, r.Client, gs, &ss)
+	if ssErr != nil {
+		return 0, ssErr
+	}
 
 	var svc corev1.Service
 	svcErr := r.Get(ctx, types.NamespacedName{Name: gs.Name, Namespace: gs.Namespace}, &svc)
@@ -366,7 +370,13 @@ func (r *GameServerReconciler) reconcileStatus(
 	}
 
 	if !reflect.DeepEqual(orig, &gs.Status) {
-		if err := r.Status().Patch(ctx, gs, client.MergeFrom(base)); err != nil {
+		patch := client.MergeFrom(base)
+		if !reflect.DeepEqual(orig.LastGameImage, gs.Status.LastGameImage) {
+			// MergeFrom sends only changed fields within lastGameImage. Never
+			// combine an old Pod's writer with a concurrently updated data revision.
+			patch = client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+		}
+		if err := r.Status().Patch(ctx, gs, patch); err != nil {
 			return 0, err
 		}
 	}

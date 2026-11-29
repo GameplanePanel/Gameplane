@@ -79,6 +79,8 @@ type RestoreUpload struct {
 // confirmation.
 type ArchiveManifestSummary struct {
 	// +optional
+	Runtime *RecoveryRuntimeIdentity `json:"runtime,omitempty"`
+	// +optional
 	FormatVersion int32 `json:"formatVersion,omitempty"`
 	// +optional
 	Cluster string `json:"cluster,omitempty"`
@@ -125,6 +127,13 @@ type RestoreUploadStatus struct {
 
 // RestoreRecoveryPlan pins a validated target mapping before any power mutation.
 type RestoreRecoveryPlan struct {
+	// Runtime records the target evidence available before copying.
+	// +optional
+	Runtime *RecoveryRuntimeIdentity `json:"runtime,omitempty"`
+	// RuntimeCompatibility is Unknown when either the image or installed build lacks evidence.
+	// +kubebuilder:validation:Enum=Unknown;Verified;Mismatch
+	// +optional
+	RuntimeCompatibility string `json:"runtimeCompatibility,omitempty"`
 	// Admitted power intent is informational; cleanup never overwrites newer user intent.
 	AdmittedSuspend bool `json:"admittedSuspend"`
 	// +optional

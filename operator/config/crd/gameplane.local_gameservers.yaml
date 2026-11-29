@@ -2969,6 +2969,31 @@ spec:
                   successful backup of this server.
                 format: date-time
                 type: string
+              lastGameImage:
+                description: LastGameImage binds the last observed writer to its workload
+                  and primary claim.
+                properties:
+                  claimUID:
+                    type: string
+                  dataRevision:
+                    description: DataRevision identifies the last in-place restore
+                      or wipe before this game ran.
+                    type: string
+                  image:
+                    type: string
+                  imageID:
+                    type: string
+                  podUID:
+                    type: string
+                  workloadUID:
+                    type: string
+                required:
+                - claimUID
+                - image
+                - imageID
+                - podUID
+                - workloadUID
+                type: object
               modpack:
                 description: |-
                   Modpack reports the progress and result of spec.modpack changes.

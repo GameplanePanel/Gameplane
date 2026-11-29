@@ -840,8 +840,23 @@ type TemplateRevisionStatus struct {
 	Running string `json:"running,omitempty"`
 }
 
+// ObservedGameImage retains the last game process's image after its Pod is removed.
+type ObservedGameImage struct {
+	WorkloadUID string `json:"workloadUID"`
+	PodUID      string `json:"podUID"`
+	ClaimUID    string `json:"claimUID"`
+	Image       string `json:"image"`
+	ImageID     string `json:"imageID"`
+	// DataRevision identifies the last in-place restore or wipe before this game ran.
+	// +optional
+	DataRevision string `json:"dataRevision,omitempty"`
+}
+
 // GameServerStatus is the observed state of a GameServer.
 type GameServerStatus struct {
+	// LastGameImage binds the last observed writer to its workload and primary claim.
+	// +optional
+	LastGameImage *ObservedGameImage `json:"lastGameImage,omitempty"`
 	// TemplateRevision is a read model; operator-owned annotations and immutable
 	// ConfigMaps retain admission state across status resets and leader changes.
 	// +optional

@@ -1662,7 +1662,7 @@ func (r *GameServerReconciler) desiredReplicas(
 		}
 		return replicas, poll, err
 	} else if held && lifecycleStoppingBackup(op) != nil {
-		return r.continueBackupStop(ctx, &live, tmpl, lifecycleStoppingBackup(op))
+		return r.continueBackupStop(ctx, &live, tmpl, op)
 	} else if held && op.Kind == "Backup" && op.StoppedBackup != nil && op.StoppedBackup.Stage == "Drained" {
 		return 0, 5 * time.Second, nil
 	} else if held && op.InitialStartup && len(op.Recovery) == 0 {

@@ -22,6 +22,53 @@ def require(ok, reason):
         raise Halt(reason)
 
 
+IMAGE_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+def image_id_parts(image_id):
+    kind, separator, value = image_id.partition("://")
+    if not separator:
+        kind, value = "", image_id
+    digest = IMAGE_DIGEST.search(value)
+    return ("pullable", digest[0]) if digest else (kind, value)
+
+
+def compare_writer(observed, expected):
+    """Check each known field. CRI IDs and OCI manifest pins are separate namespaces."""
+    a, b = observed.get("image", ""), expected.get("image", "")
+    pin_a, pin_b = (IMAGE_DIGEST.search(ref) for ref in (a, b))
+    pinned = bool(pin_a and pin_b)
+    require(not pinned or pin_a[0] == pin_b[0], "save writer mismatch: image")
+    same_id = False
+    if observed.get("imageID") and expected.get("imageID"):
+        kind_a, id_a = image_id_parts(observed["imageID"])
+        kind_b, id_b = image_id_parts(expected["imageID"])
+        if kind_a == kind_b:
+            require(id_a == id_b, "save writer mismatch: imageID")
+            same_id = True
+    require(same_id or pinned or not a or not b or a == b, "save writer mismatch: image")
+    if observed.get("gameBuild") and expected.get("gameBuild"):
+        require(observed["gameBuild"] == expected["gameBuild"], "save writer mismatch: gameBuild")
+    return same_id or pinned
+
+
+def verify_writer(runtime, image, expected=None, *, capture=False):
+    """A stopped capture can retain an OCI pin even after its last CRI ID is lost."""
+    fields = ("image", "gameBuild")
+    require(isinstance(runtime, dict) and all(isinstance(runtime.get(k), str) and runtime[k].strip()
+            for k in fields), "runtime image or installed game build is unknown")
+    require(runtime["image"] == image, "observed game image differs from the planned image")
+    image_id = runtime.get("imageID", "")
+    if capture and image_id == "":
+        require(IMAGE_DIGEST.search(image), "captured image is unknown without a CRI ID or immutable pin")
+    else:
+        require(isinstance(image_id, str) and image_id.strip(), "runtime image ID is unknown")
+        fields += ("imageID",)
+    if expected is not None:
+        require(compare_writer(runtime, expected), "cannot compare runtime image IDs without a matching OCI digest")
+    return {k: runtime[k] for k in fields}
+
+
 def validate_module(module, digest):
     spec, status = module["spec"], module.get("status", {})
     require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), "pin an OCI module digest")
@@ -63,9 +110,16 @@ def validate_restore(backup, restore, source, clone):
             and plan.get("manifestDigest"), "missing backup or volume provenance")
     target_claims = {v["claimName"]: v["claimUID"] for v in plan.get("volumes", []) if v["included"]}
     require(target_claims and all(target_claims.values()), "missing restored claim identities")
+    captured = manifest.get("runtime") or {}
+    writer = verify_writer(captured, captured.get("image"), capture=True)
+    require(plan.get("runtimeCompatibility") in ("Verified", "Unknown"),
+            "restore has missing or mismatched runtime provenance")
+    # A fresh clone may lack a pre-copy writer. Its running writer is verified
+    # independently before the first candidate admission.
+    compare_writer(plan.get("runtime") or {}, writer)
     return {"backupUID": plan["backupUID"], "restoreUID": restore["metadata"]["uid"],
             "snapshotID": status["snapshotID"], "manifestDigest": plan["manifestDigest"],
-            "coverage": volumes, "restoredClaims": target_claims}
+            "runtime": writer, "coverage": volumes, "restoredClaims": target_claims}
 
 
 def command(args, *, stdin=None, timeout=60):
@@ -79,6 +133,12 @@ def command(args, *, stdin=None, timeout=60):
 def owned(obj, kind, uid):
     return any(owner.get("controller") and owner.get("kind") == kind and owner.get("uid") == uid
                for owner in obj["metadata"].get("ownerReferences", []))
+
+
+def game_process(pod):
+    game = next(c for c in pod["status"]["containerStatuses"] if c["name"] == "game")
+    require(game.get("containerID") and game.get("imageID"), "missing runtime container identity")
+    return pod["metadata"]["uid"], game["containerID"], game["imageID"], game.get("restartCount", 0)
 
 
 class Cluster:
@@ -154,11 +214,30 @@ class Cluster:
         pod = self.get("pod", name+"-0")
         require(owned(sts, "GameServer", gs["metadata"]["uid"])
                 and owned(pod, "StatefulSet", sts["metadata"]["uid"])
+                and not pod["metadata"].get("deletionTimestamp")
                 and pod["metadata"].get("annotations", {}).get("gameplane.local/template-revision") == revision
                 and any(c["name"] == "game" and c["image"] == image for c in pod["spec"]["containers"])
-                and any(c["name"] == "game" and c.get("ready") and c.get("imageID")
+                and any(c["name"] == "game" and c.get("ready") and c.get("imageID") and "running" in c.get("state", {})
                         for c in pod["status"].get("containerStatuses", [])), "runtime identity or readiness mismatch")
         return pod
+
+    def writer(self, pod):
+        game = next(c for c in pod["spec"]["containers"] if c["name"] == "game")
+        agent = next((c for c in pod["spec"]["containers"] if c["name"] == "agent"), {})
+        mount = next((m for m in agent.get("volumeMounts", []) if m["name"] == "data"), {})
+        require(mount.get("mountPath") and not (mount.get("subPath") or mount.get("subPathExpr")),
+                "agent lacks the primary game data mount")
+        build = command([*self.k, "exec", "pod/"+pod["metadata"]["name"], "-c", "agent", "--",
+                         "/agent", "recovery-build", mount["mountPath"]])
+        status = next(c for c in pod["status"]["containerStatuses"] if c["name"] == "game")
+        return {"image": game["image"], "imageID": status["imageID"], "gameBuild": build}
+
+    def verify_running_writer(self, gs, pins, expected):
+        pod = self.pod(gs, pins["revision"], pins["image"])
+        writer = verify_writer(self.writer(pod), pins["image"], expected)
+        require(game_process(pod) == game_process(self.pod(gs, pins["revision"], pins["image"])),
+                "game process changed while identifying its writer")
+        return writer
 
     def client_join(self, address):
         result = subprocess.run([self.args.join, "-game", self.plan["game"], "-addr", address,
@@ -203,16 +282,13 @@ class Cluster:
                     proc.kill()
                     proc.wait(timeout=10)
 
-    def probe(self, target, gs, pins):
+    def probe(self, target, gs, pins, expected=None):
         command([*self.k, "wait", "--for=condition=Ready", "pod/"+gs["metadata"]["name"]+"-0",
                  f"--timeout={self.timeout}s"], timeout=self.timeout+10)
         first = self.pod(gs, pins["revision"], pins["image"])
         pod = first["metadata"]["name"]
-        def runtime(obj):
-            game = next(c for c in obj["status"]["containerStatuses"] if c["name"] == "game")
-            require(game.get("containerID") and game.get("imageID"), "missing runtime container identity")
-            return (obj["metadata"]["uid"], game["containerID"], game["imageID"], game.get("restartCount", 0))
-        initial = runtime(first)
+        initial = game_process(first)
+        writer = verify_writer(self.writer(first), pins["image"], expected)
         evidence = self.join(first)
         checks = target["checks"]
         claims = self.claims(gs)
@@ -226,11 +302,12 @@ class Cluster:
             require(result == expected, f"{pod} failed its {check.get('claim', 'save')} assertion")
             if "claim" in check:
                 markers[check["claim"]] = expected
+        verify_writer(self.writer(first), pins["image"], writer)
         last = self.pod(self.server(gs["metadata"]["name"]), pins["revision"], pins["image"])
-        require(initial == runtime(last) and claims == self.claims(gs),
+        require(initial == game_process(last) and claims == self.claims(gs),
                 "pod or PVC identity changed during the probe")
         return {"serverUID": gs["metadata"]["uid"], "podUID": initial[0], "containerID": initial[1],
-                "runtimeImageID": initial[2], "restartCount": initial[3], "pvcs": claims,
+                "runtime": writer, "runtimeImageID": initial[2], "restartCount": initial[3], "pvcs": claims,
                 "image": pins["image"], "revision": pins["revision"], "join": evidence,
                 "markers": markers, "save": self.plan["save"]["expected"]}
 
@@ -299,7 +376,39 @@ def selected_image(template, server):
     return selected["image"]
 
 
-def admit(cluster, journal, target, lane, label, provenance=None):
+def restore_baseline(cluster, journal, gs, active, revision):
+    p, data = cluster.plan, journal.data
+    name = active["name"]
+    restore_name = "gp-rollback-"+data["plan"][:20]
+    restore_uid = active.get("rollbackRestoreUID")
+    if restore_uid:
+        restore = cluster.get("restores.gameplane.local", restore_name)
+        require(restore["metadata"]["uid"] == restore_uid, "validated rollback Restore was replaced")
+    else:
+        cluster.patch(gs, {"/spec/templateRollout/requestedRevision": revision, "/spec/suspend": True})
+        gs = cluster.wait_server(name, active["serverUID"], revision, suspended=True)
+        restore = cluster.restore(name, p["backup"], restore_name)
+
+    gs = cluster.server(name)
+    require(gs["metadata"]["uid"] == active["serverUID"] and cluster.claims(gs) == active["pvcs"]
+            and gs["spec"]["templateRollout"].get("requestedRevision") == revision,
+            "rollback clone, claims or requested revision changed")
+    restored = validate_restore(cluster.get("backup", p["backup"]), restore, cluster.server(p["source"]), gs)
+    origin = data["origin"]
+    require(all(restored[k] == origin[k] for k in ("backupUID", "snapshotID", "manifestDigest", "restoredClaims", "runtime")),
+            "rollback restored another snapshot, mapping or writer")
+    if not restore_uid:
+        require(gs["spec"].get("suspend"), "clone resumed before rollback restore was validated")
+        active["rollbackRestoreUID"] = restored["restoreUID"]
+        active["rollbackSuspendGeneration"] = gs["metadata"]["generation"]
+        journal.write()
+    if gs["spec"].get("suspend"):
+        require(gs["metadata"]["generation"] == active.get("rollbackSuspendGeneration"),
+                "suspended clone changed after rollback restore was validated")
+        cluster.patch(gs, {"/spec/suspend": False})
+
+
+def admit(cluster, journal, target, lane, label, expected=None):
     p, data = cluster.plan, journal.data
     name, pins = target["name"], p[lane]
     template = cluster.pins(lane)
@@ -307,36 +416,34 @@ def admit(cluster, journal, target, lane, label, provenance=None):
     rev = gs.get("status", {}).get("templateRevision", {})
     require(rev.get("desired") == pins["revision"] and selected_image(template, gs) == pins["image"],
             f"{name}: desired revision or resolved game image differs from the signed plan")
-    prior = p["baseline" if lane == "candidate" else "candidate"]["revision"]
-    fresh = data.get("active", {}).get("label") != label
+    prior_lane = "baseline" if lane == "candidate" else "candidate"
+    prior = p[prior_lane]["revision"]
+    active = data.get("active", {})
+    fresh = active.get("label") != label
+    restore_required = lane == "baseline" and p["rollback"] == "restore-required"
     if fresh:
         require(not data.get("active"), "another target is unfinished")
         require(not gs["spec"].get("suspend") and rev.get("effective") == rev.get("running") == prior
                 and gs["spec"]["templateRollout"].get("requestedRevision") != pins["revision"],
                 f"{name} is not running the expected previous revision")
-        data["active"] = {"label": label, "name": name, "serverUID": gs["metadata"]["uid"],
-                          "pvcs": cluster.claims(gs), "from": prior, "to": pins["revision"]}
-        journal.write()
-    active = data["active"]
+        active = {"label": label, "name": name, "serverUID": gs["metadata"]["uid"],
+                  "pvcs": cluster.claims(gs), "from": prior, "to": pins["revision"]}
     require(active["serverUID"] == gs["metadata"]["uid"] and active["pvcs"] == cluster.claims(gs),
             f"{name}: server or claim replaced during admission")
-    restore_required = lane == "baseline" and p["rollback"] == "restore-required"
-    patch = {"/spec/templateRollout/requestedRevision": pins["revision"]}
+    if rev.get("running") == prior:
+        prior_writer = data["origin"]["runtime"] if prior_lane == "baseline" else data["receipts"]["candidate-canary"]["runtime"]
+        writer = cluster.verify_running_writer(gs, p[prior_lane], prior_writer)
+        if restore_required:
+            require(writer["gameBuild"] == data["origin"]["runtime"]["gameBuild"],
+                    "restore-required rollback needs the captured gameBuild on the clone")
+    data["active"] = active
+    journal.write()  # Persist the validated admission before changing the server.
     if restore_required:
-        patch["/spec/suspend"] = True
-    journal.write()  # Check the current resourceVersion before each admission.
-    cluster.patch(gs, patch)
-    if restore_required:
-        gs = cluster.wait_server(name, active["serverUID"], pins["revision"], suspended=True)
-        restore = cluster.restore(name, p["backup"], "gp-rollback-"+data["plan"][:20])
-        source, backup = cluster.server(p["source"]), cluster.get("backup", p["backup"])
-        restored = validate_restore(backup, restore, source, gs)
-        require(restored["snapshotID"] == provenance["snapshotID"], "rollback restored another snapshot")
-        journal.write()
-        cluster.patch(cluster.server(name), {"/spec/suspend": False})
-        active["rollbackRestoreUID"] = restored["restoreUID"]
+        restore_baseline(cluster, journal, gs, active, pins["revision"])
+    else:
+        cluster.patch(gs, {"/spec/templateRollout/requestedRevision": pins["revision"]})
     gs = cluster.wait_server(name, active["serverUID"], pins["revision"])
-    receipt = cluster.probe(target, gs, pins)
+    receipt = cluster.probe(target, gs, pins, expected)
     require(receipt["pvcs"] == active["pvcs"], "workload changed its PVC set during rollout")
     data["receipts"][label] = {**active, **receipt}
     del data["active"]
@@ -367,6 +474,7 @@ def run_phase(cluster, journal, phase):
     else:
         require(inventory == data.get("inventory"), "preflight missing or fleet identities changed")
     provenance = validate_restore(backup, restore, source, clone)
+    baseline = verify_writer(provenance["runtime"], p["baseline"]["image"], capture=True)
     require(backup["status"]["captureManifest"]["templateRevision"] == p["baseline"]["revision"],
             "backup was made with another baseline revision")
     live_claims = cluster.claims(clone)
@@ -374,6 +482,15 @@ def run_phase(cluster, journal, phase):
             "restored canary claims were replaced")
     require(not data.get("origin") or provenance == data["origin"], "canary restore provenance changed")
     data["origin"] = provenance
+    candidate = receipts.get("candidate-canary", {}).get("runtime")
+    # The journal can outlive an upgrade of this runner. Old join/save
+    # receipts alone cannot authorize a subsequent rollback or promotion.
+    for label, receipt in receipts.items():
+        if label in ("restored-baseline", "rollback-canary"):
+            verify_writer(receipt.get("runtime"), p["baseline"]["image"], baseline)
+        else:
+            require(candidate is not None, "missing qualified candidate writer")
+            verify_writer(receipt.get("runtime"), p["candidate"]["image"], candidate)
     if phase == "preflight":
         journal.write()
         return
@@ -382,30 +499,30 @@ def run_phase(cluster, journal, phase):
             # Check the actual restored save under its previous engine before
             # admitting the first potentially format-changing candidate.
             if "restored-baseline" not in receipts:
-                receipts["restored-baseline"] = cluster.probe(canary, clone, p["baseline"])
+                receipts["restored-baseline"] = cluster.probe(canary, clone, p["baseline"], baseline)
                 journal.write()
             admit(cluster, journal, canary, "candidate", "candidate-canary")
     elif phase == "rollback":
         require("candidate-canary" in receipts, "qualify the candidate on the restored canary first")
         if "rollback-canary" not in receipts:
-            admit(cluster, journal, canary, "baseline", "rollback-canary", provenance)
+            admit(cluster, journal, canary, "baseline", "rollback-canary", baseline)
     else:
         require("rollback-canary" in receipts, "complete the rollback rehearsal before promotion")
         for label in ("restored-baseline", "candidate-canary", "rollback-canary"):
             require(receipts[label]["serverUID"] == clone["metadata"]["uid"]
                     and receipts[label]["pvcs"] == cluster.claims(clone), "rehearsed canary was replaced")
         if "requalified-canary" not in receipts:
-            admit(cluster, journal, canary, "candidate", "requalified-canary")
+            admit(cluster, journal, canary, "candidate", "requalified-canary", candidate)
         else:
             # A paused fleet may resume days later. Recheck the live canary
             # before advancing to the next target.
             cluster.pins("candidate")
-            current = cluster.probe(canary, cluster.server(canary["name"]), p["candidate"])
+            current = cluster.probe(canary, cluster.server(canary["name"]), p["candidate"], candidate)
             require(current["pvcs"] == receipts["requalified-canary"]["pvcs"], "canary claims changed")
         for target in p["targets"]:
             label = "fleet/"+target["name"]
             if label not in receipts:
-                admit(cluster, journal, target, "candidate", label)
+                admit(cluster, journal, target, "candidate", label, candidate)
         data["complete"] = True
     journal.write()
 

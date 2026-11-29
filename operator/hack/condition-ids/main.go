@@ -180,6 +180,7 @@ var rows = []row{
 	{types: []string{"DataWipe"}, reason: "PlacementRejected", english: "The data wipe could not start. Correct the worker placement settings before requesting another wipe.", description: "DataWipe condition when worker placement prevents the wipe from starting."},
 
 	// Backup, Restore, Unquiesced, SnapshotForgotten (Type Completed is shared)
+	{types: []string{"RuntimeCompatible"}, reason: "PrimaryVolumeCapture", english: "This primary-volume capture has no verified game image and installed build.", description: "The source backup lacks runtime compatibility evidence."},
 	{types: []string{"Completed"}, reason: "Succeeded", english: "The backup or restore completed successfully.", description: "Completed condition on a Backup or Restore that finished."},
 	{types: []string{"Completed"}, reason: "Failed", english: "The backup or restore failed.", description: "Completed condition on a Backup or Restore that failed. The message holds the English detail."},
 	{types: []string{"Completed"}, reason: "JobFailed", english: "The backup job reported a failure.", description: "Completed condition on a Backup whose job failed."},

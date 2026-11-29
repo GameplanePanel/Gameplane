@@ -699,6 +699,10 @@
     "defaultMessage": "The retention policy was applied.",
     "description": "RetentionTrimmed condition after a successful trim."
   },
+  "condition.runtimecompatible.primaryvolumecapture": {
+    "defaultMessage": "This primary-volume capture has no verified game image and installed build.",
+    "description": "The source backup lacks runtime compatibility evidence."
+  },
   "condition.schedulevalid.cronparseerror": {
     "defaultMessage": "The schedule is not a valid cron expression.",
     "description": "ScheduleValid condition for an unparseable schedule."

@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 3c76ec20039928028da009e32f2653a58c499459747d3b95e4f4a4ecaab5e356
+    gameplane.local/crd-bundle-sha256: 3c53343fb6ca56268ba04f8614d5d6fe53486b6e96758cb92307dc70f7d3f739
     controller-gen.kubebuilder.io/version: v0.22.0
   name: restores.gameplane.local
 spec:
@@ -244,6 +244,31 @@ spec:
                     type: string
                   manifestDigest:
                     type: string
+                  runtime:
+                    description: Runtime records the target evidence available before
+                      copying.
+                    properties:
+                      gameBuild:
+                        description: GameBuild identifies the installed game independently
+                          of its wrapper image.
+                        type: string
+                      image:
+                        description: Image is the game container's image reference,
+                          including a server override.
+                        type: string
+                      imageID:
+                        description: ImageID is the runtime's opaque image identifier
+                          for the observed game container.
+                        type: string
+                    type: object
+                  runtimeCompatibility:
+                    description: RuntimeCompatibility is Unknown when either the image
+                      or installed build lacks evidence.
+                    enum:
+                    - Unknown
+                    - Verified
+                    - Mismatch
+                    type: string
                   targetUID:
                     type: string
                   templateRevision:
@@ -340,6 +365,24 @@ spec:
                         type: string
                       namespace:
                         type: string
+                      runtime:
+                        description: |-
+                          RecoveryRuntimeIdentity identifies the writer independently of the template version.
+                          Missing observations are unknown, including in older recovery manifests.
+                        properties:
+                          gameBuild:
+                            description: GameBuild identifies the installed game independently
+                              of its wrapper image.
+                            type: string
+                          image:
+                            description: Image is the game container's image reference,
+                              including a server override.
+                            type: string
+                          imageID:
+                            description: ImageID is the runtime's opaque image identifier
+                              for the observed game container.
+                            type: string
+                        type: object
                       serverName:
                         type: string
                       serverUID:

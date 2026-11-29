@@ -95,9 +95,11 @@ func TestParseUploadSummary(t *testing.T) {
 }
 
 func TestCheckUploadArchive(t *testing.T) {
-	target := uploadArchiveTarget{TemplateName: "minecraft", GameVersion: "1.21.0", VolumeNames: []string{"primary"}}
+	runtime := &gameplanev1alpha1.RecoveryRuntimeIdentity{Image: "game@sha256:" + strings.Repeat("a", 64), GameBuild: "marker:A"}
+	target := uploadArchiveTarget{TemplateName: "minecraft", GameVersion: "1.21.0", VolumeNames: []string{"primary"}, Runtime: runtime}
 	gameplane := func(template, version string, volumes ...string) uploadSummary {
 		return uploadSummary{Kind: "gameplane", Volumes: volumes, Manifest: &uploadManifest{
+			Runtime:     runtime,
 			GameVersion: version,
 			Template:    uploadManifestTmpl{Name: template},
 		}}
@@ -129,11 +131,45 @@ func TestCheckUploadArchive(t *testing.T) {
 	if _, reason := checkUploadArchive(plain, "terraria", target); reason != "plain archive is for terraria, this server runs minecraft" {
 		t.Fatalf("plain mismatch reason = %q", reason)
 	}
-	if warn, reason := checkUploadArchive(plain, "minecraft", target); reason != "" || len(warn) != 0 {
+	if warn, reason := checkUploadArchive(plain, "minecraft", target); reason != "" || len(warn) != 1 || !strings.Contains(warn[0], "archive has no build evidence") {
 		t.Fatalf("plain match: warnings %v, reason %q", warn, reason)
 	}
 	if _, reason := checkUploadArchive(uploadSummary{Kind: "tarball"}, "", target); reason == "" {
 		t.Fatal("unknown kind was accepted")
+	}
+}
+
+func TestUploadArchiveRuntimeCompatibility(t *testing.T) {
+	image := "game@sha256:" + strings.Repeat("a", 64)
+	archive := uploadSummary{Kind: "gameplane", Volumes: []string{"primary"}, Manifest: &uploadManifest{
+		Template: uploadManifestTmpl{Name: "game"}, Runtime: &gameplanev1alpha1.RecoveryRuntimeIdentity{Image: image, GameBuild: "marker:A"},
+	}}
+	for _, tc := range []struct {
+		name, image, build string
+		warn, refuse       bool
+	}{
+		{"blank target", "", "", true, false},
+		{"no target build", image, "", true, false},
+		{"no target image", "", "marker:A", true, false},
+		{"incomparable builds", image, "steam:123:456", true, false},
+		{"verified", image, "marker:A", false, false},
+		{"different build", image, "marker:B", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := uploadArchiveTarget{TemplateName: "game", VolumeNames: []string{"primary"},
+				Runtime: &gameplanev1alpha1.RecoveryRuntimeIdentity{Image: tc.image, GameBuild: tc.build}}
+			warnings, reason := checkUploadArchive(archive, "", target)
+			if (reason != "") != tc.refuse {
+				t.Fatalf("refusal = %q, want refused=%v", reason, tc.refuse)
+			}
+			if tc.warn {
+				if len(warnings) != 1 || !strings.Contains(warnings[0], "compatibility is unknown") {
+					t.Fatalf("expected one compatibility warning, got %q", warnings)
+				}
+			} else if len(warnings) != 0 {
+				t.Fatalf("unexpected warnings %q", warnings)
+			}
+		})
 	}
 }
 

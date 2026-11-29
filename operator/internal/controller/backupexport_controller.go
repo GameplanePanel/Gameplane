@@ -496,17 +496,18 @@ func (r *BackupExportReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 // exportManifest is the archive's gameplane-backup.json (spec 041 data model).
 type exportManifest struct {
-	FormatVersion        int                    `json:"formatVersion"`
-	Writer               string                 `json:"writer"`
-	Namespace            string                 `json:"namespace"`
-	Cluster              string                 `json:"cluster,omitempty"`
-	Server               exportManifestServer   `json:"server"`
-	Template             exportManifestTemplate `json:"template"`
-	GameVersion          string                 `json:"gameVersion"`
-	CapturedAt           string                 `json:"capturedAt"`
-	ResticSnapshotID     string                 `json:"resticSnapshotID"`
-	CaptureFormatVersion int32                  `json:"captureFormatVersion"`
-	Volumes              []exportManifestVolume `json:"volumes"`
+	FormatVersion        int                                        `json:"formatVersion"`
+	Writer               string                                     `json:"writer"`
+	Namespace            string                                     `json:"namespace"`
+	Cluster              string                                     `json:"cluster,omitempty"`
+	Server               exportManifestServer                       `json:"server"`
+	Template             exportManifestTemplate                     `json:"template"`
+	GameVersion          string                                     `json:"gameVersion"`
+	Runtime              *gameplanev1alpha1.RecoveryRuntimeIdentity `json:"runtime,omitempty"`
+	CapturedAt           string                                     `json:"capturedAt"`
+	ResticSnapshotID     string                                     `json:"resticSnapshotID"`
+	CaptureFormatVersion int32                                      `json:"captureFormatVersion"`
+	Volumes              []exportManifestVolume                     `json:"volumes"`
 }
 
 type exportManifestServer struct {
@@ -548,6 +549,7 @@ func buildExportManifest(backup *gameplanev1alpha1.Backup, writer, cluster strin
 		m.Server.UID = cm.ServerUID
 		m.Template = exportManifestTemplate{Name: cm.TemplateName, Revision: cm.TemplateRevision}
 		m.GameVersion = cm.GameVersion
+		m.Runtime = cm.Runtime
 		m.CaptureFormatVersion = cm.FormatVersion
 	}
 	return json.Marshal(m)

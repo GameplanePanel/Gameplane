@@ -390,6 +390,17 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	if err := r.finalizeBackupCaptureOutcome(ctx, b); err != nil {
 		return ctrl.Result{}, err
 	}
+	if b.Spec.VolumePolicy == "all-data" {
+		changed, err := pinBackupGameBuild(b, current)
+		if err != nil {
+			return r.abortResticCopy(ctx, b, err.Error())
+		}
+		if changed {
+			if err := r.Status().Update(ctx, b); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+	}
 	if b.Annotations[backupAuthorizedWorkerAnnotation] != string(worker.UID) {
 		patchBackupAnnotations(b, map[string]string{backupAuthorizedWorkerAnnotation: string(worker.UID)})
 		if err := r.Update(ctx, b); err != nil {
