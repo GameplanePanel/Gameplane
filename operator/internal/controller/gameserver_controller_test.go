@@ -917,7 +917,10 @@ func TestBuildCaptureEphemeralContainer_VolumeBudgetMatchesSizeLimit(t *testing.
 		t.Fatalf("captureVolumeSizeLimitBytes = %d, want 1Gi (1073741824)", captureVolumeSizeLimitBytes)
 	}
 
-	ec := buildCaptureEphemeralContainer("", "server-uid")
+	ec := buildCaptureEphemeralContainer("", "server-uid", map[string]corev1.PullPolicy{DefaultCaptureSidecarImage: corev1.PullAlways})
+	if ec.ImagePullPolicy != corev1.PullAlways {
+		t.Errorf("capture pull policy = %q, want Always", ec.ImagePullPolicy)
+	}
 	uidFound := false
 	for _, env := range ec.Env {
 		if env.Name == "GAMEPLANE_SERVER_UID" {

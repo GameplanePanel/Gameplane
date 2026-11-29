@@ -98,7 +98,7 @@ spec:
       containers:
         - name: sftp
           image: {{ include "gameplane.sftpImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ ternary .Values.image.pullPolicy (include "gameplane.imagePullPolicy" .) (not (empty $sftp.image)) }}
           args: ["serve"]
           env:
             - { name: GAMEPLANE_SFTP_LISTEN, value: {{ printf ":%d" (int $sftp.port) | quote }} }
