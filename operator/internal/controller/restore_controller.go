@@ -302,7 +302,13 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+		// It writes as the game's user, so restored files belong to the game again.
+		runAs, err := appliedBackupRunAs(ctx, r.apiReader(), &gs, &tmpl)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, &tmpl, appliedFSGroup)
+		runAs.apply(&job.Spec.Template.Spec)
 		policy := r.GameWorkloadPolicy
 		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 			var rejected workloadPolicyRejection
