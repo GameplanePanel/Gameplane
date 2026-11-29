@@ -1,0 +1,3 @@
+# DNS record CRDs and per-server record sets (spec 046, first part)
+
+Adds the `DNSZone` and `DNSRecordSet` CRDs, the GameServer fields `spec.networking.dns` (`publish`, `publicMappings`) and `status.dns`, the `DNSPublished` condition, and `spec.srv` on GameTemplate. With the new operator flag `--dns-enabled` (off by default) the operator writes one `DNSRecordSet` per game server with its address record and its template's SRV records. Nothing publishes these records until the DNS hub ships, so existing installs see no change; the ExternalDNS hostname hint stays as it is. [PR #1171](https://github.com/GameplanePanel/Gameplane/pull/1171)
