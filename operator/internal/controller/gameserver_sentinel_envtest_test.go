@@ -565,6 +565,13 @@ func TestGameServer_WakeOnConnectServiceSelector(t *testing.T) {
 	}
 	wakerOwner := *metav1.NewControllerRef(rs, appsv1.SchemeGroupVersion.WithKind("ReplicaSet"))
 	waker := createServiceHandoffPod(t, ns, rs.Name+"-pod", wakerOwner, rs.Spec.Template)
+	waker.Status.Conditions = []corev1.PodCondition{{
+		Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable",
+		Message: "No matching node. " + strings.Repeat("Nœud réservé. ", 25),
+	}}
+	if err := k8sClient.Status().Update(ctx, waker); err != nil {
+		t.Fatal(err)
+	}
 	sleepWaiting := func(reason, selector string) (bool, string) {
 		g := getGameServer(t, ns, gs.Name)
 		if g.Annotations[idleSentinelPreparingAnnotation] == "" || g.Annotations[IdleAsleepSinceAnnotation] != "" {
@@ -577,7 +584,7 @@ func TestGameServer_WakeOnConnectServiceSelector(t *testing.T) {
 	}
 	setDeploymentReady(t, ns, wakerName, 1)
 	eventually(t, func() (bool, string) {
-		return sleepWaiting("waiting for the wake sentinel to bind its listeners", "gameplane-game")
+		return sleepWaiting("waiting for the wake sentinel to bind its listeners: Pod "+waker.Name+": Unschedulable. No matching node.", "gameplane-game")
 	})
 	consistently(t, time.Second, func() (bool, string) {
 		return sleepWaiting("waiting for the wake sentinel to bind its listeners", "gameplane-game")

@@ -186,6 +186,12 @@ func (r *GameServerReconciler) planSentinel(
 			reason = "waiting for the wake sentinel to bind its listeners"
 			if detail != "" {
 				reason += ": " + detail
+				// IdleStatus.Reason accepts 256 characters. Scheduler and
+				// image-pull messages can exceed this even on small clusters.
+				const maxIdleReason = 256
+				if chars := []rune(reason); len(chars) > maxIdleReason {
+					reason = string(chars[:maxIdleReason-1]) + "…"
+				}
 			}
 		}
 		return sentinelPlan{wantSentinel: true, routeToSentinel: ready, waitReason: reason}, nil
