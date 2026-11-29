@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft (OD-1 to OD-3 settled; OD-4 and OD-5 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Draft (OD-1 to OD-4 settled; OD-5 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -159,6 +159,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - A multi-cluster panel with one cluster unreachable: servers of the other clusters still show; the unreachable cluster is named.
 - The phone is in a language the panel offers: the app uses it; otherwise it uses the panel's default language.
 - Large text, screen reader and dark mode settings of the phone are honoured.
+- An iPhone user installs the GitHub build signed with their own Apple account: the app works for as long as that signature is valid and says clearly when it is about to expire; the panel sign-in survives a re-install.
 
 ## Requirements *(mandatory)*
 
@@ -217,7 +218,9 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **FR-025**: The app MUST meet the platform accessibility basics: screen reader labels on every control, large-text support, and sufficient contrast.
 - **FR-026**: The feature MUST NOT add or change roles or permissions (owned by spec 039); the app uses the rights that exist.
 - **FR-027**: The dashboard and existing API clients MUST keep working unchanged; anything added to the API for the app is additive.
-- **FR-028**: How people get the app follows OD-4. [NEEDS CLARIFICATION: distribution, OD-4]
+- **FR-028**: The Android app MUST be published as a signed package on the project's GitHub releases and on F-Droid. The iOS app MUST be published as a build on the project's GitHub releases and nowhere else: no App Store listing and no TestFlight (OD-4).
+- **FR-038**: The Android build MUST meet F-Droid's inclusion rules: built from source only, with no closed-source parts and no dependence on Google services.
+- **FR-039**: The project's documentation MUST explain how to install the iOS build from GitHub on one's own device, including that the user signs it with their own Apple account and what that account allows.
 
 ### Key Entities
 
@@ -252,6 +255,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - The panel must be reachable from the phone by the user's own means (public address, VPN, tunnel). The project runs no relay for panel traffic.
 - Widgets are in the first release and are display-only. Control buttons on a widget (start, stop, restart) are left out because a widget is reachable without opening the app; they can be added later if valgul asks. Lock-screen widgets and watch complications are out of scope.
 - Phones and tablets only; watch, TV, car and desktop builds are out of scope.
+- iOS has no public store listing (OD-4): an iPhone user installs the GitHub build by signing it with their own Apple account. With a free Apple account the signature must be renewed every 7 days and Apple does not allow push alerts at all; a paid Apple developer account lifts both limits. The project cannot change these Apple rules.
 - The app supports the two most recent major versions of each platform at release time.
 - The app's screens are designed before they are built, in their own design file with an export in git, under the same design-first rule as the dashboard; planning says where the file lives.
 - The app lives in its own repository under GameplanePanel (planning confirms), is open source under the project licence, and has automated end-to-end coverage against a real panel like every other feature.
