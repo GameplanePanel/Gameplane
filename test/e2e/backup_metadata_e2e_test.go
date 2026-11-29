@@ -17,15 +17,21 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-func TestBackupRestore_LifecycleAnnotationAdmission(t *testing.T) {
-	t.Parallel()
-	const ns = "gameplane-games"
+func operatorDynamicClient(t *testing.T) dynamic.Interface {
+	t.Helper()
 	cfg := rest.CopyConfig(envInstance.Cfg)
 	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:gameplane-system:gameplane-operator"}
 	operator, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return operator
+}
+
+func TestBackupRestore_LifecycleAnnotationAdmission(t *testing.T) {
+	t.Parallel()
+	const ns = "gameplane-games"
+	operator := operatorDynamicClient(t)
 	for _, tc := range []struct {
 		gvr                      schema.GroupVersionResource
 		kind, source, annotation string
