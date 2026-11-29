@@ -215,11 +215,14 @@ for retained backups.
 ## Central panel on Kubernetes
 
 The panel can also run in a Kubernetes cluster without using that cluster for
-games or granting the API Kubernetes access. From this checkout:
+games or granting the API Kubernetes access. Build the checkout images and set
+`registry` and `tag` as shown in the
+[source checkout instructions](install.md#install-from-a-source-checkout).
 
 ```sh
 helm upgrade --install gameplane charts/gameplane \
   --namespace gameplane-system --create-namespace \
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
   --values charts/gameplane/examples/standalone-panel-values.yaml
 ```
 

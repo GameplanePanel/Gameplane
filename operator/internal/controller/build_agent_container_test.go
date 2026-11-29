@@ -446,3 +446,31 @@ func TestBuildAgentContainerBindsServerUID(t *testing.T) {
 	}
 	t.Fatal("agent must receive the immutable GameServer UID")
 }
+
+func TestFilesAgentPullPolicyUsesSelectedImage(t *testing.T) {
+	const edge = "example.invalid/agent:edge"
+	r := &GameServerReconciler{
+		Scheme:               testScheme(t),
+		AgentImage:           edge,
+		AgentImagePullPolicy: string(corev1.PullNever),
+		ImagePullPolicies:    map[string]corev1.PullPolicy{edge: corev1.PullAlways},
+	}
+	for _, tc := range []struct {
+		templateImage string
+		want          corev1.PullPolicy
+	}{
+		{"", corev1.PullAlways},
+		{"example.invalid/agent:v1", corev1.PullNever},
+		{"custom.invalid/agent:edge", corev1.PullNever},
+	} {
+		tmpl := &gameplanev1alpha1.GameTemplate{}
+		tmpl.Spec.Agent = &gameplanev1alpha1.AgentSpec{Image: tc.templateImage}
+		pod, err := r.buildFilesPod(filesStartTestServer(), tmpl, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pod.Spec.Containers[0].ImagePullPolicy; got != tc.want {
+			t.Errorf("template agent %q: pull policy = %q, want %q", tc.templateImage, got, tc.want)
+		}
+	}
+}

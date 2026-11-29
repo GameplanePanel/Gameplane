@@ -1,11 +1,23 @@
 {{- /*
-gameplane.imageTag resolves the shared image tag: an explicit image.tag wins,
-otherwise it falls back to the chart's appVersion so a released chart vX always
-pulls images vX with no per-install override. Set image.tag (e.g. "edge") to
-track a rolling channel.
+The release workflow removes the checkout annotation when it packages the
+chart alongside matching release images. A checkout can contain newer flags.
 */}}
+{{- define "gameplane.sourceEdge" -}}
+{{- if and (not .Values.image.tag) (index .Chart.Annotations "gameplane.local/source-checkout") -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "gameplane.imageTag" -}}
-{{- .Values.image.tag | default .Chart.AppVersion -}}
+{{- if include "gameplane.sourceEdge" . -}}edge
+{{- else -}}{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end -}}
+{{- end -}}
+
+{{- define "gameplane.imagePullPolicy" -}}
+{{- if include "gameplane.sourceEdge" . -}}Always
+{{- else -}}{{ .Values.image.pullPolicy }}
+{{- end -}}
 {{- end -}}
 
 {{- define "gameplane.operatorImage" -}}

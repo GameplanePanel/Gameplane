@@ -103,7 +103,7 @@ spec:
       containers:
         - name: receiver
           image: {{ include "gameplane.telemetryReceiverImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           env:
             - { name: LISTEN_ADDR, value: ":8080" }
             - { name: DATA_DIR, value: "/data" }

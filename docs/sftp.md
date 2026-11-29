@@ -12,7 +12,10 @@ what they could already reach in the dashboard.
 
 ## Turn it on
 
-SFTP is controlled by Helm values. Enable it with `helm upgrade --reuse-values`:
+These examples use the same checkout that installed the release.
+`--reuse-values` keeps its image registry and tag. When upgrading the checkout,
+supply the [new build's tag](install.md#install-from-a-source-checkout).
+Enable SFTP with Helm:
 
 ```sh
 helm upgrade gameplane charts/gameplane --reuse-values \

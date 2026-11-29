@@ -1240,7 +1240,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm lint charts/gameplane
+      - run: helm lint charts/gameplane --set-string image.tag=dev
       - name: evaluate monitoring rules
         run: bash charts/gameplane/tests/monitoring-rules.sh
       - name: check MCP server RBAC scope
@@ -1305,7 +1305,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm template gameplane charts/gameplane > /tmp/rendered.yaml
+      - run: helm template gameplane charts/gameplane --set-string image.tag=dev > /tmp/rendered.yaml
+      - name: check source chart image selection
+        run: python3 charts/tests/check_source_chart.py
       - name: deterministic offline native chart and upgrade renders
         run: python3 charts/tests/check_argocd.py
       - name: gateway isolation and API-disabled chart renders
@@ -1327,7 +1329,7 @@ jobs:
           grep -q 'kind: NetworkPolicy' /tmp/rendered.yaml
       - name: backup/restore Job egress policy renders (F-215)
         run: |
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --show-only templates/networkpolicies.yaml > /tmp/netpol.yaml
           grep -q 'name: allow-backup-restore-egress' /tmp/netpol.yaml
           awk '/name: allow-backup-restore-egress/,/^---$/' /tmp/netpol.yaml \
@@ -1343,7 +1345,7 @@ jobs:
         # api.telemetry.receiver.dashboard.tokenSecretRef.name.
         run: |
           scrape_ns='serviceMonitors.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
@@ -1368,7 +1370,7 @@ jobs:
           grep -q 'name: receiver-dashboard' /tmp/receiver-servicemonitor.yaml
           # No dashboard token: no receiver ServiceMonitor (it could only scrape
           # a permanently-down target); NOTES.txt carries the warning.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set-json "$scrape_ns" \
@@ -1377,13 +1379,13 @@ jobs:
             echo "::error::receiver ServiceMonitor rendered without api.telemetry.receiver.dashboard.tokenSecretRef.name"
             exit 1
           fi
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set-json "$scrape_ns" \
             --show-only templates/networkpolicies.yaml > /tmp/netpol-scrape.yaml
           awk '/name: allow-prometheus-to-agent/,/^---$/' /tmp/netpol-scrape.yaml \
             | grep -q 'port: 9090'
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
@@ -1405,13 +1407,13 @@ jobs:
           awk '/kind: Service/,/^---$/' /tmp/telemetry-receiver-scrape.yaml \
             | grep -q 'name: dashboard'
           # Missing scrape ingress must fail with actionable guidance.
-          if helm template gameplane charts/gameplane --set serviceMonitors.enabled=true > /tmp/monitoring-invalid.txt 2>&1; then
+          if helm template gameplane charts/gameplane --set-string image.tag=dev --set serviceMonitors.enabled=true > /tmp/monitoring-invalid.txt 2>&1; then
             echo "::error::monitoring without a scrape selector unexpectedly rendered"
             exit 1
           fi
           grep -q 'serviceMonitors.scrapeNamespaceSelector' /tmp/monitoring-invalid.txt
           # Explicit external policy ownership renders no chart exception.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set serviceMonitors.externallyManagedPolicy=true \
             --show-only templates/networkpolicies.yaml > /tmp/netpol-default.yaml
@@ -1431,7 +1433,7 @@ jobs:
                 --set api.oidc.redirectURL=https://gameplane.example/auth/oidc/callback)
           rules='api.oidc.roleRules=[{"group":"sys-admin","role":"admin"},{"group":"gameplane login only, staff","role":"login-only"}]'
           # Old form only: the per-role flags exactly as before, no rules flag.
-          helm template gameplane charts/gameplane "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"],"operator":["gp-ops","gp-sre"],"viewer":["gp-view"]}' \
             --show-only templates/api.yaml > /tmp/api-oidc-old.yaml
           grep -qF -- '- "--oidc-role-mapping-admin=gp-admins"' /tmp/api-oidc-old.yaml
@@ -1442,7 +1444,7 @@ jobs:
             exit 1
           fi
           # New form: exactly one JSON flag, in list order, and no per-role flags.
-          helm template gameplane charts/gameplane "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
             --set-json "$rules" \
             --show-only templates/api.yaml > /tmp/api-oidc-rules.yaml
           if [ "$(grep -c -- '--oidc-role-rules=' /tmp/api-oidc-rules.yaml)" -ne 1 ]; then
@@ -1455,7 +1457,7 @@ jobs:
             exit 1
           fi
           # Both forms: the render fails and names both keys (OD-1).
-          if helm template gameplane charts/gameplane "${oidc[@]}" \
+          if helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
             --set-json "$rules" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"]}' > /tmp/api-oidc-both.txt 2>&1; then
             echo "::error::api.oidc.roleRules together with api.oidc.roleMappings unexpectedly rendered"
@@ -1468,12 +1470,12 @@ jobs:
         # is used as-is without the bundled marker; defaults render no endpoint.
         run: |
           # api.telemetry.enabled=false is the hard off switch.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.enabled=false \
             --show-only templates/api.yaml > /tmp/api-telemetry-off.yaml
           grep -q -- '--telemetry-disabled' /tmp/api-telemetry-off.yaml
           # The bundled receiver auto-wires the API and marks it bundled.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/api.yaml > /tmp/api-telemetry-bundled.yaml
           grep -q -- '--telemetry-endpoint=http://gameplane-telemetry-receiver' /tmp/api-telemetry-bundled.yaml
@@ -1483,7 +1485,7 @@ jobs:
             exit 1
           fi
           # A custom endpoint is used as-is and is never marked bundled.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.endpoint=https://telemetry.example.com/ingest \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/api.yaml > /tmp/api-telemetry-custom.yaml
@@ -1493,7 +1495,7 @@ jobs:
             exit 1
           fi
           # Defaults render no endpoint (the API falls back to its compiled-in default).
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --show-only templates/api.yaml > /tmp/api-telemetry-default.yaml
           if grep -q -- '--telemetry-endpoint' /tmp/api-telemetry-default.yaml; then
             echo "::error::default values rendered a --telemetry-endpoint"
@@ -1522,7 +1524,7 @@ jobs:
           pow_fails() {
             # pow_fails MESSAGE --set ...: the render must fail with MESSAGE.
             message="$1"; shift
-            if helm template gameplane charts/gameplane --set api.telemetry.receiver.enabled=true "$@" \
+            if helm template gameplane charts/gameplane --set-string image.tag=dev --set api.telemetry.receiver.enabled=true "$@" \
                  --show-only templates/telemetry-receiver.yaml > /dev/null 2> /tmp/pow-fail.err; then
               echo "::error::receiver rendered for $*"
               exit 1
@@ -1535,12 +1537,12 @@ jobs:
           }
           pow=api.telemetry.receiver.ingestPow
           # Defaults: proof-of-work off, with the OD-5 values.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/telemetry-receiver.yaml > /tmp/pow-default.yaml
           pow_env /tmp/pow-default.yaml false 60 0 22
           # Enabled with its own values.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --set $pow.enabled=true --set $pow.targetPerMinute=30 \
             --set $pow.minBits=8 --set $pow.maxBits=26 \
@@ -1581,7 +1583,7 @@ jobs:
         # (api.yaml), unlike the surrounding Role/RoleBinding names. Any such
         # release could install but never upgrade.
         run: |
-          helm template gp charts/gameplane --namespace gpns --is-upgrade > /tmp/rendered-gp.yaml
+          helm template gp charts/gameplane --set-string image.tag=dev --namespace gpns --is-upgrade > /tmp/rendered-gp.yaml
           python3 - <<'PY'
           import sys, yaml
           docs = list(yaml.safe_load_all(open('/tmp/rendered-gp.yaml')))
@@ -1612,7 +1614,7 @@ jobs:
           trap 'cp /tmp/values.yaml.orig charts/gameplane/values.yaml' EXIT
           cp charts/gameplane/values.yaml /tmp/values.yaml.orig
           cp charts/gameplane/testdata/upgrade-from-v0.2.0-beta.8-values.yaml charts/gameplane/values.yaml
-          helm template gameplane charts/gameplane --include-crds > /tmp/rendered-reuse-values.yaml
+          helm template gameplane charts/gameplane --set-string image.tag=dev --include-crds > /tmp/rendered-reuse-values.yaml
           python3 - <<'PY'
           import yaml
           docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-reuse-values.yaml')) if d]
@@ -1635,7 +1637,7 @@ jobs:
           # keys), the chart still renders: no receiver PVC is added, no
           # receiver ServiceMonitor renders without a token, and the API
           # keeps working without api.telemetry.enabled.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --set serviceMonitors.enabled=true \
             --set serviceMonitors.externallyManagedPolicy=true > /tmp/rendered-reuse-values-receiver.yaml
@@ -1679,7 +1681,7 @@ jobs:
         # The release workflows check the root key against the signing secret;
         # this checks the chart's copy against the root key.
         run: |
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set defaultModuleSource.oci.verify.enabled=true \
             --show-only templates/module-cosign-key.yaml > /tmp/keysecret.yaml
           # The rendered Secret carries the key under stringData/data; pull the
@@ -1712,7 +1714,7 @@ jobs:
               raise SystemExit("could not find the Keycloak 'Or in values.yaml' example in docs/oidc.md")
           print(m.group(1))
           PY
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             -f /tmp/oidc-example-values.yaml \
             --show-only templates/api.yaml > /tmp/rendered-oidc.yaml
           grep -q 'GAMEPLANE_OIDC_CLIENT_SECRET' /tmp/rendered-oidc.yaml
@@ -2046,6 +2048,38 @@ jobs:
         uses: ./.github/actions/e2e-images
         with:
           arch: ${{ matrix.arch }}
+      - name: verify source checkout controller rollouts
+        if: matrix.bucket == 'operator' && matrix.arch == 'amd64' && env.RUN_REGEX != ''
+        shell: bash
+        run: |
+          cluster="source-checkout-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'kind delete cluster --name "$cluster"' EXIT
+          kind create cluster --name "$cluster" --wait 90s
+          kind load docker-image --name "$cluster" gameplane-test/{api,operator,telemetry-receiver}:e2e
+          # The CI image bundle omits the dashboard. Scaling only web to zero
+          # leaves both controllers' documented source-install arguments intact.
+          helm upgrade --install gameplane ./charts/gameplane --kube-context "kind-$cluster" \
+            --namespace gameplane-system --create-namespace \
+            --set-string image.registry=gameplane-test --set-string image.tag=e2e \
+            --set api.telemetry.receiver.enabled=true --set web.replicas=0
+          k=(kubectl --context "kind-$cluster" -n gameplane-system)
+          for component in operator api; do
+            name="gameplane-$component"
+            container="$component"
+            if [[ "$component" == operator ]]; then container=manager; fi
+            if ! "${k[@]}" rollout status "deployment/$name" --timeout=5m; then
+              "${k[@]}" logs "deployment/$name" -c "$container" --tail=30 || true
+              exit 1
+            fi
+            "${k[@]}" get pods -l "app.kubernetes.io/name=$name" -o json |
+              jq -ce --arg c "$container" --arg image "gameplane-test/$component:e2e" '
+                [.items[] | select(.metadata.deletionTimestamp == null)] | select(length == 1) | .[0] |
+                select(any(.status.conditions[]; .type == "Ready" and .status == "True")) |
+                (.spec.containers[] | select(.name == $c and .image == $image)) as $spec |
+                (.status.containerStatuses[] | select(.name == $c and .ready)) as $status |
+                select(($spec.args | length) > 0 and ($status.imageID | length) > 0) |
+                {pod: .metadata.name, image: $spec.image, imageID: $status.imageID, args: $spec.args}'
+          done
       - name: bring up cluster + helm install
         if: env.RUN_REGEX != '' || env.TAIL_REGEX != ''
         env:

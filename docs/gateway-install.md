@@ -89,9 +89,13 @@ namespace. The operator uses this port to start, stop and poll captures; the loc
 API uses it for files. Narrowing kubelet probe ports does not remove this allowance.
 Externally managed policies must permit the same control traffic.
 
+Build the checkout images and set `registry` and `tag` as described in the
+[source checkout instructions](install.md#install-from-a-source-checkout).
+
 ```sh
 helm upgrade --install gameplane ./charts/gameplane \
   --namespace gameplane-system --create-namespace \
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
   --values gateway-values.yaml
 ```
 

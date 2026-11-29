@@ -200,6 +200,11 @@ func main() {
 	flag.StringVar(&backupResourcesJSON, "backup-resources", "", "JSON ResourceRequirements for restic backup/init, restore and cleanup workers; default backup/restore requests 100m/128Mi, {} clears defaults.")
 	flag.StringVar(&agentImage, "agent-image", "ghcr.io/gameplanepanel/gameplane/agent:dev",
 		"Image to use for the Gameplane agent sidecar injected into game pods.")
+	componentImagePullPolicies := make(map[string]corev1.PullPolicy)
+	flag.Func("always-pull-image", "Always pull this exact Gameplane component image reference. Repeatable.", func(image string) error {
+		componentImagePullPolicies[image] = corev1.PullAlways
+		return nil
+	})
 	flag.StringVar(&agentImagePullPolicy, "agent-image-pull-policy", "",
 		"ImagePullPolicy for the agent sidecar container (Always, IfNotPresent, or Never). "+
 			"Empty (default) leaves it unset so Kubernetes applies its usual default, preserving "+
@@ -589,6 +594,7 @@ func main() {
 		TailscaleMaxSessions:    tailscaleMaxSessions,
 		TailscaleUDPQueue:       tailscaleUDPQueue,
 		AgentImagePullPolicy:    agentImagePullPolicy,
+		ImagePullPolicies:       componentImagePullPolicies,
 		ConfigInitImage:         configInitImage,
 		SentinelImage:           sentinelImage,
 		TunnelFrpImage:          tunnelFrpImage,
@@ -680,7 +686,7 @@ func main() {
 		JobActiveDeadlineSeconds:  backupJobActiveDeadlineSeconds,
 		UploadStagingStorageClass: backupUploadStagingStorageClass,
 		AgentImage:                agentImage,
-		AgentImagePullPolicy:      corev1.PullPolicy(agentImagePullPolicy),
+		AgentImagePullPolicy:      cmp.Or(componentImagePullPolicies[agentImage], corev1.PullPolicy(agentImagePullPolicy)),
 		AgentCASecretName:         agentCASecretName,
 		AgentCASecretNamespace:    agentCASecretNamespace,
 	}).SetupWithManager(mgr); err != nil {
@@ -692,7 +698,7 @@ func main() {
 		APIReader:              mgr.GetAPIReader(),
 		Scheme:                 mgr.GetScheme(),
 		AgentImage:             agentImage,
-		AgentImagePullPolicy:   corev1.PullPolicy(agentImagePullPolicy),
+		AgentImagePullPolicy:   cmp.Or(componentImagePullPolicies[agentImage], corev1.PullPolicy(agentImagePullPolicy)),
 		ResticImage:            resticImage,
 		BackupResources:        backupResources,
 		AgentCASecretName:      agentCASecretName,
@@ -720,6 +726,7 @@ func main() {
 		AgentCASecretNamespace:           agentCASecretNamespace,
 		CaptureEnabled:                   captureEnabled,
 		CaptureSidecarImage:              captureSidecarImage,
+		ImagePullPolicies:                componentImagePullPolicies,
 		CaptureDefaultMaxDurationSeconds: captureDefaultMaxDurationSeconds,
 		CaptureDefaultMaxSizeBytes:       captureDefaultMaxSizeBytes,
 		CaptureDefaultRetentionSeconds:   captureDefaultRetention32,

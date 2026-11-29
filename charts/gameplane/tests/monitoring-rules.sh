@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-helm template gameplane charts/gameplane -f docs/examples/monitoring/gameplane-values.yaml \
+helm template gameplane charts/gameplane --set-string image.tag=dev -f docs/examples/monitoring/gameplane-values.yaml \
   --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/rendered.yaml"
 python3 - "$scratch" <<'PY'
 import pathlib,sys,yaml

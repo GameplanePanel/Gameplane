@@ -4,6 +4,11 @@
   persistence and dashboard blocks are absent.
 */ -}}
 {{- $r := .Values.api.telemetry.receiver }}
+{{- if include "gameplane.sourceEdge" . }}
+
+No image.tag set, using edge. These images track current master. For a
+release tag or older checkout, set image.tag to the matching build.
+{{- end }}
 {{- if and (eq (include "gameplane.operatorEnabled" .) "true") (gt (int .Values.operator.replicas) 1) (not .Values.operator.leaderElect) }}
 
 Operator leader election is enabled automatically because operator.replicas is
