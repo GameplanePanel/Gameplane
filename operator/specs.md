@@ -218,6 +218,22 @@ separate five-second maximum fits inside that budget. Concurrent callers share
 the in-flight PATCH result. UDP reads enqueue coalesced requests to one bounded
 worker, and established TCP sessions use the longer session/drain context.
 
+## Fleet cold-start admission
+
+`--wake-start-limit` applies to native idle wakes and scheduled prewarming.
+A positive limit reserves capacity in `gameplane-wake-starts` before the
+operator acknowledges the wake request. A game-container readiness probe or
+a successful declared A2S/RCON player query qualifies the current process.
+The query evidence includes its source Pod UID and observation time, which
+must be later than the game container's start. Service-backed wakes use the
+same evidence to return traffic to the game. Zero keeps unlimited wake.
+
+A waiting request can displace an unschedulable attempt. The operator fences
+the parked workload at zero, observes that its Pod has gone, and requires a
+new reservation for the retry. A slow world on an assigned worker keeps its
+slot. The reservation and the parking state survive operator restarts. See
+the [cold-wake qualification drill](../docs/wake-qualification.md).
+
 ## Template revision admission
 
 - Admission and the final pin update reject removing or retyping a populated

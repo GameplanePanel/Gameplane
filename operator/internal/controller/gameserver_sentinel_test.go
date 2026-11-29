@@ -4,10 +4,59 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
+
+func TestServiceWakeKeepsSentinelWhileLimitedGameLoads(t *testing.T) {
+	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "loading", Namespace: "games", UID: "server"}}
+	gs.Spec.Idle = &gameplanev1alpha1.IdleSpec{Enabled: true, WakeOnConnect: true}
+	gs.Annotations = map[string]string{wakeStartEpisodeAnnotation: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)}
+	tmpl := singlePortTemplate(true, "generic")
+	tmpl.Spec.Capabilities = &gameplanev1alpha1.CapabilitiesSpec{Players: &gameplanev1alpha1.PlayerActionsSpec{
+		Query: &gameplanev1alpha1.PlayerQuerySpec{Protocol: "a2s", Port: 27015},
+	}}
+	ss := wipeStoppedSet(gs)
+	*ss.Spec.Replicas = 1
+	ss.Status.Replicas, ss.Status.ReadyReplicas = 1, 1
+	waker := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-waker", Namespace: gs.Namespace, OwnerReferences: ss.OwnerReferences}}
+	start := metav1.NewTime(time.Now().Add(-10 * time.Second))
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "current-game",
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: gameContainerName}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: gameContainerName, Ready: true, ContainerID: "containerd://game",
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: start}}}}},
+	}
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithStatusSubresource(gs).WithObjects(gs, ss, waker, pod).Build()
+	for _, limit := range []int{1, 0} {
+		r := &GameServerReconciler{Client: c, APIReader: c, WakeStartLimit: limit}
+		plan, err := r.planSentinel(t.Context(), gs, tmpl, idleAwake)
+		if err != nil || plan.wantSentinel != (limit > 0) || plan.routeToSentinel != (limit > 0) {
+			t.Fatalf("wake limit=%d, ready StatefulSet without a qualified game: plan=%+v, err=%v", limit, plan, err)
+		}
+	}
+	sample := metav1.Now()
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {
+		t.Fatal(err)
+	}
+	gs.Status.Agent = &gameplanev1alpha1.AgentStatus{PlayersOnline: idlePtr(int32(0)), LastHeartbeat: &sample,
+		PlayerQuery: &gameplanev1alpha1.PlayerQueryObservation{PodUID: string(pod.UID), ObservedAt: sample}}
+	if err := c.Status().Update(t.Context(), gs); err != nil {
+		t.Fatal(err)
+	}
+	r := &GameServerReconciler{Client: c, APIReader: c, WakeStartLimit: 1}
+	plan, err := r.planSentinel(t.Context(), gs, tmpl, idleAwake)
+	if err != nil || plan.wantSentinel || plan.routeToSentinel {
+		t.Fatalf("game answered the current Pod's A2S query: plan=%+v, err=%v", plan, err)
+	}
+}
 
 // singlePortTemplate builds a GameTemplate with one port, letting each case
 // control whether it's advertised and what wakeProtocol it declares.

@@ -1662,6 +1662,9 @@ func (r *GameServerReconciler) desiredReplicas(
 	if gs.Annotations[restoreGuardAnnotation] != "" {
 		return r.softStop(ctx, gs, tmpl)
 	}
+	if live.Annotations[wakeStartParkedAnnotation] != "" {
+		return 0, 5 * time.Second, nil
+	}
 	// A pending restart (stamped by the API) drives a transient scale-down →
 	// scale-up entirely operator-side, so the request can't be lost to a
 	// coalesced reconcile the way a client-issued suspend/resume pair can.
@@ -1927,6 +1930,25 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		}
 		if owner := metav1.GetControllerOf(ss); owner != nil && owner.UID != live.UID {
 			return fmt.Errorf("StatefulSet belongs to a different GameServer identity")
+		}
+		if gs.Annotations[wakeStartParkedAnnotation] != live.Annotations[wakeStartParkedAnnotation] || gs.Annotations[wakeStartEpisodeAnnotation] != live.Annotations[wakeStartEpisodeAnnotation] {
+			return fmt.Errorf("wake reservation changed before StatefulSet mutation")
+		}
+		if live.Annotations[wakeStartParkedAnnotation] != "" && live.Annotations[lifecycleOperationAnnotation] == "" {
+			// Stamp the actual workload before releasing its wake slot. A scale-up
+			// which read the old GameServer now conflicts on StatefulSet update.
+			if ss.Annotations == nil {
+				ss.Annotations = map[string]string{}
+			}
+			ss.Annotations[wakeStartParkedAnnotation] = live.Annotations[wakeStartEpisodeAnnotation]
+			actualReplicas, replicas = 0, 0
+			if ss.ResourceVersion != "" {
+				return r.parkWakeWorkload(ctx, &live, ss)
+			}
+		} else {
+			if err := clearWakeParkFence(ss); err != nil {
+				return err
+			}
 		}
 		if live.Spec.Networking.Expose == "Hostport" && live.Annotations[hostportNodeAnnotation] != "" {
 			node, err := r.hostportEndpointNode(ctx, &live)

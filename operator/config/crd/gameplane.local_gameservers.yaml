@@ -2621,6 +2621,25 @@ spec:
                       when unlimited / unknown.
                     format: int64
                     type: integer
+                  playerQuery:
+                    description: |-
+                      PlayerQuery identifies the latest successful module-declared A2S or
+                      RCON player-list query. An unsuccessful query clears the observation.
+                    properties:
+                      observedAt:
+                        description: |-
+                          ObservedAt is when the query began, so a slow reply cannot qualify a
+                          game container that restarted while the request was in flight.
+                        format: date-time
+                        type: string
+                      podUID:
+                        description: PodUID identifies the reporting game Pod across
+                          ordinal-zero replacements.
+                        type: string
+                    required:
+                    - observedAt
+                    - podUID
+                    type: object
                   playersMax:
                     description: PlayersMax is the configured max player count, if
                       known.

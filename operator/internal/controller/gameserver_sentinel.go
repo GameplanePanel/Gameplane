@@ -127,7 +127,8 @@ type sentinelPlan struct {
 //
 //   - ClusterIP / NodePort / LoadBalancer: the sentinel doesn't compete
 //     with the game pod for anything, so it is kept alive — and the
-//     Service kept routed to it — until the game pod itself reports Ready.
+//     Service kept routed to it — until the game Pod is ready. Limited
+//     cold starts also require the module's game readiness signal.
 //     A player connection the sentinel is holding open can then be handed
 //     straight through instead of being dropped mid-wake. Once the game
 //     pod is Ready the Deployment is deleted, but the pod's long
@@ -180,7 +181,7 @@ func (r *GameServerReconciler) planSentinel(
 	if err != nil || !exists {
 		return sentinelPlan{}, err
 	}
-	gameReady, err := r.gamePodReady(ctx, gs)
+	gameReady, err := r.gameReadyForWake(ctx, gs, tmpl)
 	if err != nil {
 		return sentinelPlan{}, err
 	}
@@ -190,11 +191,25 @@ func (r *GameServerReconciler) planSentinel(
 	return sentinelPlan{wantSentinel: true, routeToSentinel: true}, nil
 }
 
-// gamePodReady reports whether the GameServer's StatefulSet has at least
-// one Ready replica — the same "is the game actually up" signal
-// reconcileStatus and the restart drain gate use elsewhere in this package
-// (ss.Status.ReadyReplicas > 0).
-func (r *GameServerReconciler) gamePodReady(ctx context.Context, gs *gameplanev1alpha1.GameServer) (bool, error) {
+// A limited Service wake hands traffic back on the same game-level evidence
+// that releases its startup slot. A game can report a ready replica long
+// before the world has loaded, particularly when it uses a native UDP query.
+func (r *GameServerReconciler) gameReadyForWake(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (bool, error) {
+	if r.WakeStartLimit > 0 {
+		episode := gs.Annotations[wakeStartEpisodeAnnotation]
+		if episode != "" || templateStartupSignalConfigured(gs, tmpl) {
+			var since time.Time
+			if episode != "" {
+				var err error
+				if since, err = time.Parse(time.RFC3339, episode); err != nil {
+					return false, fmt.Errorf("invalid wake-start episode: %w", err)
+				}
+			}
+			return qualifiedGameStartup(ctx, r.hostportReader(), gs, since)
+		}
+	}
+	// Unlimited wakes and pre-upgrade starts without a configured signal
+	// retain their previous readiness contract.
 	var ss appsv1.StatefulSet
 	err := r.Get(ctx, types.NamespacedName{Name: gs.Name, Namespace: gs.Namespace}, &ss)
 	if apierrors.IsNotFound(err) {

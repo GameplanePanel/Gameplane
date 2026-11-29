@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: d5a32faf80eebbfb91dd3ec62a76c4dc0ccba948c0547b4d57f2157ce1a2ff88
+    gameplane.local/crd-bundle-sha256: ebe9e22cdac0e2ae28bc0271bed3e9a409e0c96a2c9aa6ff0a647e834c5a38fe
     controller-gen.kubebuilder.io/version: v0.22.0
   name: gameservers.gameplane.local
 spec:
@@ -2622,6 +2622,25 @@ spec:
                       when unlimited / unknown.
                     format: int64
                     type: integer
+                  playerQuery:
+                    description: |-
+                      PlayerQuery identifies the latest successful module-declared A2S or
+                      RCON player-list query. An unsuccessful query clears the observation.
+                    properties:
+                      observedAt:
+                        description: |-
+                          ObservedAt is when the query began, so a slow reply cannot qualify a
+                          game container that restarted while the request was in flight.
+                        format: date-time
+                        type: string
+                      podUID:
+                        description: PodUID identifies the reporting game Pod across
+                          ordinal-zero replacements.
+                        type: string
+                    required:
+                    - observedAt
+                    - podUID
+                    type: object
                   playersMax:
                     description: PlayersMax is the configured max player count, if
                       known.

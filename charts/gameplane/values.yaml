@@ -118,7 +118,8 @@ operator:
   # Disabling it with one replica selects Recreate to prevent overlapping writers.
   leaderElect: true
   # Size for the smallest available startup CPU, memory and I/O headroom
-  # following a worker loss. Zero preserves unlimited native idle wake.
+  # following a worker loss. With a positive limit, each waking game needs
+  # a game readiness probe or a declared A2S/RCON player query. Zero is unlimited.
   wakeStartLimit: 0
   resources:
     requests: { cpu: 100m, memory: 64Mi }
