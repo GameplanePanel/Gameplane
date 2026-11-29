@@ -1158,25 +1158,42 @@ func (h *captureHandler) proxyFileDownload(w http.ResponseWriter, req *http.Requ
 		Path:   fmt.Sprintf("/captures/%s/file", captureID),
 	}
 
-	// Build request to sidecar, propagating the caller's context so a
-	// client disconnect cancels the upstream fetch.
-	upReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, u.String(), nil)
+	resp, err := h.getCaptureFile(req, u.String())
 	if err != nil {
-		httperr.Write(w, req, err)
-		return http.StatusInternalServerError
-	}
-
-	// Forward only headers the sidecar actually consumes — never the
-	// caller's Cookie/Authorization/CSRF material.
-	copyProxyHeaders(upReq.Header, req.Header)
-
-	resp, err := h.tlsClient.Do(upReq)
-	if err != nil {
-		return writeUpstreamError(w, req, err)
+		return writeCaptureFetchError(w, req, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	return streamCaptureResponse(w, req, resp, captureID)
+}
+
+// getCaptureFile sends the download GET for target to a capture sidecar or
+// node capture service. The request carries the caller's context, so a client
+// disconnect cancels the upstream fetch, and only the headers the sidecar
+// consumes — never the caller's Cookie/Authorization/CSRF material. A refused
+// or timed-out dial is retried for a short window (workerconn.Do): the client
+// dials with workerconn.DialTimeout, so one dropped connection attempt would
+// otherwise fail the whole download.
+func (h *captureHandler) getCaptureFile(req *http.Request, target string) (*http.Response, error) {
+	return workerconn.Do(req.Context(), h.tlsClient.Do, func(ctx context.Context, _ io.Reader) (*http.Request, error) {
+		up, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return nil, fmt.Errorf("build capture download request: %w", err)
+		}
+		copyProxyHeaders(up.Header, req.Header)
+		return up, nil
+	}, nil)
+}
+
+// writeCaptureFetchError answers a failed getCaptureFile and returns the
+// status it wrote: 500 when the request could not be built, else the gateway
+// status for the transport failure.
+func writeCaptureFetchError(w http.ResponseWriter, req *http.Request, err error) int {
+	if errors.Is(err, workerconn.ErrBuildRequest) {
+		httperr.Write(w, req, err)
+		return http.StatusInternalServerError
+	}
+	return writeUpstreamError(w, req, err)
 }
 
 // deleteSidecarCaptureFile calls the capture sidecar's DELETE /captures/{id}
