@@ -1186,9 +1186,11 @@ annotation, including a server recreated with the same name. A template
 that explicitly references `<server>-rcon` also requires a grant. Generated
 credentials continue to work automatically.
 
-Removing the annotation blocks future workload reconciliation for that
-reference. To retire a share, switch the server to another credential,
-apply the template revision and wait for the old pods to terminate.
+Removing the annotation blocks starts and pod-template updates that use the
+reference. An existing GameServer can still stop. Its ordinary scale-down
+keeps the existing pod template, and hostport and lifecycle recovery can still
+fence the workload during shutdown. To retire a share, switch the server to
+another credential, apply the template revision and wait for the old pods to terminate.
 Then remove the annotation and rotate the retired credential.
 
 ### Console mode and game log

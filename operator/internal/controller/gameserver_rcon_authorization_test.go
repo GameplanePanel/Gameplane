@@ -3,6 +3,7 @@ package controller
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -139,5 +140,17 @@ func TestExternalRCONGrantAppliesToPinnedModuleTemplate(t *testing.T) {
 	var after appsv1.StatefulSet
 	if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), &after); err != nil || after.ResourceVersion != sts.ResourceVersion {
 		t.Fatalf("workload changed after refusal: %v", err)
+	}
+	if err := r.reconcileStatefulSet(t.Context(), gs, pinned, nil, &materializedConfig{hash: "unapplied"}, 0); err != nil {
+		t.Fatalf("could not stop the authorized workload after revocation: %v", err)
+	}
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Spec.Replicas == nil || *after.Spec.Replicas != 0 || !reflect.DeepEqual(sts.Spec.Template, after.Spec.Template) {
+		t.Fatal("revoked workload must stop with its original pod template")
+	}
+	if err := reconcile(); !errors.Is(err, errExternalRCONNotGranted) {
+		t.Fatalf("revoked workload restarted: %v", err)
 	}
 }

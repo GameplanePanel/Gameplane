@@ -1898,9 +1898,6 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 	if err := r.validateTemplateEnvSources(ctx, gs, tmpl, ver); err != nil {
 		return err
 	}
-	if err := r.reconcileExternalRCON(ctx, gs, resolveRCON(gs, tmpl)); err != nil {
-		return err
-	}
 
 	ss := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},
@@ -1930,6 +1927,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		}
 		if owner := metav1.GetControllerOf(ss); owner != nil && owner.UID != live.UID {
 			return fmt.Errorf("StatefulSet belongs to a different GameServer identity")
+		}
+		grantErr := r.reconcileExternalRCON(ctx, &live, resolveRCON(gs, tmpl))
+		if grantErr != nil && (ss.ResourceVersion == "" || !metav1.IsControlledBy(ss, &live)) {
+			return grantErr
 		}
 		if live.Spec.Networking.Expose == "Hostport" && live.Annotations[hostportNodeAnnotation] != "" {
 			node, err := r.hostportEndpointNode(ctx, &live)
@@ -1965,7 +1966,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			live.Annotations[hostportNodeUIDAnnotation] != gs.Annotations[hostportNodeUIDAnnotation] {
 			return fmt.Errorf("hostport endpoint changed before StatefulSet mutation")
 		}
-		clearHostportStopFence(ss)
+		if grantErr == nil {
+			clearHostportStopFence(ss)
+		}
 		op, held, err := lifecycleOwner(&live)
 		if err != nil {
 			return err
@@ -2059,6 +2062,16 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 				(ss.Spec.Replicas == nil || actualReplicas < *ss.Spec.Replicas) {
 				ss.Spec.Replicas = &actualReplicas
 			}
+			return nil
+		}
+		// A missing grant must leave the pod template alone, but it must not
+		// keep an owned workload running when the power or lifecycle logic
+		// above has selected zero replicas.
+		if grantErr != nil {
+			if actualReplicas != 0 {
+				return grantErr
+			}
+			ss.Spec.Replicas = &actualReplicas
 			return nil
 		}
 		preserveBaseline, err := r.preserveBaselinePodTemplate(ctx, &live, ss)
