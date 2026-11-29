@@ -126,8 +126,8 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: GameServer record sets may only contain A, AAAA and SRV records
-              rule: self.owner.kind != 'GameServer' || self.records.all(r, r.type
-                in ['A','AAAA','SRV'])
+              rule: self.owner.kind != 'GameServer' || !has(self.records) || self.records.all(r,
+                r.type in ['A','AAAA','SRV'])
             - message: owner.name is required for GameServer record sets
               rule: self.owner.kind != 'GameServer' || (has(self.owner.name) && size(self.owner.name)
                 > 0)

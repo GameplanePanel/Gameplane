@@ -87,7 +87,7 @@ type DNSRecordOwner struct {
 }
 
 // DNSRecordSetSpec is the desired records of one owner.
-// +kubebuilder:validation:XValidation:rule="self.owner.kind != 'GameServer' || self.records.all(r, r.type in ['A','AAAA','SRV'])",message="GameServer record sets may only contain A, AAAA and SRV records"
+// +kubebuilder:validation:XValidation:rule="self.owner.kind != 'GameServer' || !has(self.records) || self.records.all(r, r.type in ['A','AAAA','SRV'])",message="GameServer record sets may only contain A, AAAA and SRV records"
 // +kubebuilder:validation:XValidation:rule="self.owner.kind != 'GameServer' || (has(self.owner.name) && size(self.owner.name) > 0)",message="owner.name is required for GameServer record sets"
 // +kubebuilder:validation:XValidation:rule="self.owner.kind != 'Admin' || (has(self.zone) && size(self.zone) > 0)",message="zone is required for Admin record sets"
 type DNSRecordSetSpec struct {

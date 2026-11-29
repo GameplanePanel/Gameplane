@@ -22,13 +22,13 @@ const defaultDNSRecordTTL int32 = 300
 
 // dnsPortPublication is how one advertised template port can be reached from
 // outside the cluster. ip or hostAddr is set when an address is known; port is
-// the public port (0 when unknown); reason explains why nothing is published.
+// the public port (0 when unknown); why explains the gap when nothing is published.
 type dnsPortPublication struct {
 	name     string
 	ip       string
 	hostAddr string
 	port     int32
-	reason   string
+	why      string
 }
 
 // desiredDNSRecords returns the records a game server publishes for its
@@ -73,7 +73,7 @@ func desiredDNSRecords(
 		pub := resolveDNSPortPublication(gs, p, endpoints, svc, nodeIP)
 		pubs[p.Name] = pub
 		if pub.ip == "" && pub.hostAddr == "" {
-			addReason(pub.reason)
+			addReason(pub.why)
 		}
 	}
 
@@ -106,7 +106,7 @@ func desiredDNSRecords(
 		}
 		if pub.ip == "" && pub.hostAddr == "" {
 			// The port has no address; its reason was reported above.
-			addReason(pub.reason)
+			addReason(pub.why)
 			continue
 		}
 		if pub.port == 0 {
@@ -121,7 +121,7 @@ func desiredDNSRecords(
 		case pub.ip == "" && pub.hostAddr != "" && pub.hostAddr == hostname:
 		default:
 			if pub.ip == "" {
-				addReason(cmp.Or(pub.reason, "Not published: address is a hostname"))
+				addReason(cmp.Or(pub.why, "Not published: address is a hostname"))
 			} else {
 				addReason(fmt.Sprintf("Not published: %s address differs from %s", pub.name, hostname))
 			}
@@ -171,7 +171,7 @@ func resolveDNSPortPublication(
 			continue
 		}
 		if net.ParseIP(ep.Host) == nil {
-			pub.reason = "Not published: tunnel address is a hostname"
+			pub.why = "Not published: tunnel address is a hostname"
 			return pub
 		}
 		pub.ip = ep.Host
@@ -181,7 +181,7 @@ func resolveDNSPortPublication(
 
 	if gs.Spec.Networking.Expose == "Hostport" {
 		if nodeIP == "" {
-			pub.reason = "Not published: node address unknown"
+			pub.why = "Not published: node address unknown"
 			return pub
 		}
 		// The pod binds hostPort = containerPort for advertised ports, so the
@@ -192,7 +192,7 @@ func resolveDNSPortPublication(
 	}
 
 	if svc == nil {
-		pub.reason = "Not published: service not ready"
+		pub.why = "Not published: service not ready"
 		return pub
 	}
 	var servicePort *corev1.ServicePort
@@ -220,18 +220,18 @@ func resolveDNSPortPublication(
 			}
 		}
 		if pub.ip == "" && pub.hostAddr == "" {
-			pub.reason = "Not published: load balancer has no address"
+			pub.why = "Not published: load balancer has no address"
 			return pub
 		}
 		if pub.ip == "" {
-			pub.reason = "Not published: address is a hostname"
+			pub.why = "Not published: address is a hostname"
 		}
 		if servicePort != nil {
 			pub.port = servicePort.Port
 		}
 	case corev1.ServiceTypeNodePort:
 		if nodeIP == "" {
-			pub.reason = "Not published: node address unknown"
+			pub.why = "Not published: node address unknown"
 			return pub
 		}
 		pub.ip = nodeIP
@@ -239,7 +239,7 @@ func resolveDNSPortPublication(
 			pub.port = servicePort.NodePort
 		}
 	default:
-		pub.reason = "Not published: not reachable from outside"
+		pub.why = "Not published: not reachable from outside"
 		return pub
 	}
 	return pub
