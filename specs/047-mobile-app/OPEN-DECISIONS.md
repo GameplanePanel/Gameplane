@@ -1,6 +1,6 @@
 # Open decisions: spec 047 Android and iOS app
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is settled. Planning raised OD-6 to OD-8 on 2026-11-29, asked as decision cards; OD-6 and OD-7 are settled; OD-8 is open. The plan is written on its recommended option.
+Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is settled. Planning raised OD-6 to OD-8 on 2026-11-29, asked as decision cards; OD-6 to OD-8 are settled. No decision is open.
 
 ## OD-1: What does "direct GPU render to Electron or other web tech" mean? (SETTLED: A, valgul 2026-11-29)
 
@@ -70,7 +70,9 @@ Research R2. Android and iOS draw home-screen widgets themselves, from their own
 
 **Settled (valgul, decision card 2026-11-29):** A, "Accept two small layouts": the widget layout is a small Kotlin part and a small Swift part; data, access checks and refresh stay shared. FR-001 carries this exception.
 
-## OD-8: Where does the app's source live? (OPEN)
+## OD-8: Where does the app's source live? (SETTLED: A, valgul 2026-11-29)
 
 - A. A new repository `GameplanePanel/mobile` (valgul creates it). (Recommended: own toolchain, own CI with a macOS runner, own releases and F-Droid recipe; nothing in the chart builds it. The API additions and the alert relay stay in the Gameplane repository.)
 - B. A `mobile/` folder in the Gameplane repository. One repository, but every Gameplane PR carries the app's CI rules and F-Droid would build from the whole monorepo.
+
+**Settled (valgul, decision card 2026-11-29):** A, "New repo GameplanePanel/mobile". valgul creates the repository; the API additions and the alert relay stay in the Gameplane repository.

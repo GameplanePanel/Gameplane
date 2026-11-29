@@ -2,7 +2,7 @@
 
 **Branch**: `spec-047/mobile-app` | **Date**: 2026-11-29 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/047-mobile-app/spec.md` (OD-1 to OD-5 settled). Planning raised OD-6 (toolkit; settled: Flutter, valgul 2026-11-29), OD-7 (native widget views; settled: accepted, valgul 2026-11-29) and OD-8 (where the app's source lives), which is open and asked as a decision card on 2026-11-29. This plan is written on OD-8's recommended option and changes if valgul chooses otherwise.
+**Input**: Feature specification from `specs/047-mobile-app/spec.md` (OD-1 to OD-5 settled). Planning raised OD-6 (toolkit; settled: Flutter, valgul 2026-11-29), OD-7 (native widget views; settled: accepted, valgul 2026-11-29) and OD-8 (where the app's source lives; settled: new repository `GameplanePanel/mobile`, valgul 2026-11-29). No decision is open.
 
 ## Summary
 

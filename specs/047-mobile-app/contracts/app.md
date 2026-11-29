@@ -1,6 +1,6 @@
 # Contract: the app
 
-Written on OD-6 (Flutter) and OD-7 (native widget views), both settled, and on the recommended option of OD-8 (own repository); see `OPEN-DECISIONS.md`.
+Written on OD-6 (Flutter), OD-7 (native widget views) and OD-8 (own repository `GameplanePanel/mobile`), all settled; see `OPEN-DECISIONS.md`.
 
 ## Screens (all designed in `mobile.fig` first)
 

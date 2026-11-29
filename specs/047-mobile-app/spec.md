@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Planned (OD-1 to OD-5 settled; planning raised OD-6 and OD-7, settled, and OD-8, open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Planned (OD-1 to OD-5 settled; planning raised OD-6 to OD-8, settled; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -263,6 +263,6 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - iOS has no public store listing (OD-4): an iPhone user installs the GitHub build by signing it with their own Apple account. With a free Apple account the signature must be renewed every 7 days and Apple does not allow push alerts at all; a paid Apple developer account lifts both limits. The project cannot change these Apple rules.
 - The app supports the two most recent major versions of each platform at release time.
 - The app's screens are designed before they are built, in their own design file with an export in git, under the same design-first rule as the dashboard; planning says where the file lives.
-- The app lives in its own repository under GameplanePanel (planning confirms), is open source under the project licence, and has automated end-to-end coverage against a real panel like every other feature.
+- The app lives in its own repository `GameplanePanel/mobile` (OD-8), is open source under the project licence, and has automated end-to-end coverage against a real panel like every other feature.
 - The app shows no advertising, has no analytics of its own, and takes no part in the panel's usage telemetry.
 - Depends on spec 039 (per-server access) only in that the app shows whatever rights the panel reports; it does not wait for 039.
