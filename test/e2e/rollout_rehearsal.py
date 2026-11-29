@@ -73,6 +73,16 @@ class Fixture(Cluster):
     def read(self, name, *cmd):
         return command([*self.k, "exec", name+"-0", "-c", "game", "--", *cmd])
 
+    def reset_clone_field(self, uid, path, value):
+        # These manual resets between fixture scenarios may race status writes.
+        # Guard the original clone and its spec, which are the inputs to the reset.
+        name = self.plan["canary"]["name"]
+        metadata = self.server(name)["metadata"]
+        ops = [{"op": "test", "path": "/metadata/uid", "value": uid},
+               {"op": "test", "path": "/metadata/generation", "value": metadata["generation"]},
+               {"op": "add", "path": path, "value": value}]
+        command([*self.k, "patch", "gameservers.gameplane.local", name, "--type=json", "-p", json.dumps(ops)])
+
 def target(cluster, name):
     pod = cluster.get("pod", name+"-0")
     volumes = {v["name"]: v["persistentVolumeClaim"]["claimName"] for v in pod["spec"]["volumes"]
@@ -152,6 +162,7 @@ def run(context, prefix, join):
         for name in (source, clone):
             cluster.baseline_ready(name, rev)
         plan["canary"], plan["targets"] = target(cluster, clone), [target(cluster, source)]
+        clone_uid = cluster.server(clone)["metadata"]["uid"]
         held_pod = cluster.get("pod", source+"-0")["metadata"]["uid"]
         held_claims = cluster.claims(cluster.server(source))
         for scenario in ("compatible", "restore-required", "build-drift", "bad-join", "bad-image"):
@@ -192,7 +203,7 @@ def run(context, prefix, join):
                 # case. This remains outside the halted production rollout.
                 cluster.reject_join_revision = None
                 require(cluster.installed(base) == plan["baseline"], "manual reset selected another baseline")
-                cluster.patch(cluster.server(clone), {"/spec/templateRollout/requestedRevision": rev})
+                cluster.reset_clone_field(clone_uid, "/spec/templateRollout/requestedRevision", rev)
                 cluster.baseline_ready(clone, rev)
             elif scenario == "bad-image":
                 cluster.timeout = 90
@@ -233,10 +244,9 @@ def run(context, prefix, join):
                             timeout=190)
                     # Boot the clone with the original installer and verify the failed
                     # restore never deleted data that was absent from the snapshot.
-                    gs = cluster.server(clone)
-                    cluster.patch(gs, {"/spec/suspend": True})
-                    cluster.wait_server(clone, gs["metadata"]["uid"], rev, suspended=True)
-                    cluster.patch(cluster.server(clone), {"/spec/suspend": False})
+                    cluster.reset_clone_field(clone_uid, "/spec/suspend", True)
+                    cluster.wait_server(clone, clone_uid, rev, suspended=True)
+                    cluster.reset_clone_field(clone_uid, "/spec/suspend", False)
                     cluster.baseline_ready(clone, rev)
                     require(cluster.read(clone, "cat", "/data/pre-copy-marker") == "untouched",
                             "refused restore wrote to the clone")
