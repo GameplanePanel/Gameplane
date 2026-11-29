@@ -12,8 +12,6 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.consoleMode) || self.consoleMode != 'rcon' || (has(self.rcon) && (!has(self.rcon.protocol) || self.rcon.protocol != 'none'))",message="consoleMode 'rcon' requires spec.rcon with a protocol other than 'none'"
 // +kubebuilder:validation:XValidation:rule="!has(self.capabilities) || !has(self.capabilities.mods) || !has(self.capabilities.mods.loaders) || size(self.capabilities.mods.loaders) == 0 || (has(self.versions) && size(self.versions) > 0)",message="capabilities.mods.loaders requires a non-empty spec.versions catalog (a mod loader is selected by versions[].loader)"
 // +kubebuilder:validation:XValidation:rule="!has(self.capabilities) || !has(self.capabilities.backupFlush) || (self.game == 'minecraft-java' && has(self.rcon) && (!has(self.rcon.protocol) || self.rcon.protocol != 'none'))",message="backupFlush requires Minecraft Java with RCON enabled"
-// +kubebuilder:validation:XValidation:rule="!has(self.srv) || self.srv.all(s, has(self.ports) && self.ports.exists(p, p.name == s.port && p.advertise))",message="srv[].port must name an advertised spec.ports entry"
-// +kubebuilder:validation:XValidation:rule="!has(self.srv) || self.srv.all(s, self.srv.exists_one(o, o.service == s.service && o.protocol == s.protocol))",message="srv (service, protocol) pairs must be unique"
 type GameTemplateSpec struct {
 	// DisplayName is a human-friendly label shown in the dashboard.
 	// +kubebuilder:validation:MinLength=1
@@ -101,8 +99,16 @@ type GameTemplateSpec struct {
 	Ports []GamePort `json:"ports,omitempty"`
 
 	// SRV declares DNS SRV records Gameplane publishes for servers of this
-	// template (spec 046). Each entry points at an advertised port.
+	// template (spec 046). Each entry points at an advertised port, and a
+	// (service, protocol) pair appears at most once. The port reference is
+	// not checked at admission (a rule over spec.ports exceeds the CRD's
+	// validation cost budget): gp-module validate rejects it, and the
+	// operator publishes no SRV record for an entry whose port is missing or
+	// not advertised, with the reason in the server's status.dns.
 	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=service
+	// +listMapKey=protocol
 	// +optional
 	SRV []GameTemplateSRV `json:"srv,omitempty"`
 
@@ -1071,6 +1077,7 @@ type LifecycleSpec struct {
 type GameTemplateSRV struct {
 	// Service is the RFC 6335 service name without the leading underscore
 	// (for example "minecraft").
+	// +kubebuilder:validation:MaxLength=15
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`
 	Service string `json:"service"`
 
@@ -1080,6 +1087,7 @@ type GameTemplateSRV struct {
 
 	// Port is the name of an advertised spec.ports entry.
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
 	Port string `json:"port"`
 
 	// Priority is the SRV priority.

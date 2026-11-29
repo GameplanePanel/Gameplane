@@ -90,4 +90,4 @@ spec:
     - {service: minecraft, protocol: tcp, port: game, priority: 0, weight: 0}
 ```
 
-CEL: `port` must name an entry of `spec.ports` with `advertise: true`; `(service, protocol)` unique; at most 8 entries.
+Validation: `(service, protocol)` unique (list map keys); at most 8 entries. `port` must name an entry of `spec.ports` with `advertise: true`: this is checked by `gp-module validate` and by the operator at publish time (no SRV record, reason in `status.dns`), not at admission, because a CEL rule over the unbounded `spec.ports` list exceeds the API server's CRD validation cost budget (found in CI on PR #1171).

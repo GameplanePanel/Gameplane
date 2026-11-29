@@ -2422,13 +2422,19 @@ spec:
               srv:
                 description: |-
                   SRV declares DNS SRV records Gameplane publishes for servers of this
-                  template (spec 046). Each entry points at an advertised port.
+                  template (spec 046). Each entry points at an advertised port, and a
+                  (service, protocol) pair appears at most once. The port reference is
+                  not checked at admission (a rule over spec.ports exceeds the CRD's
+                  validation cost budget): gp-module validate rejects it, and the
+                  operator publishes no SRV record for an entry whose port is missing or
+                  not advertised, with the reason in the server's status.dns.
                 items:
                   description: GameTemplateSRV declares one DNS SRV record for a template
                     port.
                   properties:
                     port:
                       description: Port is the name of an advertised spec.ports entry.
+                      maxLength: 63
                       minLength: 1
                       type: string
                     priority:
@@ -2449,6 +2455,7 @@ spec:
                       description: |-
                         Service is the RFC 6335 service name without the leading underscore
                         (for example "minecraft").
+                      maxLength: 15
                       pattern: ^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$
                       type: string
                     weight:
@@ -2465,6 +2472,10 @@ spec:
                   type: object
                 maxItems: 8
                 type: array
+                x-kubernetes-list-map-keys:
+                - service
+                - protocol
+                x-kubernetes-list-type: map
               storage:
                 description: Storage describes the default persistent storage layout.
                 properties:
@@ -2836,12 +2847,6 @@ spec:
               rule: '!has(self.capabilities) || !has(self.capabilities.backupFlush)
                 || (self.game == ''minecraft-java'' && has(self.rcon) && (!has(self.rcon.protocol)
                 || self.rcon.protocol != ''none''))'
-            - message: srv[].port must name an advertised spec.ports entry
-              rule: '!has(self.srv) || self.srv.all(s, has(self.ports) && self.ports.exists(p,
-                p.name == s.port && p.advertise))'
-            - message: srv (service, protocol) pairs must be unique
-              rule: '!has(self.srv) || self.srv.all(s, self.srv.exists_one(o, o.service
-                == s.service && o.protocol == s.protocol))'
           status:
             description: |-
               GameTemplateStatus is intentionally minimal — templates are mostly
