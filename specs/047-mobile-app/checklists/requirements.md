@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain (FR-028 and FR-037 wait on OD-4 and OD-5)
+- [x] No [NEEDS CLARIFICATION] markers remain (OD-1 to OD-5 settled by valgul 2026-11-29)
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -33,4 +33,4 @@
 
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
 - "No embedded browser" (FR-002) and "one shared source" (FR-001) are constraints from the feature description, not a toolkit choice; no toolkit is named.
-- OD-1 to OD-3 settled by valgul 2026-11-29. Two decisions are open in `OPEN-DECISIONS.md` (OD-4 and OD-5), asked as decision cards on 2026-11-29.
+- OD-1 to OD-5 settled by valgul 2026-11-29 (`OPEN-DECISIONS.md`). No decision is open.

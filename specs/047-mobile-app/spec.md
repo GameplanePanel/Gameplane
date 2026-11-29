@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft (OD-1 to OD-4 settled; OD-5 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Specified (OD-1 to OD-5 settled; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -78,7 +78,7 @@ A server owner opens the console of a running server on the phone, reads the liv
 
 ### User Story 4 - Know when something goes wrong (Priority: P2)
 
-A server owner is told on the phone when one of their servers fails, comes back, or a backup fails, without having the app open. Alerts come from an alert relay that is part of the Gameplane install and is off until the admin turns it on (OD-3, settled). How the relay reaches a closed app on an iPhone is OD-5.
+A server owner is told on the phone when one of their servers fails, comes back, or a backup fails, without having the app open. Alerts come from an alert relay that is part of the Gameplane install and is off until the admin turns it on (OD-3, settled). On an iPhone, alerts reach a closed app only when the admin gave the relay their own Apple push key and signed the app for their users; otherwise iPhones get alerts while the app is open (OD-5, settled).
 
 **Why this priority**: An alert is what a website cannot give. It needs the admin to turn the relay on, so it follows the core screens.
 
@@ -91,6 +91,8 @@ A server owner is told on the phone when one of their servers fails, comes back,
 3. **Given** a locked phone, **When** an alert is shown, **Then** it names the server and the event and nothing else from the panel.
 4. **Given** a user who turned alerts off, signed out, or lost access to a server, **When** an event happens, **Then** that device gets no alert for it.
 5. **Given** an install whose admin has not turned the relay on, **When** a user opens the alert settings in the app, **Then** the app says alerts are not available on this panel and nothing is sent anywhere.
+6. **Given** an iPhone on an install without an admin Apple key, **When** the user turns alerts on, **Then** the app says alerts arrive only while it is open, and they do.
+7. **Given** an install whose admin set their own Apple push key and an iPhone running the app signed by that admin, **When** a server fails while the app is closed, **Then** the iPhone shows the alert within 2 minutes.
 
 ---
 
@@ -170,7 +172,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **FR-001**: The app MUST run on Android and iOS phones and tablets from one shared source: every screen and every rule is written once.
 - **FR-002**: The app MUST draw its own interface and MUST NOT contain an embedded browser or show any Gameplane screen as a web page (OD-1).
 - **FR-003**: The app MUST get all data and do all actions through the Gameplane API of the panel the user added. It MUST NOT load, embed, scrape or depend on the web dashboard, and MUST work when only the API is reachable.
-- **FR-004**: The app MUST NOT send panel addresses, account names, server names or any panel data to anyone but the user's own panel, except what alert delivery on iOS needs under OD-5.
+- **FR-004**: The app MUST NOT send panel addresses, account names, server names or any panel data to anyone but the user's own panel, except, when the admin set up iOS closed-app alerts, the wake message that install sends to Apple with the admin's own key (FR-037).
 
 **Connect and sign in**
 
@@ -198,7 +200,10 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **FR-020**: The Gameplane install MUST include an alert relay that the admin can turn on at install or upgrade time and that is off by default. When it is on, alerts for the app come from that relay; when it is off, the install sends no app alerts and contacts no alert service (OD-3).
 - **FR-035**: The app MUST learn from the panel whether alerts are available and register the device with that panel's relay only when the user turns alerts on; signing out, revoking the device or turning alerts off MUST remove the registration.
 - **FR-036**: On Android, alerts MUST reach a closed app from the install's own relay without any service run by the Gameplane project.
-- **FR-037**: How the relay reaches a closed app on iOS follows OD-5. [NEEDS CLARIFICATION: iOS alert delivery, OD-5]
+- **FR-037**: On iOS, the app MUST show alerts while it is open on every install with the relay on. Alerts to a closed app on iOS MUST work when, and only when, the admin has given the relay their own Apple push key and the user runs a copy of the app signed by that admin's Apple developer account; the project runs no service and holds no Apple key for this (OD-5).
+- **FR-040**: The admin's Apple push key MUST be kept like other install secrets: set by the admin, never readable back through the dashboard or API (only "set" or "not set"), and used only to wake that install's own devices.
+- **FR-041**: The iOS app MUST tell the user plainly which of the two cases applies on this device ("alerts while the app is open" or "alerts also when closed") and never offer a closed-app alert switch that cannot work.
+- **FR-042**: The project's documentation MUST explain how an admin sets up closed-app alerts for iOS: what Apple account is needed, how to sign the app for their users, and how to give the key to the relay.
 - **FR-021**: When alerts exist, users MUST be able to turn them on and off per device and per kind of event, and a device MUST only get alerts for servers its user may see at the time of the event.
 - **FR-022**: An alert MUST carry no more than the server's name and the event.
 
@@ -237,7 +242,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **SC-001**: A new user goes from opening the app for the first time to seeing their server list in under 2 minutes, knowing only the panel address and their account.
 - **SC-002**: A signed-in user restarts a server in under 15 seconds from opening the app.
 - **SC-003**: The server list appears in under 2 seconds on a normal mobile connection, and scrolling and screen changes stay smooth on a five-year-old mid-range phone.
-- **SC-004**: Every screen and feature exists on both Android and iOS in every release; no feature ships on one platform only.
+- **SC-004**: Every screen and feature exists on both Android and iOS in every release; no feature ships on one platform only. The one exception is alerts to a closed app, which on iOS need the admin setup of FR-037.
 - **SC-005**: With the web dashboard switched off and the API reachable, every feature of the app still works.
 - **SC-006**: A revoked device can do nothing on the panel within 1 minute of revocation.
 - **SC-007**: On an install with the relay on, 95% of server-failure alerts reach the phone within 2 minutes.

@@ -1,6 +1,6 @@
 # Open decisions: spec 047 Android and iOS app
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is open.
+Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is settled. No decision is open.
 
 ## OD-1: What does "direct GPU render to Electron or other web tech" mean? (SETTLED: A, valgul 2026-11-29)
 
@@ -40,10 +40,12 @@ Android and iOS only deliver an alert to a closed app through Google's and Apple
 
 **Settled (valgul, thread 2026-11-29):** "android github ,f droid / ios release on github nothing public beside". Android: signed package on GitHub releases, plus F-Droid. iOS: a build on GitHub releases only; no App Store, no TestFlight. Options A to C above are superseded. Consequence on iOS, set by Apple and not by this spec: each user signs the GitHub build with their own Apple account (free account: renew every 7 days, no push alerts allowed; paid developer account: one year, push allowed).
 
-## OD-5: How does the install's relay reach a closed app on an iPhone? (OPEN)
+## OD-5: How does the install's relay reach a closed app on an iPhone? (SETTLED: C, valgul 2026-11-29)
 
 Raised by the OD-3 answer. Android lets an app receive alerts from any server, so the relay in the chart is enough there. iOS delivers an alert to a closed app only through Apple's push service, and Apple accepts messages for an app only from whoever holds that app's Apple push key. The key is a secret of the publisher, so it cannot be shipped in a public Helm chart.
 
 - A. (No longer possible after OD-4: with no project-published iOS app there is no project Apple key, and each user's self-signed copy is a different app to Apple.) A small forwarder run by the Gameplane project holds the Apple key. The install's relay sends it only "wake device X", with no panel address, server name or text; the iPhone app then fetches the alert from its own panel.
 - B. No closed-app alerts on iOS in the first release: iPhones get alerts only while the app is open, plus the widgets. Android gets full alerts. Nothing is run by the project. (Recommended: the only choice that works for every iPhone user under OD-4.)
 - C. B, plus: an admin with a paid Apple developer account can give the relay their own Apple push key and sign the iOS app for their users themselves; then their iPhones get closed-app alerts. More to build and document, used by few.
+
+**Settled (valgul, decision card 2026-11-29):** C, asked on the card as "Also allow admin's own Apple key" (the card offered B and C only, A being ruled out by OD-4). iPhones get alerts while the app is open on every install with the relay on. An admin with a paid Apple developer account can give the relay their own Apple push key and sign the iOS app for their users; those iPhones also get alerts when the app is closed. The project runs no service and holds no Apple key.
