@@ -92,6 +92,7 @@ and every resumed restore pass still verifies the workload fence and live writer
 - **Scheduled backups:** parse cron expressions, create Backup objects on schedule, apply retention rules (keep-daily, keep-hourly, etc.), and report schedule validity and retention status.
 - **Remote cluster health:** periodically probe Kubernetes clusters reachable via kubeconfig Secrets, report connectivity and API-server health.
 - **Agent orchestration:** generate per-GameServer mTLS certificates, bind RBAC to agents, expose operator-to-agent RPC for quiesce/unquiesce during backup.
+- **Backup cleanup:** the UID-bound GameServer owner records the original game process and any outstanding autosave resume. The operator retries that obligation across restarts and records the verified outcome before releasing the owner. Kubernetes admission restricts Backup and Restore lifecycle annotations to the operator service account in managed game namespaces.
 - **Fleet observability:** expose Prometheus metrics summarizing GameServer and Backup phases across the entire fleet.
 - **CRD codegen:** curate operator/api/v1alpha1 type definitions; `make generate && make manifests` regenerates deepcopy, RBAC, and CRD YAML whenever types change.
 
