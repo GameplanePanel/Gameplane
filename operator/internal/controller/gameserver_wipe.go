@@ -179,6 +179,9 @@ func (r *GameServerReconciler) advanceWipe(ctx context.Context, gs *gameplanev1a
 	if live.ResourceVersion != gs.ResourceVersion || !live.Spec.Suspend {
 		return nil
 	}
+	if err := stampRecoveryDataRevision(ctx, r.Client, r.wipeReader(), &live, wipeGuardAnnotation, guard); err != nil {
+		return err
+	}
 	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}

@@ -44,9 +44,16 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 	}
 	reader := r.backupAPIReader()
 	if b.Spec.VolumePolicy == "all-data" {
-		manifest, err := recoveryLayout(ctx, reader, gs)
+		manifest, err := captureRecoveryLayout(ctx, reader, gs)
 		if err != nil {
 			return err
+		}
+		op, _, err := lifecycleOwner(gs)
+		if err != nil {
+			return err
+		}
+		if op.Kind == "Backup" && op.UID == b.UID && op.StoppedBackup != nil && op.StoppedBackup.Runtime != nil {
+			manifest.Runtime = op.StoppedBackup.Runtime.DeepCopy()
 		}
 		now := metav1.Now()
 		manifest.RecordedAt = &now

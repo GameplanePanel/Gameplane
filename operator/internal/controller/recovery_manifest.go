@@ -56,6 +56,14 @@ func validateRecoveryManifest(m *v1.BackupCaptureManifest) error {
 
 // Read the frozen StatefulSet rather than rebuilding a layout from today's catalog.
 func recoveryLayout(ctx context.Context, reader client.Reader, gs *v1.GameServer) (*v1.BackupCaptureManifest, error) {
+	return readRecoveryLayout(ctx, reader, gs, false)
+}
+
+func captureRecoveryLayout(ctx context.Context, reader client.Reader, gs *v1.GameServer) (*v1.BackupCaptureManifest, error) {
+	return readRecoveryLayout(ctx, reader, gs, true)
+}
+
+func readRecoveryLayout(ctx context.Context, reader client.Reader, gs *v1.GameServer, capture bool) (*v1.BackupCaptureManifest, error) {
 	tmpl, err := effectiveGameTemplate(ctx, reader, gs)
 	if err != nil {
 		return nil, err
@@ -78,6 +86,10 @@ func recoveryLayout(ctx context.Context, reader client.Reader, gs *v1.GameServer
 	m := &v1.BackupCaptureManifest{State: "Recorded", FormatVersion: 2, VolumePolicy: "all-data", ServerUID: string(gs.UID), Strategy: "restic-snapshot", LayoutSource: "StatefulSet", TemplateName: tmpl.Name, TemplateRevision: revision, GameVersion: gs.Spec.Version}
 	if ver != nil {
 		m.GameVersion = ver.ID
+	}
+	m.Runtime, err = recoveryImage(ctx, reader, gs, &ss, resolveImage(gs, tmpl, ver), capture)
+	if err != nil {
+		return nil, err
 	}
 	declared := map[string]v1.BackupVolumeCoverage{gs.Name + "-data": {LogicalName: "primary", Classification: "data", MountPaths: []string{effectiveMountPath(tmpl)}}}
 	for _, extra := range effectiveExtraVolumes(gs, tmpl) {
@@ -174,12 +186,16 @@ func (r *BackupReconciler) validateBackupRecoveryLayout(ctx context.Context, b *
 	if err := validateRecoveryManifest(b.Status.CaptureManifest); err != nil {
 		return err
 	}
-	current, err := recoveryLayout(ctx, r.backupAPIReader(), gs)
+	current, err := captureRecoveryLayout(ctx, r.backupAPIReader(), gs)
 	if err != nil {
 		return err
 	}
 	if !sameRecoveryLayout(b.Status.CaptureManifest, current) {
 		return fmt.Errorf("capture layout or claim identity changed after admission")
+	}
+	saved := b.Status.CaptureManifest.Runtime
+	if b.Spec.PowerPolicy != "stop-copy-restart" && saved != nil && current.Runtime.ImageID != "" && (saved.Image != current.Runtime.Image || saved.ImageID != current.Runtime.ImageID) {
+		return fmt.Errorf("game image changed after capture admission")
 	}
 	return nil
 }

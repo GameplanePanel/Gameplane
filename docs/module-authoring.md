@@ -1302,6 +1302,23 @@ different port for the game and remap it at the game's own config
 layer where possible — the agent's ports are not configurable per
 template today.
 
+### Installed game build
+
+For SteamCMD games, the backup worker can read a single
+`steamapps/appmanifest_<appid>.acf` directly beneath the primary volume root.
+It records the App ID and build ID from a completed installation. Multiple
+installations on one volume leave the writer ambiguous.
+
+A module can identify its writer by placing a regular file called
+`.gameplane-build-id` at the primary volume root. After a successful install
+or update, atomically replace the file with the build identifier or artifact
+checksum verified by the installer, before the game opens the world. Use one
+token of up to 128 characters, starting with a letter or digit and containing
+only ASCII letters, digits, dots, underscores, colons, plus signs or hyphens.
+The marker takes precedence over a Steam manifest. Use a value that changes
+when the installed artifact changes. Keep the artifact or record how to fetch
+that exact build, including how to disable automatic updates on recovery.
+
 ### Capabilities (moderation + backup quiesce)
 
 Minecraft Java authors can opt into a checkpoint while writes stay enabled

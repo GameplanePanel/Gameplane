@@ -18,17 +18,22 @@ import (
 // This record lives on the arbitration object, including during orphan transfer.
 // Admitted is persisted atomically with ownership; Stopping precedes any stop RPC.
 type stoppedBackup struct {
-	Stage          string                    `json:"stage"`
-	WasRunning     bool                      `json:"wasRunning"`
-	Generation     int64                     `json:"generation"`
-	Suspend        bool                      `json:"suspend"`
-	Idle           string                    `json:"idle,omitempty"`
-	Restart        string                    `json:"restart,omitempty"`
-	Wake           string                    `json:"wake,omitempty"`
-	WorkloadUID    types.UID                 `json:"workloadUID,omitempty"`
-	OriginalPodUID types.UID                 `json:"originalPodUID,omitempty"`
-	Deadline       string                    `json:"deadline,omitempty"`
-	Claims         []v1.BackupVolumeCoverage `json:"claims,omitempty"`
+	Stage            string                      `json:"stage"`
+	WasRunning       bool                        `json:"wasRunning"`
+	Generation       int64                       `json:"generation"`
+	Suspend          bool                        `json:"suspend"`
+	Idle             string                      `json:"idle,omitempty"`
+	Restart          string                      `json:"restart,omitempty"`
+	Wake             string                      `json:"wake,omitempty"`
+	WorkloadUID      types.UID                   `json:"workloadUID,omitempty"`
+	OriginalPodUID   types.UID                   `json:"originalPodUID,omitempty"`
+	GameContainerID  string                      `json:"gameContainerID,omitempty"`
+	GameRestartCount *int32                      `json:"gameRestartCount,omitempty"`
+	WriterChanged    bool                        `json:"writerChanged,omitempty"`
+	WriterTerminated bool                        `json:"writerTerminated,omitempty"`
+	Runtime          *v1.RecoveryRuntimeIdentity `json:"runtime,omitempty"`
+	Deadline         string                      `json:"deadline,omitempty"`
+	Claims           []v1.BackupVolumeCoverage   `json:"claims,omitempty"`
 }
 
 func newStoppedBackup(gs *v1.GameServer) *stoppedBackup {
@@ -57,11 +62,12 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 	if s.Stage == "Admitted" {
 		// Select coverage before the first stop; failures cannot interrupt a running game.
 		if b.Spec.VolumePolicy == "all-data" {
-			m, err := recoveryLayout(ctx, r.backupAPIReader(), gs)
+			m, err := captureRecoveryLayout(ctx, r.backupAPIReader(), gs)
 			if err != nil {
 				return false, fmt.Errorf("%w: %w", errBackupSourceChanged, err)
 			}
 			s.Claims = m.Volumes
+			s.Runtime = m.Runtime
 		} else {
 			s.Claims = []v1.BackupVolumeCoverage{{ClaimName: gs.Name + "-data", Included: true}}
 		}
@@ -75,6 +81,21 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 				return false, fmt.Errorf("%w: original pod owner", errBackupSourceChanged)
 			}
 			s.OriginalPodUID = pod.UID
+			if b.Spec.VolumePolicy == "all-data" {
+				// Bind the writer to the same Pod UID we are about to drain.
+				s.Runtime = &v1.RecoveryRuntimeIdentity{}
+				if game := stoppedGameContainer(&pod); game != nil && game.ContainerID != "" {
+					s.GameContainerID = game.ContainerID
+					s.GameRestartCount = &game.RestartCount
+				}
+				for _, claim := range s.Claims {
+					if claim.LogicalName == "primary" {
+						if game, _ := podGameImage(&pod, &ss, claim.ClaimName, claim.ClaimUID); game != nil {
+							s.Runtime.Image, s.Runtime.ImageID = game.Image, game.ImageID
+						}
+					}
+				}
+			}
 		}
 		s.WorkloadUID = ss.UID
 		s.Deadline = b.Annotations[backupPreparationDeadlineAnnotation]
@@ -85,6 +106,29 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 	if s.WorkloadUID != ss.UID {
 		return false, fmt.Errorf("%w: stopped workload replaced", errBackupSourceChanged)
 	}
+	if b.Spec.VolumePolicy == "all-data" && s.Stage == "Stopping" {
+		if s.WriterChanged {
+			return false, fmt.Errorf("%w: game writer changed while stopping", errBackupSourceChanged)
+		}
+		var pod corev1.Pod
+		err := r.backupAPIReader().Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod)
+		if err == nil {
+			if !metav1.IsControlledBy(&pod, &ss) || s.writerChanged(&pod) {
+				return false, fmt.Errorf("%w: game writer changed while stopping", errBackupSourceChanged)
+			}
+			game := stoppedGameContainer(&pod)
+			if !s.WriterTerminated && ss.Spec.Replicas != nil && *ss.Spec.Replicas == 0 && s.sameContainer(game) && game.State.Terminated != nil &&
+				(!pod.DeletionTimestamp.IsZero() || pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded) {
+				// The exact container is terminal and the fenced workload cannot
+				// start a replacement. Preserve this observation across deletion.
+				s.WriterTerminated = true
+				gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
+				return false, r.Update(ctx, gs)
+			}
+		} else if !apierrors.IsNotFound(err) {
+			return false, err
+		}
+	}
 	if ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation {
 		return false, nil
 	}
@@ -92,7 +136,22 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 	if err != nil || !drained {
 		return false, err
 	}
-	if s.Stage != "Drained" {
+	changed := false
+	if b.Spec.VolumePolicy == "all-data" && !s.WriterTerminated {
+		// An absent Pod cannot tell us whether the kubelet restarted its
+		// game between observations. Only a matching frozen immutable
+		// reference survives that gap; it is independent of the CRI ID.
+		var safe v1.RecoveryRuntimeIdentity
+		frozen := gameImage(&ss.Spec.Template.Spec)
+		if s.Runtime != nil && s.Runtime.Image == frozen && recoveryImageDigest.MatchString(frozen) {
+			safe.Image = frozen
+		}
+		if s.Runtime == nil || *s.Runtime != safe {
+			s.Runtime = &safe
+			changed = true
+		}
+	}
+	if s.Stage != "Drained" || changed {
 		s.Stage = "Drained"
 		gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
 		if err := r.Update(ctx, gs); err != nil {
@@ -100,6 +159,33 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 		}
 	}
 	return true, nil
+}
+
+func stoppedGameContainer(pod *corev1.Pod) *corev1.ContainerStatus {
+	for i := range pod.Status.ContainerStatuses {
+		if pod.Status.ContainerStatuses[i].Name == gameContainerName {
+			return &pod.Status.ContainerStatuses[i]
+		}
+	}
+	return nil
+}
+
+func (s *stoppedBackup) writerChanged(pod *corev1.Pod) bool {
+	if pod.UID != s.OriginalPodUID || (s.Runtime != nil && s.Runtime.Image != "" && gameImage(&pod.Spec) != s.Runtime.Image) {
+		return true
+	}
+	game := stoppedGameContainer(pod)
+	if game == nil {
+		return false
+	}
+	return (s.GameRestartCount != nil && game.RestartCount != *s.GameRestartCount) ||
+		(s.GameContainerID != "" && game.ContainerID != "" && game.ContainerID != s.GameContainerID) ||
+		(s.Runtime != nil && s.Runtime.ImageID != "" && game.ImageID != "" && game.ImageID != s.Runtime.ImageID)
+}
+
+func (s *stoppedBackup) sameContainer(game *corev1.ContainerStatus) bool {
+	return game != nil && s.GameContainerID != "" && s.GameContainerID == game.ContainerID &&
+		s.GameRestartCount != nil && *s.GameRestartCount == game.RestartCount
 }
 
 // Cleanup never changes spec or acknowledges a user's pending restart/wake.
@@ -249,12 +335,16 @@ func lifecycleStoppingBackup(op lifecycleOperation) *stoppedBackup {
 	}
 	return nil
 }
-func (r *GameServerReconciler) continueBackupStop(ctx context.Context, gs *v1.GameServer, tmpl *v1.GameTemplate, debt *stoppedBackup) (int32, time.Duration, error) {
+func (r *GameServerReconciler) continueBackupStop(ctx context.Context, gs *v1.GameServer, tmpl *v1.GameTemplate, op lifecycleOperation) (int32, time.Duration, error) {
+	debt := lifecycleStoppingBackup(op)
 	deadline, err := time.Parse(time.RFC3339Nano, debt.Deadline)
 	if err != nil {
 		return 0, 5 * time.Second, fmt.Errorf("invalid persisted backup stop deadline: %w", err)
 	}
 	if !time.Now().Before(deadline) {
+		return 0, 5 * time.Second, nil
+	}
+	if debt.WriterChanged {
 		return 0, 5 * time.Second, nil
 	}
 	// A replacement process must not receive the old process's graceful RPC.
@@ -266,7 +356,22 @@ func (r *GameServerReconciler) continueBackupStop(ctx context.Context, gs *v1.Ga
 	if err != nil {
 		return 0, 0, err
 	}
+	if debt.Runtime != nil && debt.writerChanged(&pod) {
+		// Record a replacement even if the Backup's next read follows Pod
+		// deletion. Keep draining so abort/orphan cleanup can complete.
+		debt.WriterChanged = true
+		gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
+		if err := r.Update(ctx, gs); err != nil {
+			return 0, 0, err
+		}
+		return 0, 5 * time.Second, nil
+	}
 	if debt.OriginalPodUID == "" || pod.UID != debt.OriginalPodUID {
+		return 0, 5 * time.Second, nil
+	}
+	if debt.Runtime != nil && !debt.sameContainer(stoppedGameContainer(&pod)) {
+		// An all-data capture with no identifiable game cannot address a
+		// graceful RPC to its original process. Drain the fenced workload.
 		return 0, 5 * time.Second, nil
 	}
 	replicas, poll, err := r.softStop(ctx, gs, tmpl)

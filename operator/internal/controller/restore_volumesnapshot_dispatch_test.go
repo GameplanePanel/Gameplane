@@ -9,6 +9,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -77,9 +78,15 @@ func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
 			if state == "unbound-deadline" && !strings.Contains(got.Status.Message, "did not bind") {
 				t.Fatalf("missing binding deadline reason: %s", got.Status.Message)
 			}
-			if state == "running" && (got.Annotations[restoreClaimAnnotation] != restoreIdentityJSON("target-data", "claim-uid") ||
-				len(got.Status.Conditions) == 0 || !strings.Contains(got.Status.Conditions[0].Message, rs.Status.SnapshotID)) {
-				t.Fatalf("missing bound claim or snapshot provenance: %+v", got)
+			if state == "running" {
+				completed := meta.FindStatusCondition(got.Status.Conditions, "Completed")
+				if got.Annotations[restoreClaimAnnotation] != restoreIdentityJSON("target-data", "claim-uid") ||
+					completed == nil || completed.Status != metav1.ConditionTrue || !strings.Contains(completed.Message, rs.Status.SnapshotID) {
+					t.Fatalf("missing bound claim or snapshot provenance: %+v", got)
+				}
+				if !meta.IsStatusConditionPresentAndEqual(got.Status.Conditions, "RuntimeCompatible", metav1.ConditionUnknown) {
+					t.Fatalf("expected unknown runtime compatibility for primary-volume snapshot: %+v", got.Status.Conditions)
+				}
 			}
 			if state == "repair-reference" {
 				var copied corev1.Secret
