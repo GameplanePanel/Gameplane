@@ -12,6 +12,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.consoleMode) || self.consoleMode != 'rcon' || (has(self.rcon) && (!has(self.rcon.protocol) || self.rcon.protocol != 'none'))",message="consoleMode 'rcon' requires spec.rcon with a protocol other than 'none'"
 // +kubebuilder:validation:XValidation:rule="!has(self.capabilities) || !has(self.capabilities.mods) || !has(self.capabilities.mods.loaders) || size(self.capabilities.mods.loaders) == 0 || (has(self.versions) && size(self.versions) > 0)",message="capabilities.mods.loaders requires a non-empty spec.versions catalog (a mod loader is selected by versions[].loader)"
 // +kubebuilder:validation:XValidation:rule="!has(self.capabilities) || !has(self.capabilities.backupFlush) || (self.game == 'minecraft-java' && has(self.rcon) && (!has(self.rcon.protocol) || self.rcon.protocol != 'none'))",message="backupFlush requires Minecraft Java with RCON enabled"
+// +kubebuilder:validation:XValidation:rule="!has(self.srv) || self.srv.all(s, has(self.ports) && self.ports.exists(p, p.name == s.port && p.advertise))",message="srv[].port must name an advertised spec.ports entry"
+// +kubebuilder:validation:XValidation:rule="!has(self.srv) || self.srv.all(s, self.srv.exists_one(o, o.service == s.service && o.protocol == s.protocol))",message="srv (service, protocol) pairs must be unique"
 type GameTemplateSpec struct {
 	// DisplayName is a human-friendly label shown in the dashboard.
 	// +kubebuilder:validation:MinLength=1
@@ -97,6 +99,12 @@ type GameTemplateSpec struct {
 	// Ports declares exposed ports on the game container.
 	// +optional
 	Ports []GamePort `json:"ports,omitempty"`
+
+	// SRV declares DNS SRV records Gameplane publishes for servers of this
+	// template (spec 046). Each entry points at an advertised port.
+	// +kubebuilder:validation:MaxItems=8
+	// +optional
+	SRV []GameTemplateSRV `json:"srv,omitempty"`
 
 	// SentinelIsolation restricts a wake sentinel to its own server's advertised
 	// ports. A template that advertises any port gets this by default (a
@@ -1057,6 +1065,36 @@ type LifecycleSpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	Stop []string `json:"stop"`
+}
+
+// GameTemplateSRV declares one DNS SRV record for a template port.
+type GameTemplateSRV struct {
+	// Service is the RFC 6335 service name without the leading underscore
+	// (for example "minecraft").
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`
+	Service string `json:"service"`
+
+	// Protocol is the transport the SRV record names (_service._protocol).
+	// +kubebuilder:validation:Enum=tcp;udp
+	Protocol string `json:"protocol"`
+
+	// Port is the name of an advertised spec.ports entry.
+	// +kubebuilder:validation:MinLength=1
+	Port string `json:"port"`
+
+	// Priority is the SRV priority.
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Priority int32 `json:"priority,omitempty"`
+
+	// Weight is the SRV weight.
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Weight int32 `json:"weight,omitempty"`
 }
 
 // GamePort is a single exposed port.

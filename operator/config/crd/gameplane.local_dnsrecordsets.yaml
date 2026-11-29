@@ -1,0 +1,200 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: dnsrecordsets.gameplane.local
+spec:
+  group: gameplane.local
+  names:
+    kind: DNSRecordSet
+    listKind: DNSRecordSetList
+    plural: dnsrecordsets
+    shortNames:
+    - dnsrs
+    singular: dnsrecordset
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.owner.name
+      name: Owner
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          DNSRecordSet is the desired DNS records of one owner and their publication state.
+          GameServer record sets are created, updated and deleted by the operator, with an
+          owner reference to the GameServer.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: DNSRecordSetSpec is the desired records of one owner.
+            properties:
+              owner:
+                description: Owner is what the record set belongs to.
+                properties:
+                  kind:
+                    description: Kind is GameServer (operator-managed) or Admin (created
+                      through the API).
+                    enum:
+                    - GameServer
+                    - Admin
+                    type: string
+                  name:
+                    description: Name is the owning GameServer's name. Required for
+                      GameServer owners.
+                    maxLength: 253
+                    type: string
+                required:
+                - kind
+                type: object
+              records:
+                description: Records are the desired records.
+                items:
+                  description: 'DNSRecord is one resource record set: a name, a type,
+                    a TTL and its values.'
+                  properties:
+                    name:
+                      description: |-
+                        Name is the owner name as an FQDN without a trailing dot. A leading
+                        underscore label (for example _minecraft._tcp.play.example.com) is allowed.
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^(_?[a-z0-9]([-a-z0-9_]{0,61}[a-z0-9])?)(\.[a-z0-9_]([-a-z0-9_]{0,61}[a-z0-9])?)*$
+                      type: string
+                    ttl:
+                      description: TTL is the time to live in seconds.
+                      format: int32
+                      maximum: 86400
+                      minimum: 60
+                      type: integer
+                    type:
+                      description: Type is the record type.
+                      enum:
+                      - A
+                      - AAAA
+                      - CNAME
+                      - MX
+                      - TXT
+                      - SRV
+                      - CAA
+                      - NS
+                      type: string
+                    values:
+                      description: Values are the record data. SRV values are "priority
+                        weight port target".
+                      items:
+                        maxLength: 1024
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                  required:
+                  - name
+                  - ttl
+                  - type
+                  - values
+                  type: object
+                maxItems: 64
+                type: array
+              zone:
+                description: |-
+                  Zone is the zone the records belong to. Set for Admin record sets only;
+                  GameServer record sets are routed to a zone by the hub.
+                maxLength: 253
+                type: string
+            required:
+            - owner
+            type: object
+            x-kubernetes-validations:
+            - message: GameServer record sets may only contain A, AAAA and SRV records
+              rule: self.owner.kind != 'GameServer' || self.records.all(r, r.type
+                in ['A','AAAA','SRV'])
+            - message: owner.name is required for GameServer record sets
+              rule: self.owner.kind != 'GameServer' || (has(self.owner.name) && size(self.owner.name)
+                > 0)
+            - message: zone is required for Admin record sets
+              rule: self.owner.kind != 'Admin' || (has(self.zone) && size(self.zone)
+                > 0)
+          status:
+            description: DNSRecordSetStatus is the observed state of a DNSRecordSet.
+            properties:
+              observedGeneration:
+                description: ObservedGeneration is the spec generation the status
+                  reflects.
+                format: int64
+                type: integer
+              records:
+                description: Records is the per-record publication state.
+                items:
+                  description: DNSRecordStatus is the observed state of one desired
+                    record.
+                  properties:
+                    appliedValues:
+                      description: AppliedValues are the values currently in the zone.
+                      items:
+                        type: string
+                      type: array
+                    lastAppliedTime:
+                      description: LastAppliedTime is when the values were last written.
+                      format: date-time
+                      type: string
+                    name:
+                      description: Name is the owner name of the record.
+                      type: string
+                    reason:
+                      description: Reason explains a non-Published state.
+                      maxLength: 512
+                      type: string
+                    state:
+                      description: State is the publication state.
+                      enum:
+                      - Published
+                      - Present
+                      - Pending
+                      - NotPublished
+                      type: string
+                    type:
+                      description: Type is the record type.
+                      enum:
+                      - A
+                      - AAAA
+                      - CNAME
+                      - MX
+                      - TXT
+                      - SRV
+                      - CAA
+                      - NS
+                      type: string
+                    zone:
+                      description: Zone is the zone the record was routed to.
+                      type: string
+                  required:
+                  - name
+                  - type
+                  type: object
+                type: array
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

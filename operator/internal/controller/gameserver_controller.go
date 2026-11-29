@@ -62,7 +62,12 @@ type GameServerReconciler struct {
 	// OD-7). Empty disables key sharing and disallows root overrides (fail
 	// closed).
 	ControlPlaneNamespace string
-	Scheme                *runtime.Scheme
+	// DNSEnabled turns on DNSRecordSet publication for game servers (spec
+	// 046). When false the reconciler builds no record sets and does not
+	// watch DNSRecordSet objects, so the CRD may be absent.
+	DNSEnabled bool
+
+	Scheme *runtime.Scheme
 
 	// EventRecorder emits a Warning event on a GameServer held back from
 	// starting by the root-override rule. Nil-safe: unit and envtest setups
@@ -322,6 +327,8 @@ const (
 // since the operator only ever needs to know whether one named pool exists.
 // +kubebuilder:rbac:groups=metallb.io,resources=ipaddresspools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;list;watch
+// +kubebuilder:rbac:groups=gameplane.local,resources=dnsrecordsets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=gameplane.local,resources=dnszones,verbs=get;list;watch
 
 func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, reconcileErr error) {
 	logger := log.FromContext(ctx)

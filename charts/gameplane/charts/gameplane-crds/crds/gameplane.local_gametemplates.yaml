@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 47831c2609a602e0ab54885f646234f5996e4ff98c88f3ead59090f0b7eb0315
+    gameplane.local/crd-bundle-sha256: 21b1294eed7337c5c31614e07925811c35413a0999df9633c923e933691b0823
     controller-gen.kubebuilder.io/version: v0.22.0
   name: gametemplates.gameplane.local
 spec:
@@ -2420,6 +2420,52 @@ spec:
                   requires an advertised port. Only a template with no advertised port
                   keeps the legacy namespace-wide sentinel allowances.
                 type: boolean
+              srv:
+                description: |-
+                  SRV declares DNS SRV records Gameplane publishes for servers of this
+                  template (spec 046). Each entry points at an advertised port.
+                items:
+                  description: GameTemplateSRV declares one DNS SRV record for a template
+                    port.
+                  properties:
+                    port:
+                      description: Port is the name of an advertised spec.ports entry.
+                      minLength: 1
+                      type: string
+                    priority:
+                      default: 0
+                      description: Priority is the SRV priority.
+                      format: int32
+                      maximum: 65535
+                      minimum: 0
+                      type: integer
+                    protocol:
+                      description: Protocol is the transport the SRV record names
+                        (_service._protocol).
+                      enum:
+                      - tcp
+                      - udp
+                      type: string
+                    service:
+                      description: |-
+                        Service is the RFC 6335 service name without the leading underscore
+                        (for example "minecraft").
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$
+                      type: string
+                    weight:
+                      default: 0
+                      description: Weight is the SRV weight.
+                      format: int32
+                      maximum: 65535
+                      minimum: 0
+                      type: integer
+                  required:
+                  - port
+                  - protocol
+                  - service
+                  type: object
+                maxItems: 8
+                type: array
               storage:
                 description: Storage describes the default persistent storage layout.
                 properties:
@@ -2791,6 +2837,12 @@ spec:
               rule: '!has(self.capabilities) || !has(self.capabilities.backupFlush)
                 || (self.game == ''minecraft-java'' && has(self.rcon) && (!has(self.rcon.protocol)
                 || self.rcon.protocol != ''none''))'
+            - message: srv[].port must name an advertised spec.ports entry
+              rule: '!has(self.srv) || self.srv.all(s, has(self.ports) && self.ports.exists(p,
+                p.name == s.port && p.advertise))'
+            - message: srv (service, protocol) pairs must be unique
+              rule: '!has(self.srv) || self.srv.all(s, self.srv.exists_one(o, o.service
+                == s.service && o.protocol == s.protocol))'
           status:
             description: |-
               GameTemplateStatus is intentionally minimal — templates are mostly
