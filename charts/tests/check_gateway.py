@@ -17,7 +17,9 @@ def render(values=None, failure=None, upgrade=False, namespace="gameplane-system
     """
     with tempfile.TemporaryDirectory() as directory:
         values_path = Path(directory) / "values.yaml"
-        values_path.write_text(yaml.safe_dump(values or {}), encoding="utf-8")
+        fixture_values = dict(values or {})
+        fixture_values["image"] = {"tag": "dev", **fixture_values.get("image", {})}
+        values_path.write_text(yaml.safe_dump(fixture_values), encoding="utf-8")
         result = subprocess.run(
             ["helm", "template", release, str(chart), "--namespace", namespace, "--values", str(values_path)]
             + (["--is-upgrade"] if upgrade else [])

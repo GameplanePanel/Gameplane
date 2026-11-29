@@ -1,10 +1,11 @@
 {{- /*
-gameplane.imageTag resolves the shared image tag: an explicit image.tag wins,
-otherwise it falls back to the chart's appVersion so a released chart vX always
-pulls images vX with no per-install override. Set image.tag (e.g. "edge") to
-track a rolling channel.
+The release workflow removes the checkout annotation when it packages the
+chart alongside matching release images. A checkout can contain newer flags.
 */}}
 {{- define "gameplane.imageTag" -}}
+{{- if and (not .Values.image.tag) (index .Chart.Annotations "gameplane.local/source-checkout") -}}
+{{- fail "This source chart requires an explicit image.tag. Build images from this checkout and set image.registry and image.tag, or install oci://ghcr.io/gameplanepanel/charts/gameplane with --version <release>." -}}
+{{- end -}}
 {{- .Values.image.tag | default .Chart.AppVersion -}}
 {{- end -}}
 

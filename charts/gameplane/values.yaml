@@ -38,8 +38,8 @@ image:
   # release workflow. The release matches this default; override only to pin a
   # mirror or fork.
   registry: ghcr.io/gameplanepanel/gameplane
-  # Empty tag => the chart's appVersion (so chart vX pulls images vX). Set to a
-  # channel like "edge" to track the rolling images published on every master push.
+  # A packaged release defaults to its appVersion. For a source chart, supply the
+  # tag of images built from your checkout. Set "edge" to track rolling builds.
   tag: ""
   pullPolicy: IfNotPresent
   pullSecrets: []

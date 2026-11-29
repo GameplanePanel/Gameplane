@@ -11,6 +11,11 @@ Pin both Applications to the same Gameplane release, or the same Git commit. Syn
 | CRDs | Helm chart `oci://ghcr.io/gameplanepanel/charts/gameplane-crds`, at the same version as the workload chart. Or the plain directory `charts/gameplane/charts/gameplane-crds/crds`. | Use `ServerSideApply=true` for the large schemas. Keep automated pruning off and sync this Application without prune. For Application deletion, preserve its resources by using non-cascading deletion. |
 | Workload | Helm chart `charts/gameplane` | Set `spec.source.helm.skipCrds: true` and include `examples/argocd-values.yaml` in `spec.source.helm.valueFiles`. The profile disables the CRD apply hook. Set the release name to `gameplane` and the destination namespace to `gameplane-system`. |
 
+For a Git source, build and push images from the workload Application's pinned
+commit. Set `image.registry` and `image.tag` in that Application's Helm
+parameters, and update the tag whenever you change the commit.
+[Source checkout instructions](install.md#install-from-a-source-checkout)
+
 The two Applications share one commit, and the CRD Application must finish first:
 
 ```mermaid
@@ -28,11 +33,12 @@ Provision the release namespace, CA and client Secret before syncing. Keep owner
 
 Carry the installation's `nativeRBAC` settings, additional game namespaces, and credentials namespace into the workload Application. For a single-cluster panel where GitOps owns catalogs, configure the reduced Kubernetes permissions described in the [native RBAC guide](native-rbac.md).
 
-Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, pass the discovered capabilities and the destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34.
+Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry` and `tag` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34.
 
 ```sh
 for run in 1 2; do
   helm template gameplane charts/gameplane -n gameplane-system \
+    --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
     -f charts/gameplane/examples/argocd-values.yaml --kube-version 1.34.0 \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding \

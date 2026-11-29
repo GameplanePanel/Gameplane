@@ -463,11 +463,10 @@ dev-load: ## Load every image `make images` builds into the kind cluster (kind o
 		kind load docker-image $(REGISTRY)/$$img:$(TAG) --name $(KIND_CLUSTER) || exit $$?; \
 	done
 
-dev-push: ## Push operator/api/web/agent images to REGISTRY (remote clusters)
-	docker push $(REGISTRY)/operator:$(TAG)
-	docker push $(REGISTRY)/api:$(TAG)
-	docker push $(REGISTRY)/web:$(TAG)
-	docker push $(REGISTRY)/agent:$(TAG)
+dev-push: ## Push every image built by make images to REGISTRY
+	@for img in $(ALL_IMAGE_NAMES); do \
+		docker push "$(REGISTRY)/$$img:$(TAG)" || exit $$?; \
+	done
 
 dev-install: ## Install Gameplane Helm chart into the selected cluster
 	@hack/need.sh helm
@@ -482,8 +481,8 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 	$(KUBECONFIG_ENV) helm upgrade --install $(CHART_RELEASE) $(CHART_DIR) \
 		--kube-context $(KUBE_CONTEXT) \
 		--namespace $(NAMESPACE) --create-namespace \
-		--set image.tag=$(TAG) \
-		--set image.registry=$(REGISTRY) \
+		--set-string "image.tag=$(TAG)" \
+		--set-string "image.registry=$(REGISTRY)" \
 		--set operator.addressManager=$(ADDRESS_MANAGER) \
 		--set api.telemetry.receiver.enabled=true \
 		--set defaultModuleSource.type=oci \
