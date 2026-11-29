@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -81,6 +82,35 @@ func resolveRCON(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameT
 	return r
 }
 
+var errExternalRCONNotGranted = errors.New("external Secret owner has not authorized this RCON key for the GameServer")
+
+// reconcileExternalRCON checks the Secret owner's grant before replacing a
+// generated credential. Only Secret metadata is needed to authorize a projection.
+func (r *GameServerReconciler) reconcileExternalRCON(ctx context.Context, gs *gameplanev1alpha1.GameServer, rc resolvedRCON) error {
+	if !rc.external {
+		return nil
+	}
+	key := client.ObjectKey{Namespace: gs.Namespace, Name: rc.secretName}
+	sec := &metav1.PartialObjectMetadata{}
+	sec.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
+	reader := r.APIReader
+	if reader == nil {
+		reader = r.Client
+	}
+	if err := reader.Get(ctx, key, sec); err != nil {
+		return fmt.Errorf("read RCON Secret %s metadata: %w", key, err)
+	}
+	if gs.UID == "" || rc.secretKey == "" || !sec.DeletionTimestamp.IsZero() ||
+		sec.Annotations["gameplane.local/rcon-server-"+string(gs.UID)] != rc.secretKey {
+		return fmt.Errorf("RCON Secret %s for GameServer %s: %w", key, gs.Name, errExternalRCONNotGranted)
+	}
+	if rc.secretName == rconSecretName(gs) {
+		return nil
+	}
+	previous := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: rconSecretName(gs), Namespace: gs.Namespace}}
+	return r.deleteIfControlledBy(ctx, gs, previous)
+}
+
 // rconPasswordSourceAnnotation marks a <gs>-rcon Secret whose password came
 // from the GameServer's config rather than being generated, so clearing the
 // config field later rotates it to a fresh generated password.
@@ -139,9 +169,9 @@ func (r *GameServerReconciler) reconcileRCONSecret(
 	sec := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: rconSecretName(gs), Namespace: gs.Namespace},
 	}
-	// A template-referenced Secret belongs to whoever created it, even when
-	// it happens to be named <gs>-rcon: leave it alone.
-	if rc.external && rc.secretName == rconSecretName(gs) {
+	// reconcileExternalRCON checks the Secret owner's grant before removing a
+	// previous generated credential. It never mutates the external Secret.
+	if rc.external {
 		return nil
 	}
 	// Only manage <gs>-rcon ourselves when RCON is enabled, no external

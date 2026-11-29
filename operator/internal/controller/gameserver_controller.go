@@ -1971,6 +1971,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		if gs.Annotations[wakeStartParkedAnnotation] != live.Annotations[wakeStartParkedAnnotation] || gs.Annotations[wakeStartEpisodeAnnotation] != live.Annotations[wakeStartEpisodeAnnotation] {
 			return fmt.Errorf("wake reservation changed before StatefulSet mutation")
 		}
+		grantErr := r.reconcileExternalRCON(ctx, &live, resolveRCON(gs, tmpl))
+		if grantErr != nil && (ss.ResourceVersion == "" || !metav1.IsControlledBy(ss, &live)) {
+			return grantErr
+		}
 		if live.Annotations[wakeStartParkedAnnotation] != "" && live.Annotations[lifecycleOperationAnnotation] == "" {
 			// Stamp the actual workload before releasing its wake slot. A scale-up
 			// which read the old GameServer now conflicts on StatefulSet update.
@@ -1982,7 +1986,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			if ss.ResourceVersion != "" {
 				return r.parkWakeWorkload(ctx, &live, ss)
 			}
-		} else {
+		} else if grantErr == nil {
+			// An owned workload can park after revocation. Keep its scheduling
+			// gate until the agent may start with the selected credential again.
 			if err := clearWakeParkFence(ss); err != nil {
 				return err
 			}
@@ -2021,7 +2027,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			live.Annotations[hostportNodeUIDAnnotation] != gs.Annotations[hostportNodeUIDAnnotation] {
 			return fmt.Errorf("hostport endpoint changed before StatefulSet mutation")
 		}
-		clearHostportStopFence(ss)
+		if grantErr == nil {
+			clearHostportStopFence(ss)
+		}
 		op, held, err := lifecycleOwner(&live)
 		if err != nil {
 			return err
@@ -2115,6 +2123,16 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 				(ss.Spec.Replicas == nil || actualReplicas < *ss.Spec.Replicas) {
 				ss.Spec.Replicas = &actualReplicas
 			}
+			return nil
+		}
+		// A missing grant must leave the pod template alone, but it must not
+		// keep an owned workload running when the power or lifecycle logic
+		// above has selected zero replicas.
+		if grantErr != nil {
+			if actualReplicas != 0 {
+				return grantErr
+			}
+			ss.Spec.Replicas = &actualReplicas
 			return nil
 		}
 		preserveBaseline, err := r.preserveBaselinePodTemplate(ctx, &live, ss, tmpl)

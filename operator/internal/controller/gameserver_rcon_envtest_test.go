@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -50,9 +51,17 @@ func TestReconcileRCONSecret_ExternalRef(t *testing.T) {
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
+	extSecret.Annotations = map[string]string{"gameplane.local/rcon-server-" + string(gs.UID): "password"}
+	if err := k8sClient.Update(context.Background(), extSecret); err != nil {
+		t.Fatalf("grant GameServer access to the external key: %v", err)
+	}
 
 	// Wait for reconciliation to complete, then verify no <gs>-rcon Secret exists
 	eventually(t, func() (bool, string) {
+		var sts appsv1.StatefulSet
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: gs.Name}, &sts); err != nil {
+			return false, "waiting for the authorized StatefulSet: " + err.Error()
+		}
 		var straySecret corev1.Secret
 		err := k8sClient.Get(context.Background(),
 			types.NamespacedName{Namespace: ns, Name: "external-test-rcon"}, &straySecret)
