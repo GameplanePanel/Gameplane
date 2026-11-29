@@ -20,8 +20,12 @@ import (
 
 // Exercise the controller across a policy rollout on the isolated placement
 // cluster. Direct CR writes also cover installations without the panel API.
-func checkGameServerWorkerPolicy(t *testing.T, worker, prefix string) {
+func checkGameServerWorkerPolicy(t *testing.T, worker, historicalWorker, prefix string) {
 	e, ctx := envInstance, t.Context()
+	if e.ClusterName == "" || e.Context != "kind-"+e.ClusterName ||
+		!strings.HasPrefix(worker, e.ClusterName+"-") || !strings.HasPrefix(historicalWorker, e.ClusterName+"-") {
+		t.Fatal("worker policy and storage recovery drill requires the disposable management Kind cluster")
+	}
 	const ns, system = "gameplane-games", "gameplane-system"
 	template, legacy, valid, refused := prefix+"-template", prefix+"-legacy", prefix+"-valid", prefix+"-refused"
 	key := "gameplane.local/" + prefix
@@ -53,6 +57,8 @@ func checkGameServerWorkerPolicy(t *testing.T, worker, prefix string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	restoreGame := prepareBoundRecoveryGame(t, prefix+"-restore", worker, "games")
+	wipeGame := prepareBoundRecoveryGame(t, prefix+"-wipe", historicalWorker, "historical")
 	kubectl(ctx, "label", "node", worker, key+"=games")
 	t.Cleanup(func() { kubectl(context.Background(), "label", "node", worker, key+"-") })
 	deployments := e.K8s.AppsV1().Deployments(system)
@@ -83,7 +89,7 @@ func checkGameServerWorkerPolicy(t *testing.T, worker, prefix string) {
 			t.Fatalf("patch operator arguments: %v", err)
 		}
 	}
-	policy := `--game-workload-policy={"poolLabel":"` + key + `","poolValue":"games","minCPURequest":"10m","maxCPURequest":"1","minMemoryRequest":"8Mi","maxMemoryLimit":"32Mi"}`
+	policy := `--game-workload-policy={"poolLabel":"` + key + `","poolValue":"games","recoveryPools":["` + key + `=historical"],"minCPURequest":"10m","maxCPURequest":"1","minMemoryRequest":"8Mi","maxMemoryLimit":"32Mi"}`
 	installed := append(slices.Clone(manager.Args), policy)
 	setArgs(ctx, manager.Args, installed)
 	awaitRollout := func(ctx context.Context) {
@@ -148,5 +154,8 @@ func checkGameServerWorkerPolicy(t *testing.T, worker, prefix string) {
 				slices.Contains(pod.Spec.Tolerations, match) && game.Name == "game" && game.Resources.Requests.Cpu().String() == "50m" &&
 				game.Resources.Requests.Memory().String() == "16Mi" && game.Resources.Limits.Memory().String() == "32Mi",
 			fmt.Sprint(pod.Spec.NodeName, pod.Status.Phase, game.Resources)
+	})
+	t.Run("recover bound game volumes", func(t *testing.T) {
+		checkBoundPoolRecovery(t, key, restoreGame, wipeGame)
 	})
 }

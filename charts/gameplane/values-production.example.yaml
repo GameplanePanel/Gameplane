@@ -5,6 +5,8 @@ operator:
   gameWorkloadPolicy:
     poolLabel: gameplane.local/pool
     poolValue: games
+    # Add a former pool's exact key=value taint here to recover bound volumes.
+    recoveryPools: []
     minCPURequest: 100m
     maxCPURequest: "4"
     minMemoryRequest: 128Mi
