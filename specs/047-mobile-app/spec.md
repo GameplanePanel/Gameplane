@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Specified (OD-1 to OD-5 settled; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Planned (OD-1 to OD-5 settled; planning raised OD-6 to OD-8, open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -211,7 +211,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 
 - **FR-029**: The app MUST offer home-screen widgets on both Android and iOS that the user can add, configure and remove: at least one showing a single chosen server (state, players online) and one showing a list of the user's servers with their state.
 - **FR-030**: A widget MUST get its data from the panel's API with the device's own sign-in, show only what that user may see at the time of the refresh, and stop showing server data once the device is signed out or revoked.
-- **FR-031**: A widget MUST refresh by itself as often as the platform allows, at least every 30 minutes while the panel is reachable, and MUST always show the age of its data.
+- **FR-031**: A widget MUST refresh by itself and MUST always show the age of its data. On Android it refreshes at least every 30 minutes while the panel is reachable. On iOS the system decides when a widget may refresh: the app asks for a refresh every 30 minutes and the widget refreshes when iOS grants it (plan research R3). On both, the widget also refreshes when the app is opened.
 - **FR-032**: Tapping a widget MUST open the app on the server it shows (or the server list).
 - **FR-033**: Widgets MUST only display: no start, stop, restart or other action runs from a widget (see Assumptions).
 - **FR-034**: Widgets MUST follow the phone's light or dark setting, the app's language and the accessibility rules of FR-025.
@@ -247,7 +247,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **SC-006**: A revoked device can do nothing on the panel within 1 minute of revocation.
 - **SC-007**: On an install with the relay on, 95% of server-failure alerts reach the phone within 2 minutes.
 - **SC-008**: Every action the app can perform is refused by the panel for a user without the matching right, proven for each action.
-- **SC-010**: A user adds a widget for one of their servers in under 1 minute, and a change of that server's state shows on the widget within 30 minutes without opening the app.
+- **SC-010**: A user adds a widget for one of their servers in under 1 minute, and a change of that server's state shows on the widget without opening the app: within 30 minutes on Android, and at the next refresh iOS grants on iPhone.
 - **SC-009**: The dashboard behaves the same before and after the feature for a user who never installs the app.
 
 ## Assumptions
