@@ -3,6 +3,7 @@
 
 import argparse
 import concurrent.futures
+import contextlib
 import datetime
 import json
 import math
@@ -125,6 +126,34 @@ class Cluster:
     def get(self, t, kind, name):
         return json.loads(self.text("get", kind, name, "-n", t["namespace"], "-o", "json"))
 
+    def pods_url(self, target, **query):
+        query["fieldSelector"] = "metadata.name=" + target["name"] + "-0"
+        return f"/api/v1/namespaces/{target['namespace']}/pods?{urlencode(query)}"
+
+    def pod_list(self, target):
+        # kubectl get -o json can synthesize a List with an empty resourceVersion.
+        pods = json.loads(self.text("get", "--raw", self.pods_url(target)))
+        if not pods["metadata"].get("resourceVersion"):
+            raise ValueError("Pod list has no resourceVersion for the wake watch")
+        return pods
+
+    def watch_pods(self, target, base, finished):
+        cursor, events = base["podRV"], []
+        while True:
+            final = finished.is_set()
+            # Even when no game Pod exists for a long time, advance the watch
+            # past this list after replay, before the old cursor expires.
+            boundary = self.pod_list(target)["metadata"]["resourceVersion"]
+            raw = self.text("get", "--raw", self.pods_url(target, watch="true",
+                            timeoutSeconds=1 if final else 8, resourceVersion=cursor))
+            batch = [json.loads(line) for line in raw.splitlines()]
+            if any(e["type"] not in ("ADDED", "MODIFIED", "DELETED", "BOOKMARK") for e in batch):
+                raise ValueError("incomplete Kubernetes Pod watch")
+            events.extend(batch)
+            if final:
+                return events
+            cursor = batch[-1]["object"]["metadata"]["resourceVersion"] if batch else boundary
+
     def baseline(self, t):
         gs = self.get(t, "gameserver", t["name"])
         annotations = gs["metadata"].get("annotations", {})
@@ -147,8 +176,7 @@ class Cluster:
             if not any(ref.get("controller") and ref["uid"] == gs["metadata"]["uid"]
                        for ref in child["metadata"].get("ownerReferences", [])):
                 raise ValueError(f"{t['name']} workload belongs to a different GameServer")
-        pods = json.loads(self.text("get", "pods", "-n", t["namespace"], "--field-selector",
-                                    "metadata.name=" + t["name"] + "-0", "-o", "json"))
+        pods = self.pod_list(t)
         if (sts["spec"].get("replicas") != 0 or pods["items"] or
                 waker.get("status", {}).get("readyReplicas", 0) != 1):
             raise ValueError(f"{t['name']} requires zero game Pods and one ready sentinel")
@@ -166,17 +194,11 @@ class Cluster:
                 "idleReason": (gs.get("status", {}).get("idle") or {}).get("reason"),
                 "asleep": bool(annotations.get(SLEEP))}
 
-    def recovery(self, target, base, expect_withdrawal=False, expected_exit=None):
+    def recovery(self, target, base, events, expect_withdrawal=False, expected_exit=None):
         gs = self.get(target, "gameserver", target["name"])
         ann = gs["metadata"].get("annotations", {})
-        # Replay the API watch from the pre-burst list. Polling the final Pod
-        # alone would hide a short-lived duplicate. Compaction invalidates proof.
-        query = urlencode({"watch": "true", "timeoutSeconds": 1, "resourceVersion": base["podRV"],
-                           "fieldSelector": "metadata.name=" + target["name"] + "-0"})
-        raw = self.text("get", "--raw", f"/api/v1/namespaces/{target['namespace']}/pods?{query}")
         pods = {}
-        for line in raw.splitlines():
-            event = json.loads(line)
+        for event in events:
             typ, pod = event["type"], event["object"]
             if typ == "BOOKMARK":
                 continue
@@ -188,7 +210,9 @@ class Cluster:
             uid = pod["metadata"]["uid"]
             container = next((c for c in pod.get("status", {}).get("containerStatuses", []) if c["name"] == "game"), {})
             seen = pods.setdefault(uid, {"node": None, "restarts": 0, "previousExitCode": None,
-                                         "unschedulable": False, "firstReadyAt": None})
+                                         "unschedulable": False, "parkingGate": False, "firstReadyAt": None})
+            seen["parkingGate"] |= any(gate["name"] == "gameplane.local/wake-start-withdrawing"
+                                       for gate in pod["spec"].get("schedulingGates", []))
             seen["node"] = seen["node"] or pod["spec"].get("nodeName")
             seen["restarts"] = max(container.get("restartCount", 0), seen["restarts"])
             if exited := container.get("lastState", {}).get("terminated"):
@@ -200,19 +224,20 @@ class Cluster:
                     seen["unschedulable"] = True
                 if cond["type"] == "Ready" and cond["status"] == "True" and not seen["firstReadyAt"]:
                     seen["firstReadyAt"] = cond["lastTransitionTime"]
-        withdrawn = {uid for uid, p in pods.items() if p["deleted"] and p["unschedulable"] and
+        withdrawn = {uid for uid, p in pods.items() if p["deleted"] and (p["unschedulable"] or p["parkingGate"]) and
                      not p["node"] and not p["firstReadyAt"] and not p["restarts"]}
         retained = [p for uid, p in pods.items() if uid not in withdrawn]
         good = (gs["metadata"]["uid"] == base["gameUID"] and not gs["spec"].get("suspend")
                 and not ann.get(OWNER) and not ann.get(SLEEP) and ann.get(REQUEST)
                 and ann[REQUEST] != base["previousWake"] and ann[REQUEST] == ann.get(ACK)
-                and len(withdrawn) == int(expect_withdrawal) and len(retained) == 1
+                and bool(withdrawn) == expect_withdrawal
+                and sum(pods[uid]["unschedulable"] for uid in withdrawn) == int(expect_withdrawal) and len(retained) == 1
                 and all(p["restarts"] == int(expected_exit is not None) and p["previousExitCode"] == expected_exit
                         and not p["deleted"] and not p["terminating"] for p in retained))
         if node := base.get("hostportNode"):
             good = (good and ann.get(NODE) == node["name"] and ann.get(NODE_UID) == node["uid"]
                     and self.get(target, "node", node["name"])["metadata"]["uid"] == node["uid"]
-                    and all(p["node"] == node["name"] for p in pods.values()))
+                    and all(p["node"] == node["name"] for p in retained))
         return {"acknowledged": ann.get(ACK), "requested": ann.get(REQUEST), "owner": bool(ann.get(OWNER)),
                 "phase": gs.get("status", {}).get("phase"), "pods": pods, "withdrawnPodUIDs": sorted(withdrawn),
                 "firstPodReadyAt": retained[0]["firstReadyAt"] if len(retained) == 1 else None, "passed": bool(good)}
@@ -264,7 +289,11 @@ def run(args, targets):
     release, followers, start = threading.Event(), threading.Event(), []
     clients = sum(t["clients"] for t in targets)
     prefix = "gp" + secrets.token_hex(4)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
+    finished = threading.Event()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as watchers, contextlib.ExitStack() as cleanup, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=clients) as pool:
+        cleanup.callback(finished.set)
+        watches = [watchers.submit(cluster.watch_pods, t, b, finished) for t, b in zip(targets, bases)]
         groups = [[pool.submit(measure_client, t, f"{prefix}{i:02x}{j:02x}", args.client, start,
                                release if not args.lead_target or f"{t['namespace']}/{t['name']}" == args.lead_target else followers)
                    for j in range(t["clients"])] for i, t in enumerate(targets)]
@@ -303,14 +332,15 @@ def run(args, targets):
                              "-n", restart[0], "--timeout=120s", timeout=130)
             except subprocess.SubprocessError as err:
                 report["errors"].append(f"operator recovery: {err}")
+        finished.set()
         cohorts = {}
-        for target, base, group, timeline in zip(targets, bases, groups, history):
+        for target, base, group, timeline, watch in zip(targets, bases, groups, history, watches):
             results = [f.result() for f in group]
             key = (target["game"], target["path"], target["protocol"], target["objectiveSeconds"])
             cohorts.setdefault(key, []).extend(results)
             try:
                 lead = args.lead_target == f"{target['namespace']}/{target['name']}"
-                recovery = cluster.recovery(target, base, expect_withdrawal=lead and args.expect_withdrawal,
+                recovery = cluster.recovery(target, base, watch.result(), expect_withdrawal=lead and args.expect_withdrawal,
                                             expected_exit=args.expect_lead_exit_code if lead else None)
                 ready_at = recovery["firstPodReadyAt"]
                 if ready_at:

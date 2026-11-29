@@ -150,7 +150,7 @@ func (r *GameServerReconciler) wakeStartInUse(ctx context.Context, uid, episode 
 		// A slot present now belongs to the next admit/ack transaction.
 		return true, nil
 	}
-	if asleep := owner.Annotations[IdleAsleepSinceAnnotation]; asleep != "" && !(stopping && owner.Annotations[wakeStartEpisodeAnnotation] == since) {
+	if asleep := owner.Annotations[IdleAsleepSinceAnnotation]; asleep != "" && (!stopping || owner.Annotations[wakeStartEpisodeAnnotation] != since) {
 		// Between the reservation and the wake patch, the episode itself owns
 		// the slot. A concurrent takeover of the lifecycle changes the GS
 		// resourceVersion, fencing any outstanding wake patch.

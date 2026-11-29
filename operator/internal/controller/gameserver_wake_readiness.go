@@ -97,7 +97,7 @@ func gameProcessQualified(pod *corev1.Pod, agent *gameplanev1alpha1.AgentStatus,
 			// On a cancelled sleep, the same container may keep passing its
 			// probe throughout. Require a Ready transition for this process.
 			return slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
-				return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue && !c.LastTransitionTime.Time.Before(started) && !c.LastTransitionTime.Time.After(now)
+				return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue && !c.LastTransitionTime.Time.Before(started) && !c.LastTransitionTime.After(now)
 			})
 		}
 		if agent == nil || agent.PlayerQuery == nil || agent.LastHeartbeat == nil || agent.PlayersOnline == nil || agent.PlayerQuery.PodUID != string(pod.UID) {

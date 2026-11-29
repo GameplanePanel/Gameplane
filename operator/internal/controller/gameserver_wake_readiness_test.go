@@ -36,6 +36,15 @@ func TestWakeStartupRequiresCurrentGameEvidence(t *testing.T) {
 		want   bool
 	}{
 		{"native empty game", nil, true},
+		{"missing game status", func(p *corev1.Pod, _ *gameplanev1alpha1.AgentStatus) {
+			p.Status.ContainerStatuses = nil
+		}, false},
+		{"missing game container", func(p *corev1.Pod, _ *gameplanev1alpha1.AgentStatus) {
+			p.Spec.Containers[0].Name = "agent"
+		}, false},
+		{"container clock ahead of controller", func(p *corev1.Pod, _ *gameplanev1alpha1.AgentStatus) {
+			p.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(now.Add(time.Hour))
+		}, false},
 		{"Kubernetes ready without query", func(_ *corev1.Pod, a *gameplanev1alpha1.AgentStatus) { a.PlayerQuery = nil }, false},
 		{"old pod", func(_ *corev1.Pod, a *gameplanev1alpha1.AgentStatus) { a.PlayerQuery.PodUID = "previous" }, false},
 		{"old process", func(p *corev1.Pod, _ *gameplanev1alpha1.AgentStatus) {
@@ -95,6 +104,34 @@ func TestWakeStartupRequiresCurrentGameEvidence(t *testing.T) {
 				t.Fatalf("qualifiedGameStartup = %v, %v; want %v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestWakeReadinessFencesCachedEpisodeAfterNewSleep(t *testing.T) {
+	r, server, _ := revisionFixture(t)
+	ctx := t.Context()
+	cached := server.DeepCopy()
+	server.Annotations[IdleAsleepSinceAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := r.Update(ctx, server); err != nil {
+		t.Fatal(err)
+	}
+	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: server.Name, Namespace: server.Namespace, UID: "ss",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(server, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))}}
+	if err := r.Create(ctx, ss); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: server.Name + "-0", Namespace: server.Namespace, UID: "still-serving",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: gameContainerName, ReadinessProbe: &corev1.Probe{}}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: gameContainerName, Ready: true, ContainerID: "previous", State: corev1.ContainerState{
+				Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Minute))}}}}}}
+	if err := r.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := qualifiedGameStartup(ctx, r.APIReader, cached, time.Now().Add(-time.Hour)); err != nil || ready {
+		t.Fatalf("stale wake qualified during the next sleep: %t, %v", ready, err)
 	}
 }
 

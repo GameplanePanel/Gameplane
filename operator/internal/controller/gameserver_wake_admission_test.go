@@ -59,6 +59,9 @@ func TestColdWakeCapacitySurvivesOperatorRestart(t *testing.T) {
 	if err := r.Create(ctx, ss); err != nil {
 		t.Fatal(err)
 	}
+	if state, idle, retry, _, err := restarted.reconcileIdle(ctx, first); err != nil || state != idleAwake || idle.Asleep || !strings.Contains(idle.Reason, "waiting for game readiness") || retry <= 0 {
+		t.Fatalf("owner did not hold its startup while the game Pod was missing: %+v %v", idle, err)
+	}
 	if ok, err := restarted.reserveWakeStart(ctx, second); err != nil || ok {
 		t.Fatalf("first pod still starting: admitted=%t err=%v", ok, err)
 	}
@@ -74,6 +77,13 @@ func TestColdWakeCapacitySurvivesOperatorRestart(t *testing.T) {
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: gameContainerName, ContainerID: "containerd://world", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Minute))}}}}}}
 	if err := r.Create(ctx, pod); err != nil {
 		t.Fatal(err)
+	}
+	if _, _, _, _, err := restarted.reconcileIdle(ctx, first); err != nil || first.Annotations[wakeStartQualifiedAnnotation] != first.Annotations[wakeStartEpisodeAnnotation] {
+		t.Fatalf("owner did not persist game readiness: %+v %v", first.Annotations, err)
+	}
+	var released corev1.ConfigMap
+	if err := r.Get(ctx, client.ObjectKey{Namespace: "panel", Name: wakeStartsName}, &released); err != nil || len(released.Data) != 0 {
+		t.Fatalf("qualifying an owner did not free its reservation: %v %v", released.Data, err)
 	}
 	state, _, _, _, err = restarted.reconcileIdle(ctx, second)
 	if err != nil || state != idleAwake || second.Annotations[IdleWakeCompletedAnnotation] != "second-wake" {
@@ -111,6 +121,9 @@ func TestWakeParkingRacesBindingAndFencesReplacement(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if _, idle, _, _, err := r.reconcileIdle(ctx, first); err != nil || !strings.Contains(idle.Reason, "no eligible worker") || idle.Asleep {
+			t.Fatalf("owner did not report why its admitted wake was blocked: %+v %v", idle, err)
+		}
 		if got, err := r.reserveWakeStart(ctx, second); got || err != nil {
 			t.Fatalf("capacity before park: %v %v", got, err)
 		}
@@ -125,7 +138,7 @@ func TestWakeParkingRacesBindingAndFencesReplacement(t *testing.T) {
 		r = &GameServerReconciler{Client: r.Client, APIReader: r.APIReader, Scheme: r.Scheme, WakeStartLimit: 1, WakeStartNamespace: "panel"}
 		advance := func() {
 			t.Helper()
-			if err := r.reconcileStatefulSet(ctx, first, tmpl, nil, nil, 1); err != nil {
+			if err := r.reconcileStatefulSet(ctx, first, tmpl, nil, &materializedConfig{}, 1); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.Get(ctx, client.ObjectKeyFromObject(ss), ss); err != nil {
@@ -188,6 +201,24 @@ func TestWakeParkingRacesBindingAndFencesReplacement(t *testing.T) {
 		if until, err := time.Parse(time.RFC3339Nano, first.Annotations[wakeStartParkedAnnotation]); err != nil || !until.After(time.Now()) {
 			t.Fatalf("parked request immediately resumed: %v %v", until, err)
 		}
+		if state, idle, retry, _, err := r.reconcileIdle(ctx, first); err != nil || state != idleAsleep || retry <= 0 || !strings.Contains(idle.Reason, "will retry") {
+			t.Fatalf("parked owner did not respect its retry time: %+v %v", idle, err)
+		}
+		if err := r.Delete(ctx, second); err != nil {
+			t.Fatal(err)
+		}
+		first.Spec.Probes = &gameplanev1alpha1.GameProbesSpec{Readiness: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{}}}}
+		first.Annotations[wakeStartParkedAnnotation] = time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano)
+		if err := r.Update(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if state, idle, _, _, err := r.reconcileIdle(ctx, first); err != nil || state != idleAwake || first.Annotations[wakeStartParkedAnnotation] != "" || first.Annotations[wakeStartEpisodeAnnotation] != since {
+			t.Fatalf("parked owner lost its original wake after the other owner left: %+v %v", idle, err)
+		}
+		advance()
+		if *ss.Spec.Replicas != 1 || ss.Spec.UpdateStrategy.Type != appsv1.RollingUpdateStatefulSetStrategyType || len(ss.Spec.Template.Spec.SchedulingGates) != 0 || ss.Annotations[wakeParkStrategyAnnotation] != "" {
+			t.Fatalf("resumed game inherited the parking fence: %+v", ss.Spec)
+		}
 	}
 }
 
@@ -235,5 +266,108 @@ func TestParkedWakeHonorsPowerAndLimitChanges(t *testing.T) {
 				t.Fatalf("power change lost or park retained: %+v %v", gs, err)
 			}
 		})
+	}
+}
+
+func TestStoppedWakeHoldsCapacityThroughPodDrain(t *testing.T) {
+	r, gs, _ := revisionFixture(t)
+	ctx := t.Context()
+	since := time.Now().UTC().Format(time.RFC3339Nano)
+	episode := gs.Namespace + "/" + gs.Name + "@" + since
+	gs.Spec.Suspend = true
+	gs.Annotations[wakeStartEpisodeAnnotation] = since
+	if err := r.Update(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	assertInUse := func(want bool) {
+		t.Helper()
+		got, err := r.wakeStartInUse(ctx, string(gs.UID), episode, &wakeWithdrawal{})
+		if err != nil || got != want {
+			t.Fatalf("slot in use = %v, %v; want %v", got, err, want)
+		}
+	}
+	assertInUse(true) // no workload yet to fence the start
+	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace, UID: "workload",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))}}
+	if err := r.Create(ctx, ss); err != nil {
+		t.Fatal(err)
+	}
+	assertInUse(true)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace}}
+	if err := r.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	*ss.Spec.Replicas = 0
+	if err := r.Update(ctx, ss); err != nil {
+		t.Fatal(err)
+	}
+	assertInUse(true)
+	if err := r.Delete(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	assertInUse(false)
+}
+
+func TestLegacyWakeUsesExistingReadyContractWithoutGameSignal(t *testing.T) {
+	r, gs, _ := revisionFixture(t)
+	ctx := t.Context()
+	gs.Spec.Idle = &gameplanev1alpha1.IdleSpec{Enabled: true}
+	if err := r.Update(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().UTC().Format(time.RFC3339Nano)
+	episode := gs.Namespace + "/" + gs.Name + "@" + since
+	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace, UID: "workload",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))}}
+	if err := r.Create(ctx, ss); err != nil {
+		t.Fatal(err)
+	}
+	if used, err := r.wakeStartInUse(ctx, string(gs.UID), episode, &wakeWithdrawal{}); err != nil || !used {
+		t.Fatalf("legacy startup freed its slot early: %t, %v", used, err)
+	}
+	ss.Status.ReadyReplicas = 1
+	if err := r.Status().Update(ctx, ss); err != nil {
+		t.Fatal(err)
+	}
+	if used, err := r.wakeStartInUse(ctx, string(gs.UID), episode, &wakeWithdrawal{}); err != nil || used {
+		t.Fatalf("legacy startup stranded the slot after readiness: %t, %v", used, err)
+	}
+}
+
+func TestHostportWakeWaitsForRecordedWorkerWithoutReserving(t *testing.T) {
+	r, gs, _ := revisionFixture(t)
+	ctx := t.Context()
+	r.WakeStartLimit, r.WakeStartNamespace = 1, "panel"
+	gs.Spec.Idle = &gameplanev1alpha1.IdleSpec{Enabled: true, WakeOnConnect: true}
+	gs.Spec.Networking.Expose = "Hostport"
+	gs.Spec.Probes = &gameplanev1alpha1.GameProbesSpec{Readiness: &corev1.Probe{}}
+	gs.Annotations[IdleAsleepSinceAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
+	gs.Annotations[IdleWakeRequestedAnnotation] = "wake"
+	gs.Annotations[hostportNodeAnnotation], gs.Annotations[hostportNodeUIDAnnotation] = "worker", "node"
+	if err := r.Update(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		state, idle, retry, _, err := r.reconcileIdle(ctx, gs)
+		if err != nil || state != idleAsleep || !strings.Contains(idle.Reason, "Hostport endpoint node") || retry <= 0 || gs.Annotations[IdleWakeCompletedAnnotation] != "" {
+			t.Fatalf("Hostport wake advanced without its worker: %+v %v", idle, err)
+		}
+	}
+	check()
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "node"},
+		Spec: corev1.NodeSpec{Unschedulable: true}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}
+	if err := r.Create(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	node.Spec.Unschedulable = false
+	if err := r.Update(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	if reason, err := r.wakeHostportBlocked(ctx, gs); err != nil || reason != "" {
+		t.Fatalf("recorded worker recovered but wake remains blocked: %q %v", reason, err)
 	}
 }
