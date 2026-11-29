@@ -649,8 +649,14 @@ is preceded by a checked durable stop intent which prevents backup admission
 until that process drains. Ordinary Services, credentials and status continue
 reconciling while operations hold the workload.
 
-A missing owner is recovered by a successor under exclusive ownership. Recovery
-lineage is retained on the GameServer across repeated force deletion. Owned Jobs
+A successor can recover a missing owner under exclusive ownership. The
+GameServer reconciler also recovers a deleted `preserve` Backup on its own,
+checking the owner's UID even if another Backup has the same name. It revokes
+and drains the original workers before retrying any pending save-on against
+the recorded game process. Until resume or process exit is verified, it retains
+the workload fence and reports `RecoveryIntervention` on the GameServer.
+Recovery preserves current power intent. The GameServer retains predecessor
+identities across repeated force deletion. Owned Jobs
 are canceled with UID preconditions and foreground propagation; independently
 inventoried live or terminating worker pods and pending CSI captures retain the
 guard. Saving is restored only after recovery workers drain. The workload remains

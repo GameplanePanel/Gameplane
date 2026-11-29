@@ -160,16 +160,21 @@ func guardFixtureWorkers(t *testing.T, automatic bool, backups ...*gameplanev1al
 
 func guardPass(t *testing.T, r *BackupReconciler, name string) {
 	t.Helper()
+	guardPassContext(t.Context(), t, r, name)
+}
+
+func guardPassContext(ctx context.Context, t *testing.T, r *BackupReconciler, name string) {
+	t.Helper()
 	for i := 0; i < 3; i++ {
 		// Model a completed worker after tests advance the Job's terminal
 		// status. Explicitly created live/terminating pods are never removed.
 		var job batchv1.Job
-		if err := r.Get(context.Background(), client.ObjectKey{Namespace: "ns", Name: name}, &job); err == nil && (job.Status.Succeeded > 0 || jobPermanentlyFailed(&job)) {
-			if err := r.Delete(context.Background(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name + "-automatic"}}); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.Get(ctx, client.ObjectKey{Namespace: "ns", Name: name}, &job); err == nil && (job.Status.Succeeded > 0 || jobPermanentlyFailed(&job)) {
+			if err := r.Delete(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name + "-automatic"}}); err != nil && !apierrors.IsNotFound(err) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "ns", Name: name}}); err != nil {
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "ns", Name: name}}); err != nil {
 			t.Fatal(err)
 		}
 	}

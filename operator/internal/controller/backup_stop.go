@@ -137,48 +137,106 @@ func recoveryIntervention(ctx context.Context, c client.Client, gs *v1.GameServe
 }
 
 // Autonomous orphan cleanup runs even if nobody requests a successor operation.
-func (r *GameServerReconciler) recoverStoppedBackupOwner(ctx context.Context, gs *v1.GameServer) (bool, error) {
+func (r *GameServerReconciler) recoverOrphanBackupOwner(ctx context.Context, gs *v1.GameServer) (bool, error) {
 	op, held, err := lifecycleOwner(gs)
 	if err != nil {
 		return true, recoveryIntervention(ctx, r.Client, gs, err.Error())
 	}
-	if !held {
+	condition := meta.FindStatusCondition(gs.Status.Conditions, "RecoveryIntervention")
+	if !held || (condition != nil && condition.Reason == "OrphanBackupRecoveryPending" && !op.RecoveringOrphanBackup) {
 		// Wait until cleanup has durably released every owner and compatibility
-		// guard. A failed status write is retried on the next reconciliation.
+		// guard it held. A successor can arrive before the status update.
 		if meta.RemoveStatusCondition(&gs.Status.Conditions, "RecoveryIntervention") {
 			return true, r.Status().Update(ctx, gs)
 		}
 		return false, nil
 	}
-	if op.Kind != "Backup" || op.StoppedBackup == nil {
+	if op.Kind != "Backup" {
 		return false, nil
 	}
 	exists, err := lifecycleOwnerExists(ctx, r.wipeReader(), gs.Namespace, op.lifecycleIdentity)
 	if err != nil || exists {
 		return false, err
 	}
+	if op.StoppedBackup == nil && !op.RecoveringOrphanBackup {
+		// Compare-and-swap against successor admission before any agent RPC.
+		// The winner owns recovery across retries and controller restarts.
+		op.RecoveringOrphanBackup = true
+		gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
+		if err := r.Update(ctx, gs); err != nil {
+			return false, err
+		}
+	}
 	backup := &BackupReconciler{Client: r.Client, APIReader: r.wipeReader(), Scheme: r.Scheme}
 	busy, err := backup.backupWorkersLive(ctx, gs.Namespace, backupIdentity{Name: op.Name, UID: op.UID}, true)
 	if err != nil || busy {
+		if op.RecoveringOrphanBackup {
+			return true, r.orphanBackupPending(ctx, gs, op.Name, "waiting for backup workers to drain", err)
+		}
 		return false, err
 	}
 	ready, err := recoverLifecycleOperation(ctx, r.Client, r.wipeReader(), gs, op, r.OperationQuiescer)
 	if err != nil || !ready {
+		if op.RecoveringOrphanBackup {
+			// The ordinary workload reconcile may need to stop replicas for a
+			// predecessor Restore or stopped Backup before recovery can finish.
+			return false, r.orphanBackupPending(ctx, gs, op.Name, "waiting for preceding operations to finish recovery", err)
+		}
 		return false, err
 	}
-	ready, err = stoppedBackupCleanup(ctx, r.Client, r.wipeReader(), gs, op.StoppedBackup)
-	if err != nil {
-		return true, recoveryIntervention(ctx, r.Client, gs, err.Error())
-	}
-	if !ready {
-		return false, nil
+	if op.StoppedBackup != nil {
+		ready, err = stoppedBackupCleanup(ctx, r.Client, r.wipeReader(), gs, op.StoppedBackup)
+		if err != nil {
+			return true, recoveryIntervention(ctx, r.Client, gs, err.Error())
+		}
+		if !ready {
+			return false, nil
+		}
+		delete(gs.Annotations, stopRequestedAtAnnotation)
+	} else if op.NeedsUnquiesce {
+		if err := r.resumeOrphanBackup(ctx, gs, op.lifecycleIdentity); err != nil {
+			return true, r.orphanBackupPending(ctx, gs, op.Name, "waiting to confirm autosave recovery", err)
+		}
+		// recoverLifecycleOperation has already cleared any predecessors.
+		op.Recovery = nil
+		op.NeedsUnquiesce = false
+		gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
+		return true, r.Update(ctx, gs)
 	}
 	if err := clearLifecycleOperation(ctx, r.Client, r.wipeReader(), gs, op.lifecycleIdentity); err != nil {
 		return false, err
 	}
 	delete(gs.Annotations, backupGuardAnnotation)
-	delete(gs.Annotations, stopRequestedAtAnnotation)
+	delete(gs.Annotations, backupRecoveryLineageAnnotation)
 	return true, r.Update(ctx, gs)
+}
+
+func (r *GameServerReconciler) resumeOrphanBackup(ctx context.Context, gs *v1.GameServer, owner lifecycleIdentity) error {
+	reader := r.wipeReader()
+	if !owner.hasQuiesceProcessIdentity() {
+		// An older owner may identify only a pod. A replacement or termination
+		// can prove exit; never bind a new save-on to an unidentified process.
+		state, err := backupGameState(ctx, reader, gs.Namespace, gs.Name, owner.QuiescePodUID, owner.QuiesceContainerID, owner.QuiesceRestartCount)
+		if err == nil && state != gameGone {
+			return fmt.Errorf("original game process identity is incomplete")
+		}
+		return err
+	}
+	_, err := resumeBackupProcess(ctx, reader, r.OperationQuiescer, gs.Namespace, gs.Name, owner.QuiescePodUID, owner.QuiesceContainerID, owner.QuiesceRestartCount)
+	return err
+}
+
+func (r *GameServerReconciler) orphanBackupPending(ctx context.Context, gs *v1.GameServer, name, message string, cause error) error {
+	message = fmt.Sprintf("Backup %s: %s", name, message)
+	if cause != nil {
+		message += ": " + cause.Error()
+	}
+	conditions := upsertCondition(gs.Status.Conditions, metav1.Condition{Type: "RecoveryIntervention", Status: metav1.ConditionTrue, Reason: "OrphanBackupRecoveryPending", Message: message, ObservedGeneration: gs.Generation})
+	if sameConditions(gs.Status.Conditions, conditions) {
+		return nil
+	}
+	gs.Status.Conditions = conditions
+	return r.Status().Update(ctx, gs)
 }
 
 // Recovery keeps the oldest outstanding graceful stop ahead of a successor.

@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -343,6 +344,12 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	// Recover the durable eviction decision before any validation that can
 	// return early (including a missing template or newly requested wipe).
+	var recoveryPoll time.Duration
+	defer func() {
+		if reconcileErr == nil && recoveryPoll > 0 && (result.RequeueAfter == 0 || recoveryPoll < result.RequeueAfter) {
+			result.RequeueAfter = recoveryPoll
+		}
+	}()
 	if op, held, err := lifecycleOwner(&gs); held && err == nil && op.Kind == podRecoveryKind {
 		delay, err := r.resumeFailedPodEviction(ctx, &gs, op.lifecycleIdentity)
 		if err != nil {
@@ -351,11 +358,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		// Keep ordinary resources and status current during termination. The
 		// live refresh below observes any release; a retained owner freezes
 		// the workload. Validation failures must still poll pending cleanup.
-		defer func() {
-			if reconcileErr == nil && delay > 0 && (result.RequeueAfter == 0 || delay < result.RequeueAfter) {
-				result.RequeueAfter = delay
-			}
-		}()
+		recoveryPoll = delay
 	}
 	// Refresh and recover wipe ownership before deriving config or idle state.
 	// A later refresh would mix an older idle calculation with a newer status
@@ -366,10 +369,15 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	} else if changed {
 		return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
 	}
-	if changed, err := r.recoverStoppedBackupOwner(ctx, &gs); err != nil {
+	if changed, err := r.recoverOrphanBackupOwner(ctx, &gs); err != nil {
 		return requeueOnConflict(ctrl.Result{}, err)
 	} else if changed {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+	if c := meta.FindStatusCondition(gs.Status.Conditions, "RecoveryIntervention"); c != nil && c.Reason == "OrphanBackupRecoveryPending" {
+		// Drive a predecessor's workload changes below, even if validation
+		// later returns early and the agent reconnects without a watch event.
+		recoveryPoll = 5 * time.Second
 	}
 	// Exposure compatibility depends only on the server. Reject it before
 	// resolving/adopting a template, which may otherwise initiate a rollout.
@@ -778,21 +786,30 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&rbacv1.Role{}).
 		Owns(&rbacv1.RoleBinding{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.mapPodToGameServer)).
-		// Modpack backups carry no owner reference (they outlive the server), so
-		// Owns(&Backup{}) never fires for them; map them to spec.serverRef instead.
-		Watches(&gameplanev1alpha1.Backup{}, handler.EnqueueRequestsFromMapFunc(mapModpackBackupToGameServer)).
+		// Manual and scheduled Backups can disappear without a GameServer owner reference.
+		Watches(&gameplanev1alpha1.Backup{}, handler.EnqueueRequestsFromMapFunc(mapBackupToGameServer),
+			builder.WithPredicates(gameServerBackupEvents())).
 		Watches(&gameplanev1alpha1.GameTemplate{}, handler.EnqueueRequestsFromMapFunc(r.mapTemplateToGameServers),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers)).
 		Complete(r)
 }
 
-// mapModpackBackupToGameServer maps a Backup carrying the modpack-change label
-// to the server named by spec.serverRef in the same namespace. Other Backups
-// map to nothing: their GameServer is woken through Owns(&Backup{}) as before.
-func mapModpackBackupToGameServer(_ context.Context, obj client.Object) []reconcile.Request {
+// Every deletion can leave a backup owner to recover. Modpack changes also
+// need ordinary events to advance the installation as the backup progresses.
+func gameServerBackupEvents() predicate.Funcs {
+	isModpack := func(obj client.Object) bool { return obj.GetLabels()[modpackBackupLabel] != "" }
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return isModpack(e.Object) },
+		GenericFunc: func(e event.GenericEvent) bool { return isModpack(e.Object) },
+		UpdateFunc:  func(e event.UpdateEvent) bool { return isModpack(e.ObjectOld) || isModpack(e.ObjectNew) },
+		DeleteFunc:  func(event.DeleteEvent) bool { return true },
+	}
+}
+
+func mapBackupToGameServer(_ context.Context, obj client.Object) []reconcile.Request {
 	b, ok := obj.(*gameplanev1alpha1.Backup)
-	if !ok || b.Labels[modpackBackupLabel] == "" || b.Spec.ServerRef.Name == "" {
+	if !ok || b.Spec.ServerRef.Name == "" {
 		return nil
 	}
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: b.Namespace, Name: b.Spec.ServerRef.Name}}}
