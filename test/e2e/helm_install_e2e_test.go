@@ -86,6 +86,8 @@ func TestHelmInstall_AllCRDsPresent(t *testing.T) {
 		"clusters.gameplane.local",
 		"networkcaptures.gameplane.local",
 		"backupexports.gameplane.local",
+		"dnszones.gameplane.local",
+		"dnsrecordsets.gameplane.local",
 	}
 	for _, name := range want {
 		ok, err := envInstance.CRDExists(ctx, name)
