@@ -284,6 +284,15 @@ var rules = []rule{
 	{method: "GET", segment: "users", prefix: "/users/me/themes/", perm: ""},
 	{method: "POST", segment: "users", prefix: "/users/me/themes/", suffix: "/update", perm: ""},
 	{method: "DELETE", segment: "users", prefix: "/users/me/themes/", perm: ""},
+	// App devices (spec 047): a user lists, renames and revokes only their own devices (every route filters
+	// by the caller's user id; a device token reaches only the GET, see the device guard). An admin lists
+	// and revokes another user's devices under the existing users rules: no new permission. The admin
+	// rules are spelled out so a change to the generic users rules below cannot loosen them unnoticed.
+	{method: "GET", segment: "users", suffix: "/users/me/devices", perm: ""},
+	{method: "PATCH", segment: "users", prefix: "/users/me/devices/", perm: ""},
+	{method: "DELETE", segment: "users", prefix: "/users/me/devices/", perm: ""},
+	{method: "GET", segment: "users", suffix: "/devices", perm: "users:read"},
+	{method: "DELETE", segment: "users", contains: "/devices/", perm: "users:manage"},
 	// Admin SFTP view and revokes of another user's credentials (spec 040 US3): users:manage, not users:read.
 	// These must precede the generic users rules below.
 	{method: "GET", segment: "users", suffix: "/sftp", perm: "users:manage"},
@@ -291,6 +300,11 @@ var rules = []rule{
 	{method: "DELETE", segment: "users", suffix: "/sftp/password", perm: "users:manage"},
 	{method: "GET", segment: "users", perm: "users:read"},
 	{segment: "users", perm: "users:manage"},
+
+	// App capability routes (spec 047): the device guard lets only device tokens reach /mobile/v1 and
+	// every handler refuses other callers, so no permission applies. A device signs itself out.
+	{segment: "mobile", prefix: "/mobile/v1/", perm: ""},
+	{method: "DELETE", segment: "auth", suffix: "/auth/device", perm: ""},
 
 	// Roles + the permission catalog.
 	{method: "GET", segment: "roles", perm: "roles:read"},

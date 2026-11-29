@@ -11,7 +11,9 @@ import (
 // transaction: the account's SSO links, preferences, sessions, API tokens,
 // role bindings, and telemetry notice acks are deleted, and the share links
 // it created are revoked (revocation, not a delete, keeps their audit trail).
-// The account's SFTP keys, SFTP password and SFTP sessions (spec 040) are deleted too.
+// The account's SFTP keys, SFTP password and SFTP sessions (spec 040) are deleted too,
+// and so are its app devices, their alert preferences and alerts, and its pending
+// single sign-on codes (spec 047).
 // The rows are removed explicitly rather than left to ON DELETE CASCADE,
 // because the shipped SQLite DSN runs with foreign keys off. Deleting an
 // unknown id is a no-op.
@@ -48,6 +50,10 @@ func (s *Store) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID int64) erro
 		`DELETE FROM sftp_ssh_keys WHERE user_id = ?`,
 		`DELETE FROM sftp_passwords WHERE user_id = ?`,
 		`DELETE FROM sftp_sessions WHERE user_id = ?`,
+		`DELETE FROM mobile_alert_prefs WHERE device_id IN (SELECT id FROM mobile_devices WHERE user_id = ?)`,
+		`DELETE FROM mobile_alerts WHERE device_id IN (SELECT id FROM mobile_devices WHERE user_id = ?)`,
+		`DELETE FROM mobile_devices WHERE user_id = ?`,
+		`DELETE FROM mobile_signin_codes WHERE user_id = ?`,
 		`DELETE FROM user_installed_themes WHERE user_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {

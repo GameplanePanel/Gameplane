@@ -72,6 +72,48 @@ var serverEntries = []Entry{
 		Status:      http.StatusBadRequest,
 	},
 	{
+		ID:          "server.devices.alerts_unavailable",
+		English:     "alerts are not available on this panel",
+		Description: "API error from the app alert routes when the push relay is turned off or cannot be reached, so alerts cannot be switched on for a device.",
+		Status:      http.StatusConflict,
+	},
+	{
+		ID:          "server.devices.apns_unavailable",
+		English:     "alerts through Apple are not available on this panel",
+		Description: "API error from the app alert routes when a device asks for the apns transport but the panel's push relay has no Apple key.",
+		Status:      http.StatusConflict,
+	},
+	{
+		ID:          "server.devices.duplicate_name",
+		English:     "another device of yours already has this name",
+		Description: "API error from the device routes when a device is renamed to a name another active device of the same user already has (devices.go).",
+		Status:      http.StatusConflict,
+	},
+	{
+		ID:          "server.devices.invalid_name",
+		English:     "the device name must be 1 to 64 characters without control characters",
+		Description: "API error from the device sign-in and rename routes when a device name is empty, longer than 64 characters or holds a control character (devices.go).",
+		Status:      http.StatusBadRequest,
+	},
+	{
+		ID:          "server.devices.limit_reached",
+		English:     "you already have 10 signed-in devices; sign one out before adding another",
+		Description: "API error from the device sign-in routes when the account already has the maximum of 10 active app devices.",
+		Status:      http.StatusConflict,
+	},
+	{
+		ID:          "server.devices.not_found",
+		English:     "device not found",
+		Description: "API error from the device routes when the device to rename or revoke does not exist, is already revoked, or belongs to another user (devices.go).",
+		Status:      http.StatusNotFound,
+	},
+	{
+		ID:          "server.devices.route_not_allowed",
+		English:     "this device cannot use this part of the API",
+		Description: "API error when a request authenticated by an app device token calls a route that is not on the device allow-list (device_guard.go).",
+		Status:      http.StatusForbidden,
+	},
+	{
 		ID:          "server.generic.415",
 		English:     "The request type is not supported.",
 		Description: "Generic sentence shown before the detail text for an HTTP 415 response.",

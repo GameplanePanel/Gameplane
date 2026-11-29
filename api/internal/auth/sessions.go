@@ -66,6 +66,9 @@ type SessionStore struct {
 
 	// sftpAuditFn records SFTP refusals; nil until AttachSFTPAudit runs.
 	sftpAuditFn func(ctx context.Context, method, path, target, reason string, status int) error
+
+	// deviceAuditFn records app device events (spec 047); nil until AttachDeviceAudit runs.
+	deviceAuditFn func(ctx context.Context, method, path, target, reason string, status int) error
 }
 
 // NewSessionStore returns a new SessionStore.
@@ -150,13 +153,17 @@ func (s *SessionStore) DeleteForUser(ctx context.Context, userID int64) error {
 
 // DeleteForUserWith deletes every session of userID through ex, so a caller
 // can end sessions inside its own transaction. It also revokes the user's SFTP
-// sessions (spec 040), so a privilege change ends SFTP access as well.
+// sessions (spec 040) and app devices (spec 047), so a privilege change ends SFTP
+// and app access as well.
 func (s *SessionStore) DeleteForUserWith(ctx context.Context, ex db.Execer, userID int64) error {
 	if _, err := ex.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
 		return err
 	}
 	if err := s.RevokeSFTPSessions(ctx, ex, userID, ""); err != nil {
 		return fmt.Errorf("delete sessions: sftp: %w", err)
+	}
+	if err := s.RevokeAllDevices(ctx, ex, userID); err != nil {
+		return fmt.Errorf("delete sessions: devices: %w", err)
 	}
 	return nil
 }
@@ -190,6 +197,8 @@ func (s *SessionStore) gcOnce(ctx context.Context) {
 	if _, err := s.db.DB.ExecContext(ctx, `DELETE FROM sftp_service_tokens WHERE revoked_at < ?`, mcpCutoff); err != nil {
 		slog.Warn("sftp service token gc", "err", err)
 	}
+	// App devices (spec 047): revoked rows are kept 30 days, alert rows 7 days, sign-in codes until they expire.
+	s.gcDevices(ctx, now)
 }
 
 // Authenticate is the middleware wrapping all protected routes.
@@ -207,7 +216,19 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 				s.serveSFTPSession(w, req, raw, next)
 				return
 			}
+			if raw, ok := bearerDeviceToken(req); ok {
+				s.serveDeviceToken(w, req, raw, next)
+				return
+			}
 			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+			return
+		}
+		// A request carrying both a session cookie and a device token is refused: a device
+		// never uses a cookie, so the mix is either a bug or an attempt to borrow one credential's
+		// checks (the cookie's CSRF token, the token's route allow-list) for the other.
+		if _, ok := bearerDeviceToken(req); ok {
+			s.AuditDevice(req.Context(), req, "", "device-refused", http.StatusForbidden)
+			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return
 		}
 		u, csrf, err := s.lookup(req.Context(), cookie.Value)
@@ -279,11 +300,26 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 }
 
 // streamRecheck returns the lookup RevalidateStreams repeats for a stream: the browser session cookie,
+// or, for an app device stream (spec 047), the bearer device token the request was authenticated with,
 // or, for an SFTP session transfer, the bearer SFTP session token the request was authenticated with.
 // SFTP requests carry no cookie, so their transfers are re-checked against the SFTP session row, which
 // revocation, expiry and the owner's session epoch all reach. ok is false when the request carries
 // neither credential.
 func (s *SessionStore) streamRecheck(req *http.Request) (func(context.Context) (*User, bool), bool) {
+	if caller, isDevice := DeviceFromContext(req.Context()); isDevice {
+		raw, ok := bearerDeviceToken(req)
+		if !ok {
+			return nil, false
+		}
+		deviceID := caller.ID
+		return func(ctx context.Context) (*User, bool) {
+			u, c, err := s.lookupDevice(ctx, raw)
+			if err != nil || c.ID != deviceID {
+				return nil, false
+			}
+			return u, true
+		}, true
+	}
 	if caller, isSFTP := SFTPCallerFromContext(req.Context()); isSFTP && caller.SessionID != 0 {
 		raw, ok := bearerSFTPSession(req)
 		if !ok {

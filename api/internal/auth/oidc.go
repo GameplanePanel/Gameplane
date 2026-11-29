@@ -488,9 +488,31 @@ func (o *OIDC) HandleStart() http.HandlerFunc {
 // other's cookies; the legacy routes keep Path=/.
 func (o *OIDC) HandleStartAt(cookiePath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		// Device sign-in (spec 047): the app opens this route in the system sign-in sheet with
+		// device=1, a PKCE challenge, a device name and a platform. The IdP's redirect carries only
+		// code and state back, so the parameters wait in a cookie scoped like the state cookie.
+		device, err := parseOIDCDeviceStart(req.URL.Query())
+		if err != nil {
+			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("bad request"))
+			return
+		}
 		state := randomToken()
 		nonce := randomToken()
 		ttl := 5 * time.Minute
+		if device != nil {
+			http.SetCookie(w, &http.Cookie{
+				Name: oidcDeviceCookie, Value: device.cookieValue(), Path: cookiePath, HttpOnly: true, Secure: true,
+				SameSite: http.SameSiteLaxMode, Expires: time.Now().Add(ttl),
+			})
+		} else if _, err := req.Cookie(oidcDeviceCookie); err == nil {
+			// A device flow that was abandoned must not turn this dashboard sign-in into one.
+			clearCookieAt(w, oidcDeviceCookie, cookiePath)
+			// A device cookie set by the legacy route has Path=/, which the provider-scoped
+			// callback also receives; clear that copy too.
+			if cookiePath != "/" {
+				clearCookieAt(w, oidcDeviceCookie, "/")
+			}
+		}
 		http.SetCookie(w, &http.Cookie{
 			Name: oidcStateCookie, Value: state, Path: cookiePath, HttpOnly: true, Secure: true,
 			SameSite: http.SameSiteLaxMode, Expires: time.Now().Add(ttl),
@@ -523,6 +545,11 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 			return
 		}
 		clearCookieAt(w, oidcStateCookie, cookiePath)
+		// Set by the start route when the app asked for a device sign-in (spec 047).
+		deviceFlow, hadDeviceCookie := readOIDCDeviceCookie(req)
+		if hadDeviceCookie {
+			clearCookieAt(w, oidcDeviceCookie, cookiePath)
+		}
 
 		tok, err := o.oauth.Exchange(context.WithValue(req.Context(), oauth2.HTTPClient, oidcHTTPClient), req.URL.Query().Get("code"))
 		if err != nil {
@@ -616,7 +643,25 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 			// Log the identity and result, never the tokens. The response
 			// stays the generic refusal and names no rule or role.
 			slog.Warn("oidc login refused", "issuer", idt.Issuer, "subject", claims.Sub, "result", outcome.Result)
+			if deviceFlow != nil {
+				redirectDeviceSignin(w, req, "")
+				return
+			}
 			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
+			return
+		}
+
+		// The app's sign-in: no session cookie. A single-use code bound to the app's PKCE challenge
+		// goes back through the custom-scheme redirect; POST /auth/device/exchange trades it for the
+		// device token (research R5).
+		if deviceFlow != nil {
+			code, err := sessions.CreateSigninCode(req.Context(), user.ID, deviceFlow.Challenge, deviceFlow.Name, deviceFlow.Platform)
+			if err != nil {
+				slog.Error("oidc device code create", "err", err)
+				redirectDeviceSignin(w, req, "")
+				return
+			}
+			redirectDeviceSignin(w, req, code)
 			return
 		}
 

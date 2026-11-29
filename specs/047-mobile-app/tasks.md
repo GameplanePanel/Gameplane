@@ -8,6 +8,8 @@
 
 **PR stack** (one thread = one branch per PR, all target `master` of their repository): A = API device sign-in + guard (T004-T017, T030), B = dashboard devices design + screens (T018-T021), C = app scaffold + design (T002, T003, T022-T029), D = app sign-in and panels (T031-T038, T086-T089), E = app servers and power (T039-T046), F = app console (T047-T050), G = app upkeep screens (T076-T085), H = app widgets (T051-T060), I = relay + chart + API alerts (T061-T069), J = app alerts (T070-T075), K = release and docs (T090-T100).
 
+**Build state (2026-11-29)**: valgul gave the build go and asked for local work only (no PR, no push). Tasks ticked below are written and compile (`go build ./...`, also with `-tags postgres`) on the local branch `feat/047-device-signin`; none has run in CI, and their tests (T006, T008, T017, T030) are not written yet.
+
 ## Phase 1: Setup
 
 - [x] T001 valgul creates the repository `GameplanePanel/mobile` (default branch `master`, rulesets copied from Gameplane); sessions cannot create repositories. Blocks every `mobile:` task. Done: created by valgul 2026-11-29 (https://github.com/GameplanePanel/mobile); required status checks are added to its ruleset once T003 gives it CI.
@@ -16,15 +18,15 @@
 
 ## Phase 2: Foundational (blocks every story)
 
-- [ ] T004 Migration `api/internal/db/migrations/common/029_mobile_devices.sql`: tables `mobile_devices`, `mobile_alert_prefs`, `mobile_alerts`, `mobile_signin_codes` exactly per data-model.md, portable SQL (rules in `api/internal/db/migrations/README.md`); take the next free number if 029 is used by then.
-- [ ] T005 `api/internal/auth/devices.go`: `DeviceTokenPrefix = "gpdev_"`, `CreateDevice`, `ListDevices`, `RenameDevice`, `RevokeDevice`, `RevokeAllDevices(userID)`, `lookupDevice` (active row and `session_epoch` equal to the account's), `touchDevice` (at most once a minute), limit 10 active per user, revoked rows deleted after 30 days in the session GC loop; modelled on `api/internal/auth/mcptokens.go`.
+- [x] T004 Migration `api/internal/db/migrations/common/029_mobile_devices.sql`: tables `mobile_devices`, `mobile_alert_prefs`, `mobile_alerts`, `mobile_signin_codes` exactly per data-model.md, portable SQL (rules in `api/internal/db/migrations/README.md`); take the next free number if 029 is used by then.
+- [x] T005 `api/internal/auth/devices.go`: `DeviceTokenPrefix = "gpdev_"`, `CreateDevice`, `ListDevices`, `RenameDevice`, `RevokeDevice`, `RevokeAllDevices(userID)`, `lookupDevice` (active row and `session_epoch` equal to the account's), `touchDevice` (at most once a minute), limit 10 active per user, revoked rows deleted after 30 days in the session GC loop; modelled on `api/internal/auth/mcptokens.go`.
 - [ ] T006 [P] Unit tests `api/internal/auth/devices_test.go`: create/list/rename/revoke, limit, digest-only storage, epoch mismatch invalidates, GC of revoked rows (needs sign-off, new tests).
-- [ ] T007 `api/internal/auth/device_guard.go`: `DeviceGuard` middleware for `Authorization: Bearer gpdev_…`: authenticate, refuse a request that also carries a session cookie, skip CSRF, set audit source `app`, enforce `deviceRouteAllowed(method, path)` with the allow-list of contracts/rest-api.md ("Device guard"), `403 server.devices.route_not_allowed` otherwise; RBAC middleware runs after it unchanged.
+- [x] T007 `api/internal/auth/device_guard.go`: `DeviceGuard` middleware for `Authorization: Bearer gpdev_…`: authenticate, refuse a request that also carries a session cookie, skip CSRF, set audit source `app`, enforce `deviceRouteAllowed(method, path)` with the allow-list of contracts/rest-api.md ("Device guard"), `403 server.devices.route_not_allowed` otherwise; RBAC middleware runs after it unchanged.
 - [ ] T008 [P] Unit tests `api/internal/auth/device_guard_test.go`: every allow-listed route passes, a table of refused routes (`/users`, `/admin/config`, `/clusters`, `PUT /servers/{name}`, `/servers/{name}/files/*`), cookie + token refused, revoked token `401` (needs sign-off).
-- [ ] T009 Wire `DeviceGuard` into the protected router in `api/cmd/main.go` next to `MCPTokenGuard` and `SFTPSessionGuard`; make the WebSocket mount (`api/internal/ws`) accept the device token from the upgrade request's `Authorization` header.
-- [ ] T010 Audit: requests authenticated by a device write `audit_events.source = 'app'` in `api/internal/audit/audit.go` (same mechanism as the SFTP source value); device sign-in, sign-out, rename and revoke write an audit row with the device name in `reason`.
-- [ ] T011 Add localizable error ids `server.devices.limit_reached`, `server.devices.route_not_allowed`, `server.devices.alerts_unavailable`, `server.devices.apns_unavailable` to `api/internal/messages` and the `i18n/` packs.
-- [ ] T012 `db.Store.DeleteUser` in `api/internal/db/users.go` also deletes the user's `mobile_devices`, `mobile_alert_prefs`, `mobile_alerts`, `mobile_signin_codes`; password reset and admin sign-out end device tokens through the `session_epoch` check (FR-008).
+- [x] T009 Wire `DeviceGuard` into the protected router in `api/cmd/main.go` next to `MCPTokenGuard` and `SFTPSessionGuard`; make the WebSocket mount (`api/internal/ws`) accept the device token from the upgrade request's `Authorization` header.
+- [x] T010 Audit: requests authenticated by a device write `audit_events.source = 'app'` in `api/internal/audit/audit.go` (same mechanism as the SFTP source value); device sign-in, sign-out, rename and revoke write an audit row with the device name in `reason`.
+- [x] T011 Add localizable error ids `server.devices.limit_reached`, `server.devices.route_not_allowed`, `server.devices.alerts_unavailable`, `server.devices.apns_unavailable` to `api/internal/messages` and the `i18n/` packs.
+- [x] T012 `db.Store.DeleteUser` in `api/internal/db/users.go` also deletes the user's `mobile_devices`, `mobile_alert_prefs`, `mobile_alerts`, `mobile_signin_codes`; password reset and admin sign-out end device tokens through the `session_epoch` check (FR-008).
 
 **Checkpoint**: `go build ./...` passes in `api/`; a hand-made `gpdev_` row authenticates an allow-listed route in envtest.
 
@@ -36,10 +38,10 @@
 
 ### API
 
-- [ ] T013 [US1] `POST /auth/device/login` in new `api/internal/handlers/devices.go` + `api/internal/auth/device_signin.go`: same credential check, generic `invalid credentials` and rate-limit buckets as `POST /auth/login`; `201 {token, device}`.
-- [ ] T014 [US1] Single sign-on device path: `device=1&challenge&deviceName&platform` on `/auth/oidc/{provider}/start` and `/callback` in `api/internal/auth/oidc.go`; on success store a `mobile_signin_codes` row (60 s) and redirect to `gameplane://signin?code=…` with no session cookie; on refusal `gameplane://signin?error=invalid_credentials`. `POST /auth/device/exchange` verifies the S256 challenge, consumes the code on every attempt, rate-limited per IP (research R5).
-- [ ] T015 [US1] Device routes in `api/internal/handlers/devices.go`: `DELETE /auth/device`, `GET /users/me/devices`, `PATCH`/`DELETE /users/me/devices/{id}` (session callers only), `GET /users/{id}/devices`, `DELETE /users/{id}/devices/{deviceId}`; add the `/users/{id}/devices` rules to `api/internal/rbac/rbac.go` under the existing `users:read` / `users:manage` permissions (no new permission, FR-026).
-- [ ] T016 [US1] `GET /mobile/v1/meta` in new `api/internal/handlers/mobile.go`: `apiLevel` (constant 1), `minAppLevel`, `instanceName`, `languages`, `defaultLanguage`, `alerts` (all false until phase 7); device callers only.
+- [x] T013 [US1] `POST /auth/device/login` in new `api/internal/handlers/devices.go` + `api/internal/auth/device_signin.go`: same credential check, generic `invalid credentials` and rate-limit buckets as `POST /auth/login`; `201 {token, device}`.
+- [x] T014 [US1] Single sign-on device path: `device=1&challenge&deviceName&platform` on `/auth/oidc/{provider}/start` and `/callback` in `api/internal/auth/oidc.go`; on success store a `mobile_signin_codes` row (60 s) and redirect to `gameplane://signin?code=…` with no session cookie; on refusal `gameplane://signin?error=invalid_credentials`. `POST /auth/device/exchange` verifies the S256 challenge, consumes the code on every attempt, rate-limited per IP (research R5).
+- [x] T015 [US1] Device routes in `api/internal/handlers/devices.go`: `DELETE /auth/device`, `GET /users/me/devices`, `PATCH`/`DELETE /users/me/devices/{id}` (session callers only), `GET /users/{id}/devices`, `DELETE /users/{id}/devices/{deviceId}`; add the `/users/{id}/devices` rules to `api/internal/rbac/rbac.go` under the existing `users:read` / `users:manage` permissions (no new permission, FR-026).
+- [x] T016 [US1] `GET /mobile/v1/meta` in new `api/internal/handlers/mobile.go`: `apiLevel` (constant 1), `minAppLevel`, `instanceName`, `languages`, `defaultLanguage`, `alerts` (all false until phase 7); device callers only.
 - [ ] T017 [P] [US1] Envtest `api/internal/handlers/devices_envtest_test.go`: password sign-in, wrong password generic error and rate limit shared with `/auth/login`, single sign-on code exchange (right verifier, wrong verifier, reuse, expiry), limit 10, revoke by user and by admin, password reset ends tokens, `DeleteUser` removes rows (needs sign-off).
 
 ### Dashboard (design first)

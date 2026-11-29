@@ -741,7 +741,9 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 				// context the audit middleware can't see, so this stays nil.
 				actor = u.Username
 			}
-			// source is "sftp" for requests authenticated by an SFTP session (spec 040).
+			// source is "sftp" for requests authenticated by an SFTP session (spec 040) and
+			// "app" for requests authenticated by a device token (spec 047); both are set on
+			// the holder by the bearer guards.
 			// A handler may record a more specific target (SFTP file routes name the
 			// cluster, namespace, server and paths); dashboard rows keep the ?name= query.
 			source := holder.Source()
@@ -845,11 +847,14 @@ func (a *Auditor) WriteSyncAs(ctx context.Context, actor, method, path, target, 
 }
 
 // writeSync is the shared body of WriteSync and WriteSyncAs. A request whose context carries an
-// SFTP caller (spec 040) is recorded with source "sftp"; every other row keeps source empty.
+// SFTP caller (spec 040) is recorded with source "sftp", one whose context carries a device
+// caller (spec 047) with source "app"; every other row keeps source empty.
 func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, reason string, status int) error {
 	source := ""
 	if _, ok := auth.SFTPCallerFromContext(ctx); ok {
 		source = "sftp"
+	} else if _, ok := auth.DeviceFromContext(ctx); ok {
+		source = auth.DeviceAuditSource
 	}
 
 	// Extract client IP from context (set by ClientIPFromXFF middleware).
@@ -972,7 +977,7 @@ type Event struct {
 	Status int    `json:"status"`
 	IP     string `json:"ip,omitempty"`
 	Reason string `json:"reason,omitempty"`
-	// Source is the request source: "sftp" for SFTP endpoint requests, empty for dashboard requests.
+	// Source is the request source: "sftp" for SFTP endpoint requests, "app" for app device requests, empty for dashboard requests.
 	Source string `json:"source,omitempty"`
 }
 

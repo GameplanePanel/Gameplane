@@ -963,6 +963,34 @@
     "defaultMessage": "conflict, retry",
     "description": "API error when a concurrent write changed the resource; the caller should re-read and retry."
   },
+  "server.devices.alerts_unavailable": {
+    "defaultMessage": "alerts are not available on this panel",
+    "description": "API error from the app alert routes when the push relay is turned off or cannot be reached, so alerts cannot be switched on for a device."
+  },
+  "server.devices.apns_unavailable": {
+    "defaultMessage": "alerts through Apple are not available on this panel",
+    "description": "API error from the app alert routes when a device asks for the apns transport but the panel's push relay has no Apple key."
+  },
+  "server.devices.duplicate_name": {
+    "defaultMessage": "another device of yours already has this name",
+    "description": "API error from the device routes when a device is renamed to a name another active device of the same user already has (devices.go)."
+  },
+  "server.devices.invalid_name": {
+    "defaultMessage": "the device name must be 1 to 64 characters without control characters",
+    "description": "API error from the device sign-in and rename routes when a device name is empty, longer than 64 characters or holds a control character (devices.go)."
+  },
+  "server.devices.limit_reached": {
+    "defaultMessage": "you already have 10 signed-in devices; sign one out before adding another",
+    "description": "API error from the device sign-in routes when the account already has the maximum of 10 active app devices."
+  },
+  "server.devices.not_found": {
+    "defaultMessage": "device not found",
+    "description": "API error from the device routes when the device to rename or revoke does not exist, is already revoked, or belongs to another user (devices.go)."
+  },
+  "server.devices.route_not_allowed": {
+    "defaultMessage": "this device cannot use this part of the API",
+    "description": "API error when a request authenticated by an app device token calls a route that is not on the device allow-list (device_guard.go)."
+  },
   "server.empty_body": {
     "defaultMessage": "empty body",
     "description": "API error when a route that expects a JSON body receives none."

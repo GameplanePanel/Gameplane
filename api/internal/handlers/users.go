@@ -50,6 +50,8 @@ func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clus
 		mountMCPTokenRoutes(r, sessions)
 		// Personal SFTP credentials (spec 040): /me/sftp/* for the caller only.
 		mountSFTPRoutes(r, sessions, store)
+		// App devices (spec 047): /me/devices for the caller, /{id}/devices for admins.
+		mountDeviceRoutes(r, sessions)
 	})
 }
 

@@ -300,6 +300,15 @@ func main() {
 	authRegistry.AttachAuditWriteSyncFunc(auditor.WriteSync)
 	sessions.AttachMCPAudit(auditor.WriteSync)
 	sessions.AttachSFTPAudit(auditor.WriteSync)
+	// App devices (spec 047): sign-in, sign-out, rename, revoke and guard refusals write their own row
+	// (source "app", the device name in the reason), so the generic request row is marked as replaced.
+	sessions.AttachDeviceAudit(func(ctx context.Context, method, path, target, reason string, status int) error {
+		if err := auditor.WriteSync(ctx, method, path, target, reason, status); err != nil {
+			return err
+		}
+		audit.MarkRecorded(ctx)
+		return nil
+	})
 	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
 	// this cluster. A seeding failure is logged, not fatal: the panel still starts.
 	if tok := os.Getenv("GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN"); tok != "" {
@@ -381,6 +390,10 @@ func main() {
 		// trivial DoS.
 		r.With(auth.LoginLimiter.Middleware).Post("/login", localAuth.HandleLogin(sessions, authRegistry))
 		r.Post("/logout", sessions.HandleLogout())
+		// App device sign-in (spec 047). Password sign-in shares the login rate-limit buckets (per IP here,
+		// per username in the handler); the code exchange has its own per-IP bucket.
+		r.With(auth.LoginLimiter.Middleware).Post("/device/login", localAuth.HandleDeviceLogin(sessions, authRegistry))
+		r.With(auth.DeviceExchangeLimiter.Middleware).Post("/device/exchange", sessions.HandleDeviceExchange())
 		// Dashboard-managed providers, resolved live per request. The
 		// callback triggers an IdP token exchange + DB write per hit; cap
 		// it so a misbehaving client (or a redirect loop) can't flood
@@ -433,15 +446,19 @@ func main() {
 		p.Use(sessions.Authenticate)
 		p.Use(sessions.MCPTokenGuard)
 		p.Use(sessions.SFTPSessionGuard)
+		p.Use(sessions.DeviceGuard)
 		// A broad per-IP cap on writes keeps one authenticated client from
 		// pegging the DB or k8s API. Reads go through unlimited (the main
 		// bottleneck there is the dashboard's own polling).
 		p.Use(mutationRateLimit)
 		p.Use(rbac.MiddlewareWithFiles(reg, fileAccess))
-		// PostgreSQL panels re-check every long stream. On SQLite only SFTP session transfers are
-		// re-checked, so a revoked or expired SFTP session cannot keep an upload or download running
-		// after the SFTP endpoint has been told to drop it.
-		revalidate := auth.SFTPSessionStream(isStreamingRequest)
+		// PostgreSQL panels re-check every long stream. On SQLite only SFTP session transfers and app
+		// device streams are re-checked, so a revoked or expired SFTP session cannot keep an upload or
+		// download running after the SFTP endpoint has been told to drop it, and a revoked device loses
+		// its console, log and event streams within one re-check interval.
+		sftpStream := auth.SFTPSessionStream(isStreamingRequest)
+		deviceStream := auth.DeviceStream(isStreamingRequest)
+		revalidate := func(req *http.Request) bool { return sftpStream(req) || deviceStream(req) }
 		if store.Driver == "postgres" {
 			revalidate = isStreamingRequest
 		}
@@ -490,6 +507,9 @@ func main() {
 			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
+		// App (spec 047): the capability route for device callers, and DELETE /auth/device (sign-out).
+		handlers.MountMobile(p, store)
+		handlers.MountDeviceSignOut(p, sessions)
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)
