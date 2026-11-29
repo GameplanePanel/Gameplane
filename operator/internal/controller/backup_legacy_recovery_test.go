@@ -3,10 +3,12 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -16,7 +18,7 @@ import (
 
 func TestLegacyQuiesceRecoveryRequiresProcessExitProof(t *testing.T) {
 	t.Parallel()
-	for _, path := range []string{"lifecycle", "compatibility", "backup-cleanup"} {
+	for _, path := range []string{"orphan", "lifecycle", "compatibility", "backup-cleanup"} {
 		for _, state := range []string{"running-replacement", "unready", "terminating", "read-error", "absent", "failed", "succeeded"} {
 			t.Run(path+"/"+state, func(t *testing.T) {
 				b := guardBackup("next")
@@ -25,8 +27,19 @@ func TestLegacyQuiesceRecoveryRequiresProcessExitProof(t *testing.T) {
 				if err := r.Get(t.Context(), client.ObjectKey{Namespace: "ns", Name: "server"}, &gs); err != nil {
 					t.Fatal(err)
 				}
-				if path == "lifecycle" {
+				if path == "orphan" || path == "lifecycle" {
 					gs.Annotations = map[string]string{backupGuardAnnotation: backupIdentityJSON("deleted", "deleted-uid")}
+					if path == "lifecycle" {
+						// A previous controller may already have admitted a successor
+						// and recorded the unidentified process as its predecessor.
+						old, _, err := lifecycleOwner(&gs)
+						if err != nil {
+							t.Fatal(err)
+						}
+						op := lifecycleOperation{lifecycleIdentity: backupLifecycleIdentity(&gs, b, false), Recovery: []lifecycleIdentity{old.lifecycleIdentity}}
+						gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
+						gs.Annotations[backupGuardAnnotation] = backupIdentityJSON(b.Name, b.UID)
+					}
 					if err := r.Update(t.Context(), &gs); err != nil {
 						t.Fatal(err)
 					}
@@ -79,7 +92,35 @@ func TestLegacyQuiesceRecoveryRequiresProcessExitProof(t *testing.T) {
 				})
 				var ready bool
 				var err error
+				wantReady := state == "absent" || state == "failed" || state == "succeeded"
 				switch path {
+				case "orphan":
+					// Fresh successors must wait for GameServer-owned cleanup of a
+					// legacy fence. The GameServer records observation failures in status.
+					if claimed, err := r.claimBackupTarget(t.Context(), b); err != nil || claimed {
+						t.Fatalf("legacy guard was taken before exit proof: %t %v", claimed, err)
+					}
+					gr := &GameServerReconciler{Client: r.Client, APIReader: r.APIReader, Scheme: r.Scheme, OperationQuiescer: q}
+					for range 3 {
+						if err := r.Get(t.Context(), client.ObjectKeyFromObject(&gs), &gs); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := gr.recoverOrphanBackupOwner(t.Context(), &gs); err != nil {
+							t.Fatal(err)
+						}
+					}
+					condition := meta.FindStatusCondition(gs.Status.Conditions, "RecoveryIntervention")
+					if !wantReady && (condition == nil || condition.Status != metav1.ConditionTrue || gs.Annotations[backupGuardAnnotation] != backupIdentityJSON("deleted", "deleted-uid")) {
+						t.Fatalf("ambiguous legacy process lost its guard or diagnosis: %+v", gs)
+					}
+					if state == "read-error" && !strings.Contains(condition.Message, readErr.Error()) {
+						t.Fatalf("pod read failure missing from status: %s", condition.Message)
+					}
+					ready, err = r.claimBackupTarget(t.Context(), b)
+					if err != nil || ready != wantReady || q.quiesced != 0 || q.unquiesced != 0 {
+						t.Fatalf("legacy cleanup ready=%t err=%v agent=%+v; want ready=%t", ready, err, q, wantReady)
+					}
+					return
 				case "lifecycle":
 					ready, err = r.claimBackupTarget(t.Context(), b)
 				case "compatibility":
@@ -88,7 +129,6 @@ func TestLegacyQuiesceRecoveryRequiresProcessExitProof(t *testing.T) {
 					err = r.maybeUnquiesce(t.Context(), b)
 					ready = err == nil
 				}
-				wantReady := state == "absent" || state == "failed" || state == "succeeded"
 				if ready != wantReady || (err == nil) != wantReady {
 					t.Fatalf("recovery ready=%t err=%v; want ready=%t", ready, err, wantReady)
 				}

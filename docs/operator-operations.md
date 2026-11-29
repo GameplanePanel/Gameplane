@@ -138,14 +138,21 @@ by the GameServer UID and its request token. The existing backup, restore and wi
 owner annotations remain compatibility markers. A `recovery` array identifies
 older owners whose workers or quiesce obligations must be cleaned up first.
 
-Deleting an operation requests cleanup. Restic Jobs are canceled with foreground
-deletion; live and terminating worker pods must drain before the owner is released.
-Quiesced backups also owe a successful save-on call. The existing bounded Backup
-deletion retry may release its finalizer, but an unconfirmed save-on leaves the
-durable owner behind for recovery by the next operation. Time alone never releases
-ownership. CSI cancellation or expiry first invalidates the capture, then allows
-save-on independently of driver reclamation. A late-ready aborted capture remains
-unrestorable.
+Deleting an operation requests cleanup. The operator cancels Restic Jobs with
+foreground deletion and waits for live and terminating worker pods to drain.
+If a live Backup with `powerPolicy: preserve` disappears while autosave is paused,
+the GameServer continues recovery on its own, including after an operator restart.
+It uses the deleted Backup's UID to revoke worker authorization and drain its
+workers. It then retries save-on for the original game process until the agent
+confirms the resume or the operator verifies that the process exited.
+
+The GameServer reports unresolved cleanup in its `RecoveryIntervention`
+condition. If the agent is unreachable, restoring connectivity lets the operator
+retry save-on. The GameServer keeps the workload fence and current power intent
+even after the Backup's ten-minute deletion retry expires.
+
+CSI cancellation or expiry first invalidates the capture, then allows save-on
+independently of driver reclamation. A late-ready aborted capture remains unrestorable.
 
 If an operation waits unexpectedly, inspect the referenced Backup/Restore, its
 conditions, Jobs and worker pods. Resolve terminating workers, repository failures
@@ -174,6 +181,10 @@ contents with `Delete` policy.
 
 CSI restores create a new target and reserve it for the Restore. Initial startup
 is allowed under that reservation so storage using WaitForFirstConsumer can bind.
+Choose a target whose `<server>-data` PVC name is free. If a PVC already uses
+that name, the Restore reports the claim name and UID and leaves it untouched.
+Successful restores record the bound PVC's UID, volume and source snapshot in
+the Restore's Completed condition.
 Other operations wait until the restore completes. Existing data-PVC restores
 continue to require an observed stopped workload and drained writers.
 
@@ -230,12 +241,13 @@ ownership and save-on obligations remain until worker drain is confirmed.
 The install settings are `operator.backupPreparationTimeout: 10m`,
 `operator.backupQuiesceTimeout: 5m`, and `operator.backupCSICaptureTimeout: 10m`.
 Equivalent operator flags use kebab-case names. The recorded deadlines remain
-fixed across restarts or later configuration edits. Restic's existing Job
-backoff/deadline settings remain separate; raw and already-stopped copies use
-the full Job deadline. A live quiesce attempt retains the short budget even if
-the agent reports the command unsupported. Increase the live quiesce budget
-deliberately for worlds that cannot finish within five minutes, or use a
-supported CSI capture strategy.
+fixed across restarts or later configuration edits. The Restic copy budget
+starts when the operator submits the Job. Restic uses the remaining
+Job time for raw and already-stopped copies, for an acknowledged flush-only
+checkpoint, and when the first pause attempt explicitly reports unsupported.
+If saving is paused or the pause acknowledgement is lost, the shorter freeze
+limit also applies. Copies already authorized before upgrading keep their
+original cutoff.
 
 Preparation failure leaves saving enabled. Quiesce expiry marks the copy failed,
 revokes authorization and cancels its Job. Saving is restored only after all

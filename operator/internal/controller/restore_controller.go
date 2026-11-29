@@ -303,7 +303,8 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			return ctrl.Result{}, err
 		}
 		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, &tmpl, appliedFSGroup)
-		if err := r.GameWorkloadPolicy.placeFirstVolumeConsumer(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec); err != nil {
+		policy := r.GameWorkloadPolicy
+		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 			var rejected workloadPolicyRejection
 			if errors.As(err, &rejected) {
 				return r.fail(ctx, &rs, rejected.Error())

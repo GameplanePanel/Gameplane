@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -248,5 +249,29 @@ func TestReconcileWipe_CreatesJobWhenPodGone(t *testing.T) {
 	}
 	if job.Spec.Template.Spec.NodeSelector[corev1.LabelArchStable] != "amd64" {
 		t.Fatalf("wipe can bind an incompatible local volume: %v", job.Spec.Template.Spec.NodeSelector)
+	}
+}
+
+func TestWipeUsesAuthorizedTolerationsOnBoundVolume(t *testing.T) {
+	s := wipeScheme(t)
+	gs := wipeGameServer(true, "token")
+	policy, _, tmpl := gamePolicyFixture(t)
+	policy.RecoveryPools = []string{"old.example/pool=games"}
+	tmpl.Spec.RequiredNodeArchitecture = "amd64"
+	gs.Spec.NodeSelector = map[string]string{"rack": "west"}
+	gs.Spec.Tolerations = []corev1.Toleration{{Operator: corev1.TolerationOpExists}}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace},
+		Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: "old-game-pv"},
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(pvc).Build()
+	r := &GameServerReconciler{Client: cl, APIReader: cl, Scheme: s, GameWorkloadPolicy: policy}
+	job, err := r.prepareWipeJob(t.Context(), gs, tmpl, gs.Name+"-wipe", "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := job.Spec.Template.Spec
+	if len(pod.NodeSelector) != 0 || pod.Affinity != nil || !slices.Equal(pod.Tolerations, policy.boundRecoveryTolerations()) {
+		t.Fatalf("bound wipe placement: selector=%v affinity=%v tolerations=%v", pod.NodeSelector, pod.Affinity, pod.Tolerations)
 	}
 }

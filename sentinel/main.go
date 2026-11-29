@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/gameproto"
+	"github.com/GameplanePanel/gameplane/sentinel/internal/readiness"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -171,12 +172,16 @@ type Config struct {
 	// environment: it exists only so tests can point run() at a loopback
 	// listener standing in for the game pod.
 	upstreamAddrOverride string
+
+	// Production uses a Linux abstract socket local to the Pod's network namespace.
+	readinessAddress string
 }
 
 // loadConfig reads and validates the sentinel's configuration via getenv
 // (os.Getenv in production; a stub map in tests).
 func loadConfig(getenv func(string) string) (Config, error) {
 	cfg := Config{
+		readinessAddress:  readiness.Address,
 		WakeDeadline:      25 * time.Second,
 		UDPThreshold:      3,
 		UDPWindow:         10 * time.Second,
@@ -532,22 +537,30 @@ func run(ctx context.Context, cfg Config, w wakeRequester) error {
 	var listeners sync.WaitGroup
 
 	var fatal error
+	hasListeners := false
+	lc := &net.ListenConfig{}
 	for _, port := range cfg.Ports {
 		if !wantsListener(port) {
 			continue
 		}
+		hasListeners = true
 		port := port
 
 		if port.Protocol == "UDP" {
+			pc, err := lc.ListenPacket(listenCtx, "udp", fmt.Sprintf(":%d", port.ContainerPort))
+			if err != nil {
+				fatal = fmt.Errorf("listen udp :%d: %w", port.ContainerPort, err)
+				break
+			}
 			listeners.Add(1)
 			go func() {
 				defer listeners.Done()
-				serveUDP(listenCtx, port, w, cfg, errCh)
+				defer func() { _ = pc.Close() }()
+				serveUDPPackets(listenCtx, pc, port, w, cfg, errCh)
 			}()
 			continue
 		}
 
-		lc := &net.ListenConfig{}
 		l, err := lc.Listen(listenCtx, "tcp", fmt.Sprintf(":%d", port.ContainerPort))
 		if err != nil {
 			fatal = fmt.Errorf("listen tcp :%d: %w", port.ContainerPort, err)
@@ -560,6 +573,15 @@ func run(ctx context.Context, cfg Config, w wakeRequester) error {
 		}()
 	}
 
+	var ready net.PacketConn
+	if fatal == nil && hasListeners && cfg.readinessAddress != "" {
+		// Connecting a Unix datagram socket proves its peer is bound. The
+		// probe sends no traffic, so there is no readiness accept/read loop.
+		ready, fatal = lc.ListenPacket(listenCtx, "unixgram", cfg.readinessAddress)
+		if fatal != nil {
+			fatal = fmt.Errorf("bind readiness socket: %w", fatal)
+		}
+	}
 	if fatal == nil {
 		select {
 		case fatal = <-errCh:
@@ -567,6 +589,9 @@ func run(ctx context.Context, cfg Config, w wakeRequester) error {
 		}
 	}
 
+	if ready != nil {
+		_ = ready.Close()
+	}
 	stopListening()
 	listeners.Wait()
 
@@ -868,27 +893,13 @@ func closeWrite(conn net.Conn) {
 	}
 }
 
-// serveUDP applies the packet-counting wake heuristic to one UDP port.
+// serveUDPPackets applies the packet-counting wake heuristic to one UDP port.
 // Unlike TCP, there is no connection to accept and hold — a UDP "packet"
 // is fire-and-forget, so there's nothing to keep open while the server
 // wakes. Instead, N packets from the same source within a window are taken
 // as a real player (rather than a single stray probe), which then triggers
 // a wake; the packet itself is simply dropped either way, since forwarding
 // it anywhere useful would require the game pod to already be up.
-func serveUDP(ctx context.Context, port PortConfig, w wakeRequester, cfg Config, errCh chan<- error) {
-	lc := &net.ListenConfig{}
-	pc, err := lc.ListenPacket(ctx, "udp", fmt.Sprintf(":%d", port.ContainerPort))
-	if err != nil {
-		select {
-		case errCh <- fmt.Errorf("listen udp :%d: %w", port.ContainerPort, err):
-		default:
-		}
-		return
-	}
-	defer func() { _ = pc.Close() }()
-	serveUDPPackets(ctx, pc, port, w, cfg, errCh)
-}
-
 func serveUDPPackets(ctx context.Context, pc net.PacketConn, port PortConfig, w wakeRequester, cfg Config, errCh chan<- error) {
 
 	// Belt-and-suspenders shutdown: Close() unblocks a ReadFrom that's

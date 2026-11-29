@@ -62,7 +62,8 @@ func qualifiedGameStartup(ctx context.Context, reader client.Reader, gs *gamepla
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &live); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if live.UID != gs.UID || !live.DeletionTimestamp.IsZero() || live.Spec.Suspend || live.Annotations[IdleAsleepSinceAnnotation] != "" ||
+	if live.UID != gs.UID || !live.DeletionTimestamp.IsZero() || live.Spec.Suspend ||
+		live.Annotations[IdleAsleepSinceAnnotation] != "" || live.Annotations[idleSentinelPreparingAnnotation] != "" ||
 		live.Annotations[stopRequestedAtAnnotation] != "" || live.Annotations[wakeStartParkedAnnotation] != "" || live.Annotations[wakeStartEpisodeAnnotation] != gs.Annotations[wakeStartEpisodeAnnotation] {
 		return false, nil
 	}

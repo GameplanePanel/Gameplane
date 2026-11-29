@@ -1142,7 +1142,9 @@ rcon:
 ```
 
 In this mode, the operator does not generate a Secret or inject any env var.
-The agent reads the password directly from the file on every connection.
+The agent reopens the file on every connection. Use a regular file of at most
+1 MiB on the game data volume. Resolving game-managed files requires Linux 5.6+
+and any relative symlinks must stay on that volume.
 
 The password source is chosen by precedence: `passwordSecretRef` (external
 Secret) > `passwordFile` (game-managed) > operator-generated Secret (default).
@@ -1839,8 +1841,9 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 | `needsKeyImageTags` | Image tags (the part after `:` and before `@`) with no built-in CurseForge key, for example `[java8-multiarch, java8]`. Servers on these images get the provider only while key sharing is on (max 8). |
 | `missingFilesPath` | File relative to the data mount where the image lists files that need a manual download (`MODS_NEED_DOWNLOAD.txt`). The Modpacks tab shows its rows and tells the operator to upload the files to `downloads/`. No absolute path, no `..`. |
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
+| `installMarkers` | Files relative to the data mount in which the image records a finished install without checking that the mods are still there (`.ftb-installed` for itzg FTBA). The mods live on their own volume per version and loader, so removing a pack or changing the server version leaves these files next to an empty mods folder and the image would skip the install. Before each start with the pack applied, the operator deletes the listed files when the mods mount is empty (`lost+found` and its own wipe markers do not count), and the image installs the pack again. Max 4 entries, each max 128 characters, no absolute path, no `..`. Omit for installers that check their files themselves (mc-image-helper for Modrinth and CurseForge). |
 
-Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
+Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID`, `installMarkers: [.ftb-installed]` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
 
 The operator strips every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from the merged env and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
 
@@ -1861,6 +1864,7 @@ The operator strips every env name declared in any provider's `modpacks` block (
   modpacks:
     refEnv: FTB_MODPACK_ID
     versionEnv: FTB_MODPACK_VERSION_ID
+    installMarkers: [.ftb-installed]
     env: [{ name: TYPE, value: FTBA }]
 ```
 

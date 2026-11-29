@@ -502,6 +502,7 @@ EOF
 
 bucket_backup_preparation() { cat <<'EOF'
 TestBackup_PreparationAndSameNodeCopy
+TestBackupRestore_LifecycleAnnotationAdmission
 EOF
 }
 

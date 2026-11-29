@@ -343,6 +343,9 @@ func (r *RestoreReconciler) cleanupRestore(ctx context.Context, rs *gameplanev1a
 				}
 			}
 			delete(gs.Annotations, restoreGuardAnnotation)
+			if success && gs.Annotations[annoRestoreCreatedBy] == rs.Name {
+				delete(gs.Annotations, restoreSnapshotAnnotation)
+			}
 			// Partial or canceled restores stay suspended for investigation.
 			if !success || rs.Status.RecoveryPlan == nil {
 				gs.Spec.Suspend = !success

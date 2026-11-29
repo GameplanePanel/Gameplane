@@ -39,6 +39,9 @@ type lifecycleIdentity struct {
 	QuiescePodUID       types.UID      `json:"quiescePodUID,omitempty"`
 	QuiesceContainerID  string         `json:"quiesceContainerID,omitempty"`
 	QuiesceRestartCount *int32         `json:"quiesceRestartCount,omitempty"`
+	// ResumeStarted records that the Backup's preparation corroborated this
+	// owner's process before save-on. A retry uses that same process identity.
+	ResumeStarted bool `json:"resumeStarted,omitempty"`
 	// InitialStartup permits only the first workload of a CSI restore's new
 	// target (including WaitForFirstConsumer PVCs), while other operations wait.
 	InitialStartup bool `json:"initialStartup,omitempty"`
@@ -53,6 +56,9 @@ type lifecycleIdentity struct {
 
 type lifecycleOperation struct {
 	lifecycleIdentity
+	// The GameServer claimed cleanup of its missing Backup. A successor must
+	// wait until save-on returns before it can pause the same process again.
+	RecoveringOrphanBackup bool `json:"recoveringOrphanBackup,omitempty"`
 	// Recovery survives deletion of a successor while it is draining an older
 	// owner's workers. No new work is authorized until every entry is cleaned.
 	Recovery []lifecycleIdentity `json:"recovery,omitempty"`
@@ -97,6 +103,10 @@ func wipeLifecycleIdentity(gs *gameplanev1alpha1.GameServer, token string) lifec
 
 func sameLifecycleOwner(a, b lifecycleIdentity) bool {
 	return a.Kind == b.Kind && a.Name == b.Name && a.UID == b.UID && a.TargetUID == b.TargetUID && a.Token == b.Token
+}
+
+func (id lifecycleIdentity) hasQuiesceProcessIdentity() bool {
+	return id.QuiescePodUID != "" && id.QuiesceContainerID != "" && id.QuiesceRestartCount != nil
 }
 
 // Existing guards remain readable during upgrades and provide the compatibility
@@ -190,6 +200,9 @@ func claimLifecycleOperation(ctx context.Context, c client.Client, reader client
 	if err != nil {
 		return false, err
 	}
+	if op.RecoveringOrphanBackup {
+		return false, nil
+	}
 	if occupied && !sameLifecycleOwner(op.lifecycleIdentity, want) {
 		// A failed ordinal can wait for an existing operation's own cleanup.
 		if want.Kind == podRecoveryKind {
@@ -198,6 +211,11 @@ func claimLifecycleOperation(ctx context.Context, c client.Client, reader client
 		exists, err := lifecycleOwnerExists(ctx, reader, gs.Namespace, op.lifecycleIdentity)
 		if err != nil || exists {
 			return false, err
+		}
+		if op.Kind == "Backup" && op.StoppedBackup == nil && op.NeedsUnquiesce && !op.hasQuiesceProcessIdentity() {
+			// Leave an ambiguous historical pause with the GameServer until it
+			// can establish exit. A successor cannot identify that process.
+			return false, nil
 		}
 		op.Recovery = append(op.Recovery, op.lifecycleIdentity)
 		// A force-deleted restore may have left partial data. Preserve its
@@ -211,6 +229,9 @@ func claimLifecycleOperation(ctx context.Context, c client.Client, reader client
 			return false, errLifecycleGenerationChanged
 		}
 		if gs.Annotations[lifecycleOperationAnnotation] == "" {
+			// A legacy Backup guard already owes cleanup. Migrating it must
+			// preserve that obligation even if Backup annotations disagree.
+			want.NeedsUnquiesce = want.NeedsUnquiesce || op.NeedsUnquiesce
 			op.lifecycleIdentity = want
 		}
 	} else {
@@ -463,15 +484,28 @@ func clearLifecycleOperation(ctx context.Context, c client.Client, reader client
 	if !sameLifecycleOwner(op.lifecycleIdentity, want) || len(op.Recovery) != 0 {
 		return fmt.Errorf("cannot release lifecycle ownership before recovery completes")
 	}
+	if op.NeedsUnquiesce {
+		return fmt.Errorf("cannot release lifecycle ownership while autosave recovery is pending")
+	}
 	var ss appsv1.StatefulSet
 	err = reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	if err == nil && metav1.IsControlledBy(&ss, gs) && ss.Annotations[lifecycleOperationAnnotation] == value {
-		delete(ss.Annotations, lifecycleOperationAnnotation)
-		if err := c.Update(ctx, &ss); err != nil {
-			return err
+	if err == nil && metav1.IsControlledBy(&ss, gs) {
+		fence := ss.Annotations[lifecycleOperationAnnotation]
+		matches := fence == value
+		if !matches && op.RecoveringOrphanBackup && fence != "" {
+			// The projected fence can predate the orphan claim or the
+			// acknowledgement. Leave any other operation's fence intact.
+			projected, parseErr := parseLifecycleOperation(fence)
+			matches = parseErr == nil && sameLifecycleOwner(projected.lifecycleIdentity, want)
+		}
+		if matches {
+			delete(ss.Annotations, lifecycleOperationAnnotation)
+			if err := c.Update(ctx, &ss); err != nil {
+				return err
+			}
 		}
 	}
 	delete(gs.Annotations, lifecycleOperationAnnotation)

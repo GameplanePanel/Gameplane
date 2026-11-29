@@ -42,11 +42,11 @@ func TestColdWakeCapacitySurvivesOperatorRestart(t *testing.T) {
 	// Process dies between the reservation and the annotation patch. The
 	// replacement reconciler starts without any process-local wake state.
 	restarted := &GameServerReconciler{Client: r.Client, Scheme: r.Scheme, APIReader: r.APIReader, WakeStartLimit: 1, WakeStartNamespace: "panel"}
-	state, idle, retry, _, err := restarted.reconcileIdle(ctx, second)
+	state, idle, retry, _, err := restarted.reconcileIdle(ctx, second, true)
 	if err != nil || state != idleAsleep || !idle.Asleep || !strings.Contains(idle.Reason, "queued") || retry <= 0 || second.Annotations[IdleWakeCompletedAnnotation] != "" {
 		t.Fatalf("second wake skipped the queue or lost its token: state=%d idle=%+v retry=%v err=%v", state, idle, retry, err)
 	}
-	if _, _, _, _, err := restarted.reconcileIdle(ctx, first); err != nil || first.Annotations[IdleWakeCompletedAnnotation] != "first-wake" {
+	if _, _, _, _, err := restarted.reconcileIdle(ctx, first, true); err != nil || first.Annotations[IdleWakeCompletedAnnotation] != "first-wake" {
 		t.Fatalf("resume first reservation: %v %+v", err, first.Annotations)
 	}
 	if ok, err := restarted.reserveWakeStart(ctx, second); err != nil || ok {
@@ -59,7 +59,7 @@ func TestColdWakeCapacitySurvivesOperatorRestart(t *testing.T) {
 	if err := r.Create(ctx, ss); err != nil {
 		t.Fatal(err)
 	}
-	if state, idle, retry, _, err := restarted.reconcileIdle(ctx, first); err != nil || state != idleAwake || idle.Asleep || !strings.Contains(idle.Reason, "waiting for game readiness") || retry <= 0 {
+	if state, idle, retry, _, err := restarted.reconcileIdle(ctx, first, true); err != nil || state != idleAwake || idle.Asleep || !strings.Contains(idle.Reason, "waiting for game readiness") || retry <= 0 {
 		t.Fatalf("owner did not hold its startup while the game Pod was missing: %+v %v", idle, err)
 	}
 	if ok, err := restarted.reserveWakeStart(ctx, second); err != nil || ok {
@@ -78,14 +78,14 @@ func TestColdWakeCapacitySurvivesOperatorRestart(t *testing.T) {
 	if err := r.Create(ctx, pod); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, _, err := restarted.reconcileIdle(ctx, first); err != nil || first.Annotations[wakeStartQualifiedAnnotation] != first.Annotations[wakeStartEpisodeAnnotation] {
+	if _, _, _, _, err := restarted.reconcileIdle(ctx, first, true); err != nil || first.Annotations[wakeStartQualifiedAnnotation] != first.Annotations[wakeStartEpisodeAnnotation] {
 		t.Fatalf("owner did not persist game readiness: %+v %v", first.Annotations, err)
 	}
 	var released corev1.ConfigMap
 	if err := r.Get(ctx, client.ObjectKey{Namespace: "panel", Name: wakeStartsName}, &released); err != nil || len(released.Data) != 0 {
 		t.Fatalf("qualifying an owner did not free its reservation: %v %v", released.Data, err)
 	}
-	state, _, _, _, err = restarted.reconcileIdle(ctx, second)
+	state, _, _, _, err = restarted.reconcileIdle(ctx, second, true)
 	if err != nil || state != idleAwake || second.Annotations[IdleWakeCompletedAnnotation] != "second-wake" {
 		t.Fatalf("queued wake was not admitted after readiness: state=%d err=%v annotations=%v", state, err, second.Annotations)
 	}
@@ -121,7 +121,7 @@ func TestWakeParkingRacesBindingAndFencesReplacement(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, idle, _, _, err := r.reconcileIdle(ctx, first); err != nil || !strings.Contains(idle.Reason, "no eligible worker") || idle.Asleep {
+		if _, idle, _, _, err := r.reconcileIdle(ctx, first, true); err != nil || !strings.Contains(idle.Reason, "no eligible worker") || idle.Asleep {
 			t.Fatalf("owner did not report why its admitted wake was blocked: %+v %v", idle, err)
 		}
 		if got, err := r.reserveWakeStart(ctx, second); got || err != nil {
@@ -194,14 +194,14 @@ func TestWakeParkingRacesBindingAndFencesReplacement(t *testing.T) {
 		if got, err := r.reserveWakeStart(ctx, second); !got || err != nil {
 			t.Fatalf("placeable contender did not take drained slot: %v %v", got, err)
 		}
-		state, idle, retry, _, err := r.reconcileIdle(ctx, first)
+		state, idle, retry, _, err := r.reconcileIdle(ctx, first, true)
 		if err != nil || state != idleAsleep || !strings.Contains(idle.Reason, "parked") || !strings.Contains(idle.Reason, "no eligible worker") || retry <= 0 {
 			t.Fatalf("parked request lost after release: %+v %v", idle, err)
 		}
 		if until, err := time.Parse(time.RFC3339Nano, first.Annotations[wakeStartParkedAnnotation]); err != nil || !until.After(time.Now()) {
 			t.Fatalf("parked request immediately resumed: %v %v", until, err)
 		}
-		if state, idle, retry, _, err := r.reconcileIdle(ctx, first); err != nil || state != idleAsleep || retry <= 0 || !strings.Contains(idle.Reason, "will retry") {
+		if state, idle, retry, _, err := r.reconcileIdle(ctx, first, true); err != nil || state != idleAsleep || retry <= 0 || !strings.Contains(idle.Reason, "will retry") {
 			t.Fatalf("parked owner did not respect its retry time: %+v %v", idle, err)
 		}
 		if err := r.Delete(ctx, second); err != nil {
@@ -212,7 +212,7 @@ func TestWakeParkingRacesBindingAndFencesReplacement(t *testing.T) {
 		if err := r.Update(ctx, first); err != nil {
 			t.Fatal(err)
 		}
-		if state, idle, _, _, err := r.reconcileIdle(ctx, first); err != nil || state != idleAwake || first.Annotations[wakeStartParkedAnnotation] != "" || first.Annotations[wakeStartEpisodeAnnotation] != since {
+		if state, idle, _, _, err := r.reconcileIdle(ctx, first, true); err != nil || state != idleAwake || first.Annotations[wakeStartParkedAnnotation] != "" || first.Annotations[wakeStartEpisodeAnnotation] != since {
 			t.Fatalf("parked owner lost its original wake after the other owner left: %+v %v", idle, err)
 		}
 		advance()
@@ -231,7 +231,7 @@ func TestWakeWithoutStartupSignalKeepsRequestAndUsesNoSlot(t *testing.T) {
 	if err := r.Update(t.Context(), gs); err != nil {
 		t.Fatal(err)
 	}
-	state, idle, _, _, err := r.reconcileIdle(t.Context(), gs)
+	state, idle, _, _, err := r.reconcileIdle(t.Context(), gs, false)
 	if err != nil || state != idleAsleep || idle.Reason != wakeStartupSignalMissing || gs.Annotations[IdleWakeCompletedAnnotation] != "" {
 		t.Fatalf("unqualified wake admitted: %+v %v", idle, err)
 	}
@@ -261,7 +261,7 @@ func TestParkedWakeHonorsPowerAndLimitChanges(t *testing.T) {
 			if err := r.Update(t.Context(), gs); err != nil {
 				t.Fatal(err)
 			}
-			state, _, _, _, err := r.reconcileIdle(t.Context(), gs)
+			state, _, _, _, err := r.reconcileIdle(t.Context(), gs, false)
 			if err != nil || state != idleAwake || gs.Annotations[wakeStartParkedAnnotation] != "" || gs.Annotations[IdleAsleepSinceAnnotation] != "" || gs.Spec.Suspend != (change == "suspend") {
 				t.Fatalf("power change lost or park retained: %+v %v", gs, err)
 			}
@@ -351,7 +351,7 @@ func TestHostportWakeWaitsForRecordedWorkerWithoutReserving(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		state, idle, retry, _, err := r.reconcileIdle(ctx, gs)
+		state, idle, retry, _, err := r.reconcileIdle(ctx, gs, false)
 		if err != nil || state != idleAsleep || !strings.Contains(idle.Reason, "Hostport endpoint node") || retry <= 0 || gs.Annotations[IdleWakeCompletedAnnotation] != "" {
 			t.Fatalf("Hostport wake advanced without its worker: %+v %v", idle, err)
 		}

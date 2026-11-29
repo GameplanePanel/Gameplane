@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -49,6 +50,38 @@ func stoppedBackupFixture(t *testing.T, suspended bool) (*BackupReconciler, *gua
 		t.Fatal(err)
 	}
 	return r, q
+}
+
+func TestStoppedBackupOnBoundClaimKeepsRecordedSourceTolerations(t *testing.T) {
+	r, _ := stoppedBackupFixture(t, true)
+	policy, _, _ := gamePolicyFixture(t)
+	policy.RecoveryPools = []string{"legacy.example/pool=games"}
+	r.GameWorkloadPolicy = policy
+	key := client.ObjectKey{Namespace: "ns", Name: "server"}
+	var ss appsv1.StatefulSet
+	if err := r.Get(t.Context(), key, &ss); err != nil {
+		t.Fatal(err)
+	}
+	source := []corev1.Toleration{{Key: "source.example/game", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
+	ss.Spec.Template.Spec.Tolerations = source
+	if err := r.Update(t.Context(), &ss); err != nil {
+		t.Fatal(err)
+	}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "server-data", Namespace: key.Namespace},
+		Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: "bound-game-pv"},
+	}
+	if err := r.Create(t.Context(), pvc); err != nil {
+		t.Fatal(err)
+	}
+	budgetPass(t, r, "first")
+	var job batchv1.Job
+	if err := r.Get(t.Context(), client.ObjectKey{Namespace: key.Namespace, Name: "first"}, &job); err != nil {
+		t.Fatal(err)
+	}
+	if got := job.Spec.Template.Spec.Tolerations; !slices.Equal(got, source) {
+		t.Fatalf("prepared backup tolerations = %+v, want source %+v", got, source)
+	}
 }
 
 // A regression to unconditional agent quiesce would fail the first admission;

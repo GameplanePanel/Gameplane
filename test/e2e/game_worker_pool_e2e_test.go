@@ -41,7 +41,7 @@ func TestGameWorkerPoolAndQuota(t *testing.T) {
 		t.Fatal("need two schedulable workers")
 	}
 	if !t.Run("GameServer policy reconciliation", func(t *testing.T) {
-		checkGameServerWorkerPolicy(t, workers[0], ns)
+		checkGameServerWorkerPolicy(t, workers[0], workers[1], ns)
 	}) {
 		return
 	}

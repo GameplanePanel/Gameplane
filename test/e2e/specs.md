@@ -176,6 +176,11 @@ not application HA or storage migration.
 legacy server running. It checks that the rejected server can stop, that a
 directly submitted out-of-bounds server gets no StatefulSet, and that a
 valid partial override preserves template memory bounds on the worker Pod.
+Two disposable games bind local volumes before the workers receive their
+`NoSchedule` taints. Restic restores the original bytes on the current pool,
+and a separate wipe empties the volume on an explicitly authorized historical
+worker. The test observes where each Job Pod ran, checks its tolerations and
+selectors, and verifies the data read-only against the original PVC and PV UIDs.
 It then applies the production chart's game Pod
 admission and tenant quota to an isolated namespace. A second Pod exceeds its
 quota. When the test cordons the only game worker and evicts its game Pod, the

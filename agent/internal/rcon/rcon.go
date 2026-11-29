@@ -35,8 +35,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -65,23 +63,6 @@ const (
 
 // PassFn resolves the RCON password on demand (allowing rotation without restart).
 type PassFn func() (string, error)
-
-// PasswordFromFile returns a password resolver that reads from disk
-// on each call (so rotated Secrets are picked up without a restart).
-func PasswordFromFile(path string) PassFn {
-	// Normalize the path at creation time to prevent directory traversal.
-	cleanPath := filepath.Clean(path)
-	return func() (string, error) {
-		if cleanPath == "" || cleanPath == "." {
-			return "", errors.New("no rcon password file configured")
-		}
-		b, err := os.ReadFile(cleanPath)
-		if err != nil {
-			return "", err
-		}
-		return strings.TrimSpace(string(b)), nil
-	}
-}
 
 // Client is a lazy, auto-reconnecting RCON client. It's safe for use
 // from multiple goroutines; all ops are serialized on a single conn.

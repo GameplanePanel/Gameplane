@@ -251,6 +251,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		// delete the object, and client finalizers can block deletion. Neither
 		// is ever taken from the client.
 		protectOwnership(obj, nil)
+		protectBackupRestoreAnnotations(gvr.Resource, obj, nil)
 		// Record the creating user as the server's owner (informational).
 		if gvr.Resource == "gameservers" {
 			if !validServerName(obj.GetName()) {
@@ -400,6 +401,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			protectOwnership(obj, liveOther)
+			protectBackupRestoreAnnotations(gvr.Resource, obj, liveOther)
 		}
 		var updated *unstructured.Unstructured
 		if cluster(gvr) {

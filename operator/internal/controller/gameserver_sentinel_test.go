@@ -1,60 +1,109 @@
 package controller
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
 func TestServiceWakeKeepsSentinelWhileLimitedGameLoads(t *testing.T) {
-	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "loading", Namespace: "games", UID: "server"}}
+	f := newServiceRouteFixture()
+	gs, tmpl := f.gs, f.tmpl
 	gs.Spec.Idle = &gameplanev1alpha1.IdleSpec{Enabled: true, WakeOnConnect: true}
 	gs.Annotations = map[string]string{wakeStartEpisodeAnnotation: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)}
-	tmpl := singlePortTemplate(true, "generic")
 	tmpl.Spec.Capabilities = &gameplanev1alpha1.CapabilitiesSpec{Players: &gameplanev1alpha1.PlayerActionsSpec{
-		Query: &gameplanev1alpha1.PlayerQuerySpec{Protocol: "a2s", Port: 27015},
+		Query: &gameplanev1alpha1.PlayerQuerySpec{Protocol: "a2s", Port: 19132},
 	}}
 	ss := wipeStoppedSet(gs)
 	*ss.Spec.Replicas = 1
 	ss.Status.Replicas, ss.Status.ReadyReplicas = 1, 1
-	waker := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-waker", Namespace: gs.Namespace, OwnerReferences: ss.OwnerReferences}}
-	start := metav1.NewTime(time.Now().Add(-10 * time.Second))
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "current-game",
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}},
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: gameContainerName}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: gameContainerName, Ready: true, ContainerID: "containerd://game",
-				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: start}}}}},
+	pod := f.pod.DeepCopy()
+	pod.Name, pod.UID = gs.Name+"-0", "current-game"
+	pod.Status.PodIPs = []corev1.PodIP{{IP: "10.0.0.8"}, {IP: "fd00::8"}}
+	pod.Labels = serviceRouteSelector(gs, "gameplane-game")
+	pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}
+	game := corev1.Container{Name: gameContainerName}
+	for _, port := range tmpl.Spec.Ports {
+		game.Ports = append(game.Ports, corev1.ContainerPort{Name: port.Name, ContainerPort: port.ContainerPort, Protocol: port.Protocol})
 	}
-	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithStatusSubresource(gs).WithObjects(gs, ss, waker, pod).Build()
-	for _, limit := range []int{1, 0} {
-		r := &GameServerReconciler{Client: c, APIReader: c, WakeStartLimit: limit}
+	pod.Spec.Containers = []corev1.Container{game}
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: gameContainerName, Ready: true, ContainerID: "containerd://game",
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-10 * time.Second))}}}}
+
+	checkPlan := func(limit int, wantSentinel, routeToSentinel bool) {
+		t.Helper()
+		r := f.reconciler(t, ss, pod)
+		r.WakeStartLimit = limit
 		plan, err := r.planSentinel(t.Context(), gs, tmpl, idleAwake)
-		if err != nil || plan.wantSentinel != (limit > 0) || plan.routeToSentinel != (limit > 0) {
-			t.Fatalf("wake limit=%d, ready StatefulSet without a qualified game: plan=%+v, err=%v", limit, plan, err)
+		if err != nil || plan.wantSentinel != wantSentinel || plan.routeToSentinel != routeToSentinel {
+			t.Fatalf("limit=%d, wantSentinel=%t, routeToSentinel=%t: plan=%+v, err=%v", limit, wantSentinel, routeToSentinel, plan, err)
 		}
 	}
+	checkPlan(1, true, true)
+	checkPlan(0, true, false)
+
 	sample := metav1.Now()
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {
-		t.Fatal(err)
-	}
 	gs.Status.Agent = &gameplanev1alpha1.AgentStatus{PlayersOnline: idlePtr(int32(0)), LastHeartbeat: &sample,
 		PlayerQuery: &gameplanev1alpha1.PlayerQueryObservation{PodUID: string(pod.UID), ObservedAt: sample}}
-	if err := c.Status().Update(t.Context(), gs); err != nil {
-		t.Fatal(err)
+	checkPlan(1, true, false)
+	f.service.Spec.Selector = pod.Labels
+	checkPlan(1, true, false)
+	for index, slice := range []*discoveryv1.EndpointSlice{f.v4, f.v6} {
+		ref := slice.Endpoints[0].TargetRef
+		ref.Name, ref.UID = pod.Name, pod.UID
+		slice.Endpoints[0].Addresses = []string{pod.Status.PodIPs[index].IP}
 	}
-	r := &GameServerReconciler{Client: c, APIReader: c, WakeStartLimit: 1}
-	plan, err := r.planSentinel(t.Context(), gs, tmpl, idleAwake)
-	if err != nil || plan.wantSentinel || plan.routeToSentinel {
-		t.Fatalf("game answered the current Pod's A2S query: plan=%+v, err=%v", plan, err)
+	checkPlan(1, false, false)
+}
+
+func TestSentinelDeploymentOwnership(t *testing.T) {
+	for _, owner := range []string{"current", "previous", "unowned"} {
+		t.Run(owner, func(t *testing.T) {
+			gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "servers", UID: "current"}}
+			dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "game-waker", Namespace: gs.Namespace, UID: "waker"}}
+			if owner != "unowned" {
+				ref := metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))
+				if owner == "previous" {
+					ref.UID = "previous"
+				}
+				dep.OwnerReferences = []metav1.OwnerReference{*ref}
+			}
+			deleted := false
+			scheme := wipeScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dep).WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					deleted = true
+					p := (&client.DeleteOptions{}).ApplyOptions(opts).Preconditions
+					if p == nil || p.UID == nil || *p.UID != dep.UID || p.ResourceVersion == nil || *p.ResourceVersion != obj.GetResourceVersion() {
+						t.Fatalf("delete preconditions = %+v for Deployment %s at version %s", p, dep.UID, obj.GetResourceVersion())
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			}).Build()
+			r := GameServerReconciler{Client: c, Scheme: scheme}
+			tmpl := singlePortTemplate(true, "minecraft")
+			if owner != "current" {
+				if err := r.reconcileSentinel(t.Context(), gs, tmpl, true); err == nil {
+					t.Fatal("adopted an existing waker without a matching GameServer owner")
+				}
+			}
+			if err := r.reconcileSentinel(t.Context(), gs, tmpl, false); err != nil {
+				t.Fatal(err)
+			}
+			if deleted != (owner == "current") {
+				t.Fatalf("delete called = %t for %s owner", deleted, owner)
+			}
+		})
 	}
 }
 

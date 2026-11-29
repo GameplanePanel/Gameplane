@@ -669,6 +669,19 @@ type ModpackSpec struct {
 	// version, so legacy unpinned packs can be adopted with their version.
 	// +optional
 	AdoptVersionFile *AdoptVersionFileSpec `json:"adoptVersionFile,omitempty"`
+
+	// InstallMarkers lists files, relative to the data mount, in which the
+	// image records a finished pack install without checking that the mods
+	// are still there (e.g. ".ftb-installed"). Before each start with this
+	// provider's pack applied, the operator deletes them when the active
+	// loader's mods mount is empty, so the image installs the pack again.
+	// Omit for images that check the installed files themselves.
+	// +kubebuilder:validation:MaxItems=4
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=128
+	// +kubebuilder:validation:XValidation:rule="self.all(p, !p.startsWith('/') && !p.contains('..'))",message="installMarkers entries must be relative to the data mount and must not contain '..'"
+	// +optional
+	InstallMarkers []string `json:"installMarkers,omitempty"`
 }
 
 // AdoptVersionFileSpec locates the installed pack version recorded by the

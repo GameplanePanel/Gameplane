@@ -279,7 +279,8 @@ func (r *GameServerReconciler) prepareWipeJob(
 			},
 		},
 	}
-	if err := r.GameWorkloadPolicy.placeFirstVolumeConsumer(ctx, r.wipeReader(), gs, tmpl, &job.Spec.Template.Spec); err != nil {
+	policy := r.GameWorkloadPolicy
+	if err := policy.placeVolumeWorker(ctx, r.wipeReader(), gs, tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 		return nil, err
 	}
 	if err := controllerutil.SetControllerReference(gs, job, r.Scheme); err != nil {

@@ -92,6 +92,7 @@ and every resumed restore pass still verifies the workload fence and live writer
 - **Scheduled backups:** parse cron expressions, create Backup objects on schedule, apply retention rules (keep-daily, keep-hourly, etc.), and report schedule validity and retention status.
 - **Remote cluster health:** periodically probe Kubernetes clusters reachable via kubeconfig Secrets, report connectivity and API-server health.
 - **Agent orchestration:** generate per-GameServer mTLS certificates, bind RBAC to agents, expose operator-to-agent RPC for quiesce/unquiesce during backup.
+- **Backup cleanup:** the UID-bound GameServer owner records the original game process and any outstanding autosave resume. The operator retries that obligation across restarts and records the verified outcome before releasing the owner. Kubernetes admission restricts Backup and Restore lifecycle annotations to the operator service account in managed game namespaces.
 - **Fleet observability:** expose Prometheus metrics summarizing GameServer and Backup phases across the entire fleet.
 - **CRD codegen:** curate operator/api/v1alpha1 type definitions; `make generate && make manifests` regenerates deepcopy, RBAC, and CRD YAML whenever types change.
 
@@ -212,6 +213,21 @@ handoff; the historical "briefly Pending, self-heals" sequence in the archived
 [July design](../docs/archive/superpowers/specs/2026-07-24-wake-on-connect-design.md#sequencing-and-port-handover)
 is superseded by this specification. Service-backed wake retains its
 established-session drain behavior. Auxiliary resource defaults are defined separately.
+
+For ClusterIP, NodePort and LoadBalancer, an idle sleep request keeps the game
+serving until the waker's readiness probe confirms every enabled listener has
+bound. The operator then switches the public Service selector. It waits for
+ready EndpointSlices for each Service IP family to point exclusively to the
+owned waker on the advertised target ports before issuing a stop or scaling
+down. During preparation, `status.idle.reason` reports the listener or routing
+delay. A fresh positive player count cancels the pending sleep. If the count
+becomes unknown or stale, the game keeps serving until the agent reports zero.
+The operator
+keeps the request in `gameplane.local/idle-sentinel-preparing` until cutover,
+then moves its timestamp to `gameplane.local/idle-asleep-since` with a
+resource-version check against competing updates.
+On wake, the waker keeps serving until the public endpoints point to the ready
+game. Existing proxied connections can then finish during the waker's drain.
 
 The sentinel starts the join deadline before its Kubernetes wake PATCH, whose
 separate five-second maximum fits inside that budget. Concurrent callers share
@@ -448,7 +464,14 @@ mount a game volume. For a missing or unbound claim they inherit the game's
 placement, including server selectors, tolerations, worker pool and affinity.
 This also applies to older templates that rely on a GameServer selector to
 choose amd64 workers. Once all mounted claims are bound, recovery can use the
-existing volume topology. A backup of a running game uses its source node.
+existing volume topology. Restic restore and wipe Jobs tolerate the current
+game pool taint and any exact `key=value` entries the administrator added to
+`operator.gameWorkloadPolicy.recoveryPools`. Each toleration uses `Equal`
+and `NoSchedule`. The bound PVs supply the topology. A prepared backup worker
+retains its observed source tolerations, and a backup of a running game uses
+its source node. For an archive upload restore with bound targets and required
+PV node affinity, the receiver and copy Pods use the same pool tolerations so
+the staging claim and the restored files can share a worker.
 
 When a worker policy or architecture requirement takes over a legacy StatefulSet,
 a Rollout owner keeps its Pod template intact until the StatefulSet observes zero replicas
@@ -566,6 +589,7 @@ Source: `operator/internal/controller/gameserver_modpack.go`. Contract: `specs/0
 - **Env rendering:** from the merged env (template, version, config, `spec.env`) the operator removes every env name any provider's `modpacks` block owns (`refEnv`, `versionEnv`, `apiKeyEnv`, each `env[].name`), so a stale `MODRINTH_MODPACK` in `spec.env` can never run a second pack. If `status.modpack.applied` is set it then appends that provider's fixed `env`, `refEnv=project` and, when `version` is set, `versionEnv=version`. While a change is not `Applied` the pod keeps rendering the previous `applied` pack.
 - **State machine:** per `metadata.generation`: `Pending`, then `BackingUp` (only when `backupFirst` and the namespace has a restic backup destination; a `Backup` named `<server>-modpack-<generation>`, with no owner reference, so it survives deleting the server like scheduled backups, labelled `gameplane.local/modpack-change` and tied to the server by `spec.serverRef`; the GameServer reconciler watches such Backups and maps them to `spec.serverRef`), then `Applying` (render new env, StatefulSet rolls), then `Applied`. A failed backup sets `BackupFailed` with `message` and leaves `applied` unchanged; a new spec change starts again.
 - **Removal:** the API deletes `spec.modpack` and sets annotation `gameplane.local/modpack-remove` (JSON `requestId`, `backupFirst`). The operator adds the one-shot init container `modpack-wipe` that empties the active loader's mods mount, guarded by marker file `.gameplane-mods-wiped-<generation>`, then clears `applied`. A removal whose backup fails keeps `applied` and the annotation so the API can accept a retry with a new `requestId`. Only removal wipes the mods folder; installing or switching packs does not (OD-7 B).
+- **Reinstall when the mods are gone:** a provider's `modpacks.installMarkers` (up to 4 paths relative to the data mount, each 1 to 128 characters, no absolute path, no `..`) names the files in which the image records a finished install without checking the mods (`.ftb-installed` for itzg FTBA). While a pack of that provider is applied and rendered (not for a removed pack, a server still on its pre-035 env, or a version without a per-loader mods volume), the pod carries the init container `modpack-markers`. On every start it deletes the listed files when the active loader's mods mount is empty; `lost+found` and the `.gameplane-mods-wiped-*` markers do not count as mods. It deletes nothing else on the data volume. The image then installs the pack again, which covers a removal followed by the same pack version and a server version change that mounts a new mods volume. Images that check their installed files themselves (mc-image-helper for Modrinth and CurseForge) leave `installMarkers` unset (spec 035 research R5a).
 - **Legacy and adopted packs:** a server whose `spec.env` holds a `refEnv` value with no `spec.modpack`, or that carries `gameplane.local/modpack-adopted`, keeps the pre-035 env while its pod runs, so upgrading never rolls a pod whatever the order of operator and API sweep. For an adopted server with a known version the operator applies the pin with one restart once `status.agent.playersOnline` is 0, or at once when stopped or asleep (OD-8 B); never with players online. The annotation is removed when the pin is rendered.
 - **Key sharing:** Built (`gameserver_modpack_key.go`). An admin opts in with annotation `gameplane.local/share-with-game-servers: "true"` on the managed Secret `gameplane-modreg-curseforge` in the control-plane credentials namespace; the Secret must also carry label `gameplane.local/mod-registry: "true"` and a non-empty `apiKey`. The operator reads that one Secret through the uncached APIReader using the get-only Role `<release>-operator-modreg-key`, scoped by `resourceNames`. For each server with an applied CurseForge pack it keeps a server-owned copy Secret `<gs>-curseforge-key` (key `apiKey`) in the server's namespace and sets the env named by the template's `capabilities.mods.registry.providers[].modpacks.apiKeyEnv` (for example `CF_API_KEY`) through an optional `secretKeyRef`. The key value never enters the pod template or the config hash. NotFound and Forbidden both mean not shared. Key sharing needs the chart's `<release>-operator-modreg-key` Role; a kustomize install (`operator/config/rbac`) has no such Role, so the read is Forbidden and the key is never shared. The operator re-reads the managed Secret every 60s (requeue). A rotation updates the copy within 60s without a restart. A share toggle or key deletion changes the env, which rolls the pod, so it applies only when the server has a known 0 players online, is stopped or asleep, or a pack change is already rolling it (OD-10 A); until then the copy and env stay as they were (a share-on copy is created early). `status.modpack.keyShared` reports the applied state. The env name is stripped from the merged env like the other pack env names.
 - **Tests:** `gameserver_modpack_envtest_test.go`, `gameserver_modpack_backup_envtest_test.go`, `gameserver_modpack_adopt_envtest_test.go`, `gameserver_modpack_remove_envtest_test.go`.
@@ -578,7 +602,7 @@ Source: `operator/internal/controller/gameserver_modpack.go`. Contract: `specs/0
 - **Responsibility:** Drive Backup to completion: coordinate quiesce (if agent available), spawn restic Job, track snapshot ID.
 - **Key functions:**
   - Restic preparation precedes quiesce: claim/fence the source, persist a preparation deadline, create the waiting worker, and require an uncached Running/Ready pod controlled by the exact Job UID. Before binding the first worker, a source StatefulSet requesting replicas must have an owned pod assigned to a node; initial creation/scheduling waits within the preparation budget, while a replacement after binding fails the copy. An intentionally stopped raw source remains eligible without a pod. The worker mounts the PVC, initializes/probes the repository with a shared lock, then waits for an owned ConfigMap start token. Only after readiness does the operator persist the quiesce deadline, perform the pod-bound RPC and source postcheck, record the capture manifest, and grant the Backup UID/worker UID/source-fingerprint/expiry-bound token. Replacement pods cannot reuse it. Workers have no service-account token, use the shared backup resource settings and source tolerations, and prefer the observed game node; hard same-node affinity is opt-in.
-  - Preparation defaults to 10m and live quiesce attempts to 5m (`--backup-preparation-timeout`, `--backup-quiesce-timeout`; matching Helm `operator.backupPreparationTimeout`, `operator.backupQuiesceTimeout`). Deadlines are annotations written once and survive restart/configuration changes, including when an attempted quiesce is unsupported. Copies requested raw, without an agent, or from an already-stopped source retain the full Job deadline. The waiting shell validates token expiry and bounds Restic with `timeout -s TERM -k 5`. On expiry/deletion, invalidation and token revocation precede foreground cancellation; actual live/terminating workers still block save-on and owner release. A timeout is not evidence of drainage. Existing pre-upgrade Jobs retain their observation protocol.
+  - Preparation defaults to 10m and a live freeze to 5m (`--backup-preparation-timeout`, `--backup-quiesce-timeout`, Helm `operator.backupPreparationTimeout` and `operator.backupQuiesceTimeout`). The operator pins the Job deadline before the checkpoint and records a separate freeze deadline with the pending pause. A confirmed or ambiguous pause retains the freeze limit. Raw copies, already-stopped sources, acknowledged flush-only checkpoints and explicitly unsupported first pause attempts use the remaining Job time. Restarts and replacement workers inherit the original limits. The waiting shell validates token expiry and bounds Restic with `timeout -s TERM -k 5`. On expiry or deletion the operator invalidates the copy, revokes authorization and cancels the Job. Save-on and owner release wait for live and terminating workers to drain. Pre-upgrade Jobs retain their original protocol and any previously recorded cutoff.
   - Initial source/fence waits share an existing preparation deadline. CSI captures and older Jobs without one persist a separate two-minute source-startup deadline after acquiring lifecycle ownership; queue age and restarts do not spend or reset that budget. Expired unavailable sources fail visibly and enter normal cleanup. A foreign same-name worker is awaited before acquiring ownership or quiescing. Existing owned workers continue through their original gate/completion checks without resolving the template again; template resolution failure when constructing a new worker aborts and releases only after drainage and save-on.
   - With quiesce and an agent client enabled, preparation is recorded once in `backup.gameplane.local/preparation`, bound to the target UID and StatefulSet UID/generation. `already-stopped` requires uncached proof of desired and observed zero replicas, caught-up observed generation, and no live game/PVC user pods or pending writer Jobs. Current copy workers are excluded by Job ownership. This path sends no agent calls and preserves suspend/idle/wake intent under the shared workload fence. It applies equally to restic and CSI copies.
   - Live preparation also pins the game Pod UID. The operator checks the agent's read-only `/v2/pods/{uid}/identity` endpoint before recording the first cleanup intent, then uses pod-bound quiesce/unquiesce routes; the agent rejects a different UID before RCON. A missing endpoint or identity mismatch fails closed without a legacy-route fallback. Ambiguous quiesce errors retain cleanup intent and the original Pod UID on both the Backup and shared owner. The v2 response must include the matching pause/resume outcome and boolean. A resume checks the pinned container before and after the RPC. The GameServer owner carries the original container ID and restart count through ownership transfer. Only a confirmed save-on or uncached evidence of original process exit (including replacement within the same Pod) permits cleanup; an HTTP timeout, unready pod, or terminating pod is insufficient. Legacy attempts without a UID retire only on absence/terminal proof and never adopt a new UID. `Unquiesced=True, Reason=SourceProcessGone` distinguishes process exit from an actual save-on RPC.
@@ -664,8 +688,14 @@ is preceded by a checked durable stop intent which prevents backup admission
 until that process drains. Ordinary Services, credentials and status continue
 reconciling while operations hold the workload.
 
-A missing owner is recovered by a successor under exclusive ownership. Recovery
-lineage is retained on the GameServer across repeated force deletion. Owned Jobs
+A successor can recover a missing owner under exclusive ownership. The
+GameServer reconciler also recovers a deleted `preserve` Backup on its own,
+checking the owner's UID even if another Backup has the same name. It revokes
+and drains the original workers before retrying any pending save-on against
+the recorded game process. Until resume or process exit is verified, it retains
+the workload fence and reports `RecoveryIntervention` on the GameServer.
+Recovery preserves current power intent. The GameServer retains predecessor
+identities across repeated force deletion. Owned Jobs
 are canceled with UID preconditions and foreground propagation; independently
 inventoried live or terminating worker pods and pending CSI captures retain the
 guard. Saving is restored only after recovery workers drain. The workload remains
