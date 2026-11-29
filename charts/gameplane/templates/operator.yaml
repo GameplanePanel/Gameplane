@@ -189,8 +189,8 @@ rules:
   - apiGroups: [""]
     resources: [pods/ephemeralcontainers]
     verbs: [get, patch, update]
-  # File-only pod for a stopped server (spec 040, gameserver_files.go): the
-  # operator creates and removes <gs>-files in this managed namespace only.
+  # The operator creates and removes file-only Pods for stopped servers.
+  # It can also withdraw an unbound game Pod during cold-start admission.
   - apiGroups: [""]
     resources: [pods]
     verbs: [create, delete]

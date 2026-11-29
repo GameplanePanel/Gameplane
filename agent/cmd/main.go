@@ -285,12 +285,14 @@ func main() {
 		// process's CPU/memory from /proc and uses the operator-supplied limits
 		// as the denominator; otherwise it falls back to its own cgroup.
 		go heartbeat.Run(ctx, heartbeat.Config{
-			ServerName: serverName,
-			Template:   templateName,
-			Game:       gameName,
-			Version:    Version,
-			RCON:       rconClient,
-			Interval:   20 * time.Second,
+			ServerName:   serverName,
+			PodUID:       os.Getenv("GAMEPLANE_POD_UID"),
+			Template:     templateName,
+			Game:         gameName,
+			Version:      Version,
+			RCON:         rconClient,
+			RCONProtocol: rconProtocol,
+			Interval:     20 * time.Second,
 			PlayerList: func() *caps.PlayerList {
 				if playerActions != nil {
 					return playerActions.List

@@ -159,6 +159,8 @@ type gameBotSpec struct {
 	ExpectDepth      joindepth.JoinDepth
 	ProbeArgs        []string
 	Probes           map[string]any // spec.probes; nil means the operator sets no probe
+	Command          []any          // optional replacement game image entrypoint
+	Players          map[string]any // optional declared player queries
 	RCON             map[string]any // spec.rcon
 	ConsoleMode      string         // spec.consoleMode
 	Actions          []any          // spec.capabilities.actions; nil means no actions
@@ -331,6 +333,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	if s.Probes != nil {
 		spec["probes"] = s.Probes
 	}
+	if s.Command != nil {
+		spec["command"] = s.Command
+	}
 	if s.RCON != nil {
 		spec["rcon"] = s.RCON
 	}
@@ -338,6 +343,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 		spec["consoleMode"] = s.ConsoleMode
 	}
 	capabilities := map[string]any{}
+	if s.Players != nil {
+		capabilities["players"] = s.Players
+	}
 	if s.Actions != nil {
 		capabilities["actions"] = s.Actions
 	}

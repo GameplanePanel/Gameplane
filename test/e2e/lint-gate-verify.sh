@@ -378,14 +378,14 @@ check_r001_matrix_completeness() {
 
 	# Check for missing modules.
 	while IFS= read -r mod; do
-		if ! printf '%s\n' "$matrix_mods" | grep -qx "$mod"; then
+		if ! grep -Fxq -- "$mod" <<<"$matrix_mods"; then
 			fail "R-001: Module '$mod' listed in go.work but missing from lint job matrix"
 		fi
 	done <<<"$go_mods"
 
 	# Check for extra modules.
 	while IFS= read -r mod; do
-		if ! printf '%s\n' "$go_mods" | grep -qx "$mod"; then
+		if ! grep -Fxq -- "$mod" <<<"$go_mods"; then
 			fail "R-001: Module '$mod' in lint job matrix but not in go.work"
 		fi
 	done <<<"$matrix_mods"
