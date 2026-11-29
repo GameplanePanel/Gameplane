@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft (OD-1 settled; OD-2 to OD-4 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Draft (OD-1 and OD-2 settled; OD-3 and OD-4 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -95,7 +95,7 @@ A server owner is told on the phone when one of their servers fails, comes back,
 
 ### User Story 5 - Everyday upkeep (Priority: P3)
 
-A server owner uses the phone for the smaller jobs: see who is online and kick or ban a player, read recent logs, start a backup and see past ones, see installed mods and modpack state. (Which of these are in the first release is OD-2.)
+A server owner uses the phone for the smaller jobs: see who is online and kick or ban a player, read recent logs, start a backup and see past ones. (OD-2, settled: these are in the first release; mods, modpacks, files, schedules and restore are not.)
 
 **Why this priority**: Useful, but each one already works in the dashboard and none blocks the core use.
 
@@ -188,7 +188,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **FR-015**: Users with the right MUST be able to start, stop and restart a server; the app MUST offer only what the user's role allows and the panel MUST refuse the rest regardless of what the app offers.
 - **FR-016**: Users with the right MUST be able to read a server's live console and send commands, with the same input checks as the dashboard.
 - **FR-017**: Every action from the app MUST appear in the audit trail under the user's account, marked as coming from the app.
-- **FR-018**: The remaining server jobs in scope for the first release are those settled in OD-2. [NEEDS CLARIFICATION: first-release scope, OD-2]
+- **FR-018**: In the first release, users with the matching right MUST also be able to: read a server's recent logs; see the players online and kick or ban a player; start a backup and see the server's past backups with their outcome (OD-2). Creating servers, file management, mods, modpacks, schedules and backup restore are not in the first release.
 - **FR-019**: For anything not in the app, the app MUST say it is done in the dashboard; it MUST NOT open the dashboard inside the app.
 
 **Alerts**
@@ -243,8 +243,8 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - "Direct GPU render to Electron or other web tech" means direct rendering is chosen in preference to web technology (OD-1, settled by valgul 2026-11-29). The spec names no toolkit; planning picks one that meets FR-001 and FR-002.
 - "The app" in "talk directly to the app" is the Gameplane API; "the official front end" is the web dashboard in `web/`.
 - The app is for people who already have an account on a Gameplane panel. It is not a player app, has no public server browser and creates no accounts.
-- Admin work (users, roles, clusters, settings, module and theme sources, DNS, storage) stays in the dashboard in the first release under every option of OD-2.
-- Creating a server, file management and backup restore stay in the dashboard in the first release unless OD-2 says otherwise.
+- Admin work (users, roles, clusters, settings, module and theme sources, DNS, storage) stays in the dashboard in the first release (OD-2).
+- Creating a server, file management, mods, modpacks, schedules and backup restore stay in the dashboard in the first release (OD-2, settled by valgul 2026-11-29).
 - The panel must be reachable from the phone by the user's own means (public address, VPN, tunnel). The project runs no relay for panel traffic.
 - Widgets are in the first release and are display-only. Control buttons on a widget (start, stop, restart) are left out because a widget is reachable without opening the app; they can be added later if valgul asks. Lock-screen widgets and watch complications are out of scope.
 - Phones and tablets only; watch, TV, car and desktop builds are out of scope.

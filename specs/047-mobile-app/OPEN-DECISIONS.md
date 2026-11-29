@@ -1,6 +1,6 @@
 # Open decisions: spec 047 Android and iOS app
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 is settled. OD-2 to OD-4 are open.
+Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 and OD-2 are settled. OD-3 and OD-4 are open.
 
 ## OD-1: What does "direct GPU render to Electron or other web tech" mean? (SETTLED: A, valgul 2026-11-29)
 
@@ -12,13 +12,15 @@ The sentence can be read two ways, and the spec's FR-002 depends on it.
 
 **Settled (valgul, decision card 2026-11-29):** A, "GPU-drawn, no web tech": the app draws its own screens and contains no web view, no Electron-style shell and no embedded browser.
 
-## OD-2: What is in the first release? (OPEN)
+## OD-2: What is in the first release? (SETTLED: A, valgul 2026-11-29)
 
 Under every option, admin work (users, roles, clusters, settings, sources) stays in the dashboard.
 
 - A. Daily control: connect and sign in, server list and detail, start/stop/restart, console, logs, players (see, kick, ban), start a backup and see past ones. (Recommended: covers what people do away from a computer; creating servers, files, mods and restore stay in the dashboard.)
 - B. Monitor and power only: connect, server list and detail, start/stop/restart. Console and the rest come later.
 - C. Everything a non-admin can do in the dashboard, including creating servers, files, mods, modpacks, schedules and restore.
+
+**Settled (valgul, decision card 2026-11-29):** A, "Daily control": sign in, server list and detail, start/stop/restart, console, logs, players (kick, ban), start a backup and see past ones. Home-screen widgets (asked by valgul in the thread the same day) are also in the first release.
 
 ## OD-3: How do alerts reach the phone? (OPEN)
 
