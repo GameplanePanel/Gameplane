@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft (OD-1 and OD-2 settled; OD-3 and OD-4 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Draft (OD-1 to OD-3 settled; OD-4 and OD-5 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -78,18 +78,19 @@ A server owner opens the console of a running server on the phone, reads the liv
 
 ### User Story 4 - Know when something goes wrong (Priority: P2)
 
-A server owner is told on the phone when one of their servers fails, comes back, or a backup fails, without having the app open. (How alerts reach the phone, and whether the first release has them at all, is OD-3.)
+A server owner is told on the phone when one of their servers fails, comes back, or a backup fails, without having the app open. Alerts come from an alert relay that is part of the Gameplane install and is off until the admin turns it on (OD-3, settled). How the relay reaches a closed app on an iPhone is OD-5.
 
-**Why this priority**: An alert is what a website cannot give. It depends on a delivery choice with privacy and running-cost effects, so it follows the core screens.
+**Why this priority**: An alert is what a website cannot give. It needs the admin to turn the relay on, so it follows the core screens.
 
 **Independent Test**: With alerts on, make a server fail while the app is closed and see an alert on the phone that opens that server.
 
 **Acceptance Scenarios**:
 
-1. **Given** alerts turned on for a device, **When** a server the user may see fails or recovers, or one of its backups fails, **Then** the phone shows an alert within 2 minutes.
+1. **Given** the relay turned on by the admin and alerts turned on for a device, **When** a server the user may see fails or recovers, or one of its backups fails, **Then** the phone shows an alert within 2 minutes.
 2. **Given** an alert, **When** the user taps it, **Then** the app opens on that server.
 3. **Given** a locked phone, **When** an alert is shown, **Then** it names the server and the event and nothing else from the panel.
 4. **Given** a user who turned alerts off, signed out, or lost access to a server, **When** an event happens, **Then** that device gets no alert for it.
+5. **Given** an install whose admin has not turned the relay on, **When** a user opens the alert settings in the app, **Then** the app says alerts are not available on this panel and nothing is sent anywhere.
 
 ---
 
@@ -168,7 +169,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **FR-001**: The app MUST run on Android and iOS phones and tablets from one shared source: every screen and every rule is written once.
 - **FR-002**: The app MUST draw its own interface and MUST NOT contain an embedded browser or show any Gameplane screen as a web page (OD-1).
 - **FR-003**: The app MUST get all data and do all actions through the Gameplane API of the panel the user added. It MUST NOT load, embed, scrape or depend on the web dashboard, and MUST work when only the API is reachable.
-- **FR-004**: The app MUST NOT send panel addresses, account names, server names or any panel data to anyone but the user's own panel, except what the chosen alert delivery needs (OD-3).
+- **FR-004**: The app MUST NOT send panel addresses, account names, server names or any panel data to anyone but the user's own panel, except what alert delivery on iOS needs under OD-5.
 
 **Connect and sign in**
 
@@ -193,7 +194,10 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 
 **Alerts**
 
-- **FR-020**: Alert delivery to the phone follows OD-3. [NEEDS CLARIFICATION: alert delivery, OD-3]
+- **FR-020**: The Gameplane install MUST include an alert relay that the admin can turn on at install or upgrade time and that is off by default. When it is on, alerts for the app come from that relay; when it is off, the install sends no app alerts and contacts no alert service (OD-3).
+- **FR-035**: The app MUST learn from the panel whether alerts are available and register the device with that panel's relay only when the user turns alerts on; signing out, revoking the device or turning alerts off MUST remove the registration.
+- **FR-036**: On Android, alerts MUST reach a closed app from the install's own relay without any service run by the Gameplane project.
+- **FR-037**: How the relay reaches a closed app on iOS follows OD-5. [NEEDS CLARIFICATION: iOS alert delivery, OD-5]
 - **FR-021**: When alerts exist, users MUST be able to turn them on and off per device and per kind of event, and a device MUST only get alerts for servers its user may see at the time of the event.
 - **FR-022**: An alert MUST carry no more than the server's name and the event.
 
@@ -233,7 +237,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 - **SC-004**: Every screen and feature exists on both Android and iOS in every release; no feature ships on one platform only.
 - **SC-005**: With the web dashboard switched off and the API reachable, every feature of the app still works.
 - **SC-006**: A revoked device can do nothing on the panel within 1 minute of revocation.
-- **SC-007**: When alerts are in scope, 95% of server-failure alerts reach the phone within 2 minutes.
+- **SC-007**: On an install with the relay on, 95% of server-failure alerts reach the phone within 2 minutes.
 - **SC-008**: Every action the app can perform is refused by the panel for a user without the matching right, proven for each action.
 - **SC-010**: A user adds a widget for one of their servers in under 1 minute, and a change of that server's state shows on the widget within 30 minutes without opening the app.
 - **SC-009**: The dashboard behaves the same before and after the feature for a user who never installs the app.
