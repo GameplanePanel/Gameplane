@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	snapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
@@ -23,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+	"github.com/GameplanePanel/gameplane/operator/internal/agent"
 )
 
 func budgetPass(t *testing.T, r *BackupReconciler, name string) {
@@ -61,6 +63,7 @@ func budgetReadyWorker(t *testing.T, r *BackupReconciler, name, uid string) *cor
 
 func TestBackupWorkerPreparesBeforeQuiesceAndPinsAuthorization(t *testing.T) {
 	r, q := guardFixtureWorkers(t, false, guardBackup("prepared"))
+	r.QuiesceTimeout, r.JobActiveDeadlineSeconds = time.Minute, 3600
 	budgetPass(t, r, "prepared")
 	if q.quiesced != 0 {
 		t.Fatal("save-off preceded worker readiness")
@@ -85,15 +88,15 @@ func TestBackupWorkerPreparesBeforeQuiesceAndPinsAuthorization(t *testing.T) {
 	if volumes := b.Status.CaptureManifest.Volumes; len(volumes) != 1 || volumes[0].ClaimName != "server-data" || !volumes[0].Included || volumes[0].Classification != "data" {
 		t.Fatalf("prepared worker lost capture-time coverage: %+v", volumes)
 	}
-	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&gate), &gate); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(gate.Data[backupStartTokenKey], string(worker.UID)) || !strings.Contains(gate.Data[backupStartTokenKey], string(b.UID)) {
-		t.Fatalf("unbound authorization: %q", gate.Data[backupStartTokenKey])
-	}
 	deadline := b.Annotations[backupQuiesceDeadlineAnnotation]
+	freezeDeadline, err := time.Parse(time.RFC3339Nano, deadline)
+	if err != nil || time.Until(freezeDeadline) > r.QuiesceTimeout {
+		t.Fatalf("confirmed freeze needs the short deadline, got %q", deadline)
+	}
+	assertBackupWorkerToken(t, r, b, worker.UID, freezeDeadline)
 	r = &BackupReconciler{Client: r.Client, Scheme: r.Scheme, AgentClient: q, QuiesceTimeout: time.Hour}
 	budgetPass(t, r, b.Name)
+	assertBackupWorkerToken(t, r, b, worker.UID, freezeDeadline)
 	if got := guardGetBackup(t, r, b.Name).Annotations[backupQuiesceDeadlineAnnotation]; got != deadline {
 		t.Fatal("restart extended admitted quiesce deadline")
 	}
@@ -242,11 +245,179 @@ func TestBackupRawAndStoppedCopiesKeepFullJobBudget(t *testing.T) {
 			r.QuiesceTimeout, r.JobActiveDeadlineSeconds = time.Second, 7200
 			budgetPass(t, r, "first")
 			b = guardGetBackup(t, r, "first")
-			deadline, err := time.Parse(time.RFC3339Nano, b.Annotations[backupQuiesceDeadlineAnnotation])
+			deadline, err := time.Parse(time.RFC3339Nano, b.Annotations[backupCopyDeadlineAnnotation])
 			if err != nil || time.Until(deadline) < time.Hour || b.Annotations[backupAuthorizedWorkerAnnotation] == "" || q.quiesced != 0 {
 				t.Fatalf("non-quiesced copy lost its full budget/authorization: %v %+v %+v", err, b.Annotations, q)
 			}
 		})
+	}
+}
+
+func TestBackupNonFreezingWorkerKeepsJobDeadline(t *testing.T) {
+	for _, outcome := range []string{"unsupported", "flush-only"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := guardBackup("nonfreezing")
+				r, q := guardFixtureWorkers(t, false, b)
+				if outcome == "flush-only" {
+					r.AgentClient = &checkpointAgent{guardQuiescer: q}
+				} else {
+					q.quiesceErr = agent.ErrUnsupported
+				}
+				r.QuiesceTimeout, r.JobActiveDeadlineSeconds = time.Minute, 3600
+				budgetPass(t, r, b.Name)
+				var job batchv1.Job
+				if err := r.Get(t.Context(), backupJobKey(b), &job); err != nil {
+					t.Fatal(err)
+				}
+				started := metav1.Now()
+				job.Status.StartTime, job.Status.Active = &started, 1
+				if err := r.Status().Update(t.Context(), &job); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(20 * time.Second)
+				worker := budgetReadyWorker(t, r, b.Name, "first-worker")
+				budgetPass(t, r, b.Name)
+				b = guardGetBackup(t, r, b.Name)
+				if b.Status.CaptureManifest == nil || b.Status.CaptureManifest.QuiesceOutcome != outcome {
+					t.Fatalf("want capture outcome %q, got %+v", outcome, b.Status.CaptureManifest)
+				}
+				jobDeadline := started.Add(time.Hour)
+				assertBackupWorkerToken(t, r, b, worker.UID, jobDeadline)
+
+				// The Job retries after the entire freeze window has elapsed. A
+				// restarted operator must bind the same deadline to the new pod.
+				time.Sleep(2 * time.Minute)
+				r = &BackupReconciler{Client: r.Client, Scheme: r.Scheme, AgentClient: r.AgentClient, LogReader: r.LogReader, JobActiveDeadlineSeconds: 7200}
+				if err := r.Delete(t.Context(), worker); err != nil {
+					t.Fatal(err)
+				}
+				replacement := budgetReadyWorker(t, r, b.Name, "replacement-worker")
+				budgetPass(t, r, b.Name)
+				assertBackupWorkerToken(t, r, b, replacement.UID, jobDeadline)
+
+				if err := r.Get(t.Context(), backupJobKey(b), &job); err != nil {
+					t.Fatal(err)
+				}
+				finished := metav1.Now()
+				job.Status.Active, job.Status.Succeeded, job.Status.CompletionTime = 0, 1, &finished
+				if err := r.Status().Update(t.Context(), &job); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.Delete(t.Context(), replacement); err != nil {
+					t.Fatal(err)
+				}
+				// A delayed reconcile must use the actual Job completion time.
+				time.Sleep(time.Until(jobDeadline) + time.Second)
+				budgetPass(t, r, b.Name)
+				b = guardGetBackup(t, r, b.Name)
+				if b.Status.Phase != gameplanev1alpha1.BackupPhaseSucceeded || b.Status.SnapshotID != "abc123" || q.unquiesced != 0 {
+					t.Fatalf("completed nonfreezing copy: status=%+v save-on calls=%d", b.Status, q.unquiesced)
+				}
+				wantReason := "UnsupportedRawCopy"
+				if outcome == "flush-only" {
+					wantReason = "FlushedLiveCopy"
+				}
+				consistency := meta.FindStatusCondition(b.Status.Conditions, "Consistency")
+				if consistency == nil || consistency.Status != metav1.ConditionFalse || consistency.Reason != wantReason {
+					t.Fatalf("expected consistency reason %s after completion, got %+v", wantReason, consistency)
+				}
+			})
+		})
+	}
+}
+
+func TestBackupReplacingPreparingJobCannotExtendCopy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := guardBackup("replace-job")
+		b.Spec.Quiesce = false
+		r, _ := guardFixtureWorkers(t, false, b)
+		r.JobActiveDeadlineSeconds = 60
+		// Model the API server assigning a distinct UID and creation time
+		// on each successful creation, even when the Job name is reused.
+		r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if job, ok := obj.(*batchv1.Job); ok {
+				job.CreationTimestamp = metav1.Now()
+				job.UID = types.UID(fmt.Sprintf("job-%d", job.CreationTimestamp.Unix()))
+			}
+			return c.Create(ctx, obj, opts...)
+		}})
+		budgetPass(t, r, b.Name)
+		var original batchv1.Job
+		if err := r.Get(t.Context(), backupJobKey(b), &original); err != nil {
+			t.Fatal(err)
+		}
+		originalDeadline := original.CreationTimestamp.Add(time.Minute)
+		time.Sleep(30 * time.Second)
+		if err := r.Delete(t.Context(), &original); err != nil {
+			t.Fatal(err)
+		}
+		r = &BackupReconciler{Client: r.Client, Scheme: r.Scheme, JobActiveDeadlineSeconds: 120}
+		budgetPass(t, r, b.Name)
+		var replacement batchv1.Job
+		if err := r.Get(t.Context(), backupJobKey(b), &replacement); err != nil {
+			t.Fatal(err)
+		}
+		if replacement.UID == original.UID {
+			t.Fatal("expected a newly created Job")
+		}
+		worker := budgetReadyWorker(t, r, b.Name, "replacement-worker")
+		budgetPass(t, r, b.Name)
+		b = guardGetBackup(t, r, b.Name)
+		deadline, err := time.Parse(time.RFC3339Nano, b.Annotations[backupCopyDeadlineAnnotation])
+		if err != nil || !deadline.After(time.Now()) || deadline.After(originalDeadline) {
+			t.Fatalf("replacement deadline %q must be within the original Job budget ending %v", b.Annotations[backupCopyDeadlineAnnotation], originalDeadline)
+		}
+		assertBackupWorkerToken(t, r, b, worker.UID, deadline)
+		time.Sleep(time.Until(originalDeadline) + time.Second)
+		budgetPass(t, r, b.Name)
+		b = guardGetBackup(t, r, b.Name)
+		if b.Status.Phase != gameplanev1alpha1.BackupPhaseFailed || b.Annotations[backupCopyAbortAnnotation] == "" {
+			t.Fatalf("replacement worker remained active beyond original cutoff: %+v", b.Status)
+		}
+	})
+}
+
+func TestBackupLegacyWorkerKeepsOriginalCopyDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := guardBackup("legacy")
+		r, q := guardFixture(t, b)
+		q.quiesceErr = agent.ErrUnsupported
+		budgetPass(t, r, b.Name)
+		b = guardGetBackup(t, r, b.Name)
+		workerUID := types.UID(b.Annotations[backupAuthorizedWorkerAnnotation])
+		if workerUID == "" || b.Annotations[annoQuiesceAttempted] != "unsupported" {
+			t.Fatalf("expected an authorized unsupported copy, got %v", b.Annotations)
+		}
+		// The old controller wrote only a quiesce deadline, even for
+		// explicitly unsupported copies. It may already have issued a token.
+		legacyDeadline := time.Now().Add(time.Minute)
+		delete(b.Annotations, backupCopyDeadlineAnnotation)
+		b.Annotations[backupQuiesceDeadlineAnnotation] = legacyDeadline.Format(time.RFC3339Nano)
+		if err := r.Update(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		r = &BackupReconciler{Client: r.Client, Scheme: r.Scheme, AgentClient: q, JobActiveDeadlineSeconds: 7200}
+		budgetPass(t, r, b.Name)
+		assertBackupWorkerToken(t, r, b, workerUID, legacyDeadline)
+		time.Sleep(time.Minute + time.Second)
+		budgetPass(t, r, b.Name)
+		b = guardGetBackup(t, r, b.Name)
+		if b.Status.Phase != gameplanev1alpha1.BackupPhaseFailed || b.Annotations[backupCopyAbortAnnotation] == "" || q.unquiesced != 0 {
+			t.Fatalf("legacy copy exceeded its original deadline: %+v", b)
+		}
+	})
+}
+
+func assertBackupWorkerToken(t *testing.T, r *BackupReconciler, b *gameplanev1alpha1.Backup, workerUID types.UID, deadline time.Time) {
+	t.Helper()
+	var gate corev1.ConfigMap
+	if err := r.Get(t.Context(), client.ObjectKey{Namespace: b.Namespace, Name: backupStartConfigMapName(b)}, &gate); err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(gate.Data[backupStartTokenKey])
+	if len(fields) != 5 || fields[0] != "v1" || fields[1] != string(b.UID) || fields[2] != string(workerUID) || fields[4] != fmt.Sprint(deadline.Unix()) {
+		t.Fatalf("worker %s needs authorization until %s, got %q", workerUID, deadline, gate.Data[backupStartTokenKey])
 	}
 }
 

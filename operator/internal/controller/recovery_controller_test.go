@@ -883,7 +883,10 @@ func TestStoppedBackupWorkerRetryCancellationAcrossReconcile(t *testing.T) {
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(b), b); err != nil {
 		t.Fatal(err)
 	}
-	deadline := b.Annotations[backupQuiesceDeadlineAnnotation]
+	deadline := b.Annotations[backupCopyDeadlineAnnotation]
+	if deadline == "" {
+		t.Fatal("stopped copy was authorized without a persisted Job deadline")
+	}
 	var gate corev1.ConfigMap
 	key := client.ObjectKey{Namespace: gs.Namespace, Name: backupStartConfigMapName(b)}
 	if err := c.Get(t.Context(), key, &gate); err != nil {
@@ -923,7 +926,7 @@ func TestStoppedBackupWorkerRetryCancellationAcrossReconcile(t *testing.T) {
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(b), b); err != nil {
 		t.Fatal(err)
 	}
-	if b.Annotations[backupQuiesceDeadlineAnnotation] != deadline {
+	if b.Annotations[backupCopyDeadlineAnnotation] != deadline {
 		t.Fatal("retry reset copy deadline")
 	}
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {

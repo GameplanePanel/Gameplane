@@ -234,12 +234,13 @@ ownership and save-on obligations remain until worker drain is confirmed.
 The install settings are `operator.backupPreparationTimeout: 10m`,
 `operator.backupQuiesceTimeout: 5m`, and `operator.backupCSICaptureTimeout: 10m`.
 Equivalent operator flags use kebab-case names. The recorded deadlines remain
-fixed across restarts or later configuration edits. Restic's existing Job
-backoff/deadline settings remain separate; raw and already-stopped copies use
-the full Job deadline. A live quiesce attempt retains the short budget even if
-the agent reports the command unsupported. Increase the live quiesce budget
-deliberately for worlds that cannot finish within five minutes, or use a
-supported CSI capture strategy.
+fixed across restarts or later configuration edits. The Restic copy budget
+starts when the operator submits the Job. Restic uses the remaining
+Job time for raw and already-stopped copies, for an acknowledged flush-only
+checkpoint, and when the first pause attempt explicitly reports unsupported.
+If saving is paused or the pause acknowledgement is lost, the shorter freeze
+limit also applies. Copies already authorized before upgrading keep their
+original cutoff.
 
 Preparation failure leaves saving enabled. Quiesce expiry marks the copy failed,
 revokes authorization and cancels its Job. Saving is restored only after all
