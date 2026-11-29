@@ -13,7 +13,7 @@ import (
 // Kubernetes permits at most 1 MiB of data in a Secret.
 const maxPasswordFileBytes = 1 << 20
 
-const projectedPasswordPath = "/etc/gameplane/rcon/password"
+const rconMountPath = "/etc/gameplane/rcon"
 
 // PasswordFromFile reopens the configured credential on each authentication.
 // Game-managed paths resolve beneath the data mount. The operator supplies a
@@ -31,12 +31,12 @@ func PasswordFromFile(dataRoot, path string, nestedProjection bool) PassFn {
 
 func openPasswordFile(dataRoot, path string, nestedProjection bool) (*os.File, error) {
 	if nestedProjection {
-		if path != projectedPasswordPath {
+		if path != rconMountPath+"/password" {
 			return nil, errors.New("invalid projected RCON password path")
 		}
 		// The Secret mount's ancestors can be on the writable game volume.
 		// Refuse symlinks on the way to the mount descriptor.
-		return openVolumePassword(filepath.Dir(path), "password", unix.RESOLVE_NO_SYMLINKS)
+		return openVolumePassword(rconMountPath, "password", unix.RESOLVE_NO_SYMLINKS)
 	}
 	if path == "" || filepath.Clean(path) == "." {
 		return nil, errors.New("no rcon password file configured")
