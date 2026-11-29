@@ -481,6 +481,10 @@ func (r *BackupReconciler) maybeQuiesce(ctx context.Context, b *gameplanev1alpha
 	if err := r.setLifecycleUnquiesceIntent(ctx, b, true); err != nil {
 		return err
 	}
+	if b.Annotations[backupCopyDeadlineAnnotation] != "" && b.Annotations[backupQuiesceDeadlineAnnotation] == "" {
+		freezeUntil := time.Now().UTC().Add(backupTimeout(r.QuiesceTimeout, DefaultBackupQuiesceTimeout))
+		patchBackupAnnotations(b, map[string]string{backupQuiesceDeadlineAnnotation: freezeUntil.Format(time.RFC3339Nano)})
+	}
 	patchBackupAnnotations(b, map[string]string{annoQuiesceAttempted: "pending"})
 	if err := r.Update(ctx, b); err != nil {
 		return err
@@ -507,6 +511,11 @@ func (r *BackupReconciler) maybeQuiesce(ctx context.Context, b *gameplanev1alpha
 		})
 		if err := r.setLifecycleUnquiesceIntent(ctx, b, false); err != nil {
 			return err
+		}
+		// Retire the freeze limit with the confirmed outcome. Older workers
+		// have only one persisted deadline, which must remain in force.
+		if b.Annotations[backupCopyDeadlineAnnotation] != "" {
+			delete(b.Annotations, backupQuiesceDeadlineAnnotation)
 		}
 	default:
 		// Hard failure (network, RCON down). Surface as Failed: a

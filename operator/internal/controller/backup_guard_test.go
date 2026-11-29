@@ -529,6 +529,16 @@ func TestBackupGuardRetainsCleanupWhenAgentClientRemoved(t *testing.T) {
 
 func TestBackupQuiesceIntentSurvivesPostAgentWriteFailure(t *testing.T) {
 	r, q := guardFixture(t, guardBackup("first"))
+	r.QuiesceTimeout, r.JobActiveDeadlineSeconds = time.Minute, 3600
+	var freezeDeadline string
+	q.afterQuiesce = func() {
+		stored := guardGetBackup(t, r, "first")
+		freezeDeadline = stored.Annotations[backupQuiesceDeadlineAnnotation]
+		deadline, err := time.Parse(time.RFC3339Nano, freezeDeadline)
+		if err != nil || time.Until(deadline) > r.QuiesceTimeout || stored.Annotations[annoQuiesceAttempted] != "pending" {
+			t.Fatalf("save-off dispatched without a durable bounded intent: %v", stored.Annotations)
+		}
+	}
 	base := r.Client
 	r.Client = interceptor.NewClient(base.(client.WithWatch), interceptor.Funcs{Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 		if b, ok := obj.(*gameplanev1alpha1.Backup); ok && b.Annotations[annoQuiesceAttempted] == "true" {
@@ -541,6 +551,7 @@ func TestBackupQuiesceIntentSurvivesPostAgentWriteFailure(t *testing.T) {
 		t.Fatal("expected post-agent write failure")
 	}
 	r.Client = base
+	q.afterQuiesce = nil
 	b := guardGetBackup(t, r, "first")
 	if b.Annotations[annoQuiesceAttempted] != "pending" {
 		t.Fatal("cleanup intent was not durable before save-off")
@@ -553,7 +564,7 @@ func TestBackupQuiesceIntentSurvivesPostAgentWriteFailure(t *testing.T) {
 		t.Fatal("unsupported retry erased an ambiguous pause")
 	}
 	b = guardGetBackup(t, r, "first")
-	if b.Annotations[annoQuiesceAttempted] != "pending" || b.Status.Phase != gameplanev1alpha1.BackupPhaseFailed {
+	if b.Annotations[annoQuiesceAttempted] != "pending" || b.Annotations[backupQuiesceDeadlineAnnotation] != freezeDeadline || b.Status.Phase != gameplanev1alpha1.BackupPhaseFailed {
 		t.Fatalf("lost pending cleanup across restart: %+v", b)
 	}
 	if err := r.Delete(context.Background(), b); err != nil {
