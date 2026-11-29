@@ -294,7 +294,8 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	}); err != nil {
 		return ctrl.Result{}, err
 	}
-	if job.Name == "" {
+	createJob := job.Name == ""
+	if createJob {
 		// Existing workers retain their immutable layout and must continue
 		// through authorization/completion even if the template disappears.
 		tmpl, err := effectiveGameTemplate(ctx, r.backupAPIReader(), bound)
@@ -323,6 +324,18 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		if err := controllerutil.SetControllerReference(b, &job, r.Scheme); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	// Pin the budget before submitting the first Job. If a preparing Job
+	// disappears, its replacement inherits the time left on this Backup.
+	// In-flight Backups with a single legacy deadline keep that cutoff.
+	if deadline.IsZero() {
+		deadline = r.resticJobDeadline(&job)
+		patchBackupAnnotations(b, map[string]string{backupCopyDeadlineAnnotation: deadline.UTC().Format(time.RFC3339Nano)})
+		if err := r.Update(ctx, b); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if createJob {
 		if err := r.Create(ctx, &job); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -345,15 +358,6 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-	}
-	// Preserve the original cutoff on retries, including in-flight Backups
-	// whose previous controller used a single quiesce deadline for all copies.
-	if deadline.IsZero() {
-		deadline = r.resticJobDeadline(&job)
-		patchBackupAnnotations(b, map[string]string{backupCopyDeadlineAnnotation: deadline.UTC().Format(time.RFC3339Nano)})
-		if err := r.Update(ctx, b); err != nil {
-			return ctrl.Result{}, err
-		}
 	}
 	if !time.Now().Before(deadline) {
 		return r.abortResticCopy(ctx, b, "backup copy deadline exceeded before checkpoint")

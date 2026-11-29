@@ -270,7 +270,6 @@ func TestBackupNonFreezingWorkerKeepsJobDeadline(t *testing.T) {
 				if err := r.Get(t.Context(), backupJobKey(b), &job); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(10 * time.Second)
 				started := metav1.Now()
 				job.Status.StartTime, job.Status.Active = &started, 1
 				if err := r.Status().Update(t.Context(), &job); err != nil {
@@ -315,9 +314,68 @@ func TestBackupNonFreezingWorkerKeepsJobDeadline(t *testing.T) {
 				if b.Status.Phase != gameplanev1alpha1.BackupPhaseSucceeded || b.Status.SnapshotID != "abc123" || q.unquiesced != 0 {
 					t.Fatalf("completed nonfreezing copy: status=%+v save-on calls=%d", b.Status, q.unquiesced)
 				}
+				wantReason := "UnsupportedRawCopy"
+				if outcome == "flush-only" {
+					wantReason = "FlushedLiveCopy"
+				}
+				consistency := meta.FindStatusCondition(b.Status.Conditions, "Consistency")
+				if consistency == nil || consistency.Status != metav1.ConditionFalse || consistency.Reason != wantReason {
+					t.Fatalf("expected consistency reason %s after completion, got %+v", wantReason, consistency)
+				}
 			})
 		})
 	}
+}
+
+func TestBackupReplacingPreparingJobCannotExtendCopy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := guardBackup("replace-job")
+		b.Spec.Quiesce = false
+		r, _ := guardFixtureWorkers(t, false, b)
+		r.JobActiveDeadlineSeconds = 60
+		// Model the API server assigning a distinct UID and creation time
+		// on each successful creation, even when the Job name is reused.
+		r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if job, ok := obj.(*batchv1.Job); ok {
+				job.CreationTimestamp = metav1.Now()
+				job.UID = types.UID(fmt.Sprintf("job-%d", job.CreationTimestamp.Unix()))
+			}
+			return c.Create(ctx, obj, opts...)
+		}})
+		budgetPass(t, r, b.Name)
+		var original batchv1.Job
+		if err := r.Get(t.Context(), backupJobKey(b), &original); err != nil {
+			t.Fatal(err)
+		}
+		originalDeadline := original.CreationTimestamp.Add(time.Minute)
+		time.Sleep(30 * time.Second)
+		if err := r.Delete(t.Context(), &original); err != nil {
+			t.Fatal(err)
+		}
+		r = &BackupReconciler{Client: r.Client, Scheme: r.Scheme, JobActiveDeadlineSeconds: 120}
+		budgetPass(t, r, b.Name)
+		var replacement batchv1.Job
+		if err := r.Get(t.Context(), backupJobKey(b), &replacement); err != nil {
+			t.Fatal(err)
+		}
+		if replacement.UID == original.UID {
+			t.Fatal("expected a newly created Job")
+		}
+		worker := budgetReadyWorker(t, r, b.Name, "replacement-worker")
+		budgetPass(t, r, b.Name)
+		b = guardGetBackup(t, r, b.Name)
+		deadline, err := time.Parse(time.RFC3339Nano, b.Annotations[backupCopyDeadlineAnnotation])
+		if err != nil || !deadline.After(time.Now()) || deadline.After(originalDeadline) {
+			t.Fatalf("replacement deadline %q must be within the original Job budget ending %v", b.Annotations[backupCopyDeadlineAnnotation], originalDeadline)
+		}
+		assertBackupWorkerToken(t, r, b, worker.UID, deadline)
+		time.Sleep(time.Until(originalDeadline) + time.Second)
+		budgetPass(t, r, b.Name)
+		b = guardGetBackup(t, r, b.Name)
+		if b.Status.Phase != gameplanev1alpha1.BackupPhaseFailed || b.Annotations[backupCopyAbortAnnotation] == "" {
+			t.Fatalf("replacement worker remained active beyond original cutoff: %+v", b.Status)
+		}
+	})
 }
 
 func TestBackupLegacyWorkerKeepsOriginalCopyDeadline(t *testing.T) {

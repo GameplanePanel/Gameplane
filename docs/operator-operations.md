@@ -230,7 +230,8 @@ ownership and save-on obligations remain until worker drain is confirmed.
 The install settings are `operator.backupPreparationTimeout: 10m`,
 `operator.backupQuiesceTimeout: 5m`, and `operator.backupCSICaptureTimeout: 10m`.
 Equivalent operator flags use kebab-case names. The recorded deadlines remain
-fixed across restarts or later configuration edits. Restic uses the remaining
+fixed across restarts or later configuration edits. The Restic copy budget
+starts when the operator submits the Job. Restic uses the remaining
 Job time for raw and already-stopped copies, for an acknowledged flush-only
 checkpoint, and when the first pause attempt explicitly reports unsupported.
 If saving is paused or the pause acknowledgement is lost, the shorter freeze

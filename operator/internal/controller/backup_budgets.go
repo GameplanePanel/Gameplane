@@ -49,7 +49,8 @@ func (r *BackupReconciler) backupDeadline(ctx context.Context, b *gameplanev1alp
 	return deadline, r.Update(ctx, b)
 }
 
-// Time already spent scheduling and preparing the worker counts against the Job.
+// New Jobs are budgeted from submission. For an existing Job, use its observed
+// start or creation time so scheduling and preparation cannot restart the clock.
 func (r *BackupReconciler) resticJobDeadline(job *batchv1.Job) time.Time {
 	_, seconds := resolveJobLimits(r.JobBackoffLimit, r.JobActiveDeadlineSeconds)
 	if job.Spec.ActiveDeadlineSeconds != nil && *job.Spec.ActiveDeadlineSeconds > 0 {
