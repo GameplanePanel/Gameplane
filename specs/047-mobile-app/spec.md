@@ -121,7 +121,30 @@ A user who helps run two communities adds both panels to the app and switches be
 1. **Given** two added panels, **When** the user switches, **Then** each shows only its own servers under its own account.
 2. **Given** two added panels, **When** the user signs out of or removes one, **Then** the other is untouched and nothing of the removed panel stays on the device.
 
+---
+
+### User Story 7 - Server status on the home screen (Priority: P2)
+
+A server owner adds a Gameplane widget to the phone's home screen and picks what it shows: one server (state, players online) or a short list of their servers. They see at a glance whether everything is up without opening the app; tapping the widget opens that server in the app.
+
+**Why this priority**: Asked for by valgul on 2026-11-29. A glance at the home screen is the fastest way to answer "is my server up", and it is something a website cannot offer.
+
+**Independent Test**: Add a one-server widget and a list widget, stop the server from the dashboard, and see both widgets show it stopped at their next refresh; tap the widget and land on that server in the app.
+
+**Acceptance Scenarios**:
+
+1. **Given** a signed-in app, **When** the user adds a widget, **Then** they can choose the panel and the server (or "my servers") it shows, in the sizes each platform offers.
+2. **Given** a widget on the home screen, **When** the server's state or player count changes, **Then** the widget shows the change at its next refresh and always shows how old its data is.
+3. **Given** a widget, **When** the user taps it, **Then** the app opens on that server (or on the server list for a list widget).
+4. **Given** the user signed out, the device was revoked, or the user lost access to the server, **When** the widget next refreshes, **Then** it shows no server data, only "sign in" or "no access".
+5. **Given** the panel cannot be reached, **When** the widget refreshes, **Then** it keeps the last known state, marked with its age and "cannot reach the panel".
+6. **Given** the app requires the phone's unlock to open (FR-012), **When** the user adds a widget, **Then** the app says the widget shows server names and state without unlocking, and the user confirms.
+
 ### Edge Cases
+
+- A widget for a server that was deleted or renamed: it says the server is gone and offers to pick another; it never shows another server in its place.
+- Several widgets for several panels on one home screen: each uses its own panel and account.
+- The platform limits how often a widget may refresh: the widget never claims to be live and shows the time of its data.
 
 - The panel is only reachable on a private network or VPN: the app works whenever the device can reach the address and says "cannot reach the panel" otherwise; it never asks for a public address.
 - The panel uses a certificate from a private authority: the app trusts what the device trusts and does not offer a "trust anyway" switch.
@@ -174,6 +197,15 @@ A user who helps run two communities adds both panels to the app and switches be
 - **FR-021**: When alerts exist, users MUST be able to turn them on and off per device and per kind of event, and a device MUST only get alerts for servers its user may see at the time of the event.
 - **FR-022**: An alert MUST carry no more than the server's name and the event.
 
+**Widgets**
+
+- **FR-029**: The app MUST offer home-screen widgets on both Android and iOS that the user can add, configure and remove: at least one showing a single chosen server (state, players online) and one showing a list of the user's servers with their state.
+- **FR-030**: A widget MUST get its data from the panel's API with the device's own sign-in, show only what that user may see at the time of the refresh, and stop showing server data once the device is signed out or revoked.
+- **FR-031**: A widget MUST refresh by itself as often as the platform allows, at least every 30 minutes while the panel is reachable, and MUST always show the age of its data.
+- **FR-032**: Tapping a widget MUST open the app on the server it shows (or the server list).
+- **FR-033**: Widgets MUST only display: no start, stop, restart or other action runs from a widget (see Assumptions).
+- **FR-034**: Widgets MUST follow the phone's light or dark setting, the app's language and the accessibility rules of FR-025.
+
 **Fit with the rest of Gameplane**
 
 - **FR-023**: The app MUST use the panel's language packs and offer the same languages as the dashboard.
@@ -187,6 +219,7 @@ A user who helps run two communities adds both panels to the app and switches be
 
 - **Panel connection**: a panel the user added to the app: its address, the account signed in, and the last known data. Lives on the device only.
 - **Device sign-in**: one phone or tablet signed in to one account on one panel: a name, when it was created and last used, and whether alerts are on. Listed and revocable in the dashboard.
+- **Widget**: one home-screen widget on one device: the panel and the server (or "my servers") it shows, and the last data it fetched with its time. Lives on the device only.
 - **Alert preference**: per device, which kinds of event the user wants to be told about.
 - **Alert**: one event (server failed, server recovered, backup failed) for one server, addressed to the devices of users who may see that server.
 
@@ -202,6 +235,7 @@ A user who helps run two communities adds both panels to the app and switches be
 - **SC-006**: A revoked device can do nothing on the panel within 1 minute of revocation.
 - **SC-007**: When alerts are in scope, 95% of server-failure alerts reach the phone within 2 minutes.
 - **SC-008**: Every action the app can perform is refused by the panel for a user without the matching right, proven for each action.
+- **SC-010**: A user adds a widget for one of their servers in under 1 minute, and a change of that server's state shows on the widget within 30 minutes without opening the app.
 - **SC-009**: The dashboard behaves the same before and after the feature for a user who never installs the app.
 
 ## Assumptions
@@ -212,6 +246,7 @@ A user who helps run two communities adds both panels to the app and switches be
 - Admin work (users, roles, clusters, settings, module and theme sources, DNS, storage) stays in the dashboard in the first release under every option of OD-2.
 - Creating a server, file management and backup restore stay in the dashboard in the first release unless OD-2 says otherwise.
 - The panel must be reachable from the phone by the user's own means (public address, VPN, tunnel). The project runs no relay for panel traffic.
+- Widgets are in the first release and are display-only. Control buttons on a widget (start, stop, restart) are left out because a widget is reachable without opening the app; they can be added later if valgul asks. Lock-screen widgets and watch complications are out of scope.
 - Phones and tablets only; watch, TV, car and desktop builds are out of scope.
 - The app supports the two most recent major versions of each platform at release time.
 - The app's screens are designed before they are built, in their own design file with an export in git, under the same design-first rule as the dashboard; planning says where the file lives.
