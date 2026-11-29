@@ -160,12 +160,28 @@ func TestRestore_VolumeSnapshotProvisionsNewServer(t *testing.T) {
 		t.Fatalf("original server was suspended by a volume-snapshot restore")
 	}
 
-	// Once the restored server reports Running, the Restore succeeds.
+	// Envtest has no CSI provisioner or PV binder. Model their completed
+	// result on an API-server-assigned PVC before marking the server running.
+	claim := snapshotClaimFixture(getGameServer(t, ns, "smp-restored"), "smp-bk")
+	claim.UID = ""
+	claim.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
+	claim.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("12Gi")}
+	claim.Spec.VolumeName = "restored-volume"
+	if err := k8sClient.Create(t.Context(), claim); err != nil {
+		t.Fatal(err)
+	}
+	claim.Status.Phase = corev1.ClaimBound
+	if err := k8sClient.Status().Update(t.Context(), claim); err != nil {
+		t.Fatal(err)
+	}
 	markGameServerPhase(t, ns, "smp-restored", gameplanev1alpha1.GameServerPhaseRunning)
 	eventually(t, func() (bool, string) {
 		got := getRestore(t, ns, "rs")
 		if got.Status.Phase != gameplanev1alpha1.RestorePhaseSucceeded {
 			return false, describeRestoreStatus(got)
+		}
+		if got.Annotations[restoreClaimAnnotation] != restoreIdentityJSON(claim.Name, claim.UID) {
+			return false, "bound target PVC identity missing from Restore"
 		}
 		return true, ""
 	})

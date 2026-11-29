@@ -450,6 +450,15 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, r.setPhase(ctx, &gs, err.Error())
 	}
 
+	if err := r.reconcilePVC(ctx, &gs, &tmpl); err != nil {
+		if errors.Is(err, errSnapshotClaimConflict) && gs.Spec.Suspend && gs.Annotations[restoreGuardAnnotation] != "" {
+			// Cleanup needs an observed, stopped StatefulSet. Only reconcile
+			// that fence; no game, file-only pod or maintenance worker may run.
+			return requeueOnConflict(ctrl.Result{}, r.reconcileStatefulSet(ctx, &gs, &tmpl, ver, mc, 0, &wipeState))
+		}
+		logger.Error(err, "reconcile PVC")
+		return ctrl.Result{}, err
+	}
 	// Spec 035: start a modpack change before any pod template is built, so
 	// this pass already renders status.modpack.applied.
 	if err := r.reconcileModpackChange(ctx, &gs, &tmpl); err != nil {
@@ -460,10 +469,6 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	if err := r.reconcilePVC(ctx, &gs, &tmpl); err != nil {
-		logger.Error(err, "reconcile PVC")
-		return ctrl.Result{}, err
-	}
 	if err := r.reconcileExtraPVCs(ctx, &gs, &tmpl); err != nil {
 		logger.Error(err, "reconcile extra PVCs")
 		return ctrl.Result{}, err
@@ -850,7 +855,7 @@ func (r *GameServerReconciler) reconcilePVC(
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, func() error {
+	mutate := func() error {
 		if pvc.CreationTimestamp.IsZero() {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: size}
@@ -884,7 +889,20 @@ func (r *GameServerReconciler) reconcilePVC(
 			}
 		}
 		return controllerutil.SetControllerReference(gs, pvc, r.Scheme)
-	})
+	}
+	if gs.Annotations[annoRestoreCreatedBy] != "" {
+		claim, err := r.snapshotTargetClaim(ctx, gs)
+		if err != nil || claim != nil {
+			return err
+		}
+		// Only Create may write this claim. If another creator wins the race,
+		// AlreadyExists retries through the live ownership and source checks.
+		if err := mutate(); err != nil {
+			return err
+		}
+		return r.Create(ctx, pvc)
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, mutate)
 	return err
 }
 
@@ -2061,6 +2079,15 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		preserveBaseline, err := r.preserveBaselinePodTemplate(ctx, &live, ss)
 		if err != nil {
 			return err
+		}
+		if actualReplicas > 0 && live.Annotations[annoRestoreCreatedBy] != "" {
+			claim, err := r.snapshotTargetClaim(ctx, &live)
+			if err != nil {
+				return err
+			}
+			if claim == nil {
+				return fmt.Errorf("CSI restore target PVC %s/%s-data is missing", live.Namespace, live.Name)
+			}
 		}
 		// Root-override hold (spec 030, OD-4, R9): while the cluster does not
 		// allow root overrides, a stopped server that saves one is not scaled
