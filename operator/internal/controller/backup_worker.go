@@ -313,7 +313,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
 		if source.NodeName == "" {
 			// A scheduled game Pod has already bound its mounted claims.
-			if err := r.GameWorkloadPolicy.placeFirstVolumeConsumer(ctx, r.backupAPIReader(), bound, tmpl, &job.Spec.Template.Spec); err != nil {
+			if err := r.GameWorkloadPolicy.placeVolumeWorker(ctx, r.backupAPIReader(), bound, tmpl, &job.Spec.Template.Spec, nil); err != nil {
 				var rejected workloadPolicyRejection
 				if errors.As(err, &rejected) {
 					return r.abortResticCopy(ctx, b, rejected.Error())

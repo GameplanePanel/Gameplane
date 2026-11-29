@@ -433,7 +433,14 @@ mount a game volume. For a missing or unbound claim they inherit the game's
 placement, including server selectors, tolerations, worker pool and affinity.
 This also applies to older templates that rely on a GameServer selector to
 choose amd64 workers. Once all mounted claims are bound, recovery can use the
-existing volume topology. A backup of a running game uses its source node.
+existing volume topology. Restic restore and wipe Jobs tolerate the current
+game pool taint and any exact `key=value` entries the administrator added to
+`operator.gameWorkloadPolicy.recoveryPools`. Each toleration uses `Equal`
+and `NoSchedule`. The bound PVs supply the topology. A prepared backup worker
+retains its observed source tolerations, and a backup of a running game uses
+its source node. For an archive upload restore with bound targets and required
+PV node affinity, the receiver and copy Pods use the same pool tolerations so
+the staging claim and the restored files can share a worker.
 
 When a worker policy or architecture requirement takes over a legacy StatefulSet,
 a Rollout owner keeps its Pod template intact until the StatefulSet observes zero replicas
