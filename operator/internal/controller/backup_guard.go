@@ -95,10 +95,8 @@ func (r *BackupReconciler) claimBackupTarget(ctx context.Context, b *gameplanev1
 			return false, err
 		}
 	}
-	state := b.Annotations[annoQuiesceAttempted]
-	owesUnquiesce := state != "" && state != "unsupported" && b.Annotations[annoUnquiescedAt] == ""
 	claimed, err := claimLifecycleOperation(ctx, r.Client, r.backupAPIReader(), &gs,
-		backupLifecycleIdentity(&gs, b, owesUnquiesce), r.AgentClient)
+		backupLifecycleIdentity(&gs, b, backupCleanupPending(b)), r.AgentClient)
 	if err != nil || !claimed {
 		return false, err
 	}
@@ -230,8 +228,13 @@ func (r *BackupReconciler) backupCleanupWorkersLive(ctx context.Context, b *game
 }
 
 func legacyBackupOwesUnquiesce(b *gameplanev1alpha1.Backup) bool {
+	return b.Annotations[backupTargetAnnotation] == "" && backupCleanupPending(b)
+}
+
+func backupCleanupPending(b *gameplanev1alpha1.Backup) bool {
 	state := b.Annotations[annoQuiesceAttempted]
-	return b.Annotations[backupTargetAnnotation] == "" && state != "" && state != "unsupported" && b.Annotations[annoUnquiescedAt] == ""
+	confirmed := b.Annotations[annoUnquiescedAt] != "" && meta.IsStatusConditionTrue(b.Status.Conditions, "Unquiesced")
+	return state != "" && state != "unsupported" && !confirmed
 }
 
 func (r *BackupReconciler) legacyQuiescedBackups(ctx context.Context, b *gameplanev1alpha1.Backup) ([]gameplanev1alpha1.Backup, error) {
@@ -362,35 +365,47 @@ func (r *BackupReconciler) prepareBackupQuiesce(ctx context.Context, b *gameplan
 // Return only the originally bound GameServer. A foreign owner means this
 // Backup has no authority to call save-on or clear that owner's guard.
 func (r *BackupReconciler) ownedBackupTarget(ctx context.Context, b *gameplanev1alpha1.Backup) (*gameplanev1alpha1.GameServer, error) {
-	value := b.Annotations[backupTargetAnnotation]
-	if value == "" {
-		return nil, nil
-	} // Legacy Backups retain their existing cleanup path.
-	id, err := parseBackupIdentity(value)
-	if err != nil {
-		return nil, err
+	var pin backupIdentity
+	var pinErr error
+	if value := b.Annotations[backupTargetAnnotation]; value != "" {
+		pin, pinErr = parseBackupIdentity(value)
+		if pinErr == nil && pin.Name != b.Spec.ServerRef.Name {
+			if gs, err := r.backupOwnerAt(ctx, b, pin.Name, pin.UID); err != nil || gs != nil {
+				return gs, err
+			}
+		}
 	}
+	// A Backup writer could previously remove or change the pin. Recover
+	// only with the shared owner's exact Backup and GameServer UIDs.
+	if name := b.Spec.ServerRef.Name; name != "" {
+		if gs, err := r.backupOwnerAt(ctx, b, name, pin.UID); err != nil || gs != nil {
+			return gs, err
+		}
+	}
+	return nil, pinErr
+}
+
+func (r *BackupReconciler) backupOwnerAt(ctx context.Context, b *gameplanev1alpha1.Backup, name string, pinnedUID types.UID) (*gameplanev1alpha1.GameServer, error) {
 	var gs gameplanev1alpha1.GameServer
-	err = r.backupAPIReader().Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: id.Name}, &gs)
+	err := r.backupAPIReader().Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: name}, &gs)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if gs.UID != id.UID || gs.Annotations[backupGuardAnnotation] != backupIdentityJSON(b.Name, b.UID) {
-		return nil, nil
-	}
 	if value := gs.Annotations[lifecycleOperationAnnotation]; value != "" {
 		op, err := parseLifecycleOperation(value)
 		if err != nil {
 			return nil, err
 		}
-		if !sameLifecycleOwner(op.lifecycleIdentity, backupLifecycleIdentity(&gs, b, false)) {
-			return nil, nil
+		if sameLifecycleOwner(op.lifecycleIdentity, backupLifecycleIdentity(&gs, b, false)) {
+			return &gs, nil
 		}
+	} else if pinnedUID != "" && gs.UID == pinnedUID && gs.Annotations[backupGuardAnnotation] == backupIdentityJSON(b.Name, b.UID) {
+		return &gs, nil
 	}
-	return &gs, nil
+	return nil, nil
 }
 
 func (r *BackupReconciler) releaseBackupTarget(ctx context.Context, b *gameplanev1alpha1.Backup) error {

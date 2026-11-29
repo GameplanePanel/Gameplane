@@ -2,6 +2,8 @@ package controller
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,9 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
 func TestChooseStagingStorageClass(t *testing.T) {
@@ -223,5 +228,57 @@ func TestClaimCapacityBytesPrefersProvisionedSize(t *testing.T) {
 	pvc.Status.Capacity = corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("3Gi")}
 	if got := claimCapacityBytes(pvc); got != 3<<30 {
 		t.Fatalf("provisioned size = %d", got)
+	}
+}
+
+func TestUploadWorkerPlacementOnBoundVolume(t *testing.T) {
+	policy, gs, tmpl := gamePolicyFixture(t)
+	policy.RecoveryPools = []string{"example.com/pool=retired"}
+	gs.Name, gs.Namespace = "game", "games"
+	tmpl.Spec.RequiredNodeArchitecture = "amd64"
+	tmpl.Spec.Storage.Extra = []gameplanev1alpha1.ExtraVolumeSpec{{Name: "world"}}
+	gs.Spec.NodeSelector = map[string]string{policy.PoolLabel: policy.PoolValue}
+	rs := &gameplanev1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "upload", Namespace: gs.Namespace}, Spec: gameplanev1alpha1.RestoreSpec{Upload: &gameplanev1alpha1.RestoreUpload{}}}
+	selector := &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
+		{Key: corev1.LabelHostname, Operator: corev1.NodeSelectorOpIn, Values: []string{"legacy-worker"}},
+	}}}}
+	bound := func(name string) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gs.Namespace}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: name + "-pv"}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}
+	}
+	for _, state := range []string{"bound", "mixed", "deleting", "staging first consumer", "no PV affinity", "disabled"} {
+		t.Run(state, func(t *testing.T) {
+			primary, extra := bound(gs.Name+"-data"), bound(extraPVCName(gs, "world"))
+			activePolicy, sel := policy, selector
+			switch state {
+			case "mixed":
+				primary.Status.Phase = corev1.ClaimPending
+			case "deleting":
+				now := metav1.Now()
+				primary.DeletionTimestamp, primary.Finalizers = &now, []string{"kubernetes.io/pvc-protection"}
+			case "staging first consumer":
+				primary.Spec.VolumeName, extra.Spec.VolumeName = "", ""
+				sel = nil
+			case "no PV affinity":
+				sel = nil
+			case "disabled":
+				activePolicy = nil
+			}
+			c := fake.NewClientBuilder().WithScheme(wipeScheme(t)).WithObjects(primary, extra).Build()
+			r := RestoreReconciler{Client: c, GameWorkloadPolicy: activePolicy}
+			volumes, err := r.uploadTargetVolumes(t.Context(), gs, tmpl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := uploadTarget{gs: gs, tmpl: tmpl, volumes: volumes}
+			var want []corev1.Toleration
+			if state == "bound" {
+				want = policy.boundRecoveryTolerations()
+			}
+			for _, pod := range []*corev1.Pod{r.buildUploadReceiverPod(rs, "receive", "staging", target, sel), r.buildUploadCopyPod(rs, "copy", target, "gameplane", sel, nil)} {
+				if !slices.Equal(pod.Spec.Tolerations, want) || !reflect.DeepEqual(pod.Spec.Affinity, nodeAffinityFor(sel)) || len(pod.Spec.NodeSelector) != 0 {
+					t.Errorf("%s placement = %v, %v, %v", pod.Name, pod.Spec.Tolerations, pod.Spec.Affinity, pod.Spec.NodeSelector)
+				}
+			}
+		})
 	}
 }

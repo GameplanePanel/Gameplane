@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -25,6 +26,7 @@ import (
 type GameWorkloadPolicy struct {
 	PoolLabel        string            `json:"poolLabel"`
 	PoolValue        string            `json:"poolValue"`
+	RecoveryPools    []string          `json:"recoveryPools,omitempty"`
 	MinCPURequest    resource.Quantity `json:"minCPURequest"`
 	MaxCPURequest    resource.Quantity `json:"maxCPURequest"`
 	MinMemoryRequest resource.Quantity `json:"minMemoryRequest"`
@@ -140,6 +142,12 @@ func ParseGameWorkloadPolicy(raw string) (*GameWorkloadPolicy, error) {
 	if !validWorkerPool(policy.PoolLabel, policy.PoolValue) {
 		return nil, fmt.Errorf("poolLabel and poolValue must identify a valid, nonempty worker label")
 	}
+	for i, pool := range policy.RecoveryPools {
+		key, value, _ := strings.Cut(pool, "=")
+		if !validWorkerPool(key, value) {
+			return nil, fmt.Errorf("recoveryPools[%d]: expected one worker label key=value, got %q", i, pool)
+		}
+	}
 	if policy.MinCPURequest.Sign() <= 0 || policy.MaxCPURequest.Cmp(policy.MinCPURequest) < 0 ||
 		policy.MinMemoryRequest.Sign() <= 0 || policy.MaxMemoryLimit.Cmp(policy.MinMemoryRequest) < 0 {
 		return nil, fmt.Errorf("CPU and memory bounds require positive minimums and maximums at least as large")
@@ -220,14 +228,18 @@ func (p *GameWorkloadPolicy) placement(gs *gameplanev1alpha1.GameServer, tmpl *g
 	return workerPlacement(p.PoolLabel, p.PoolValue, selector)
 }
 
-// A worker can be the first consumer of a suspended game's local storage.
-// Already-bound claims retain their volume topology so legacy data can be recovered.
-func (p *GameWorkloadPolicy) placeFirstVolumeConsumer(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, pod *corev1.PodSpec) error {
+// A first consumer can bind local storage, so it needs the game's placement.
+// Once every claim is bound, PV topology governs placement. A recovery worker
+// can then use its authorized tolerations. A backup retains its source's.
+func (p *GameWorkloadPolicy) placeVolumeWorker(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer,
+	tmpl *gameplanev1alpha1.GameTemplate, pod *corev1.PodSpec, boundTolerations []corev1.Toleration,
+) error {
 	selector, tolerations := p.placement(gs, tmpl)
 	affinity := hostportAffinity(gs)
 	if len(selector) == 0 && len(tolerations) == 0 && affinity == nil {
 		return nil
 	}
+	hasBoundClaim := false
 	for _, volume := range pod.Volumes {
 		if volume.PersistentVolumeClaim == nil {
 			continue
@@ -247,10 +259,31 @@ func (p *GameWorkloadPolicy) placeFirstVolumeConsumer(ctx context.Context, reade
 				return workloadPolicyRejection{err}
 			}
 			pod.NodeSelector, pod.Tolerations, pod.Affinity = selector, tolerations, affinity
-			break
+			return nil
 		}
+		hasBoundClaim = true
+	}
+	if hasBoundClaim && boundTolerations != nil {
+		pod.Tolerations = boundTolerations
 	}
 	return nil
+}
+
+// boundRecoveryTolerations authorizes access to volumes in the current and
+// historical game pools. Only operator configuration can grant that access.
+func (p *GameWorkloadPolicy) boundRecoveryTolerations() []corev1.Toleration {
+	if p == nil {
+		return nil
+	}
+	tolerations := []corev1.Toleration{workerPoolToleration(p.PoolLabel, p.PoolValue)}
+	for _, pool := range p.RecoveryPools {
+		key, value, _ := strings.Cut(pool, "=") // validated by ParseGameWorkloadPolicy
+		toleration := workerPoolToleration(key, value)
+		if !slices.Contains(tolerations, toleration) {
+			tolerations = append(tolerations, toleration)
+		}
+	}
+	return tolerations
 }
 
 func validWorkerPool(key, value string) bool {
@@ -261,9 +294,13 @@ func workerPlacement(key, value string, extra map[string]string) (map[string]str
 	selector := make(map[string]string, len(extra)+1)
 	maps.Copy(selector, extra)
 	selector[key] = value
-	return selector, []corev1.Toleration{{
+	return selector, []corev1.Toleration{workerPoolToleration(key, value)}
+}
+
+func workerPoolToleration(key, value string) corev1.Toleration {
+	return corev1.Toleration{
 		Key: key, Operator: corev1.TolerationOpEqual, Value: value, Effect: corev1.TaintEffectNoSchedule,
-	}}
+	}
 }
 
 // AuxiliaryWorkerPool selects the worker pool for Service wakers and relays.

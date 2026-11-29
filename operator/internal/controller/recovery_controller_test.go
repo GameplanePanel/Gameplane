@@ -280,7 +280,7 @@ func TestStoppedOwnerSurvivesRestartAndForceDeletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := &GameServerReconciler{Client: c, APIReader: c, Scheme: c.Scheme()}
-			if changed, err := r.recoverStoppedBackupOwner(t.Context(), gs); err != nil || !changed {
+			if changed, err := r.recoverOrphanBackupOwner(t.Context(), gs); err != nil || !changed {
 				t.Fatalf("orphan recovery: %v %v", changed, err)
 			}
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {
@@ -332,7 +332,7 @@ func TestRecoveryInterventionClearsAfterStoppedBackupCleanup(t *testing.T) {
 				t.Helper()
 				var err error
 				if orphan {
-					_, err = gr.recoverStoppedBackupOwner(t.Context(), gs)
+					_, err = gr.recoverOrphanBackupOwner(t.Context(), gs)
 					wantError = "" // Orphan intervention is reported through status.
 				} else {
 					err = br.releaseBackupTarget(t.Context(), b)
@@ -375,7 +375,7 @@ func TestRecoveryInterventionClearsAfterStoppedBackupCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			cleanup("waiting for stopped source and workers to drain")
-			if changed, err := gr.recoverStoppedBackupOwner(t.Context(), gs); err != nil || changed {
+			if changed, err := gr.recoverOrphanBackupOwner(t.Context(), gs); err != nil || changed {
 				t.Fatalf("intervention changed before writer drainage: %v %v", changed, err)
 			}
 			if !meta.IsStatusConditionTrue(gs.Status.Conditions, "RecoveryIntervention") || gs.Annotations[lifecycleOperationAnnotation] == "" {
@@ -388,7 +388,7 @@ func TestRecoveryInterventionClearsAfterStoppedBackupCleanup(t *testing.T) {
 			if gs.Annotations[lifecycleOperationAnnotation] != "" || gs.Annotations[backupGuardAnnotation] != "" {
 				t.Fatal("completed cleanup retained ownership")
 			}
-			if changed, err := gr.recoverStoppedBackupOwner(t.Context(), gs); err != nil || !changed {
+			if changed, err := gr.recoverOrphanBackupOwner(t.Context(), gs); err != nil || !changed {
 				t.Fatalf("clear completed intervention: %v %v", changed, err)
 			}
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {
@@ -397,7 +397,7 @@ func TestRecoveryInterventionClearsAfterStoppedBackupCleanup(t *testing.T) {
 			if meta.FindStatusCondition(gs.Status.Conditions, "RecoveryIntervention") != nil || !meta.IsStatusConditionTrue(gs.Status.Conditions, "Ready") {
 				t.Fatal("completed cleanup retained intervention or removed unrelated status")
 			}
-			if changed, err := gr.recoverStoppedBackupOwner(t.Context(), gs); err != nil || changed {
+			if changed, err := gr.recoverOrphanBackupOwner(t.Context(), gs); err != nil || changed {
 				t.Fatalf("clean recovery did not settle: %v %v", changed, err)
 			}
 		})
@@ -781,7 +781,7 @@ func TestStoppedBackupGracefulDebtAcrossReconcileAndForceDeletion(t *testing.T) 
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {
 				t.Fatal(err)
 			}
-			if changed, err := gr.recoverStoppedBackupOwner(t.Context(), gs); err != nil || changed {
+			if changed, err := gr.recoverOrphanBackupOwner(t.Context(), gs); err != nil || changed {
 				t.Fatalf("orphan released original process: %v %v", changed, err)
 			}
 			replicas, poll, err := gr.desiredReplicas(t.Context(), gs, &tmpl, idleAwake)
@@ -819,7 +819,7 @@ func TestStoppedBackupGracefulDebtAcrossReconcileAndForceDeletion(t *testing.T) 
 			if err := gr.reconcileStatefulSet(t.Context(), gs, &tmpl, nil, &materializedConfig{}, replicas); err != nil {
 				t.Fatal(err)
 			}
-			if changed, err := gr.recoverStoppedBackupOwner(t.Context(), gs); err != nil || changed {
+			if changed, err := gr.recoverOrphanBackupOwner(t.Context(), gs); err != nil || changed {
 				t.Fatalf("timeout mistaken for process exit: %v %v", changed, err)
 			}
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), &ss); err != nil {
@@ -834,7 +834,7 @@ func TestStoppedBackupGracefulDebtAcrossReconcileAndForceDeletion(t *testing.T) 
 			if err := c.Delete(t.Context(), pod); err != nil {
 				t.Fatal(err)
 			}
-			if changed, err := gr.recoverStoppedBackupOwner(t.Context(), gs); err != nil || !changed {
+			if changed, err := gr.recoverOrphanBackupOwner(t.Context(), gs); err != nil || !changed {
 				t.Fatalf("drained orphan failed release: %v %v", changed, err)
 			}
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {
@@ -919,7 +919,10 @@ func TestStoppedBackupWorkerRetryCancellationAcrossReconcile(t *testing.T) {
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(b), b); err != nil {
 		t.Fatal(err)
 	}
-	deadline := b.Annotations[backupQuiesceDeadlineAnnotation]
+	deadline := b.Annotations[backupCopyDeadlineAnnotation]
+	if deadline == "" {
+		t.Fatal("stopped copy was authorized without a persisted Job deadline")
+	}
 	var gate corev1.ConfigMap
 	key := client.ObjectKey{Namespace: gs.Namespace, Name: backupStartConfigMapName(b)}
 	if err := c.Get(t.Context(), key, &gate); err != nil {
@@ -959,7 +962,7 @@ func TestStoppedBackupWorkerRetryCancellationAcrossReconcile(t *testing.T) {
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(b), b); err != nil {
 		t.Fatal(err)
 	}
-	if b.Annotations[backupQuiesceDeadlineAnnotation] != deadline {
+	if b.Annotations[backupCopyDeadlineAnnotation] != deadline {
 		t.Fatal("retry reset copy deadline")
 	}
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), gs); err != nil {

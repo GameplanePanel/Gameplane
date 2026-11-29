@@ -40,6 +40,29 @@ func TestGameWorkloadPolicyConfiguration(t *testing.T) {
 	}
 }
 
+func TestBoundRecoveryPoolsConfiguration(t *testing.T) {
+	withPools := func(value string) string {
+		return strings.TrimSuffix(gamePolicyJSON, "}") + `,"recoveryPools":` + value + "}"
+	}
+	for _, invalid := range []string{`"pool=old"`, `[""]`, `["=old"]`, `["pool="]`, `["pool"]`, `["pool=*"]`, `["pool=old:NoExecute"]`, `["key with spaces=old"]`, `[{"operator":"Exists"}]`} {
+		if _, err := ParseGameWorkloadPolicy(withPools(invalid)); err == nil {
+			t.Errorf("accepted invalid recoveryPools %s", invalid)
+		}
+	}
+	policy, err := ParseGameWorkloadPolicy(withPools(`["gameplane.local/pool=games","gameplane.local/pool=old","legacy.example/pool=west","gameplane.local/pool=old"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []corev1.Toleration{
+		{Key: "gameplane.local/pool", Value: "games", Operator: corev1.TolerationOpEqual, Effect: corev1.TaintEffectNoSchedule},
+		{Key: "gameplane.local/pool", Value: "old", Operator: corev1.TolerationOpEqual, Effect: corev1.TaintEffectNoSchedule},
+		{Key: "legacy.example/pool", Value: "west", Operator: corev1.TolerationOpEqual, Effect: corev1.TaintEffectNoSchedule},
+	}
+	if got := policy.boundRecoveryTolerations(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("bound recovery tolerations = %+v, want %+v", got, want)
+	}
+}
+
 // gamePolicyFixture provides a valid resource tier with no CPU limit for burst capacity.
 func gamePolicyFixture(t *testing.T) (*GameWorkloadPolicy, *gameplanev1alpha1.GameServer, *gameplanev1alpha1.GameTemplate) {
 	t.Helper()

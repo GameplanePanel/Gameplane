@@ -39,11 +39,11 @@ func TestColdWakeCapacitySurvivesOperatorRestart(t *testing.T) {
 	// Process dies between the reservation and the annotation patch. The
 	// replacement reconciler starts without any process-local wake state.
 	restarted := &GameServerReconciler{Client: r.Client, Scheme: r.Scheme, APIReader: r.APIReader, WakeStartLimit: 1, WakeStartNamespace: "panel"}
-	state, idle, retry, _, err := restarted.reconcileIdle(ctx, second)
+	state, idle, retry, _, err := restarted.reconcileIdle(ctx, second, true)
 	if err != nil || state != idleAsleep || !idle.Asleep || !strings.Contains(idle.Reason, "queued") || retry <= 0 || second.Annotations[IdleWakeCompletedAnnotation] != "" {
 		t.Fatalf("second wake skipped the queue or lost its token: state=%d idle=%+v retry=%v err=%v", state, idle, retry, err)
 	}
-	if _, _, _, _, err := restarted.reconcileIdle(ctx, first); err != nil || first.Annotations[IdleWakeCompletedAnnotation] != "first-wake" {
+	if _, _, _, _, err := restarted.reconcileIdle(ctx, first, true); err != nil || first.Annotations[IdleWakeCompletedAnnotation] != "first-wake" {
 		t.Fatalf("resume first reservation: %v %+v", err, first.Annotations)
 	}
 	if ok, err := restarted.reserveWakeStart(ctx, second); err != nil || ok {
@@ -63,7 +63,7 @@ func TestColdWakeCapacitySurvivesOperatorRestart(t *testing.T) {
 	if err := r.Status().Update(ctx, ss); err != nil {
 		t.Fatal(err)
 	}
-	state, _, _, _, err = restarted.reconcileIdle(ctx, second)
+	state, _, _, _, err = restarted.reconcileIdle(ctx, second, true)
 	if err != nil || state != idleAwake || second.Annotations[IdleWakeCompletedAnnotation] != "second-wake" {
 		t.Fatalf("queued wake was not admitted after readiness: state=%d err=%v annotations=%v", state, err, second.Annotations)
 	}

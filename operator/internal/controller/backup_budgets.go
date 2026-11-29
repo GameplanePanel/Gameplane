@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -20,6 +21,7 @@ const (
 	DefaultBackupQuiesceTimeout         = 5 * time.Minute
 	DefaultBackupCSICaptureTimeout      = 10 * time.Minute
 	backupPreparationDeadlineAnnotation = "backup.gameplane.local/preparation-deadline"
+	backupCopyDeadlineAnnotation        = "backup.gameplane.local/copy-deadline"
 	backupQuiesceDeadlineAnnotation     = "backup.gameplane.local/quiesce-deadline"
 	backupCSIDeadlineAnnotation         = "backup.gameplane.local/csi-deadline"
 	backupCopyAbortAnnotation           = "backup.gameplane.local/copy-aborted"
@@ -45,6 +47,45 @@ func (r *BackupReconciler) backupDeadline(ctx context.Context, b *gameplanev1alp
 	deadline := time.Now().UTC().Add(duration)
 	patchBackupAnnotations(b, map[string]string{key: deadline.Format(time.RFC3339Nano)})
 	return deadline, r.Update(ctx, b)
+}
+
+// New Jobs are budgeted from submission. For an existing Job, use its observed
+// start or creation time so scheduling and preparation cannot restart the clock.
+func (r *BackupReconciler) resticJobDeadline(job *batchv1.Job) time.Time {
+	_, seconds := resolveJobLimits(r.JobBackoffLimit, r.JobActiveDeadlineSeconds)
+	if job.Spec.ActiveDeadlineSeconds != nil && *job.Spec.ActiveDeadlineSeconds > 0 {
+		seconds = *job.Spec.ActiveDeadlineSeconds
+	}
+	start := job.CreationTimestamp.Time
+	if !job.Status.StartTime.IsZero() {
+		start = job.Status.StartTime.Time
+	} else if start.IsZero() {
+		start = time.Now()
+	}
+	const maxSeconds = int64((1<<63 - 1) / time.Second)
+	return start.Add(time.Duration(min(seconds, maxSeconds)) * time.Second)
+}
+
+// Both expiry checks and worker tokens must use the earliest active cutoff.
+func resticCopyDeadline(b *gameplanev1alpha1.Backup) (time.Time, error) {
+	var deadline time.Time
+	for _, key := range []string{backupCopyDeadlineAnnotation, backupQuiesceDeadlineAnnotation} {
+		value := b.Annotations[key]
+		if value == "" {
+			continue
+		}
+		cutoff, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("invalid persisted backup deadline %s: %w", key, err)
+		}
+		if cutoff.IsZero() {
+			return time.Time{}, fmt.Errorf("zero persisted backup deadline %s", key)
+		}
+		if deadline.IsZero() || cutoff.Before(deadline) {
+			deadline = cutoff
+		}
+	}
+	return deadline, nil
 }
 
 func (r *BackupReconciler) setBackupProgress(ctx context.Context, b *gameplanev1alpha1.Backup, reason, message string) error {

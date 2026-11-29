@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -343,6 +344,12 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	// Recover the durable eviction decision before any validation that can
 	// return early (including a missing template or newly requested wipe).
+	var recoveryPoll time.Duration
+	defer func() {
+		if reconcileErr == nil && recoveryPoll > 0 && (result.RequeueAfter == 0 || recoveryPoll < result.RequeueAfter) {
+			result.RequeueAfter = recoveryPoll
+		}
+	}()
 	if op, held, err := lifecycleOwner(&gs); held && err == nil && op.Kind == podRecoveryKind {
 		delay, err := r.resumeFailedPodEviction(ctx, &gs, op.lifecycleIdentity)
 		if err != nil {
@@ -351,11 +358,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		// Keep ordinary resources and status current during termination. The
 		// live refresh below observes any release; a retained owner freezes
 		// the workload. Validation failures must still poll pending cleanup.
-		defer func() {
-			if reconcileErr == nil && delay > 0 && (result.RequeueAfter == 0 || delay < result.RequeueAfter) {
-				result.RequeueAfter = delay
-			}
-		}()
+		recoveryPoll = delay
 	}
 	// Refresh and recover wipe ownership before deriving config or idle state.
 	// A later refresh would mix an older idle calculation with a newer status
@@ -366,10 +369,15 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	} else if changed {
 		return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
 	}
-	if changed, err := r.recoverStoppedBackupOwner(ctx, &gs); err != nil {
+	if changed, err := r.recoverOrphanBackupOwner(ctx, &gs); err != nil {
 		return requeueOnConflict(ctrl.Result{}, err)
 	} else if changed {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+	if c := meta.FindStatusCondition(gs.Status.Conditions, "RecoveryIntervention"); c != nil && c.Reason == "OrphanBackupRecoveryPending" {
+		// Drive a predecessor's workload changes below, even if validation
+		// later returns early and the agent reconnects without a watch event.
+		recoveryPoll = 5 * time.Second
 	}
 	// Exposure compatibility depends only on the server. Reject it before
 	// resolving/adopting a template, which may otherwise initiate a rollout.
@@ -450,6 +458,15 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, r.setPhase(ctx, &gs, err.Error())
 	}
 
+	if err := r.reconcilePVC(ctx, &gs, &tmpl); err != nil {
+		if errors.Is(err, errSnapshotClaimConflict) && gs.Spec.Suspend && gs.Annotations[restoreGuardAnnotation] != "" {
+			// Cleanup needs an observed, stopped StatefulSet. Only reconcile
+			// that fence; no game, file-only pod or maintenance worker may run.
+			return requeueOnConflict(ctrl.Result{}, r.reconcileStatefulSet(ctx, &gs, &tmpl, ver, mc, 0, &wipeState))
+		}
+		logger.Error(err, "reconcile PVC")
+		return ctrl.Result{}, err
+	}
 	// Spec 035: start a modpack change before any pod template is built, so
 	// this pass already renders status.modpack.applied.
 	if err := r.reconcileModpackChange(ctx, &gs, &tmpl); err != nil {
@@ -460,10 +477,6 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	if err := r.reconcilePVC(ctx, &gs, &tmpl); err != nil {
-		logger.Error(err, "reconcile PVC")
-		return ctrl.Result{}, err
-	}
 	if err := r.reconcileExtraPVCs(ctx, &gs, &tmpl); err != nil {
 		logger.Error(err, "reconcile extra PVCs")
 		return ctrl.Result{}, err
@@ -528,7 +541,8 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// decided this pass is already reflected in the count below. It writes
 	// only annotations; its status read model is folded into reconcileStatus'
 	// single status patch further down.
-	idle, idleStatus, idleRequeue, idleScheduleErr, err := r.reconcileIdle(ctx, &gs)
+	serviceWake := gs.Spec.Networking.Expose != "Hostport" && wakeOnConnectEligible(&gs, &tmpl)
+	idle, idleStatus, idleRequeue, idleScheduleErr, err := r.reconcileIdle(ctx, &gs, serviceWake)
 	if err != nil {
 		if apierrors.IsConflict(err) {
 			return ctrl.Result{RequeueAfter: lifecycleConflictRetry}, nil
@@ -537,14 +551,8 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// planSentinel is the single source of truth for whether the wake
-	// sentinel should exist this pass and whether the game Service should
-	// route to it instead of the game pod — see its doc comment for why
-	// that decision must live in exactly one place. Deliberately NOT an
-	// early-return-and-skip-everything-else when the sentinel isn't ready
-	// yet: a sentinel that cannot start (ImagePullBackOff, quota) must
-	// degrade to "no wake-on-connect this pass", never to "this GameServer
-	// stops reconciling" — so every step below still runs regardless.
+	// Keep reconciling the running game and its status throughout a delayed handoff.
+	idleVersion := gs.ResourceVersion
 	plan, err := r.planSentinel(ctx, &gs, &tmpl, idle)
 	if err != nil {
 		logger.Error(err, "plan wake sentinel")
@@ -611,6 +619,22 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		} else if err != nil {
 			logger.Error(err, "reconcile Service")
 			return ctrl.Result{}, err
+		}
+	}
+
+	if idle == idlePreparing && plan.waitReason != "" {
+		if plan.routeToSentinel && !unpublished && !serviceReplacing {
+			done, err := r.finishServiceSleep(ctx, &gs, &tmpl, idleVersion)
+			if err != nil {
+				return requeueOnConflict(ctrl.Result{}, err)
+			}
+			if done {
+				idle = idleAsleep
+			}
+		}
+		if idle == idlePreparing && idleStatus != nil {
+			idleStatus.Asleep, idleStatus.AsleepSince = false, nil
+			idleStatus.Reason = plan.waitReason
 		}
 	}
 
@@ -773,21 +797,30 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&rbacv1.Role{}).
 		Owns(&rbacv1.RoleBinding{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.mapPodToGameServer)).
-		// Modpack backups carry no owner reference (they outlive the server), so
-		// Owns(&Backup{}) never fires for them; map them to spec.serverRef instead.
-		Watches(&gameplanev1alpha1.Backup{}, handler.EnqueueRequestsFromMapFunc(mapModpackBackupToGameServer)).
+		// Manual and scheduled Backups can disappear without a GameServer owner reference.
+		Watches(&gameplanev1alpha1.Backup{}, handler.EnqueueRequestsFromMapFunc(mapBackupToGameServer),
+			builder.WithPredicates(gameServerBackupEvents())).
 		Watches(&gameplanev1alpha1.GameTemplate{}, handler.EnqueueRequestsFromMapFunc(r.mapTemplateToGameServers),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers)).
 		Complete(r)
 }
 
-// mapModpackBackupToGameServer maps a Backup carrying the modpack-change label
-// to the server named by spec.serverRef in the same namespace. Other Backups
-// map to nothing: their GameServer is woken through Owns(&Backup{}) as before.
-func mapModpackBackupToGameServer(_ context.Context, obj client.Object) []reconcile.Request {
+// Every deletion can leave a backup owner to recover. Modpack changes also
+// need ordinary events to advance the installation as the backup progresses.
+func gameServerBackupEvents() predicate.Funcs {
+	isModpack := func(obj client.Object) bool { return obj.GetLabels()[modpackBackupLabel] != "" }
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return isModpack(e.Object) },
+		GenericFunc: func(e event.GenericEvent) bool { return isModpack(e.Object) },
+		UpdateFunc:  func(e event.UpdateEvent) bool { return isModpack(e.ObjectOld) || isModpack(e.ObjectNew) },
+		DeleteFunc:  func(event.DeleteEvent) bool { return true },
+	}
+}
+
+func mapBackupToGameServer(_ context.Context, obj client.Object) []reconcile.Request {
 	b, ok := obj.(*gameplanev1alpha1.Backup)
-	if !ok || b.Labels[modpackBackupLabel] == "" || b.Spec.ServerRef.Name == "" {
+	if !ok || b.Spec.ServerRef.Name == "" {
 		return nil
 	}
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: b.Namespace, Name: b.Spec.ServerRef.Name}}}
@@ -850,7 +883,7 @@ func (r *GameServerReconciler) reconcilePVC(
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, func() error {
+	mutate := func() error {
 		if pvc.CreationTimestamp.IsZero() {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: size}
@@ -884,7 +917,20 @@ func (r *GameServerReconciler) reconcilePVC(
 			}
 		}
 		return controllerutil.SetControllerReference(gs, pvc, r.Scheme)
-	})
+	}
+	if gs.Annotations[annoRestoreCreatedBy] != "" {
+		claim, err := r.snapshotTargetClaim(ctx, gs)
+		if err != nil || claim != nil {
+			return err
+		}
+		// Only Create may write this claim. If another creator wins the race,
+		// AlreadyExists retries through the live ownership and source checks.
+		if err := mutate(); err != nil {
+			return err
+		}
+		return r.Create(ctx, pvc)
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, mutate)
 	return err
 }
 
@@ -907,13 +953,7 @@ func (r *GameServerReconciler) reconcileService(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
 		wasLoadBalancer := svc.ResourceVersion != "" && svc.Spec.Type == corev1.ServiceTypeLoadBalancer
-		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		switch gs.Spec.Networking.Expose {
-		case "NodePort":
-			svc.Spec.Type = corev1.ServiceTypeNodePort
-		case "LoadBalancer":
-			svc.Spec.Type = corev1.ServiceTypeLoadBalancer
-		}
+		svc.Spec.Type = gameServiceType(gs)
 		// The class can only be set as the Service becomes a LoadBalancer
 		// (Kubernetes clears it when it stops being one, and rejects any
 		// change after that), so it is set only on that transition. An
@@ -932,17 +972,11 @@ func (r *GameServerReconciler) reconcileService(
 		} else {
 			svc.Spec.LoadBalancerSourceRanges = nil
 		}
+		target := "gameplane-game"
 		if routeToSentinel {
-			svc.Spec.Selector = map[string]string{
-				sentinelLabel:                sentinelValue,
-				"app.kubernetes.io/instance": gs.Name,
-			}
-		} else {
-			svc.Spec.Selector = map[string]string{
-				"app.kubernetes.io/name":     "gameplane-game",
-				"app.kubernetes.io/instance": gs.Name,
-			}
+			target = sentinelValue
 		}
+		svc.Spec.Selector = serviceRouteSelector(gs, target)
 		svc.Spec.Ports = svcPortsFromTemplate(tmpl, gs)
 		// Address-pool translation. NOTE: svc.Spec.LoadBalancerIP is never
 		// written here or anywhere else — Kubernetes deprecated it in 1.24
@@ -1685,9 +1719,8 @@ func (r *GameServerReconciler) desiredReplicas(
 		return 1, 0, nil
 	}
 
-	// A player joining mid-drain cancels the sleep: the next reconcile reads a
-	// non-zero count, reconcileIdle clears the marker, and this falls back to
-	// the running branch — which also drops the soft-stop bookkeeping.
+	// A pending Service handoff keeps the game running. Only a completed
+	// idle decision enters the same graceful stop as an explicit suspension.
 	stopping := gs.Spec.Suspend || restart == restartDraining || idle == idleAsleep
 	if !stopping {
 		// Running: drop any stale soft-stop bookkeeping from a prior stop.
@@ -2062,6 +2095,15 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		if err != nil {
 			return err
 		}
+		if actualReplicas > 0 && live.Annotations[annoRestoreCreatedBy] != "" {
+			claim, err := r.snapshotTargetClaim(ctx, &live)
+			if err != nil {
+				return err
+			}
+			if claim == nil {
+				return fmt.Errorf("CSI restore target PVC %s/%s-data is missing", live.Namespace, live.Name)
+			}
+		}
 		// Root-override hold (spec 030, OD-4, R9): while the cluster does not
 		// allow root overrides, a stopped server that saves one is not scaled
 		// up. This runs before the replica assignment and the security refresh,
@@ -2213,6 +2255,11 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		var initContainers []corev1.Container
 		if wipe := modpackWipeInit(r.ConfigInitImage, gs, tmpl, ver, r.AgentResources); wipe != nil {
 			initContainers = append(initContainers, *wipe)
+		}
+		// An applied pack whose mods are gone is installed again: the
+		// image's install markers are dropped when the mods mount is empty.
+		if markers := modpackMarkersInit(r.ConfigInitImage, gs, tmpl, ver, r.AgentResources); markers != nil {
+			initContainers = append(initContainers, *markers)
 		}
 		if len(mc.files) > 0 {
 			items := make([]corev1.KeyToPath, 0, len(mc.files))
@@ -3060,6 +3107,11 @@ func buildAgentContainer(
 		// agent reports the GAME process's CPU/memory from /proc rather than
 		// its own per-container cgroup (which shows only the idle sidecar).
 		{Name: "GAMEPLANE_USAGE_PROC", Value: "1"},
+	}
+	// A Secret can be a separate mount inside the game data directory. Only
+	// that layout needs a signal to distinguish it from a game-managed file.
+	if rc.secretName != "" && strings.HasPrefix(rconAuthMountPath+"/password", strings.TrimSuffix(path.Clean(mountPath), "/")+"/") {
+		env = append(env, corev1.EnvVar{Name: "GAMEPLANE_RCON_PROJECTED_PASSWORD", Value: "true"})
 	}
 	// Only when explicitly configured — the env change rolls every game
 	// StatefulSet, so an unset flag must not differ from the old pod spec.

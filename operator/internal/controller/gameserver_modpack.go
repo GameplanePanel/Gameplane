@@ -76,7 +76,10 @@ const (
 	modpackWipeInitName = "modpack-wipe"
 	// modpackWipeMarkerPrefix + generation names the marker file in the mods mount.
 	modpackWipeMarkerPrefix = ".gameplane-mods-wiped-"
-	modpackMessageMax       = 512
+	// modpackMarkersInitName is the init container that drops the image's
+	// install markers when the mods mount is empty.
+	modpackMarkersInitName = "modpack-markers"
+	modpackMessageMax      = 512
 )
 
 var modpackProjectRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -682,5 +685,61 @@ func modpackWipeInit(
 			modpackWipeInitName, mount.MountPath, marker,
 		},
 		VolumeMounts: []corev1.VolumeMount{{Name: mount.Name, MountPath: mount.MountPath}},
+	}
+}
+
+// modpackMarkersInit makes the image install the applied pack again when its
+// mods are gone. Some installers (itzg FTBA) record a finished install in a
+// file on the data volume and never look at the mods folder, while the mods
+// live on a per-(version+loader) volume that a removal empties and a version
+// change swaps for a new one. The step deletes the applied provider's
+// modpacks.installMarkers when the active loader's mods mount holds nothing
+// but lost+found and the operator's own wipe markers; it never touches any
+// other file on the data volume. Nil when no pack is applied, the server
+// still renders its pre-035 env, the provider declares no markers, or the
+// active version has no per-loader mod volume.
+func modpackMarkersInit(
+	image string, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
+	ver *gameplanev1alpha1.GameVersion, defaults ...*corev1.ResourceRequirements,
+) *corev1.Container {
+	st := gs.Status.Modpack
+	if st == nil || st.Applied == nil || modpackLegacyRender(gs) {
+		return nil
+	}
+	mount := modVolumeMount(tmpl, ver)
+	if mount == nil {
+		return nil
+	}
+	var markers []string
+	for _, p := range modpackProviders(tmpl) {
+		if p.Provider == st.Applied.Provider {
+			markers = p.Modpacks.InstallMarkers
+			break
+		}
+	}
+	if len(markers) == 0 {
+		return nil
+	}
+	dataPath := effectiveMountPath(tmpl)
+	// $1 = mods mount, the rest = marker files. Paths are positional args,
+	// never interpolated.
+	args := make([]string, 0, len(markers)+3)
+	args = append(args,
+		`[ -n "$(find "$1" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name '`+modpackWipeMarkerPrefix+`*' | head -n 1)" ] && exit 0; shift; rm -f -- "$@"`,
+		modpackMarkersInitName, mount.MountPath,
+	)
+	for _, m := range markers {
+		args = append(args, path.Join(dataPath, m))
+	}
+	return &corev1.Container{
+		Name:      modpackMarkersInitName,
+		Image:     configInitImageOrDefault(image),
+		Resources: auxiliaryResources(optionalResources(defaults), "25m", "64Mi"),
+		Command:   []string{"/bin/sh", "-c"},
+		Args:      args,
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: "data", MountPath: dataPath},
+			{Name: mount.Name, MountPath: mount.MountPath},
+		},
 	}
 }

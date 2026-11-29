@@ -54,7 +54,7 @@ func TestCaptureStatusPatchPreservesConcurrentIdleClock(t *testing.T) {
 					},
 				}).Build()
 			r := &GameServerReconciler{Client: c, Scheme: c.Scheme()}
-			idle, idleStatus, _, scheduleErr, err := r.reconcileIdle(t.Context(), gs)
+			idle, idleStatus, _, scheduleErr, err := r.reconcileIdle(t.Context(), gs, false)
 			if err != nil || idle != idleAwake || idleStatus == nil || idleStatus.EmptySince == nil || !idleStatus.EmptySince.Equal(&recent) {
 				t.Fatalf("initial idle derivation: state=%v err=%v", idle, err)
 			}
@@ -76,7 +76,7 @@ func TestCaptureStatusPatchPreservesConcurrentIdleClock(t *testing.T) {
 			}
 			// The preserved backdate must drive the next sleep decision,
 			// rather than silently resetting the server's idle interval.
-			nextIdle, _, _, _, err := r.reconcileIdle(t.Context(), current)
+			nextIdle, _, _, _, err := r.reconcileIdle(t.Context(), current, false)
 			if err != nil || nextIdle != idleAsleep || current.Annotations[IdleAsleepSinceAnnotation] == "" {
 				t.Fatalf("backdated clock did not produce sleep: state=%v err=%v", nextIdle, err)
 			}

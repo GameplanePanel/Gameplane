@@ -667,6 +667,10 @@
     "defaultMessage": "Waiting for the module source to index this module.",
     "description": "Module condition while the source has no catalog entry yet."
   },
+  "condition.recoveryintervention.orphanbackuprecoverypending": {
+    "defaultMessage": "A deleted backup still needs cleanup. Once its workers stop, the operator retries turning autosave on for the original game process or verifies that it exited.",
+    "description": "GameServer recovery condition while cleanup of a deleted backup is pending."
+  },
   "condition.recoveryintervention.provenanceunavailable": {
     "defaultMessage": "Recovery cannot continue safely because the original operation metadata is unavailable. An administrator must inspect the server and its active workers.",
     "description": "Recovery requires intervention when the original operation provenance cannot be established."

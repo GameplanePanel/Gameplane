@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,6 +77,7 @@ type uploadVolume struct {
 	ClaimName     string
 	VolumeName    string
 	CapacityBytes int64
+	bound         bool
 }
 
 // uploadTarget is the target server with its template and volumes.
@@ -781,6 +783,7 @@ func (r *RestoreReconciler) uploadTargetVolumes(
 			ClaimName:     claim,
 			VolumeName:    pvc.Spec.VolumeName,
 			CapacityBytes: claimCapacityBytes(&pvc),
+			bound:         pvc.Status.Phase == corev1.ClaimBound && pvc.Spec.VolumeName != "" && pvc.DeletionTimestamp.IsZero(),
 		})
 	}
 	sort.Slice(volumes, func(i, j int) bool { return volumes[i].LogicalName < volumes[j].LogicalName })
@@ -815,6 +818,15 @@ func (r *RestoreReconciler) targetNodeSelector(ctx context.Context, volumes []up
 		}
 	}
 	return nil, nil
+}
+
+// Both workers need access to the bound volume's node: the receiver binds
+// staging there first, then the copy worker mounts staging with the target.
+func (r *RestoreReconciler) uploadRecoveryTolerations(volumes []uploadVolume, sel *corev1.NodeSelector) []corev1.Toleration {
+	if sel == nil || len(volumes) == 0 || slices.ContainsFunc(volumes, func(v uploadVolume) bool { return !v.bound }) {
+		return nil
+	}
+	return r.GameWorkloadPolicy.boundRecoveryTolerations()
 }
 
 // ensureUploadReceiver creates the staging claim, receiver TLS Secret, Service and Pod.
@@ -942,6 +954,7 @@ func (r *RestoreReconciler) buildUploadReceiverPod(
 		Affinity:     nodeAffinityFor(sel),
 		Serve:        true,
 	})
+	pod.Spec.Tolerations = r.uploadRecoveryTolerations(target.volumes, sel)
 	pod.Labels[restoreUIDLabel] = string(rs.UID)
 	return pod
 }
@@ -990,6 +1003,7 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 		Affinity:             nodeAffinityFor(sel),
 		Serve:                false,
 	})
+	pod.Spec.Tolerations = r.uploadRecoveryTolerations(target.volumes, sel)
 	pod.Labels[restoreUIDLabel] = string(rs.UID)
 	return pod
 }

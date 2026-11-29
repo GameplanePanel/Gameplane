@@ -21,11 +21,12 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -trimpath \
     -ldflags="-s -w -X main.Version=${VERSION}" \
-    -o /out/sentinel .
+    -o /out/ . ./cmd/sentinel-ready
 
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=build /out/sentinel /sentinel
+COPY --from=build /out/sentinel-ready /sentinel-ready
 USER 65532:65532
 EXPOSE 25565/tcp 25565/udp 19133/udp 27015/udp
 ENTRYPOINT ["/sentinel"]
