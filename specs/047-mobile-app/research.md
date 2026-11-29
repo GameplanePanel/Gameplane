@@ -2,9 +2,9 @@
 
 Facts about this repository were read on `master` at `e64eb8af` (2026-11-29). Facts about toolkits and platform rules come from their public documentation as known in mid-2026 and must be re-checked against the current releases at the start of implementation (noted per item).
 
-## R1: Toolkit (OD-6, open)
+## R1: Toolkit (OD-6, settled: Flutter)
 
-- **Decision (recommended, pending OD-6)**: Flutter.
+- **Decision (valgul, 2026-11-29)**: Flutter.
 - **Rationale**: one Dart source for Android and iOS; it draws every pixel itself through its GPU renderer (Impeller) and has no web view, which is exactly OD-1; mature on both platforms; builds on Linux CI for Android and on a macOS runner for iOS; many Flutter apps are already built from source by F-Droid; first-class support for accessibility labels, large text and dark mode (FR-025).
 - **Alternatives considered**:
   - Compose Multiplatform (Kotlin): on Android it is the platform's own UI toolkit, on iOS it draws through Skia. Shares the language with the Android widget views. Younger on iOS, fewer ready packages for secure storage, background work and sign-in sheets.

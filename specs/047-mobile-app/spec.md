@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Planned (OD-1 to OD-5 settled; planning raised OD-6 to OD-8, open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Planned (OD-1 to OD-5 settled; planning raised OD-6, settled, and OD-7 and OD-8, open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 

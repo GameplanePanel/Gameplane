@@ -1,6 +1,6 @@
 # Open decisions: spec 047 Android and iOS app
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is settled. Planning raised OD-6 to OD-8 on 2026-11-29, asked as decision cards; all three are open. The plan is written on the recommended option of each.
+Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is settled. Planning raised OD-6 to OD-8 on 2026-11-29, asked as decision cards; OD-6 is settled; OD-7 and OD-8 are open. The plan is written on the recommended option of each.
 
 ## OD-1: What does "direct GPU render to Electron or other web tech" mean? (SETTLED: A, valgul 2026-11-29)
 
@@ -50,13 +50,15 @@ Raised by the OD-3 answer. Android lets an app receive alerts from any server, s
 
 **Settled (valgul, decision card 2026-11-29):** C, asked on the card as "Also allow admin's own Apple key" (the card offered B and C only, A being ruled out by OD-4). iPhones get alerts while the app is open on every install with the relay on. An admin with a paid Apple developer account can give the relay their own Apple push key and sign the iOS app for their users; those iPhones also get alerts when the app is closed. The project runs no service and holds no Apple key.
 
-## OD-6: Which toolkit is the app written in? (OPEN)
+## OD-6: Which toolkit is the app written in? (SETTLED: A, valgul 2026-11-29)
 
 Research R1. Every option is one source for both platforms with no web view.
 
 - A. Flutter (language: Dart). Draws everything itself on the GPU on both platforms; the most mature of the three on phones; already built from source by F-Droid for many apps. (Recommended.)
 - B. Compose Multiplatform (language: Kotlin). Android's own toolkit on Android, GPU-drawn on iOS; shares its language with the Android widget views; younger on iOS.
 - C. A Rust GPU toolkit (Slint or similar). One source and GPU-drawn, but keyboard, accessibility, background work and widgets are not mature on phones.
+
+**Settled (valgul, decision card 2026-11-29):** A, "Flutter (Dart)".
 
 ## OD-7: Home-screen widget views are written once per platform (OPEN)
 

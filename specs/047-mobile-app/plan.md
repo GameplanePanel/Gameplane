@@ -2,7 +2,7 @@
 
 **Branch**: `spec-047/mobile-app` | **Date**: 2026-11-29 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/047-mobile-app/spec.md` (OD-1 to OD-5 settled). Planning raised OD-6 (toolkit), OD-7 (native widget views) and OD-8 (where the app's source lives); all three are open and asked as decision cards on 2026-11-29. This plan is written on the recommended option of each and changes if valgul chooses otherwise.
+**Input**: Feature specification from `specs/047-mobile-app/spec.md` (OD-1 to OD-5 settled). Planning raised OD-6 (toolkit; settled: Flutter, valgul 2026-11-29), OD-7 (native widget views) and OD-8 (where the app's source lives); OD-7 and OD-8 are open and asked as decision cards on 2026-11-29. This plan is written on the recommended option of each and changes if valgul chooses otherwise.
 
 ## Summary
 
