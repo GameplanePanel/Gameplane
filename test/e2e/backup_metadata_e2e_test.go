@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,9 +59,16 @@ func TestBackupRestore_LifecycleAnnotationAdmission(t *testing.T) {
 				t.Fatalf("ordinary create: %v", err)
 			}
 			obj.SetAnnotations(map[string]string{tc.annotation: "recorded"})
-			if _, err := objects.Create(t.Context(), obj, metav1.CreateOptions{DryRun: dry}); !apierrors.IsForbidden(err) {
-				t.Fatalf("reserved annotation on create: %v", err)
-			}
+			envInstance.Eventually(t, time.Minute, func() (bool, string) {
+				_, err := objects.Create(t.Context(), obj, metav1.CreateOptions{DryRun: dry})
+				if err == nil {
+					return false, "waiting for the lifecycle admission policy to take effect"
+				}
+				if !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), "backup-restore-metadata.") {
+					t.Fatalf("unexpected reserved annotation denial: %v", err)
+				}
+				return true, ""
+			})
 			fixture, err := operator.Resource(tc.gvr).Namespace(ns).Create(t.Context(), obj, metav1.CreateOptions{})
 			if err != nil {
 				t.Fatalf("operator create: %v", err)
