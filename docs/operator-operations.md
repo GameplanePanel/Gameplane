@@ -138,14 +138,21 @@ by the GameServer UID and its request token. The existing backup, restore and wi
 owner annotations remain compatibility markers. A `recovery` array identifies
 older owners whose workers or quiesce obligations must be cleaned up first.
 
-Deleting an operation requests cleanup. Restic Jobs are canceled with foreground
-deletion; live and terminating worker pods must drain before the owner is released.
-Quiesced backups also owe a successful save-on call. The existing bounded Backup
-deletion retry may release its finalizer, but an unconfirmed save-on leaves the
-durable owner behind for recovery by the next operation. Time alone never releases
-ownership. CSI cancellation or expiry first invalidates the capture, then allows
-save-on independently of driver reclamation. A late-ready aborted capture remains
-unrestorable.
+Deleting an operation requests cleanup. The operator cancels Restic Jobs with
+foreground deletion and waits for live and terminating worker pods to drain.
+If a live Backup with `powerPolicy: preserve` disappears while autosave is paused,
+the GameServer continues recovery on its own, including after an operator restart.
+It uses the deleted Backup's UID to revoke worker authorization and drain its
+workers. It then retries save-on for the original game process until the agent
+confirms the resume or the operator verifies that the process exited.
+
+The GameServer reports unresolved cleanup in its `RecoveryIntervention`
+condition. If the agent is unreachable, restoring connectivity lets the operator
+retry save-on. The GameServer keeps the workload fence and current power intent
+even after the Backup's ten-minute deletion retry expires.
+
+CSI cancellation or expiry first invalidates the capture, then allows save-on
+independently of driver reclamation. A late-ready aborted capture remains unrestorable.
 
 If an operation waits unexpectedly, inspect the referenced Backup/Restore, its
 conditions, Jobs and worker pods. Resolve terminating workers, repository failures

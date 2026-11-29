@@ -188,6 +188,7 @@ var rows = []row{
 	{types: []string{"SnapshotForgotten"}, reason: "ForgetAbandoned", english: "The snapshot was not removed from the backup repository when the backup was deleted.", description: "SnapshotForgotten condition when the forget step was abandoned."},
 
 	{types: []string{"RecoveryIntervention"}, reason: "ProvenanceUnavailable", english: "Recovery cannot continue safely because the original operation metadata is unavailable. An administrator must inspect the server and its active workers.", description: "Recovery requires intervention when the original operation provenance cannot be established."},
+	{types: []string{"RecoveryIntervention"}, reason: "OrphanBackupRecoveryPending", english: "A deleted backup still needs cleanup. Once its workers stop, the operator retries turning autosave on for the original game process or verifies that it exited.", description: "GameServer recovery condition while cleanup of a deleted backup is pending."},
 	{types: []string{"Consistency"}, reason: "LiveMultiVolumeCopy", english: "Included volumes share one snapshot, but live copies have no atomic cross-volume consistency guarantee, even when the primary game's quiesce succeeds.", description: "Backup achieved consistency: LiveMultiVolumeCopy."},
 
 	// Consistency is separate from copy completion and volume coverage.
