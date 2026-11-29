@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Planned (OD-1 to OD-5 settled; planning raised OD-6, settled, and OD-7 and OD-8, open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Planned (OD-1 to OD-5 settled; planning raised OD-6 and OD-7, settled, and OD-8, open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -169,7 +169,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 
 **The app itself**
 
-- **FR-001**: The app MUST run on Android and iOS phones and tablets from one shared source: every screen and every rule is written once.
+- **FR-001**: The app MUST run on Android and iOS phones and tablets from one shared source: every screen and every rule is written once. The one exception is the layout of home-screen widgets, which each platform draws itself and which is therefore written once per platform; the data, access checks and refresh behind them are shared (OD-7).
 - **FR-002**: The app MUST draw its own interface and MUST NOT contain an embedded browser or show any Gameplane screen as a web page (OD-1).
 - **FR-003**: The app MUST get all data and do all actions through the Gameplane API of the panel the user added. It MUST NOT load, embed, scrape or depend on the web dashboard, and MUST work when only the API is reachable.
 - **FR-004**: The app MUST NOT send panel addresses, account names, server names or any panel data to anyone but the user's own panel, except, when the admin set up iOS closed-app alerts, the wake message that install sends to Apple with the admin's own key (FR-037).

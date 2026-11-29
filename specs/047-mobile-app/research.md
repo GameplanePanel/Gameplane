@@ -13,12 +13,12 @@ Facts about this repository were read on `master` at `e64eb8af` (2026-11-29). Fa
   - .NET MAUI: not GPU-drawn by itself (wraps platform views) and adds a runtime no part of the project uses.
   - Two native apps (Kotlin + Swift): excluded by "single source".
 
-## R2: Home-screen widgets cannot be drawn by the shared toolkit (OD-7, open)
+## R2: Home-screen widgets cannot be drawn by the shared toolkit (OD-7, settled: native views accepted)
 
 - **Finding**: Android renders a home-screen widget inside the launcher from `RemoteViews` (written with Jetpack Glance); iOS renders it from a WidgetKit timeline of SwiftUI views inside a separate extension. Neither runs app code while showing the widget, so no cross-platform toolkit can draw it. This holds for every toolkit in R1.
-- **Decision (recommended, pending OD-7)**: the widget views are written once per platform (Kotlin/Glance, Swift/WidgetKit), kept to layout only. Everything else is shared Dart: fetching, access checks, the snapshot the views read, refresh scheduling (through the `home_widget` and `workmanager` packages).
+- **Decision (valgul, 2026-11-29)**: the widget views are written once per platform (Kotlin/Glance, Swift/WidgetKit), kept to layout only. Everything else is shared Dart: fetching, access checks, the snapshot the views read, refresh scheduling (through the `home_widget` and `workmanager` packages).
 - **Alternative**: let the shared code paint the widget into a picture that a minimal native stub shows. One drawing source, but the picture has no screen-reader labels, does not follow dark mode or text size by itself, and still needs the native stub.
-- **Spec impact**: FR-001 gets an explicit exception for widget views once OD-7 is settled.
+- **Spec impact**: FR-001 carries an explicit exception for widget views.
 
 ## R3: Widget refresh limits
 

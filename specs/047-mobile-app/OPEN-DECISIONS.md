@@ -1,6 +1,6 @@
 # Open decisions: spec 047 Android and iOS app
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is settled. Planning raised OD-6 to OD-8 on 2026-11-29, asked as decision cards; OD-6 is settled; OD-7 and OD-8 are open. The plan is written on the recommended option of each.
+Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 to OD-4 are settled. OD-3's answer raised OD-5 the same day, and OD-4's answer narrowed it. OD-5 is settled. Planning raised OD-6 to OD-8 on 2026-11-29, asked as decision cards; OD-6 and OD-7 are settled; OD-8 is open. The plan is written on its recommended option.
 
 ## OD-1: What does "direct GPU render to Electron or other web tech" mean? (SETTLED: A, valgul 2026-11-29)
 
@@ -60,13 +60,15 @@ Research R1. Every option is one source for both platforms with no web view.
 
 **Settled (valgul, decision card 2026-11-29):** A, "Flutter (Dart)".
 
-## OD-7: Home-screen widget views are written once per platform (OPEN)
+## OD-7: Home-screen widget views are written once per platform (SETTLED: A, valgul 2026-11-29)
 
 Research R2. Android and iOS draw home-screen widgets themselves, from their own widget frameworks, outside the app. No toolkit can draw them from shared code. FR-001 ("every screen and every rule is written once") therefore needs an exception for the widget views.
 
 - A. Accept it: the widget layout is written twice (a small Kotlin part and a small Swift part); everything behind it (data, access, refresh) stays shared. (Recommended: the widgets keep screen-reader labels, dark mode and text size.)
 - B. The shared code paints the widget into a picture that a minimal native stub shows. One drawing source, but no screen-reader labels and no automatic dark mode or text size; a small native stub is still needed.
 - C. Drop home-screen widgets from the first release.
+
+**Settled (valgul, decision card 2026-11-29):** A, "Accept two small layouts": the widget layout is a small Kotlin part and a small Swift part; data, access checks and refresh stay shared. FR-001 carries this exception.
 
 ## OD-8: Where does the app's source live? (OPEN)
 
