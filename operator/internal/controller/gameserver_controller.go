@@ -792,7 +792,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 // SetupWithManager configures the controller manager to watch GameServer and its owned resources.
 func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&gameplanev1alpha1.GameServer{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&appsv1.Deployment{}).
@@ -813,8 +813,12 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			builder.WithPredicates(gameServerBackupEvents())).
 		Watches(&gameplanev1alpha1.GameTemplate{}, handler.EnqueueRequestsFromMapFunc(r.mapTemplateToGameServers),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers)).
-		Complete(r)
+		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers))
+	// The DNSRecordSet CRD may be absent, so it is only watched when DNS is on.
+	if r.DNSEnabled {
+		b = b.Owns(&gameplanev1alpha1.DNSRecordSet{})
+	}
+	return b.Complete(r)
 }
 
 // Every deletion can leave a backup owner to recover. Modpack changes also

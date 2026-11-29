@@ -309,6 +309,10 @@ func (r *GameServerReconciler) reconcileStatus(
 		(gs.Spec.Networking.Tunnel.Provider != "tailscale" || meta.IsStatusConditionTrue(gs.Status.Conditions, "TunnelReady")) {
 		gs.Status.Endpoints = append(tunnelPlan.endpoints, gs.Status.Endpoints...)
 	}
+	// DNS records (spec 046) are built from the endpoints settled above.
+	if err := r.reconcileDNSRecordSet(ctx, gs, tmpl, svcPtr); err != nil {
+		return 0, fmt.Errorf("reconcile DNS records: %w", err)
+	}
 	if phase == gameplanev1alpha1.GameServerPhaseRunning {
 		// Track the running game container's start so the dashboard's
 		// "up …" reflects the current pod, not the first time the server
