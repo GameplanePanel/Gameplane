@@ -197,7 +197,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T071 Add `installMarkers` to `ModpackSpec` in operator/api/v1alpha1/gametemplate_types.go, regenerate deepcopy and CRDs, and render the `modpack-markers` init step in operator/internal/controller/gameserver_modpack.go
 - [X] T072 Unit and envtest coverage for the `modpack-markers` init step (operator/internal/controller/)
 - [X] T073 Document `installMarkers` in docs/module-authoring.md and data-model.md; add the changelog/unreleased entry
-- [ ] T074 Declare `installMarkers: [.ftb-installed]` on the ftb provider of the minecraft-java module (GameplanePanel/module) and bump the `modules` pointer
+- [X] T074 Declare `installMarkers: [.ftb-installed]` on the ftb provider of the minecraft-java module (GameplanePanel/module) and bump the `modules` pointer
 
 ## Dependencies & execution order
 
