@@ -93,12 +93,17 @@ carries the key, so bundle verification is just a values flip — see
 
 ### Install from a source checkout
 
-The checkout chart requires an explicit `image.tag`. From a clean checkout,
-build and push the component images to a registry you can write to and your
-cluster can pull from. Build for your workers' Linux architecture. The
-example assumes the build host and workers use the same architecture and
-uses the Git commit as the tag. It runs the telemetry receiver in the
-development cluster.
+With `image.tag` empty, the checkout chart uses the rolling `:edge` images
+and pulls them on each container start. This fallback matches only current
+`master` after its edge images have been published. For a checkout of a
+release tag, pass `--set-string image.tag=<release-tag>`. For any other
+pinned commit, set `image.tag` to a complete set of images built from that
+commit.
+
+To publish images for a pinned commit, build for your workers' Linux
+architecture and choose a registry your cluster can pull from. This example
+uses the Git commit as the tag and assumes the build host and workers share
+an architecture.
 
 ```sh
 registry=registry.example.com/gameplane  # replace with your registry and repository prefix
@@ -114,7 +119,7 @@ kubectl -n gameplane-system rollout status deployment/gameplane-operator --timeo
 kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
 ```
 
-When upgrading from another checkout, pass the new image tag even when using
+When upgrading between pinned checkouts, pass the new image tag even when using
 `--reuse-values`. For a local kind cluster, follow the
 [development quickstart](../README.md#quickstart-local-dev) to initialize the
 submodules and build and load the checkout images with `make dev-up`.

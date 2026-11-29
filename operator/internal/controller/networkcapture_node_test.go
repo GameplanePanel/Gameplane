@@ -23,9 +23,12 @@ func TestNodeCaptureWorkerBoundAndNoCredentials(t *testing.T) {
 	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap-test", UID: "capture-uid"}}
 	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "games", UID: "server-uid"}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: "11111111-2222-3333-4444-555555555555"}, Spec: corev1.PodSpec{NodeName: "target-node"}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "game", ContainerID: "containerd://" + strings.Repeat("a", 64), State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
-	spec, err := nodeWorkerPodSpec(nc, gs, pod, "image", "pvc", "tcp port 25565", 10, 1024)
+	spec, err := nodeWorkerPodSpec(nc, gs, pod, "image", corev1.PullAlways, "pvc", "tcp port 25565", 10, 1024)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if spec.Containers[0].ImagePullPolicy != corev1.PullAlways {
+		t.Errorf("worker pull policy = %q", spec.Containers[0].ImagePullPolicy)
 	}
 	if !spec.HostPID || spec.HostNetwork || spec.AutomountServiceAccountToken == nil || *spec.AutomountServiceAccountToken || spec.RestartPolicy != corev1.RestartPolicyNever {
 		t.Fatalf("unsafe worker isolation: %+v", spec)
@@ -41,12 +44,12 @@ func TestNodeCaptureWorkerBoundAndNoCredentials(t *testing.T) {
 		t.Fatalf("worker not bound to exact node: %+v", node)
 	}
 	pod.Spec.HostNetwork = true
-	if _, err := nodeWorkerPodSpec(nc, gs, pod, "image", "pvc", "tcp port 25565", 10, 1024); err == nil {
+	if _, err := nodeWorkerPodSpec(nc, gs, pod, "image", "", "pvc", "tcp port 25565", 10, 1024); err == nil {
 		t.Fatal("host network target accepted")
 	}
 	pod.Spec.HostNetwork = false
 	pod.Status.ContainerStatuses[0].ContainerID = "docker://" + strings.Repeat("a", 64)
-	if _, err := nodeWorkerPodSpec(nc, gs, pod, "image", "pvc", "tcp port 25565", 10, 1024); err == nil {
+	if _, err := nodeWorkerPodSpec(nc, gs, pod, "image", "", "pvc", "tcp port 25565", 10, 1024); err == nil {
 		t.Fatal("unsupported runtime accepted")
 	}
 }
@@ -257,7 +260,7 @@ func TestDeletingNodeCaptureReleasesOnlyItsOwnLock(t *testing.T) {
 
 func TestNodeWorkerCopiesTargetTolerations(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: "pod"}, Spec: corev1.PodSpec{NodeName: "tainted-node", Tolerations: []corev1.Toleration{{Key: "game-nodes", Operator: corev1.TolerationOpEqual, Value: "dedicated", Effect: corev1.TaintEffectNoSchedule}}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "game", ContainerID: "containerd://" + strings.Repeat("a", 64), State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
-	spec, err := nodeWorkerPodSpec(&gameplanev1alpha1.NetworkCapture{}, &gameplanev1alpha1.GameServer{}, pod, "image", "pvc", "tcp", 10, 1024)
+	spec, err := nodeWorkerPodSpec(&gameplanev1alpha1.NetworkCapture{}, &gameplanev1alpha1.GameServer{}, pod, "image", "", "pvc", "tcp", 10, 1024)
 	if err != nil {
 		t.Fatal(err)
 	}

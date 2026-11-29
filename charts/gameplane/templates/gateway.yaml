@@ -173,7 +173,7 @@ spec:
       containers:
         - name: gateway
           image: {{ include "gameplane.apiImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           args:
             - gateway
             - --addr=:8443

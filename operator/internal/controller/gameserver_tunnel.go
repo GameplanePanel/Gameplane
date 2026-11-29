@@ -463,13 +463,14 @@ func (r *GameServerReconciler) reconcileTunnel(
 		dep.Spec.Template.Spec.Volumes = volumes
 		ports = append(ports, corev1.ContainerPort{Name: "relay-metrics", ContainerPort: 8091, Protocol: corev1.ProtocolTCP})
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
-			Name:           "tunnel",
-			Image:          image,
-			Resources:      auxiliaryResources(r.TunnelResources, "25m", "64Mi"),
-			Env:            envVars,
-			Ports:          ports,
-			VolumeMounts:   volumeMounts,
-			ReadinessProbe: readiness,
+			Name:            "tunnel",
+			Image:           image,
+			ImagePullPolicy: r.ImagePullPolicies[image],
+			Resources:       auxiliaryResources(r.TunnelResources, "25m", "64Mi"),
+			Env:             envVars,
+			Ports:           ports,
+			VolumeMounts:    volumeMounts,
+			ReadinessProbe:  readiness,
 			SecurityContext: &corev1.SecurityContext{
 				RunAsNonRoot:             &nonRoot,
 				RunAsUser:                &uid,

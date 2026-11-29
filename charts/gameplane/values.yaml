@@ -38,9 +38,10 @@ image:
   # release workflow. The release matches this default; override only to pin a
   # mirror or fork.
   registry: ghcr.io/gameplanepanel/gameplane
-  # A packaged release defaults to its appVersion. For a source chart, supply the
-  # tag of images built from your checkout. Set "edge" to track rolling builds.
+  # An empty tag uses edge for source checkouts and appVersion for packaged
+  # releases. Pin the matching image tag for a release tag or older checkout.
   tag: ""
+  # Images selected by the source checkout's edge fallback always pull on start.
   pullPolicy: IfNotPresent
   pullSecrets: []
 
@@ -898,8 +899,7 @@ sftp:
 # Informational release-channel label shown read-only in the dashboard's
 # Admin Settings → Updates section. Nothing consumes it — Gameplane is
 # upgraded via Helm (image tags / chart versions). Empty (default)
-# auto-derives from image.tag (or the chart's appVersion when image.tag is
-# unset): "edge" if either tracks the rolling :edge images, "stable"
+# auto-derives from the selected images: "edge" for rolling builds, "stable"
 # otherwise. Set explicitly only to override that derivation — an
 # unconditional hardcoded default here previously made every :edge install
 # lie in the dashboard by always reporting "stable".

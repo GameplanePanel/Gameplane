@@ -34,7 +34,7 @@ spec:
       containers:
         - name: web
           image: {{ include "gameplane.webImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           env:
             # The in-cluster API service nginx proxies non-HTML requests to.
             - name: API_UPSTREAM

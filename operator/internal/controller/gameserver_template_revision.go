@@ -361,7 +361,7 @@ func (r *GameServerReconciler) baselineStopTemplate(ctx context.Context, gs *gam
 // API defaults/admission fields must not turn feature installation into a fleet
 // rollout. These fields deliberately exclude power intent, service-only config,
 // capture opt-in, scheduling backups and the rollout policy itself.
-func (r *GameServerReconciler) baselineRenderInputs(gs *gameplanev1alpha1.GameServer, revision string) (string, error) {
+func (r *GameServerReconciler) baselineRenderInputs(gs *gameplanev1alpha1.GameServer, revision string, tmpl *gameplanev1alpha1.GameTemplate) (string, error) {
 	spec := gs.Spec.DeepCopy()
 	spec.Suspend = false
 	// Security overrides are applied only at a start from zero replicas (see
@@ -380,7 +380,7 @@ func (r *GameServerReconciler) baselineRenderInputs(gs *gameplanev1alpha1.GameSe
 		RestrictedWorkloads                                  bool
 		AgentTokenExpirationSeconds                          int64
 		AgentResources                                       *corev1.ResourceRequirements
-	}{spec, revision, r.AgentImage, r.AgentLogLevel, r.ConfigInitImage, r.AgentImagePullPolicy, r.RestrictedWorkloads, r.AgentTokenExpirationSeconds, r.AgentResources})
+	}{spec, revision, r.AgentImage, r.AgentLogLevel, r.ConfigInitImage, r.agentPullPolicy(tmpl), r.RestrictedWorkloads, r.AgentTokenExpirationSeconds, r.AgentResources})
 	if err != nil {
 		return "", err
 	}
@@ -411,7 +411,7 @@ func (r *GameServerReconciler) initializeTemplateBaseline(ctx context.Context, g
 		// A real spec edit after admission must render normally. Recording
 		// its new inputs against the old workload would silently swallow it.
 		if !r.baselineNeedsDrain(op) && gs.Generation == op.Generation {
-			inputs, err := r.baselineRenderInputs(gs, op.Token)
+			inputs, err := r.baselineRenderInputs(gs, op.Token, target)
 			if err != nil {
 				return err
 			}
@@ -443,7 +443,7 @@ func validateTemplateTransition(gs *gameplanev1alpha1.GameServer, previous, targ
 	return validateTemplatePasswordTransition(gs, previous, target)
 }
 
-func (r *GameServerReconciler) preserveBaselinePodTemplate(ctx context.Context, gs *gameplanev1alpha1.GameServer, ss *appsv1.StatefulSet) (bool, error) {
+func (r *GameServerReconciler) preserveBaselinePodTemplate(ctx context.Context, gs *gameplanev1alpha1.GameServer, ss *appsv1.StatefulSet, tmpl *gameplanev1alpha1.GameTemplate) (bool, error) {
 	pin := gs.Annotations[effectiveTemplateAnnotation]
 	if pin == "" || gs.Annotations[baselineTemplateAnnotation] != pin || string(ss.UID) != gs.Annotations[baselineWorkloadAnnotation] || ss.Spec.Template.Annotations[templateRevisionAnnotation] != "" {
 		return false, nil
@@ -452,7 +452,7 @@ func (r *GameServerReconciler) preserveBaselinePodTemplate(ctx context.Context, 
 		// The migration clears these baseline markers only after draining.
 		return true, nil
 	}
-	inputs, err := r.baselineRenderInputs(gs, pin)
+	inputs, err := r.baselineRenderInputs(gs, pin, tmpl)
 	if err != nil || inputs != gs.Annotations[baselineInputsAnnotation] {
 		return false, err
 	}

@@ -2,11 +2,22 @@
 The release workflow removes the checkout annotation when it packages the
 chart alongside matching release images. A checkout can contain newer flags.
 */}}
-{{- define "gameplane.imageTag" -}}
+{{- define "gameplane.sourceEdge" -}}
 {{- if and (not .Values.image.tag) (index .Chart.Annotations "gameplane.local/source-checkout") -}}
-{{- fail "This source chart requires an explicit image.tag. Build images from this checkout and set image.registry and image.tag, or install oci://ghcr.io/gameplanepanel/charts/gameplane with --version <release>." -}}
+true
 {{- end -}}
-{{- .Values.image.tag | default .Chart.AppVersion -}}
+{{- end -}}
+
+{{- define "gameplane.imageTag" -}}
+{{- if include "gameplane.sourceEdge" . -}}edge
+{{- else -}}{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end -}}
+{{- end -}}
+
+{{- define "gameplane.imagePullPolicy" -}}
+{{- if include "gameplane.sourceEdge" . -}}Always
+{{- else -}}{{ .Values.image.pullPolicy }}
+{{- end -}}
 {{- end -}}
 
 {{- define "gameplane.operatorImage" -}}
