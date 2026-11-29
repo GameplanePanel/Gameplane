@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	snapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -54,6 +55,75 @@ func TestLegacyCreatingRestoreGuardChecksPinnedSnapshot(t *testing.T) {
 			err := gr.reconcilePVC(t.Context(), target, &v1.GameTemplate{})
 			if source == "world" && err != nil || source != "world" && !errors.Is(err, errSnapshotClaimConflict) {
 				t.Fatalf("legacy creating Restore pinned %s: %v", source, err)
+			}
+		})
+	}
+}
+
+func TestSnapshotTargetProvisionsFreshClaimOnlyForActiveRestore(t *testing.T) {
+	for _, state := range []string{"fresh", "snapshot missing", "restore missing", "restore failed", "target replaced", "claim disappeared", "source changed"} {
+		t.Run(state, func(t *testing.T) {
+			backup := guardBackup("world")
+			backup.Spec.Strategy = "volume-snapshot"
+			backup.Status.Phase = v1.BackupPhaseSucceeded
+			backup.Status.SnapshotID = backup.Name
+			r, _ := guardFixture(t, backup)
+			snapshot := &snapshotv1.VolumeSnapshot{ObjectMeta: metav1.ObjectMeta{Name: backup.Name, Namespace: backup.Namespace,
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(backup, v1.GroupVersion.WithKind("Backup"))}},
+				Status: &snapshotv1.VolumeSnapshotStatus{ReadyToUse: ownerBoolPtr(true)}}
+			if state != "snapshot missing" {
+				if err := r.Create(t.Context(), snapshot); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gs := &v1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "target", Namespace: backup.Namespace, UID: "target-uid",
+				Annotations: map[string]string{annoRestoreCreatedBy: "restore", restoreSnapshotAnnotation: backup.Name}},
+				Spec: v1.GameServerSpec{Storage: &v1.GameStorageSpec{DataSource: &v1.GameDataSource{Kind: "VolumeSnapshot", Name: backup.Name}}}}
+			rs := &v1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "restore", Namespace: gs.Namespace, UID: "restore-uid",
+				Annotations: map[string]string{restoreTargetAnnotation: restoreIdentityJSON(gs.Name, gs.UID)}},
+				Spec: v1.RestoreSpec{ServerRef: v1.LocalObjectRef{Name: gs.Name}}, Status: v1.RestoreStatus{SnapshotID: backup.Name}}
+			op := lifecycleOperation{lifecycleIdentity: restoreLifecycleIdentity(gs, rs)}
+			op.InitialStartup = true
+			gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
+			switch state {
+			case "restore failed":
+				rs.Status.Phase = v1.RestorePhaseFailed
+			case "target replaced":
+				rs.Annotations[restoreTargetAnnotation] = restoreIdentityJSON(gs.Name, "previous-target-uid")
+			case "claim disappeared":
+				rs.Annotations[restoreClaimAnnotation] = restoreIdentityJSON("target-data", "previous-claim-uid")
+			case "source changed":
+				gs.Spec.Storage.DataSource.Name = "different"
+			}
+			if state != "restore missing" {
+				if err := r.Create(t.Context(), rs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gr := &GameServerReconciler{Client: r.Client, APIReader: r.Client, Scheme: r.Scheme}
+			err := gr.reconcilePVC(t.Context(), gs, &v1.GameTemplate{})
+			key := client.ObjectKey{Namespace: gs.Namespace, Name: "target-data"}
+			var claim corev1.PersistentVolumeClaim
+			readErr := r.Get(t.Context(), key, &claim)
+			if state != "fresh" {
+				if state == "snapshot missing" && !apierrors.IsNotFound(err) || state != "snapshot missing" && !errors.Is(err, errSnapshotClaimConflict) {
+					t.Fatalf("unexpected provisioning error: %v", err)
+				}
+				if !apierrors.IsNotFound(readErr) {
+					t.Fatalf("target PVC should still be absent: %v", readErr)
+				}
+				return
+			}
+			if err != nil || readErr != nil || !metav1.IsControlledBy(&claim, gs) ||
+				claim.Spec.DataSource == nil || claim.Spec.DataSource.Name != backup.Name || claim.Spec.DataSource.Kind != "VolumeSnapshot" {
+				t.Fatalf("expected a new, owned, snapshot-seeded claim; got %+v, reconcile error %v, read error %v", claim, err, readErr)
+			}
+			version := claim.ResourceVersion
+			if err := gr.reconcilePVC(t.Context(), gs, &v1.GameTemplate{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Get(t.Context(), key, &claim); err != nil || claim.ResourceVersion != version {
+				t.Fatalf("retry changed the claim: %s -> %s, error %v", version, claim.ResourceVersion, err)
 			}
 		})
 	}

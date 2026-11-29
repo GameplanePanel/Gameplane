@@ -20,7 +20,7 @@ import (
 // Exercise the public dispatch after target binding. Calling the CSI helper
 // directly misses a regression that diverted later passes into Restic restore.
 func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
-	for _, state := range []string{"running", "unbound", "missing", "repair-reference", "deadline"} {
+	for _, state := range []string{"running", "unbound", "unbound-deadline", "missing", "repair-reference", "deadline"} {
 		t.Run(state, func(t *testing.T) {
 			scheme := scrapeScheme(t)
 			if err := appsv1.AddToScheme(scheme); err != nil {
@@ -35,7 +35,7 @@ func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
 			target.Spec.Storage = &gameplanev1alpha1.GameStorageSpec{DataSource: &gameplanev1alpha1.GameDataSource{Kind: "VolumeSnapshot", Name: rs.Status.SnapshotID}}
 			want := gameplanev1alpha1.RestorePhaseRunning
 			switch state {
-			case "running", "unbound", "missing":
+			case "running", "unbound", "unbound-deadline", "missing":
 				target.Status.Phase = gameplanev1alpha1.GameServerPhaseRunning
 				if state != "missing" {
 					claim := snapshotClaimFixture(target, rs.Status.SnapshotID)
@@ -43,6 +43,9 @@ func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
 						claim.Status.Phase = corev1.ClaimBound
 						claim.Spec.VolumeName = "world-storage"
 						want = gameplanev1alpha1.RestorePhaseSucceeded
+					} else if state == "unbound-deadline" {
+						started = metav1.NewTime(time.Now().Add(-VolumeSnapshotRestoreDeadline - time.Minute))
+						want = gameplanev1alpha1.RestorePhaseFailed
 					}
 					objects = append(objects, claim)
 				}
@@ -69,6 +72,9 @@ func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
 			}
 			if got.Status.Phase != want {
 				t.Fatalf("bound CSI restore phase = %s, want %s: %s", got.Status.Phase, want, got.Status.Message)
+			}
+			if state == "unbound-deadline" && !strings.Contains(got.Status.Message, "did not bind") {
+				t.Fatalf("missing binding deadline reason: %s", got.Status.Message)
 			}
 			if state == "running" && (got.Annotations[restoreClaimAnnotation] != restoreIdentityJSON("target-data", "claim-uid") ||
 				len(got.Status.Conditions) == 0 || !strings.Contains(got.Status.Conditions[0].Message, rs.Status.SnapshotID)) {
