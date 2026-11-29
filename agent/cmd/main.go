@@ -148,6 +148,7 @@ func main() {
 		modsSpec = capSpec.Mods
 	}
 
+	password := rcon.PasswordFromFile(dataRoot, rconPassFile, os.Getenv("GAMEPLANE_RCON_PROJECTED_PASSWORD") == "true")
 	var transport rcon.Executor
 	switch {
 	case !rconEnabled:
@@ -156,24 +157,24 @@ func main() {
 		// client makes that explicit so handlers degrade cleanly.
 		transport = rcon.Disabled{}
 	case strings.EqualFold(rconProtocol, "telnet"):
-		transport = rcon.NewTelnet(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile))
+		transport = rcon.NewTelnet(rconHost, rconPort, password)
 	case strings.EqualFold(rconProtocol, "websocket"):
-		transport = rcon.NewWebSocket(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile))
+		transport = rcon.NewWebSocket(rconHost, rconPort, password)
 	case strings.EqualFold(rconProtocol, "battleye"):
-		transport = rcon.NewBattlEye(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile))
+		transport = rcon.NewBattlEye(rconHost, rconPort, password)
 	case strings.EqualFold(rconProtocol, "satisfactory"):
-		transport = rcon.NewSatisfactory(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile))
+		transport = rcon.NewSatisfactory(rconHost, rconPort, password)
 	case strings.EqualFold(rconProtocol, "palworld"):
-		transport = rcon.NewPalworld(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile))
+		transport = rcon.NewPalworld(rconHost, rconPort, password)
 	case strings.EqualFold(rconProtocol, "nuclearoption"):
-		transport = rcon.NewNuclearOption(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile))
+		transport = rcon.NewNuclearOption(rconHost, rconPort, password)
 	case strings.EqualFold(rconProtocol, "rest"):
-		transport = rcon.NewREST(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile), rcon.WithGame(gameName))
+		transport = rcon.NewREST(rconHost, rconPort, password, rcon.WithGame(gameName))
 	case strings.EqualFold(rconProtocol, "cli"):
-		transport = rcon.NewCLI(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile), rcon.WithPipePath(cliPipe))
+		transport = rcon.NewCLI(rconHost, rconPort, password, rcon.WithPipePath(cliPipe))
 	default:
 		// "source", empty, or anything unrecognized: back-compat default.
-		transport = rcon.New(rconHost, rconPort, rcon.PasswordFromFile(rconPassFile))
+		transport = rcon.New(rconHost, rconPort, password)
 	}
 
 	flushOnly := rconEnabled && capSpec != nil && capSpec.BackupFlush == "minecraft-save-all" && gameName == "minecraft-java" && capSpec.Quiesce == nil
@@ -281,12 +282,14 @@ func main() {
 		// process's CPU/memory from /proc and uses the operator-supplied limits
 		// as the denominator; otherwise it falls back to its own cgroup.
 		go heartbeat.Run(ctx, heartbeat.Config{
-			ServerName: serverName,
-			Template:   templateName,
-			Game:       gameName,
-			Version:    Version,
-			RCON:       rconClient,
-			Interval:   20 * time.Second,
+			ServerName:   serverName,
+			PodUID:       os.Getenv("GAMEPLANE_POD_UID"),
+			Template:     templateName,
+			Game:         gameName,
+			Version:      Version,
+			RCON:         rconClient,
+			RCONProtocol: rconProtocol,
+			Interval:     20 * time.Second,
 			PlayerList: func() *caps.PlayerList {
 				if playerActions != nil {
 					return playerActions.List

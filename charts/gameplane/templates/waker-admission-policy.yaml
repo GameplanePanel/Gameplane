@@ -1,11 +1,11 @@
-{{- if and (eq (include "gameplane.operatorEnabled" .) "true") (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- if eq (include "gameplane.operatorEnabled" .) "true" }}
 # The wake-on-connect sentinel is internet facing and its ServiceAccount
 # (<server>-waker-sa) may patch its own GameServer, because RBAC can't scope
 # a grant to one annotation. This policy holds those patches to the one
 # thing the sentinel does: setting gameplane.local/idle-wake-requested. The
 # spec, labels and every other annotation (owner, collaborators) must stay
-# unchanged. Rendered only where the cluster serves the GA admission policy
-# API (Kubernetes 1.30+).
+# unchanged. Offline renders must include the same guard as live installs.
+# admission-policies.yaml checks the native API when discovery is available.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

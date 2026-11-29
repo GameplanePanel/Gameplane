@@ -9,9 +9,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -19,8 +17,9 @@ import (
 )
 
 const (
-	sentinelLabel = "app.kubernetes.io/name"
-	sentinelValue = "gameplane-waker"
+	sentinelLabel            = "app.kubernetes.io/name"
+	sentinelValue            = "gameplane-waker"
+	sentinelReadinessCommand = "/sentinel-ready"
 
 	// sentinelBackstopRequeue bounds how long a missed or coalesced watch
 	// event can leave the game Service pointed at a stale target while
@@ -34,9 +33,8 @@ const (
 
 	// sentinelShutdownDrainTimeout is how long a terminating sentinel keeps
 	// a player connection it already handed through to the game pod alive
-	// (F-179). The operator deletes the waker Deployment the moment the
-	// game pod is Ready, and the game Service stops routing to the waker in
-	// the same pass, so no new connection reaches it; but a player who
+	// (F-179). After the game Service routes to the ready game pod, the
+	// operator deletes the waker Deployment. A player who
 	// woke the server is still connected *through* it. Deleting the pod
 	// sends SIGTERM, on which the sentinel closes its listeners and then
 	// waits (up to this long) for its in-flight sessions to end on their
@@ -105,6 +103,7 @@ type sentinelPlan struct {
 	wantSentinel      bool
 	routeToSentinel   bool
 	blockGame         bool
+	waitReason        string
 	hostportCondition *metav1.Condition
 }
 
@@ -117,9 +116,9 @@ type sentinelPlan struct {
 // reconcileService flipping it back) is why wake-on-connect shipped as a
 // no-op the first time.
 //
-// Going to sleep, the Service keeps pointing at the game pod until the
-// sentinel itself reports Ready, so a player is never blackholed between
-// "game pod gone" and "sentinel serving".
+// Going to sleep, the game serves while the sentinel binds its listeners.
+// After switching the selector, finishServiceSleep waits for the advertised
+// endpoints to converge before releasing the game to its graceful stop.
 //
 // Waking up, the three Service-backed Expose modes (ClusterIP, NodePort,
 // LoadBalancer) and Hostport mode deliberately diverge — this is a design
@@ -127,10 +126,11 @@ type sentinelPlan struct {
 //
 //   - ClusterIP / NodePort / LoadBalancer: the sentinel doesn't compete
 //     with the game pod for anything, so it is kept alive — and the
-//     Service kept routed to it — until the game pod itself reports Ready.
+//     Service kept routed to it — until the game Pod is ready to serve.
+//     Limited wakes also require the configured game-level startup signal.
 //     A player connection the sentinel is holding open can then be handed
-//     straight through instead of being dropped mid-wake. Once the game
-//     pod is Ready the Deployment is deleted, but the pod's long
+//     straight through instead of being dropped mid-wake. Once the public
+//     endpoints point to the ready game the Deployment is deleted. The pod's long
 //     terminationGracePeriodSeconds plus the sentinel's shutdown drain
 //     (sentinelShutdownDrainTimeout) keep any handed-through session alive
 //     until it ends on its own; only new connections stop reaching it.
@@ -161,49 +161,114 @@ func (r *GameServerReconciler) planSentinel(
 		}
 		return plan, nil
 	}
-	if !wakeOnConnectEligible(gs, tmpl) {
+	if gs.Spec.Suspend || !wakeOnConnectEligible(gs, tmpl) {
 		return sentinelPlan{}, nil
 	}
 
-	if idle == idleAsleep {
-		ready, err := r.sentinelIsReady(ctx, gs.Namespace, gs.Name)
+	if idle == idlePreparing {
+		if _, held, err := lifecycleOwner(gs); err != nil {
+			return sentinelPlan{}, err
+		} else if held {
+			return r.keepServiceRoute(ctx, gs)
+		}
+		// A delayed waker can outlast the heartbeat that started automatic
+		// sleep. Keep serving the game until the agent confirms it is empty.
+		// A pre-upgrade sleep marker already represents committed power intent.
+		if gs.Annotations[idleSentinelPreparingAnnotation] != "" &&
+			(!heartbeatFresh(gs) || gs.Status.Agent.PlayersOnline == nil || *gs.Status.Agent.PlayersOnline != 0) {
+			return sentinelPlan{wantSentinel: true, waitReason: "waiting for a fresh empty player count before sleep"}, nil
+		}
+		ready, detail, err := r.sentinelListenersReady(ctx, gs, tmpl)
 		if err != nil {
 			return sentinelPlan{}, err
 		}
-		return sentinelPlan{wantSentinel: true, routeToSentinel: ready}, nil
+		reason := "waiting for the Service to route to the wake sentinel"
+		if !ready {
+			reason = "waiting for the wake sentinel to bind its listeners"
+			if detail != "" {
+				reason += ": " + detail
+				// IdleStatus.Reason accepts 256 characters. Scheduler and
+				// image-pull messages can exceed this even on small clusters.
+				const maxIdleReason = 256
+				if chars := []rune(reason); len(chars) > maxIdleReason {
+					reason = string(chars[:maxIdleReason-1]) + "…"
+				}
+			}
+		}
+		return sentinelPlan{wantSentinel: true, routeToSentinel: ready, waitReason: reason}, nil
+	}
+	if idle == idleAsleep {
+		// A completed handoff stays on the waker across its own restarts.
+		return sentinelPlan{wantSentinel: true, routeToSentinel: true}, nil
 	}
 
 	// idle == idleAwake: either a wake was just decided, or the server was
-	// never asleep to begin with — sentinelExists is false in the latter
-	// case, so we return immediately without the extra StatefulSet Get.
-	exists, err := r.sentinelExists(ctx, gs.Namespace, gs.Name)
-	if err != nil || !exists {
+	// never asleep to begin with. Only an existing waker needs a handback.
+	waker, err := ownedSentinel(ctx, r.hostportReader(), gs)
+	if err != nil || waker == nil {
 		return sentinelPlan{}, err
 	}
-	gameReady, err := r.gamePodReady(ctx, gs)
+	gameReady, err := r.gameReadyForWake(ctx, gs, tmpl)
 	if err != nil {
 		return sentinelPlan{}, err
 	}
 	if gameReady {
-		return sentinelPlan{}, nil
+		routed, err := r.gameRouteReady(ctx, gs, tmpl)
+		return sentinelPlan{wantSentinel: !routed}, err
 	}
-	return sentinelPlan{wantSentinel: true, routeToSentinel: true}, nil
+	// Keep the last route until there is a game to switch to. A cancelled
+	// preparation may never have routed the Service away from the game.
+	return r.keepServiceRoute(ctx, gs)
 }
 
-// gamePodReady reports whether the GameServer's StatefulSet has at least
-// one Ready replica — the same "is the game actually up" signal
-// reconcileStatus and the restart drain gate use elsewhere in this package
-// (ss.Status.ReadyReplicas > 0).
-func (r *GameServerReconciler) gamePodReady(ctx context.Context, gs *gameplanev1alpha1.GameServer) (bool, error) {
-	var ss appsv1.StatefulSet
-	err := r.Get(ctx, types.NamespacedName{Name: gs.Name, Namespace: gs.Namespace}, &ss)
-	if apierrors.IsNotFound(err) {
+// The Service must have an owned, ready game Pod with the advertised ports.
+// Limited wakes also require the current game process to pass its startup check.
+func (r *GameServerReconciler) gameReadyForWake(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (bool, error) {
+	pods, _, err := r.serviceRoutePods(ctx, gs, tmpl, "gameplane-game")
+	if err != nil || len(pods) == 0 {
+		return false, err
+	}
+	episode := gs.Annotations[wakeStartEpisodeAnnotation]
+	if r.WakeStartLimit <= 0 || (episode == "" && !templateStartupSignalConfigured(gs, tmpl)) {
+		return true, nil
+	}
+	var since time.Time
+	if episode != "" {
+		since, err = time.Parse(time.RFC3339, episode)
+		if err != nil {
+			return false, fmt.Errorf("invalid wake-start episode: %w", err)
+		}
+	}
+	return qualifiedGameStartup(ctx, r.hostportReader(), gs, since)
+}
+
+func (r *GameServerReconciler) keepServiceRoute(ctx context.Context, gs *gameplanev1alpha1.GameServer) (sentinelPlan, error) {
+	var svc corev1.Service
+	if err := r.hostportReader().Get(ctx, client.ObjectKeyFromObject(gs), &svc); err != nil {
+		return sentinelPlan{wantSentinel: true, routeToSentinel: true}, client.IgnoreNotFound(err)
+	}
+	return sentinelPlan{wantSentinel: true, routeToSentinel: svc.Spec.Selector[sentinelLabel] == sentinelValue}, nil
+}
+
+// Record the cutover with the version on which reconcileIdle checked occupancy
+// and ownership. A heartbeat, wake or lifecycle claim racing the endpoint read
+// forces a new decision before even a template with an immediate stop can scale down.
+func (r *GameServerReconciler) finishServiceSleep(ctx context.Context, gs *gameplanev1alpha1.GameServer,
+	tmpl *gameplanev1alpha1.GameTemplate, idleVersion string) (bool, error) {
+	if gs.ResourceVersion != idleVersion {
 		return false, nil
 	}
-	if err != nil {
-		return false, fmt.Errorf("get statefulset %s/%s for game-pod readiness: %w", gs.Namespace, gs.Name, err)
+	ready, err := r.sentinelRouteReady(ctx, gs, tmpl)
+	if err != nil || !ready {
+		return false, err
 	}
-	return ss.Status.ReadyReplicas > 0, nil
+	base := gs.DeepCopy()
+	if since := gs.Annotations[idleSentinelPreparingAnnotation]; since != "" {
+		gs.Annotations[IdleAsleepSinceAnnotation] = since
+		delete(gs.Annotations, idleSentinelPreparingAnnotation)
+	}
+	err = r.Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	return err == nil, err
 }
 
 // reconcileSentinel maintains a 1-replica Deployment `<gs>-waker` that
@@ -221,7 +286,7 @@ func (r *GameServerReconciler) reconcileSentinel(
 	want bool,
 ) error {
 	if !want {
-		return r.deleteSentinel(ctx, gs.Namespace, gs.Name, gs.Spec.Networking.Expose == "Hostport")
+		return r.deleteSentinel(ctx, gs)
 	}
 	if gs.Spec.Networking.Expose == "Hostport" && gs.Annotations[hostportNodeAnnotation] == "" {
 		return fmt.Errorf("hostport sentinel requires a persisted endpoint node")
@@ -236,6 +301,9 @@ func (r *GameServerReconciler) reconcileSentinel(
 	}
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
+		if dep.ResourceVersion != "" && !metav1.IsControlledBy(dep, gs) {
+			return fmt.Errorf("sentinel Deployment %s is not owned by this GameServer", dep.Name)
+		}
 		replicas := int32(1)
 		if gs.Spec.Networking.Expose == "Hostport" {
 			var live gameplanev1alpha1.GameServer
@@ -249,9 +317,6 @@ func (r *GameServerReconciler) reconcileSentinel(
 				live.Annotations[hostportNodeAnnotation] != gs.Annotations[hostportNodeAnnotation] ||
 				live.Annotations[hostportNodeUIDAnnotation] != gs.Annotations[hostportNodeUIDAnnotation] {
 				return fmt.Errorf("hostport endpoint changed before sentinel mutation")
-			}
-			if dep.ResourceVersion != "" && !metav1.IsControlledBy(dep, &live) {
-				return fmt.Errorf("sentinel Deployment is not owned by this GameServer")
 			}
 			node, err := r.hostportEndpointNode(ctx, &live)
 			if err != nil {
@@ -355,6 +420,13 @@ func (r *GameServerReconciler) reconcileSentinel(
 				{Name: "SHUTDOWN_DRAIN_TIMEOUT", Value: drain.String()},
 			},
 			Ports: ports,
+			ReadinessProbe: &corev1.Probe{
+				ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{sentinelReadinessCommand}}},
+				PeriodSeconds:    2,
+				TimeoutSeconds:   2,
+				SuccessThreshold: 1,
+				FailureThreshold: 1,
+			},
 			SecurityContext: &corev1.SecurityContext{
 				RunAsNonRoot:             &nonRoot,
 				RunAsUser:                &uid,
@@ -442,52 +514,31 @@ func (r *GameServerReconciler) reconcileGameDirectServiceFromTemplate(
 	return err
 }
 
-// getSentinel fetches the sentinel Deployment, reporting exists=false
-// (rather than an error) when it is simply absent.
-func (r *GameServerReconciler) getSentinel(ctx context.Context, namespace, gsName string) (*appsv1.Deployment, bool, error) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gsName + "-waker",
-			Namespace: namespace,
-		},
+func ownedSentinel(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer) (*appsv1.Deployment, error) {
+	var dep appsv1.Deployment
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-waker"}, &dep); err != nil {
+		return nil, client.IgnoreNotFound(err)
 	}
-	err := r.Get(ctx, client.ObjectKeyFromObject(dep), dep)
-	if apierrors.IsNotFound(err) {
-		return nil, false, nil
+	if !metav1.IsControlledBy(&dep, gs) {
+		return nil, nil
 	}
-	if err != nil {
-		return nil, false, fmt.Errorf("get sentinel deployment: %w", err)
-	}
-	return dep, true, nil
+	return &dep, nil
 }
 
-// sentinelExists reports whether the sentinel Deployment is present,
-// without distinguishing "ready" from "not yet ready".
-func (r *GameServerReconciler) sentinelExists(ctx context.Context, namespace, gsName string) (bool, error) {
-	_, exists, err := r.getSentinel(ctx, namespace, gsName)
-	return exists, err
-}
-
-// sentinelIsReady reports whether the sentinel Deployment has a ready replica.
-func (r *GameServerReconciler) sentinelIsReady(ctx context.Context, namespace, gsName string) (bool, error) {
-	dep, exists, err := r.getSentinel(ctx, namespace, gsName)
-	if err != nil || !exists {
-		return false, err
-	}
-	return dep.Status.ReadyReplicas > 0, nil
-}
-
-// deleteSentinel removes the sentinel Deployment if it exists.
-func (r *GameServerReconciler) deleteSentinel(ctx context.Context, namespace, gsName string, foreground ...bool) error {
-	dep, exists, err := r.getSentinel(ctx, namespace, gsName)
-	if err != nil || !exists {
+// deleteSentinel removes only the Deployment whose ownership was observed.
+func (r *GameServerReconciler) deleteSentinel(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
+	dep, err := ownedSentinel(ctx, r.Client, gs)
+	if err != nil || dep == nil {
 		return err
 	}
 	policy := metav1.DeletePropagationBackground
-	if len(foreground) != 0 && foreground[0] {
+	if gs.Spec.Networking.Expose == "Hostport" {
 		policy = metav1.DeletePropagationForeground
 	}
-	return client.IgnoreNotFound(r.Delete(ctx, dep, &client.DeleteOptions{PropagationPolicy: &policy}))
+	return client.IgnoreNotFound(r.Delete(ctx, dep, &client.DeleteOptions{
+		PropagationPolicy: &policy,
+		Preconditions:     &metav1.Preconditions{UID: &dep.UID, ResourceVersion: &dep.ResourceVersion},
+	}))
 }
 
 // reconcileSentinelRBAC ensures the sentinel ServiceAccount and Roles exist,

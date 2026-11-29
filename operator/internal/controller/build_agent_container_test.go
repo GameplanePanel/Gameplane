@@ -190,6 +190,35 @@ func TestBuildAgentContainer_GameLogPathArg(t *testing.T) {
 	}
 }
 
+func TestBuildAgentContainer_NestedRCONSecret(t *testing.T) {
+	for _, tc := range []struct {
+		mount, gameFile string
+		projected       bool
+	}{
+		{mount: "/etc/gameplane", projected: true},
+		{mount: "/etc", projected: true},
+		{mount: "/", projected: true},
+		{mount: "/data"},
+		{mount: "/etc/game"},
+		{mount: "/etc/gameplane", gameFile: "rcon/password"},
+	} {
+		t.Run(tc.mount+tc.gameFile, func(t *testing.T) {
+			tmpl := rconTmpl(&gameplanev1alpha1.RCONSpec{Protocol: "source", PasswordFile: tc.gameFile})
+			tmpl.Spec.Storage.MountPath = tc.mount
+			c := buildAgentContainer(rconGS(), tmpl, nil, "agent", "", "")
+			var projected bool
+			for _, e := range c.Env {
+				if e.Name == "GAMEPLANE_RCON_PROJECTED_PASSWORD" {
+					projected = e.Value == "true"
+				}
+			}
+			if projected != tc.projected {
+				t.Fatalf("projected credential signal = %t, want %t", projected, tc.projected)
+			}
+		})
+	}
+}
+
 func TestBuildAgentContainer_RconPasswordFile(t *testing.T) {
 	gs := &gameplanev1alpha1.GameServer{}
 	gs.Name = "factorio"

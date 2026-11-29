@@ -16,14 +16,15 @@ import (
 
 func TestPasswordFromFile(t *testing.T) {
 	t.Run("empty path", func(t *testing.T) {
-		_, err := PasswordFromFile("")()
+		_, err := PasswordFromFile(t.TempDir(), "", false)()
 		if err == nil || !strings.Contains(err.Error(), "no rcon password") {
 			t.Fatalf("got %v", err)
 		}
 	})
 
 	t.Run("missing file", func(t *testing.T) {
-		_, err := PasswordFromFile(filepath.Join(t.TempDir(), "missing"))()
+		root := t.TempDir()
+		_, err := PasswordFromFile(root, filepath.Join(root, "missing"), false)()
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -34,7 +35,7 @@ func TestPasswordFromFile(t *testing.T) {
 		if err := os.WriteFile(path, []byte("  hunter2\n\n"), 0o600); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-		got, err := PasswordFromFile(path)()
+		got, err := PasswordFromFile(filepath.Dir(path), path, false)()
 		if err != nil {
 			t.Fatalf("err: %v", err)
 		}

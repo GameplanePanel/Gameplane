@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -56,6 +57,7 @@ func TestSendOnce(t *testing.T) {
 
 	cfg := Config{
 		ServerName: "srv",
+		PodUID:     "pod-uid",
 		Namespace:  "ns",
 		Version:    "v1",
 		Game:       "minecraft-java",
@@ -72,6 +74,9 @@ func TestSendOnce(t *testing.T) {
 	agent := got["status"].(map[string]any)["agent"].(map[string]any)
 	if agent["playersOnline"].(float64) != 4 {
 		t.Fatalf("playersOnline=%v", agent["playersOnline"])
+	}
+	if query, ok := agent["playerQuery"]; !ok || query != nil {
+		t.Fatalf("an undeclared fallback command must clear the startup observation: %v", query)
 	}
 	if agent["version"].(string) != "v1" {
 		t.Fatalf("agent payload=%+v", agent)
@@ -252,6 +257,9 @@ func TestSendOnce_RconFailureEmitsNullPlayers(t *testing.T) {
 	if v != nil {
 		t.Fatalf("want null playersOnline on rcon failure, got %v", v)
 	}
+	if query, ok := agent["playerQuery"]; !ok || query != nil {
+		t.Fatalf("a failed query must clear the startup observation: %v", query)
+	}
 }
 
 func TestSendOnce_PatchErrorPropagates(t *testing.T) {
@@ -289,6 +297,7 @@ func TestSendOnce_CustomListCommandWithRegex(t *testing.T) {
 
 	cfg := Config{
 		ServerName: "srv",
+		PodUID:     "query-pod",
 		Namespace:  "ns",
 		RCON:       fakeRcon{out: "[alice]\n[bob]\n[charlie]\n"},
 		PlayerList: &caps.PlayerList{
@@ -308,6 +317,10 @@ func TestSendOnce_CustomListCommandWithRegex(t *testing.T) {
 	agent := got["status"].(map[string]any)["agent"].(map[string]any)
 	if agent["playersOnline"].(float64) != 3 {
 		t.Fatalf("playersOnline got %v, want 3", agent["playersOnline"])
+	}
+	query, ok := agent["playerQuery"].(map[string]any)
+	if !ok || query["podUID"] != cfg.PodUID || query["observedAt"] != agent["lastHeartbeat"] {
+		t.Fatalf("declared query did not carry its Pod and sample time: %v", query)
 	}
 	if agent["playersMax"] != nil {
 		t.Fatalf("playersMax got %v, want null", agent["playersMax"])
@@ -334,7 +347,7 @@ func TestQueryPlayerCounts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := Config{RCON: fakeRcon{out: tc.out, err: tc.err}}
-			n, maxN, err := queryPlayerCounts(t.Context(), cfg)
+			n, maxN, _, err := queryPlayerCounts(t.Context(), cfg)
 			if (err == nil) != tc.ok {
 				t.Fatalf("err=%v ok=%v", err, tc.ok)
 			}
@@ -355,7 +368,7 @@ func TestQueryPlayerCounts_CustomCommand(t *testing.T) {
 			Command: "mylist",
 		},
 	}
-	n, maxN, err := queryPlayerCounts(t.Context(), cfg)
+	n, maxN, _, err := queryPlayerCounts(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("queryPlayerCounts: %v", err)
 	}
@@ -380,7 +393,7 @@ func TestQueryPlayerCounts_WithRegex(t *testing.T) {
 		},
 		PlayerListRE: re,
 	}
-	n, maxN, err := queryPlayerCounts(t.Context(), cfg)
+	n, maxN, _, err := queryPlayerCounts(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("queryPlayerCounts: %v", err)
 	}
@@ -389,6 +402,47 @@ func TestQueryPlayerCounts_WithRegex(t *testing.T) {
 	}
 	if maxN != -1 {
 		t.Fatalf("max got %d, want -1", maxN)
+	}
+}
+
+func TestNativeStartupObservationRequiresRecognizableList(t *testing.T) {
+	re, err := players.CompileEntryRegex(`"DisplayName":"(?P<name>[^"]+)"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		reply string
+		want  bool
+	}{
+		{`[]`, true}, {`{"players":[]}`, true}, {`[{"DisplayName":"Ada"}]`, true},
+		{"", false}, {"Loading world 25%", false}, {`{"error":"busy"}`, false}, {`[{}]`, false},
+	} {
+		cfg := Config{RCON: fakeRcon{out: tc.reply}, PlayerList: &caps.PlayerList{Command: "playerlist", EntryRegex: re.String()}, PlayerListRE: re}
+		_, _, qualified, err := queryPlayerCounts(t.Context(), cfg)
+		if err != nil || qualified != tc.want {
+			t.Errorf("native query for %q: qualified %t, err %v; want %t", tc.reply, qualified, err, tc.want)
+		}
+	}
+	_, _, qualified, err := queryPlayerCounts(t.Context(), Config{RCON: fakeRcon{out: "Loading world 25%"}, PlayerList: &caps.PlayerList{Command: "list"}})
+	if err != nil || qualified {
+		t.Fatalf("a loose numeric parse of a loading message qualified startup: %t, %v", qualified, err)
+	}
+}
+
+func TestBattlEyeEmptyPlayersQualifiesPrewarm(t *testing.T) {
+	const header = "Players on server:\r\n[#] [IP Address]:[Port] [Ping] [GUID] [Name]\r\n--------------------------------------------------\r\n"
+	cfg := Config{RCONProtocol: "battleye", RCON: fakeRcon{out: header + "(0 players in total)\r\n"}, PlayerList: &caps.PlayerList{Command: "players", EntryRegex: `^\d+\s+\S+:\d+`}, PlayerListRE: regexp.MustCompile(`(?m)^\d+\s+\S+:\d+`)}
+	n, _, qualified, err := queryPlayerCounts(t.Context(), cfg)
+	if err != nil || n != 0 || !qualified {
+		t.Fatalf("empty BattlEye players table: count %d, qualified %t, err %v", n, qualified, err)
+	}
+	for _, malformed := range []string{"(0 players in total)", header, header + "(1 players in total)"} {
+		if emptyPlayerList(malformed, "battleye", "players") {
+			t.Errorf("incomplete or nonempty players table qualified: %q", malformed)
+		}
+	}
+	if emptyPlayerList(header+"(0 players in total)", "websocket", "players") || emptyPlayerList(header+"(0 players in total)", "battleye", "bans") {
+		t.Error("accepted BattlEye player output for a different protocol or command")
 	}
 }
 
@@ -422,12 +476,15 @@ func TestQueryPlayerCounts_A2S(t *testing.T) {
 		RCON:        fakeRcon{out: "There are 9 of a max of 99 players online:"},
 		PlayerQuery: &caps.PlayerQuery{Protocol: "a2s", Port: a2sServer(t, 3, 10, 1)},
 	}
-	n, maxN, err := queryPlayerCounts(t.Context(), cfg)
+	n, maxN, qualified, err := queryPlayerCounts(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("queryPlayerCounts: %v", err)
 	}
 	if n != 2 {
 		t.Fatalf("online got %d, want 2 (bots don't count)", n)
+	}
+	if !qualified {
+		t.Fatal("valid native UDP reply did not qualify startup")
 	}
 	if maxN != 10 {
 		t.Fatalf("max got %d, want 10", maxN)
@@ -448,7 +505,7 @@ func TestQueryPlayerCounts_A2SErrors(t *testing.T) {
 		"unknown protocol": {Protocol: "gamespy", Port: closedPort},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := queryPlayerCounts(t.Context(), Config{PlayerQuery: q}); err == nil {
+			if _, _, qualified, err := queryPlayerCounts(t.Context(), Config{PlayerQuery: q}); err == nil || qualified {
 				t.Fatal("want an error")
 			}
 		})

@@ -154,3 +154,52 @@ func TestExternalRCONGrantAppliesToPinnedModuleTemplate(t *testing.T) {
 		t.Fatalf("revoked workload restarted: %v", err)
 	}
 }
+
+func TestExternalRCONRefusalPreservesWakeParking(t *testing.T) {
+	r, gs, tmpl := revisionFixture(t)
+	ctx := t.Context()
+	reconcile := func(replicas int32) error {
+		return r.reconcileStatefulSet(ctx, gs, tmpl, nil, &materializedConfig{}, replicas)
+	}
+	if err := reconcile(1); err != nil {
+		t.Fatal(err)
+	}
+	var running appsv1.StatefulSet
+	if err := r.Get(ctx, client.ObjectKeyFromObject(gs), &running); err != nil {
+		t.Fatal(err)
+	}
+	tmpl.Spec.RCON = &gameplanev1alpha1.RCONSpec{Protocol: "source", PasswordSecretRef: &gameplanev1alpha1.SecretKeySelector{Name: "ungranted", Key: "password"}}
+	gs.Annotations[wakeStartParkedAnnotation], gs.Annotations[wakeStartEpisodeAnnotation] = wakeParkDraining, "episode"
+	if err := r.Update(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcile(1); err != nil {
+		t.Fatalf("could not fence the pending wake: %v", err)
+	}
+	var parked appsv1.StatefulSet
+	key := client.ObjectKeyFromObject(gs)
+	if err := r.Get(ctx, key, &parked); err != nil {
+		t.Fatal(err)
+	}
+	want := running.Spec.Template.DeepCopy()
+	want.Spec.SchedulingGates = append(want.Spec.SchedulingGates, corev1.PodSchedulingGate{Name: wakeParkSchedulingGate})
+	if !reflect.DeepEqual(parked.Spec.Template, *want) {
+		t.Fatal("parking must only add the scheduling gate to the existing pod template")
+	}
+	delete(gs.Annotations, wakeStartParkedAnnotation)
+	if err := r.Update(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcile(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(ctx, key, &parked); err != nil {
+		t.Fatal(err)
+	}
+	if parked.Spec.Replicas == nil || *parked.Spec.Replicas != 0 || !reflect.DeepEqual(parked.Spec.Template, *want) {
+		t.Fatal("stop must retain the parked pod template while the credential is unavailable")
+	}
+	if err := reconcile(1); !apierrors.IsNotFound(err) {
+		t.Fatalf("restart with missing credential: %v", err)
+	}
+}

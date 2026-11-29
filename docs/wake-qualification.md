@@ -10,15 +10,25 @@ explicitly selected by `--restart-operator`.
 ## Join objectives and evidence
 
 The isolated `TestColdWakeFleet_ConcurrentJoins` CI leg boots two independent
-Minecraft Java 1.21.4 worlds and a Teeworlds 0.7.5 server. Each round releases
-four TCP and two UDP clients, restarts the operator and checks every join.
-One Minecraft world and the UDP server exchange Service/Hostport exposure
-between rounds. The other Minecraft world keeps its NodePort. With the fleet
-limit set to one, the drill records Kubernetes StatefulSet snapshots every
-500 ms, checks that each of the three games started, and fails if any snapshot
-contains two starting games. The artifact includes the observed transitions.
-The Minecraft client must receive Login Success. The unmodified Teeworlds
-client must enter its online state after receiving two world snapshots.
+Minecraft Java 1.21.4 worlds and a Teeworlds 0.7.5 server. Each round runs
+four TCP and two UDP clients with a fleet limit of one. The other clients
+start and the operator restarts after the lead game receives its slot.
+One Minecraft world and the UDP server exchange Service and Hostport
+exposure between rounds. The other Minecraft world keeps its NodePort.
+
+In the first round, the lead Minecraft Pod reports Ready before its game
+can answer. Its game container exits once with code 42, restarts and waits
+35 seconds before loading the saved world. A competing wake must remain queued
+while that process loads. The drill samples desired replicas across the fleet,
+queries Minecraft directly with RCON and checks that its Service still routes
+to the sentinel during loading. In the second round, the lead game's required
+worker label is absent. The drill waits for a scheduler reason on the GameServer,
+the unbound Pod to disappear, and a different game to begin loading before it
+restores the label. Snapshots must stay within the configured limit throughout.
+
+An external Minecraft client must receive Login Success. The unmodified
+Teeworlds client must enter its online state after receiving two world snapshots.
+Its game readiness probe makes a separate UDP join over loopback on each boot.
 The job uploads per-attempt measurements and the kind node's CPU, memory,
 disk I/O and pressure counters. These worlds and the five-minute CI
 objective describe the regression fixture. Entitled games and production
@@ -86,19 +96,26 @@ python3 wake_burst.py --context staging --plan sleepers.json --client ./join-onc
   --restart-operator gameplane-system/gameplane-operator > burst.json
 ```
 
-The driver releases all clients together. Every retry uses the same published
+By default the driver releases all clients together. Every retry uses the same published
 address. After a new wake token appears while clients are still trying, it
 restarts the operator once and waits for rollout. The report records observed
 wake intent and phase separately from the first successful game join. It
 checks the original GameServer UID, a matching new request/acknowledgement,
 cleared sleep and lifecycle ownership, and a single game Pod UID without game
 container restarts. The Pod watch replays from the pre-burst list's resource
-version. Expired watch history invalidates the lifecycle proof.
+version. Expired watch history invalidates the lifecycle proof. In the isolated
+drill, one round requires the lead game's single planned process exit. The
+other requires the deleted, unbound Pod to have reported Unschedulable before
+the replacement boot. All other targets retain the single-Pod, zero-restart check.
 
 4. Archive `burst.json`, game builds, world/save sizes, node topology,
    image-cache state and storage class. The report gives successes and retries
    alongside nearest-rank p95/p99 among **successful** clients per target and
-   game/path/protocol cohort. Time starts at burst release. Compare failed and
+   game/path/protocol cohort. Time starts at `releasedAt`. Each target reports
+   `summary.firstSuccessfulJoinMs` from the real clients and
+   `recovery.firstPodReadyAt` from the kubelet's first Ready condition on the
+   surviving Pod. `recovery.firstPodReadyMs` expresses that condition on the
+   burst timeline using the node clock's timestamp precision. Compare failed and
    over-objective clients with the full denominator. Repeat on fresh sleepers
    and retain individual samples; a four-client p99 is just the slowest join.
 5. Match the game node names and UTC run interval to CPU/memory usage and
@@ -131,8 +148,12 @@ The operator records each reservation in the `gameplane-wake-starts`
 ConfigMap in its own namespace before it clears the GameServer sleep marker.
 The GameServer UID and sleep episode let a replacement operator resume the
 same reservation. A queued game retains its unacknowledged wake token and
-waker. Its `status.idle.reason` reports the capacity wait. When the game
-StatefulSet first has a Ready replica the next waiter can use the slot.
+waker. Its `status.idle.reason` reports the capacity wait. To qualify a
+game for limited wake, configure a game-container readiness probe that
+succeeds after world loading, or declare an A2S query or an RCON
+player-list command that the running game answers. Servers without a signal
+stay queued and report the missing configuration. A game using native
+queries needs an updated agent that identifies the Pod that made the query.
 
 The reservation moves through these states; the diagram omits the wait and retry loops:
 
@@ -144,17 +165,26 @@ stateDiagram-v2
     Queued --> Admitted: a slot is freed
     Requested --> Admitted: slot available
     Admitted --> Starting: sleep marker cleared, token acked
-    Starting --> Released: first Ready replica
+    Starting --> Released: game readiness probe or native query succeeds
+    Starting --> Parked: unschedulable attempt withdrawn and drained
+    Parked --> Queued: retry placement
     Released --> [*]
 ```
 
-Readiness ends startup accounting. Only the game client's completed join
-measures the player objective.
+The operator checks the current game container. A readiness probe must have
+passed. For a game using a native query, the agent must report a fresh
+successful query for this Pod after the current container started. A
+prewarmed world can therefore release its slot before any players arrive.
+The burst records Kubernetes readiness and the first successful client join
+separately.
 
-An indefinitely Pending or unready cold start continues to consume capacity.
-Inspect the named GameServer, its StatefulSet and scheduler events. Repair
-the fault, or stop the game and wait for its replicas to reach zero. Manual
-stops and operation-owned games retain the existing lifecycle precedence.
+A scheduled game keeps its reservation while its world loads, however long
+that takes. When a waiting game needs capacity, an unbound Pod that the
+scheduler reports as unschedulable can be withdrawn. The slot becomes
+available after the StatefulSet has scaled to zero and the old Pod is gone.
+The parked game must be admitted again before a recovered worker can run it.
+Inspect `status.idle.reason` and the Pod's scheduler events for the cause.
+Manual stops and operation-owned games retain their lifecycle precedence.
 Explicit starts, fresh games and backup/restore are outside this limit;
 include them in the headroom calculation. Avoid editing the reservation
 ConfigMap while games are waking.

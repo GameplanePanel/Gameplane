@@ -78,15 +78,16 @@ func TestBackupWorkerSourceReadFailureRetriesWithoutAuthorizing(t *testing.T) {
 			if server.Annotations[lifecycleOperationAnnotation] == "" || q.unquiesced != 0 {
 				t.Fatal("retry released a possibly running copy's lifecycle/quiesce obligation")
 			}
-			deadline := after.Annotations[backupQuiesceDeadlineAnnotation]
 			r.APIReader = r.Client
 			budgetPass(t, r, b.Name)
 			recovered := guardGetBackup(t, r, b.Name)
 			if err := r.Get(t.Context(), gateKey, &gate); err != nil || gate.Data[backupStartTokenKey] == "" {
 				t.Fatalf("healthy source did not regain authorization: %v", err)
 			}
-			if deadline != "" && recovered.Annotations[backupQuiesceDeadlineAnnotation] != deadline {
-				t.Fatal("source retry extended the copy deadline")
+			for _, key := range []string{backupCopyDeadlineAnnotation, backupQuiesceDeadlineAnnotation} {
+				if deadline := after.Annotations[key]; deadline != "" && recovered.Annotations[key] != deadline {
+					t.Fatalf("source retry changed %s", key)
+				}
 			}
 			if phase == "authorized-quiesced" && q.quiesced != 1 {
 				t.Fatalf("source retry repeated save-off: %+v", q)

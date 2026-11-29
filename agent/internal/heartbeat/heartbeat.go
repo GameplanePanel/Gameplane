@@ -23,6 +23,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -53,12 +54,14 @@ type UsageReader interface {
 // Config holds the configuration for the heartbeat process.
 type Config struct {
 	ServerName   string
+	PodUID       string
 	Namespace    string
 	Template     string
 	Game         string
 	Version      string
 	Interval     time.Duration
 	RCON         Rcon
+	RCONProtocol string
 	Usage        UsageReader
 	PlayerList   *caps.PlayerList
 	PlayerListRE *regexp.Regexp
@@ -135,8 +138,10 @@ func Run(ctx context.Context, cfg Config) {
 }
 
 func sendOnce(ctx context.Context, dyn dynamic.Interface, cfg Config) error {
+	observedAt := metav1.Now().UTC().Format(time.RFC3339)
 	agent := map[string]any{
-		"lastHeartbeat": metav1.Now().UTC().Format(time.RFC3339),
+		"lastHeartbeat": observedAt,
+		"playerQuery":   nil,
 		"version":       cfg.Version,
 		// gameVersion: the agent has no source for the game's actual
 		// running version. cfg.Game is the template's game identifier
@@ -164,8 +169,11 @@ func sendOnce(ctx context.Context, dyn dynamic.Interface, cfg Config) error {
 	// with null clears any prior value. playersMax stays null when the game
 	// reports an online count but no maximum, so the dashboard shows "—"
 	// rather than a bogus cap of 0.
-	if online, maxN, err := queryPlayerCounts(ctx, cfg); err == nil {
+	if online, maxN, qualified, err := queryPlayerCounts(ctx, cfg); err == nil {
 		agent["playersOnline"] = online
+		if cfg.PodUID != "" && qualified {
+			agent["playerQuery"] = map[string]string{"podUID": cfg.PodUID, "observedAt": observedAt}
+		}
 		// Status patch: playersMax is only emitted when maxN > 0 (a real
 		// finite limit). Unknown (maxN=0) and unlimited (maxN=-1) both patch
 		// to null, since -1 is an internal metric-only sentinel and the
@@ -247,9 +255,10 @@ func nullable(v int64, known bool) any {
 // When EntryRegex is configured, the online count is the number of regex
 // matches. err is non-nil only when RCON fails or no online count can be
 // parsed at all.
-func queryPlayerCounts(ctx context.Context, cfg Config) (online, maxPlayers int, err error) {
+func queryPlayerCounts(ctx context.Context, cfg Config) (online, maxPlayers int, qualified bool, err error) {
 	if cfg.PlayerQuery != nil {
-		return queryPlayerCountsA2S(ctx, cfg)
+		online, maxPlayers, err = queryPlayerCountsA2S(ctx, cfg)
+		return online, maxPlayers, err == nil, err
 	}
 	cmd := "list"
 	if cfg.PlayerList != nil && cfg.PlayerList.Command != "" {
@@ -257,17 +266,23 @@ func queryPlayerCounts(ctx context.Context, cfg Config) (online, maxPlayers int,
 	}
 	raw, err := cfg.RCON.Exec(cmd)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, false, err
 	}
+	// Preserve legacy dashboard counts even for loose parses. A number in
+	// a loading message or zero matches in an error reply cannot qualify
+	// startup. An empty JSON list is the normal empty Rust/Palworld reply.
+	qualified = cfg.PlayerList != nil && cfg.PlayerList.Command != "" &&
+		(cfg.PlayerList.EntryRegex == "" || cfg.PlayerListRE != nil)
 
 	// If a custom regex is configured, count matches for online and set maxPlayers to -1.
 	if cfg.PlayerListRE != nil {
 		online = players.CountWithRegex(raw, cfg.PlayerListRE)
-		return online, -1, nil
+		return online, -1, qualified && (online > 0 || emptyPlayerList(raw, cfg.RCONProtocol, cmd)), nil
 	}
 
 	// Default behavior: use ParseCounts for Minecraft, loose first-number parse for online.
-	if _, m, ok := players.ParseCounts(raw); ok {
+	_, m, knownCounts := players.ParseCounts(raw)
+	if knownCounts {
 		maxPlayers = m
 	}
 	// Very loose parse for online — we only care about the first number.
@@ -280,9 +295,29 @@ func queryPlayerCounts(ctx context.Context, cfg Config) (online, maxPlayers int,
 			n = n*10 + int(raw[i]-'0')
 			i++
 		}
-		return n, maxPlayers, nil
+		return n, maxPlayers, qualified && (knownCounts || playerCountReply.MatchString(strings.TrimSpace(raw))), nil
 	}
-	return 0, maxPlayers, fmt.Errorf("no player count in %q", raw)
+	return 0, maxPlayers, false, fmt.Errorf("no player count in %q", raw)
+}
+
+var playerCountReply = regexp.MustCompile(`(?i)^(?:there are )?[0-9]+(?: players?(?: online| connected)?)?[.:]?$`)
+
+func emptyPlayerList(raw, protocol, command string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if protocol == "battleye" && command == "players" {
+		// BattlEye lists a row per connected player followed by its total.
+		// Only a complete table with the native empty footer confirms zero.
+		return strings.Contains(trimmed, "[#] [IP Address]:[Port] [Ping] [GUID] [Name]") && strings.HasSuffix(trimmed, "\n(0 players in total)")
+	}
+	var entries []json.RawMessage
+	if strings.HasPrefix(trimmed, "[") {
+		return json.Unmarshal([]byte(trimmed), &entries) == nil && len(entries) == 0
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var list struct{ Players []json.RawMessage }
+		return json.Unmarshal([]byte(trimmed), &list) == nil && list.Players != nil && len(list.Players) == 0
+	}
+	return false
 }
 
 // a2sTimeout bounds one player-count query, well inside the heartbeat

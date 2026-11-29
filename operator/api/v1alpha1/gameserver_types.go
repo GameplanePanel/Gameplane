@@ -1040,6 +1040,11 @@ type AgentStatus struct {
 	// +optional
 	LastHeartbeat *metav1.Time `json:"lastHeartbeat,omitempty"`
 
+	// PlayerQuery identifies the latest successful module-declared A2S or
+	// RCON player-list query. An unsuccessful query clears the observation.
+	// +optional
+	PlayerQuery *PlayerQueryObservation `json:"playerQuery,omitempty"`
+
 	// PlayersOnline is the count reported by the game protocol (RCON /
 	// server query). Null (absent) means "unknown" — the game exposes no
 	// player source, or the query failed. Consumers must not treat unknown
@@ -1090,6 +1095,15 @@ type AgentStatus struct {
 	// nil means "unknown".
 	// +optional
 	DiskTotalBytes *int64 `json:"diskTotalBytes,omitempty"`
+}
+
+// PlayerQueryObservation ties a native query to the Pod that answered it.
+type PlayerQueryObservation struct {
+	// PodUID identifies the reporting game Pod across ordinal-zero replacements.
+	PodUID string `json:"podUID"`
+	// ObservedAt is when the query began, so a slow reply cannot qualify a
+	// game container that restarted while the request was in flight.
+	ObservedAt metav1.Time `json:"observedAt"`
 }
 
 // +kubebuilder:object:root=true

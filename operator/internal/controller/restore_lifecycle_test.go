@@ -76,6 +76,7 @@ func TestRestoreUsesGamePlacementOnlyForFirstVolumeConsumer(t *testing.T) {
 	for _, state := range []string{"unbound", "missing", "bound", "conflict"} {
 		t.Run(state, func(t *testing.T) {
 			policy, _, tmpl := gamePolicyFixture(t)
+			policy.RecoveryPools = []string{"legacy.example/pool=games"}
 			tmpl.Name = "game-template"
 			tmpl.Spec.RequiredNodeArchitecture = "amd64"
 			extras := []client.Object{tmpl}
@@ -90,6 +91,9 @@ func TestRestoreUsesGamePlacementOnlyForFirstVolumeConsumer(t *testing.T) {
 			r.GameWorkloadPolicy = policy
 			gs.Spec.TemplateRef.Name = tmpl.Name
 			gs.Spec.NodeSelector = map[string]string{"rack": "west"}
+			if state == "bound" {
+				gs.Spec.Tolerations = []corev1.Toleration{{Operator: corev1.TolerationOpExists}}
+			}
 			if state == "conflict" {
 				gs.Spec.NodeSelector[corev1.LabelArchStable] = "arm64"
 			}
@@ -115,13 +119,14 @@ func TestRestoreUsesGamePlacementOnlyForFirstVolumeConsumer(t *testing.T) {
 			}
 			pod := jobs[0].Spec.Template.Spec
 			if state == "bound" {
-				if len(pod.NodeSelector) != 0 || pod.Affinity != nil {
-					t.Fatalf("bound volume recovery acquired game node constraints: %+v", pod)
+				if len(pod.NodeSelector) != 0 || pod.Affinity != nil || !slices.Equal(pod.Tolerations, policy.boundRecoveryTolerations()) {
+					t.Fatalf("bound restore placement: selector=%v affinity=%v tolerations=%v", pod.NodeSelector, pod.Affinity, pod.Tolerations)
 				}
 				return
 			}
 			if pod.NodeSelector[corev1.LabelArchStable] != "amd64" || pod.NodeSelector["rack"] != "west" ||
 				pod.NodeSelector[policy.PoolLabel] != policy.PoolValue || len(pod.Tolerations) != 1 ||
+				pod.Tolerations[0] != workerPoolToleration(policy.PoolLabel, policy.PoolValue) ||
 				pod.Affinity == nil || pod.Affinity.PodAntiAffinity == nil {
 				t.Fatalf("first consumer can bind outside game placement: %+v", pod)
 			}

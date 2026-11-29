@@ -113,6 +113,24 @@ implementation task re-checks every itzg fact below against the image digests th
 - **Alternatives**: API deletes files through the agent while the server runs (races the
   running JVM and the image's own cleanup); a Job (needs the pod stopped first).
 
+## R5a: Reinstalling a pack whose mods are gone (added 2026-11-28)
+
+- **Problem**: the itzg FTBA script skips the install when `/data/.manifest.json` exists and
+  `/data/.ftb-installed` holds `<pack id>=<version id>`; it never checks the mods folder. The
+  mods live on the per-version+loader mods PVC, so a Remove (R5) followed by installing the
+  same pack version, or a server version change with the same pack pinned (new empty mods
+  PVC), starts a pod that logs "is ready to go", downloads nothing and crash-loops on missing
+  mods. mc-image-helper (Modrinth, CurseForge) checks that every installed file is still
+  present and is not affected.
+- **Decision** (maintainer, 2026-11-28): `ModpackSpec` gains `installMarkers`, the files in
+  which the image records a finished install. While a pack of that provider is applied, the
+  pod gets an init step `modpack-markers` that deletes those files when the active loader's
+  mods mount is empty (`lost+found` and the R5 wipe markers do not count). The image then
+  installs the pack again. Nothing else on the data volume is touched.
+- **Alternatives**: delete the markers only on Remove (misses the version change); set
+  `FTB_FORCE_REINSTALL` from the operator (needs a second restart to drop it, or reinstalls
+  with `-force` on every start).
+
 ## R6: Existing unpinned Modrinth servers (Clarification Q2)
 
 - **Decision**: an API startup sweep (repeated lazily when the Modpacks tab loads a server
