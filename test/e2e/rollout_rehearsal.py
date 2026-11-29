@@ -34,13 +34,13 @@ class Fixture(Cluster):
             "apiVersion": "gameplane.local/v1alpha1", "kind": kind,
             "metadata": {"name": name}, "spec": spec}))
 
-    def phase(self, kind, name):
+    def phase(self, kind, name, expected="Succeeded"):
         deadline = time.monotonic()+self.timeout
         while time.monotonic() < deadline:
             obj = self.get(kind, name)
             phase = obj.get("status", {}).get("phase")
-            require(phase != "Failed", f"{kind}/{name}: {obj.get('status')}")
-            if phase == "Succeeded":
+            if phase in ("Succeeded", "Failed"):
+                require(phase == expected, f"{kind}/{name}: {obj.get('status')}")
                 return obj
             time.sleep(2)
         raise Halt(f"{kind}/{name} timed out")
@@ -105,8 +105,14 @@ def run(context, prefix, join):
     cluster = Fixture(plan, SimpleNamespace(context=context, timeout=240, join=join))
     cluster.resources, cluster.previous_desired, cluster.reject_join_revision = [], None, None
     serve = "exec httpd -f -p 25565 -h /data"
-    base = {"displayName": prefix, "game": "rollout-fixture", "version": "1", "image": "busybox:1.36",
-            "command": ["sh", "-ec", "test ! -e /data/format2; "+serve],
+    # Model a wrapper that installs the build available at each boot. Keep the
+    # simulated installer channel outside the captured data roots.
+    baseline_start = ("test ! -e /data/format2; "
+                      "if test -f /mods/available-build; then cat /mods/available-build; else echo baseline; fi "
+                      "> /data/.gameplane-build-id; "+serve)
+    base = {"displayName": prefix, "game": "rollout-fixture", "version": "1",
+            "image": "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
+            "command": ["sh", "-ec", baseline_start],
             "ports": [{"name": "game", "containerPort": 25565, "protocol": "TCP", "advertise": True}],
             "security": {"runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532},
             "storage": {"size": "1Gi", "mountPath": "/data", "extra": [
@@ -127,12 +133,16 @@ def run(context, prefix, join):
         plan["baseline"] = {"revision": rev, "image": base["image"]}
         for name in (source, clone):
             cluster.baseline_ready(name, rev)
+            require(cluster.read(name, "cat", "/data/.gameplane-build-id") == "baseline",
+                    "fixture did not install the baseline writer")
             cluster.read(name, "sh", "-ec", "echo world-a > /data/marker; echo extra-a > /extra/marker; "
                          +"echo "+("source-package" if name == source else "clone-package")+" > /mods/sample.pk3; sync")
         cluster.create("Backup", plan["backup"], {"serverRef": {"name": source},
                        "repoRef": {"name": "e2e-restic-creds", "key": "repo"},
                        "powerPolicy": "stop-copy-restart", "volumePolicy": "all-data", "quiesce": False})
-        cluster.phase("backup", plan["backup"])
+        captured = cluster.phase("backup", plan["backup"])["status"]["captureManifest"]["runtime"]
+        require(captured["image"] == base["image"] and captured["imageID"] and captured["gameBuild"] == "marker:baseline",
+                "backup did not record the installed baseline writer")
         # Source and target must demonstrably differ before restoring.
         cluster.read(clone, "sh", "-ec", "echo corrupt > /data/marker; echo corrupt > /extra/marker; sync")
         cluster.create("Restore", plan["restore"], {"backupRef": {"name": plan["backup"]}, "serverRef": {"name": clone}})
@@ -141,8 +151,9 @@ def run(context, prefix, join):
             cluster.baseline_ready(name, rev)
         plan["canary"], plan["targets"] = target(cluster, clone), [target(cluster, source)]
         held_pod = cluster.get("pod", source+"-0")["metadata"]["uid"]
-        for scenario in ("compatible", "restore-required", "bad-join", "bad-image"):
-            candidate = {**base, "version": scenario}
+        held_claims = cluster.claims(cluster.server(source))
+        for scenario in ("compatible", "restore-required", "build-drift", "bad-join", "bad-image"):
+            candidate = {**base, "version": scenario, "command": ["sh", "-ec", "echo candidate > /data/.gameplane-build-id; "+serve]}
             if scenario == "restore-required":
                 candidate["command"] = ["sh", "-ec", "echo migrated > /data/format2; "+serve]
             if scenario == "bad-image":
@@ -198,12 +209,43 @@ def run(context, prefix, join):
                 if scenario == "restore-required":
                     require(cluster.read(clone, "cat", "/data/format2") == "migrated", "fixture did not migrate")
                 require(cluster.installed(base) == plan["baseline"], "rollback selected another baseline")
-                run_phase(cluster, journal, "rollback")
-                require("rollback-canary" in journal.data["receipts"], "rollback receipt missing")
+                if scenario == "build-drift":
+                    cluster.read(clone, "sh", "-ec", "echo new-upstream > /mods/available-build")
+                    try:
+                        run_phase(cluster, journal, "rollback")
+                    except Halt as exc:
+                        require("save writer mismatch: gameBuild" in str(exc), str(exc))
+                    else:
+                        raise Halt("different build under the same wrapper certified rollback")
+                    require("rollback-canary" not in journal.data["receipts"], "mismatched rollback received a receipt")
+                    cluster.read(clone, "rm", "/mods/available-build")
+                    cluster.read(clone, "sh", "-ec", "echo untouched > /data/pre-copy-marker; sync")
+                    rejected = prefix+"-different-build"
+                    cluster.create("Restore", rejected, {"backupRef": {"name": plan["backup"]},
+                                                         "serverRef": {"name": clone}})
+                    failed = cluster.phase("restores.gameplane.local", rejected, expected="Failed")
+                    require(failed["status"]["recoveryPlan"]["runtimeCompatibility"] == "Mismatch"
+                            and "restore.gameplane.local/authorized-worker" not in failed["metadata"].get("annotations", {}),
+                            "restore granted a writer on an incompatible installed build")
+                    command([*cluster.k, "delete", "restores.gameplane.local", rejected, "--wait", "--timeout=180s"],
+                            timeout=190)
+                    # Boot the clone with the original installer and verify the failed
+                    # restore never deleted data that was absent from the snapshot.
+                    gs = cluster.server(clone)
+                    cluster.patch(gs, {"/spec/suspend": True})
+                    cluster.wait_server(clone, gs["metadata"]["uid"], rev, suspended=True)
+                    cluster.patch(cluster.server(clone), {"/spec/suspend": False})
+                    cluster.baseline_ready(clone, rev)
+                    require(cluster.read(clone, "cat", "/data/pre-copy-marker") == "untouched",
+                            "refused restore wrote to the clone")
+                else:
+                    run_phase(cluster, journal, "rollback")
+                    require("rollback-canary" in journal.data["receipts"], "rollback receipt missing")
                 if scenario == "restore-required":
                     cluster.read(clone, "test", "!", "-e", "/data/format2")
                     cluster.resources.append(("restores.gameplane.local", "gp-rollback-"+digest[:20]))
             require(held_pod == cluster.get("pod", source+"-0")["metadata"]["uid"], "canary rolled a fleet member")
+            require(held_claims == cluster.claims(cluster.server(source)), "canary changed source PVCs")
             print(json.dumps({"scenario": scenario, "observations": journal.data}, sort_keys=True), flush=True)
             journal.release()
             command([*cluster.k, "delete", "configmap", journal.name])

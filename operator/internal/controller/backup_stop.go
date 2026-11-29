@@ -18,17 +18,18 @@ import (
 // This record lives on the arbitration object, including during orphan transfer.
 // Admitted is persisted atomically with ownership; Stopping precedes any stop RPC.
 type stoppedBackup struct {
-	Stage          string                    `json:"stage"`
-	WasRunning     bool                      `json:"wasRunning"`
-	Generation     int64                     `json:"generation"`
-	Suspend        bool                      `json:"suspend"`
-	Idle           string                    `json:"idle,omitempty"`
-	Restart        string                    `json:"restart,omitempty"`
-	Wake           string                    `json:"wake,omitempty"`
-	WorkloadUID    types.UID                 `json:"workloadUID,omitempty"`
-	OriginalPodUID types.UID                 `json:"originalPodUID,omitempty"`
-	Deadline       string                    `json:"deadline,omitempty"`
-	Claims         []v1.BackupVolumeCoverage `json:"claims,omitempty"`
+	Stage          string                      `json:"stage"`
+	WasRunning     bool                        `json:"wasRunning"`
+	Generation     int64                       `json:"generation"`
+	Suspend        bool                        `json:"suspend"`
+	Idle           string                      `json:"idle,omitempty"`
+	Restart        string                      `json:"restart,omitempty"`
+	Wake           string                      `json:"wake,omitempty"`
+	WorkloadUID    types.UID                   `json:"workloadUID,omitempty"`
+	OriginalPodUID types.UID                   `json:"originalPodUID,omitempty"`
+	Runtime        *v1.RecoveryRuntimeIdentity `json:"runtime,omitempty"`
+	Deadline       string                      `json:"deadline,omitempty"`
+	Claims         []v1.BackupVolumeCoverage   `json:"claims,omitempty"`
 }
 
 func newStoppedBackup(gs *v1.GameServer) *stoppedBackup {
@@ -57,11 +58,12 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 	if s.Stage == "Admitted" {
 		// Select coverage before the first stop; failures cannot interrupt a running game.
 		if b.Spec.VolumePolicy == "all-data" {
-			m, err := recoveryLayout(ctx, r.backupAPIReader(), gs)
+			m, err := captureRecoveryLayout(ctx, r.backupAPIReader(), gs)
 			if err != nil {
 				return false, fmt.Errorf("%w: %w", errBackupSourceChanged, err)
 			}
 			s.Claims = m.Volumes
+			s.Runtime = m.Runtime
 		} else {
 			s.Claims = []v1.BackupVolumeCoverage{{ClaimName: gs.Name + "-data", Included: true}}
 		}
@@ -75,6 +77,17 @@ func (r *BackupReconciler) prepareStoppedBackup(ctx context.Context, b *v1.Backu
 				return false, fmt.Errorf("%w: original pod owner", errBackupSourceChanged)
 			}
 			s.OriginalPodUID = pod.UID
+			if b.Spec.VolumePolicy == "all-data" {
+				// Bind the writer to the same Pod UID we are about to drain.
+				s.Runtime = &v1.RecoveryRuntimeIdentity{}
+				for _, claim := range s.Claims {
+					if claim.LogicalName == "primary" {
+						if game, _ := podGameImage(&pod, &ss, claim.ClaimName, claim.ClaimUID); game != nil {
+							s.Runtime.Image, s.Runtime.ImageID = game.Image, game.ImageID
+						}
+					}
+				}
+			}
 		}
 		s.WorkloadUID = ss.UID
 		s.Deadline = b.Annotations[backupPreparationDeadlineAnnotation]

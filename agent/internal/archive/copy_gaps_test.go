@@ -51,6 +51,23 @@ func TestRunCopyRejectsBadConfig(t *testing.T) {
 	}
 }
 
+func TestUploadRefusesSameWrapperDifferentInstalledBuild(t *testing.T) {
+	targets := t.TempDir()
+	primary := filepath.Join(targets, "primary")
+	if err := os.Mkdir(primary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(primary, ".gameplane-build-id"), []byte("build-b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCopyBuild(targets, "marker:build-a"); err == nil {
+		t.Fatal("accepted a different installed writer before upload copy")
+	}
+	if err := checkCopyBuild(targets, "marker:build-b"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReportCopyCleanRunExitsZero(t *testing.T) {
 	term := filepath.Join(t.TempDir(), "termination-log")
 	var stderr bytes.Buffer

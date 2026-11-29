@@ -754,7 +754,14 @@ export interface ServerEvent {
   count: number;
 }
 
+export interface RecoveryRuntimeIdentity {
+  image?: string;
+  imageID?: string;
+  gameBuild?: string;
+}
+
 export interface BackupCaptureManifest {
+  runtime?: RecoveryRuntimeIdentity;
   formatVersion?: number;
   volumePolicy?: "primary-only" | "all-data";
   templateName?: string;
@@ -843,6 +850,7 @@ export interface RestoreUploadSpec {
 
 // Manifest fields shown before an upload restore is confirmed.
 export interface ArchiveManifestSummary {
+  runtime?: RecoveryRuntimeIdentity;
   formatVersion?: number;
   cluster?: string;
   namespace?: string;
@@ -873,6 +881,8 @@ export interface Restore {
   };
   status?: {
     recoveryPlan?: {
+      runtime?: RecoveryRuntimeIdentity;
+      runtimeCompatibility?: "Unknown" | "Verified" | "Mismatch";
       backupUID: string;
       manifestDigest: string;
       targetUID: string;

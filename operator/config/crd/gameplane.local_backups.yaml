@@ -218,6 +218,23 @@ spec:
                   recordedAt:
                     format: date-time
                     type: string
+                  runtime:
+                    description: Runtime records the game image and available installed-build
+                      evidence.
+                    properties:
+                      gameBuild:
+                        description: GameBuild identifies the installed game independently
+                          of its wrapper image.
+                        type: string
+                      image:
+                        description: Image is the game container's image reference,
+                          including a server override.
+                        type: string
+                      imageID:
+                        description: ImageID is the runtime's opaque image identifier
+                          for the observed game container.
+                        type: string
+                    type: object
                   serverUID:
                     type: string
                   state:

@@ -42,6 +42,9 @@ var Version = "dev"
 
 // main is the entrypoint for the Gameplane sidecar agent process.
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "recovery-build" {
+		os.Exit(recoveryBuild(os.Args[2:], os.Stdout, os.Stderr, "/dev/termination-log"))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "archive-worker" {
 		os.Exit(archive.Main(context.Background(), os.Args[2:], os.Stderr))
 	}

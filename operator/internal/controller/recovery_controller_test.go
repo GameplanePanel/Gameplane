@@ -83,7 +83,7 @@ func TestRecoveryLayoutIncludesDataAndSeparateMods(t *testing.T) {
 }
 
 func TestRecoveryPreflightFailsBeforeSuspension(t *testing.T) {
-	for _, mutation := range []string{"missing", "replaced", "path", "traversal", "duplicate", "downgrade"} {
+	for _, mutation := range []string{"missing", "replaced", "path", "traversal", "duplicate", "downgrade", "clone shares source claim", "image mismatch"} {
 		t.Run(mutation, func(t *testing.T) {
 			c, gs, b, rs := recoveryFixture(t)
 			switch mutation {
@@ -122,6 +122,13 @@ func TestRecoveryPreflightFailsBeforeSuspension(t *testing.T) {
 				b.Status.CaptureManifest.Volumes = append(b.Status.CaptureManifest.Volumes, b.Status.CaptureManifest.Volumes[0])
 			case "downgrade":
 				b.Status.CaptureManifest = nil
+			case "clone shares source claim":
+				b.Status.CaptureManifest.ServerUID = "source-server"
+				for i := range b.Status.CaptureManifest.Volumes {
+					b.Status.CaptureManifest.Volumes[i].ClaimName = "source-" + b.Status.CaptureManifest.Volumes[i].LogicalName
+				}
+			case "image mismatch":
+				b.Status.CaptureManifest.Runtime = &v1.RecoveryRuntimeIdentity{Image: "wrapper:previous"}
 			}
 			if err := c.Status().Update(t.Context(), b); err != nil {
 				t.Fatal(err)
@@ -214,6 +221,35 @@ func TestRecoveryAntiDowngradeAndConsistency(t *testing.T) {
 		t.Fatal("legacy primary restore rejected")
 	}
 }
+
+func TestPrimaryRestoreSnapshotPinReportsUnknownRuntime(t *testing.T) {
+	c, _, b, rs := recoveryFixture(t)
+	b.Spec.VolumePolicy = ""
+	b.Annotations = nil
+	if err := c.Update(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	b.Status.CaptureManifest = nil
+	if err := c.Status().Update(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	rs.Status.SnapshotID = ""
+	if err := c.Status().Update(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	r := &RestoreReconciler{Client: c, APIReader: c, Scheme: c.Scheme()}
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(rs)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(rs), rs); err != nil {
+		t.Fatal(err)
+	}
+	condition := meta.FindStatusCondition(rs.Status.Conditions, "RuntimeCompatible")
+	if rs.Status.SnapshotID != b.Status.SnapshotID || rs.Status.RecoveryPlan != nil || condition == nil || condition.Status != metav1.ConditionUnknown {
+		t.Fatalf("unexpected primary restore admission: %+v", rs.Status)
+	}
+}
+
 func TestStoppedOwnerSurvivesRestartAndForceDeletion(t *testing.T) {
 	for _, stage := range []string{"Admitted", "Stopping", "Drained"} {
 		t.Run(stage, func(t *testing.T) {
@@ -973,8 +1009,21 @@ func TestStoppedBackupWorkerRetryCancellationAcrossReconcile(t *testing.T) {
 }
 
 func TestRecoveryRestoreGateRetryAndCancelledWriter(t *testing.T) {
+	checkPreparedRestoreGate(t, "marker:build-a")
+}
+
+func TestRecoveryRestoreRefusesIncompatiblePreparedWorker(t *testing.T) {
+	checkPreparedRestoreGate(t, "marker:build-b")
+}
+
+func checkPreparedRestoreGate(t *testing.T, workerBuild string) {
+	t.Helper()
 	c, gs, b, rs := recoveryFixture(t)
-	r := &RestoreReconciler{Client: c, APIReader: c, Scheme: c.Scheme()}
+	r := &RestoreReconciler{Client: c, APIReader: c, Scheme: c.Scheme(), AgentImage: "agent"}
+	b.Status.CaptureManifest.Runtime.GameBuild = "marker:build-a"
+	if err := c.Status().Update(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.preflightRecovery(t.Context(), rs, b, gs); err != nil {
 		t.Fatal(err)
 	}
@@ -983,6 +1032,15 @@ func TestRecoveryRestoreGateRetryAndCancelledWriter(t *testing.T) {
 	}
 	if claimed, err := r.claimRestoreTarget(t.Context(), rs, gs); err != nil || !claimed {
 		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	var workload appsv1.StatefulSet
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(gs), &workload); err != nil {
+		t.Fatal(err)
+	}
+	*workload.Spec.Replicas = 0
+	workload.Annotations = map[string]string{restoreGuardAnnotation: restoreIdentityJSON(rs.Name, rs.UID)}
+	if err := c.Update(t.Context(), &workload); err != nil {
+		t.Fatal(err)
 	}
 	tmpl, err := effectiveGameTemplate(t.Context(), c, gs)
 	if err != nil {
@@ -997,15 +1055,31 @@ func TestRecoveryRestoreGateRetryAndCancelledWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "restore-one", Namespace: gs.Namespace, UID: "restore-one", Labels: map[string]string{restoreUIDLabel: string(rs.UID)}, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}}, Spec: spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}}
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: recoveryBuildContainer, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: "v1 " + workerBuild + "\n"}}}}
 	pod.Spec.NodeName = "node"
 	if err := c.Create(t.Context(), pod); err != nil {
 		t.Fatal(err)
 	}
+	key := client.ObjectKey{Namespace: gs.Namespace, Name: restoreStartName(rs)}
+	var gate corev1.ConfigMap
+	if workerBuild != b.Status.CaptureManifest.Runtime.GameBuild {
+		if ready, err := r.authorizeRecoveryRestore(t.Context(), rs, b, gs, job); ready || err == nil || !strings.Contains(err.Error(), "installed game build differs") {
+			t.Fatalf("authorized incompatible worker: %v %v", ready, err)
+		}
+		if err := c.Get(t.Context(), key, &gate); err != nil {
+			t.Fatal(err)
+		}
+		if gate.Data[backupStartTokenKey] != "" || rs.Annotations[restoreAuthorizedAnnotation] != "" || rs.Status.RecoveryPlan.RuntimeCompatibility != "Mismatch" {
+			t.Fatal("incompatible prepared worker obtained a grant or lost the compatibility diagnostic")
+		}
+		return
+	}
 	if ready, err := r.authorizeRecoveryRestore(t.Context(), rs, b, gs, job); err != nil || !ready {
 		t.Fatalf("authorization: %v %v", ready, err)
 	}
-	key := client.ObjectKey{Namespace: gs.Namespace, Name: restoreStartName(rs)}
-	var gate corev1.ConfigMap
+	if rs.Status.RecoveryPlan.Runtime.GameBuild != "marker:build-a" || rs.Status.RecoveryPlan.RuntimeCompatibility != "Unknown" {
+		t.Fatalf("wrong admitted target evidence for a mutable image: %+v", rs.Status.RecoveryPlan)
+	}
 	if err := c.Get(t.Context(), key, &gate); err != nil {
 		t.Fatal(err)
 	}

@@ -647,6 +647,8 @@ func main() {
 		Clientset:                kubernetes.NewForConfigOrDie(mgr.GetConfig()),
 		AgentClient:              agentClient,
 		ResticImage:              resticImage,
+		AgentImage:               agentImage,
+		AgentImagePullPolicy:     corev1.PullPolicy(agentImagePullPolicy),
 		BackupResources:          backupResources,
 		GameWorkloadPolicy:       gameWorkloadPolicy,
 		JobBackoffLimit:          &backupJobBackoff32,

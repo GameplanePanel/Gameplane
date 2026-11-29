@@ -121,6 +121,9 @@ type BackupReconciler struct {
 	// operator flag so air-gapped installs can point it at a private
 	// registry mirror. Empty falls back to DefaultResticImage.
 	ResticImage string
+	// AgentImage is the operator-selected image for inspecting installed builds.
+	AgentImage           string
+	AgentImagePullPolicy corev1.PullPolicy
 	// BackupResources replaces resources for backup/init and repository cleanup
 	// workers. Nil uses defaults; an explicit empty object clears them.
 	BackupResources    *corev1.ResourceRequirements
@@ -1129,6 +1132,7 @@ func (r *BackupReconciler) buildBackupPodSpec(b *gameplanev1alpha1.Backup, tmpl 
 	}
 	if b.Spec.VolumePolicy == "all-data" && b.Status.CaptureManifest != nil {
 		recoveryWorkerVolumes(&spec, b.Status.CaptureManifest.Volumes, true)
+		addRecoveryBuildReader(&spec, r.AgentImage, r.AgentImagePullPolicy, true)
 		roots := []string{"backup"}
 		for _, volume := range b.Status.CaptureManifest.Volumes {
 			if volume.Included {

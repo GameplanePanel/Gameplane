@@ -4,7 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from canary import Cluster, Halt, Journal, run_phase, selected_image, validate_module, validate_restore
+from canary import Cluster, Halt, Journal, run_phase, selected_image, validate_module, validate_restore, verify_writer
 
 
 def metadata(name):
@@ -26,6 +26,10 @@ class Fleet:
         self.admissions = []
         self.restores = []
         self.volume_suffix = ""
+        self.writers = {lane: {"image": self.plan[lane]["image"], "imageID": "cri:"+lane, "gameBuild": "marker:"+lane}
+                        for lane in ("baseline", "candidate")}
+        self.captured = dict(self.writers["baseline"])
+        self.overrides = {}
 
     def server(self, name):
         return {"metadata": {**metadata(name), "uid": self.uid[name]},
@@ -50,11 +54,12 @@ class Fleet:
             return {"metadata": metadata(name), "spec": {"serverRef": {"name": "source"}},
                     "status": {"phase": "Succeeded", "snapshotID": "snapshot", "captureManifest": {
                         "formatVersion": 2, "volumePolicy": "all-data", "serverUID": "source-uid",
-                        "quiesceOutcome": "already-stopped", "templateRevision": "a"*64, "volumes": coverage("source")}}}
+                        "quiesceOutcome": "already-stopped", "templateRevision": "a"*64, "volumes": coverage("source"),
+                        "runtime": dict(self.captured)}}}
         return {"metadata": metadata(name), "spec": {"serverRef": {"name": "clone"}, "backupRef": {"name": "bk"}},
                 "status": {"phase": "Succeeded", "snapshotID": "snapshot", "recoveryPlan": {"backupUID": "bk-uid",
                            "targetUID": "clone-uid", "templateRevision": "a"*64, "manifestDigest": "manifest",
-                           "volumes": coverage("clone")}}}
+                           "volumes": coverage("clone"), "runtimeCompatibility": "Unknown"}}}
 
     def pins(self, lane):
         if lane != self.lane:
@@ -75,13 +80,20 @@ class Fleet:
         assert self.uid[name] == uid and self.running[name] == revision and self.suspend[name] == suspended
         return self.server(name)
 
-    def probe(self, target, gs, pins):
+    def verify_running_writer(self, gs, pins, expected):
+        lane = "baseline" if pins == self.plan["baseline"] else "candidate"
+        writer = self.overrides.get((gs["metadata"]["name"], lane), self.writers[lane])
+        verify_writer(writer, pins["image"], expected)
+
+    def probe(self, target, gs, pins, expected=None):
         name = target["name"]
         if name == self.fail_join:
             raise Halt("registration reached PARTIAL only")
         if pins == self.plan["baseline"] and self.world[name] != 1:
             raise Halt("older engine cannot load format 2")
-        return {"serverUID": self.uid[name], "pvcs": self.claims(gs), "join": "JOINED", "save": "ack"}
+        lane = "baseline" if pins == self.plan["baseline"] else "candidate"
+        writer = verify_writer(self.writers[lane], pins["image"], expected)
+        return {"serverUID": self.uid[name], "pvcs": self.claims(gs), "runtime": writer, "join": "JOINED", "save": "ack"}
 
     def restore(self, name, backup, restore_name):
         assert self.suspend[name]
@@ -113,10 +125,10 @@ class Tests(unittest.TestCase):
     def test_bad_image_after_admission_halts_before_fleet(self):
         fleet, journal = self.setup_fleet()
         original_probe = fleet.probe
-        def check(target, gs, pins):
+        def check(target, gs, pins, expected=None):
             if pins == fleet.plan["candidate"]:
                 raise Halt("candidate image cannot boot")
-            return original_probe(target, gs, pins)
+            return original_probe(target, gs, pins, expected)
         fleet.probe = check
         with self.assertRaisesRegex(Halt, "cannot boot"):
             run_phase(fleet, journal, "canary")
@@ -150,6 +162,86 @@ class Tests(unittest.TestCase):
         backup["status"]["captureManifest"]["volumes"][-1]["classification"] = "unclassified"
         with self.assertRaises(Halt):
             validate_restore(backup, restore, fleet.server("source"), fleet.server("clone"))
+
+    def test_unobserved_backup_or_different_restored_writer_halts_before_admission(self):
+        fleet = Fleet("compatible")
+        backup, restore = fleet.get("backup", "bk"), fleet.get("restore", "restore")
+        for key in ("imageID", "gameBuild"):
+            changed = deepcopy(backup)
+            del changed["status"]["captureManifest"]["runtime"][key]
+            with self.assertRaisesRegex(Halt, "unknown"):
+                validate_restore(changed, restore, fleet.server("source"), fleet.server("clone"))
+        fleet, journal = self.setup_fleet()
+        fleet.writers["baseline"]["imageID"] = "another-image"
+        with self.assertRaisesRegex(Halt, "imageID"):
+            run_phase(fleet, journal, "canary")
+        self.assertFalse(fleet.admissions)
+
+    def test_registry_pin_and_cri_id_are_compared_independently(self):
+        pin = "game@sha256:"+"a"*64
+        writer = {"image": pin, "imageID": "docker-pullable://registry/game@sha256:"+"b"*64, "gameBuild": "marker:a"}
+        for image_id in ("registry/game@sha256:"+"b"*64, "containerd://sha256:"+"c"*64):
+            verify_writer({**writer, "imageID": image_id}, pin, writer)
+        with self.assertRaisesRegex(Halt, "imageID"):
+            verify_writer({**writer, "imageID": "registry/game@sha256:"+"d"*64}, pin, writer)
+
+    def test_live_writer_is_read_from_the_agents_primary_mount(self):
+        cluster = object.__new__(Cluster)
+        cluster.k = ["kubectl"]
+        pod = {"metadata": metadata("clone-0"), "spec": {"containers": [
+            {"name": "game", "image": "game:1"}, {"name": "agent", "volumeMounts": [
+                {"name": "agent-tls", "mountPath": "/tls"}, {"name": "data", "mountPath": "/palworld"}]}]},
+            "status": {"containerStatuses": [{"name": "game", "imageID": "cri://x"}]}}
+        with patch("canary.command", return_value="steam:123:456") as execute:
+            self.assertEqual(cluster.writer(pod), {"image": "game:1", "imageID": "cri://x", "gameBuild": "steam:123:456"})
+        execute.assert_called_once_with(["kubectl", "exec", "pod/clone-0", "-c", "agent", "--",
+                                         "/agent", "recovery-build", "/palworld"])
+
+    def test_same_wrapper_different_build_cannot_certify_rollback(self):
+        for mode in ("compatible", "restore-required"):
+            with self.subTest(mode=mode):
+                fleet, journal = self.setup_fleet(mode)
+                run_phase(fleet, journal, "canary")
+                fleet.lane = "baseline"
+                fleet.writers["baseline"]["gameBuild"] = "marker:new-install"
+                with self.assertRaisesRegex(Halt, "gameBuild"):
+                    run_phase(fleet, journal, "rollback")
+                self.assertNotIn("rollback-canary", journal.data["receipts"])
+                self.assertEqual({name for name, _ in fleet.admissions}, {"clone"})
+
+    def test_candidate_requalification_and_resumption_use_the_qualified_build(self):
+        fleet, journal = self.setup_fleet()
+        run_phase(fleet, journal, "canary")
+        fleet.lane = "baseline"
+        run_phase(fleet, journal, "rollback")
+        fleet.lane = "candidate"
+        fleet.writers["candidate"]["gameBuild"] = "marker:changed"
+        with self.assertRaisesRegex(Halt, "gameBuild"):
+            run_phase(fleet, journal, "promote")
+        self.assertNotIn("requalified-canary", journal.data["receipts"])
+        fleet.writers["candidate"]["gameBuild"] = "marker:candidate"
+        fleet.fail_join = "source"
+        with self.assertRaisesRegex(Halt, "PARTIAL"):
+            run_phase(fleet, journal, "promote")
+        fleet.writers["candidate"]["gameBuild"] = "marker:changed-again"
+        with self.assertRaisesRegex(Halt, "gameBuild"):
+            run_phase(fleet, journal, "promote")
+        self.assertNotIn(("other", "candidate"), fleet.admissions)
+        del journal.data["receipts"]["rollback-canary"]["runtime"]
+        with self.assertRaisesRegex(Halt, "unknown"):
+            run_phase(fleet, journal, "promote")
+
+    def test_drifted_source_stays_on_its_old_revision(self):
+        fleet, journal = self.setup_fleet()
+        run_phase(fleet, journal, "canary")
+        fleet.lane = "baseline"
+        run_phase(fleet, journal, "rollback")
+        fleet.lane = "candidate"
+        fleet.overrides[("source", "baseline")] = {**fleet.captured, "gameBuild": "marker:another-world-writer"}
+        with self.assertRaisesRegex(Halt, "gameBuild"):
+            run_phase(fleet, journal, "promote")
+        self.assertNotIn(("source", "candidate"), fleet.admissions)
+        self.assertNotIn(("other", "candidate"), fleet.admissions)
 
     def test_signed_digest_and_version_fail_closed(self):
         digest = "sha256:"+"a"*64
@@ -197,6 +289,7 @@ class Tests(unittest.TestCase):
         status = {"containerStatuses": [{"name": "game", "imageID": "image", "containerID": "container"}]}
         pods = iter([{"metadata": metadata("first"), "status": status}, {"metadata": metadata("replacement"), "status": status}])
         cluster.pod = lambda *_: next(pods)
+        cluster.writer = lambda _: {"image": "image", "imageID": "image", "gameBuild": "marker:fixture"}
         with patch("canary.command", return_value="ok"):
             with self.assertRaisesRegex(Halt, "identity changed"):
                 cluster.probe(target, gs, {"revision": "a"*64, "image": "image"})

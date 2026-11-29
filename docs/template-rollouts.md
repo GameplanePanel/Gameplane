@@ -142,10 +142,14 @@ changes. Restoring data may be necessary, and compatibility is game-specific.
 Backups remain data backups, not automatic runtime rollback bundles. Record the
 effective digest, immutable image reference and server configuration with your
 backup procedure. Legacy primary-only Restic restores use the target's current effective layout.
-V2 all-data Restic restores pin the capture template digest, selected version and
-logical volume paths; an incompatible target fails preflight before any stop or
-write. They restore included data/mod roots only and report excluded rebuildable
-content as reconstruction prerequisites. CSI
+V2 all-data Restic restores pin the capture template digest, selected version
+and logical volume paths. New captures also record the game container image,
+its observed image ID when available, and any supported installed build ID.
+Inspect `status.captureManifest.runtime` on the Backup and
+`status.recoveryPlan.runtimeCompatibility` on the Restore. A known mismatch
+blocks copying. A legacy or incomplete observation leaves the writer unknown.
+Restores copy included data/mod roots and report excluded rebuildable content
+as reconstruction prerequisites. CSI
 restores copy the source server's effective template at restore planning time,
 not necessarily its template at backup time. Select a compatible Module version
 and `OnRequest` policy before recovery if automatic adoption would be unsafe.
@@ -177,6 +181,25 @@ records all owned claims around every adoption and compares marker and game
 save command output exactly. Use a trusted plan with argument arrays that
 check the actual data in each listed claim. A server's checks must account for
 every retained claim. Use the server name in each real claim name.
+
+The rollout needs an identifiable installation on both the baseline and
+candidate. Its agent reads a supported Steam app manifest or the installer's
+`.gameplane-build-id` in the primary data root. A custom installer should
+write that file after each successful installation or update, using the exact
+installed build or artifact identifier. Verify that the agent in the Pod can
+report it. Substitute the primary volume's actual agent mount path.
+
+```sh
+kubectl -n games exec survival-clone-0 -c agent -- /agent recovery-build /data
+```
+
+Retain the game artifacts as well as the signed wrapper image. For games
+that update through Steam at boot, use a supported pinned depot or archived
+installation when the game distributor permits it. If the installer only
+offers the latest build, keep the original PVCs offline and restore the
+backup onto a dedicated clone for a separately approved migration. A clone
+with no pre-copy writer can still qualify after boot if its observed writer
+matches the capture. Missing build evidence leaves automatic promotion blocked.
 
 An example plan for three Minecraft servers, each with only its primary PVC:
 
@@ -211,22 +234,26 @@ python3 hack/rollout/canary.py promote "${opts[@]}"
 ```
 
 Preflight verifies the installed baseline and full inventory across namespaces.
-The canary must boot, join and save on its restored old data, adopt the exact
-candidate revision, then join, validate markers and save again. A compatible
-rollback must boot the baseline on the migrated save. For `restore-required`,
+Before admitting the candidate, the runner matches the booted clone's image
+and installed build to the backup, joins, checks the restored markers and saves.
+The first successful candidate probe records its own writer. A compatible
+rollback must boot the captured writer on the migrated save. For `restore-required`,
 the runner requests a suspended baseline and waits for its pod to disappear
 before restoring the original snapshot and starting it. The
 production targets stay on the baseline throughout this rehearsal. Promotion
 requalifies the candidate on the clone and admits one fleet member at a time.
-Each member must retain its PVCs and pass the same join, marker and save checks.
+Each member must start on the expected baseline, retain its PVCs, run the
+qualified candidate build and pass the same join, marker and save checks.
 
-Progress, active target, PVC UIDs, image, revision and individual receipts
+Progress, active target, PVC UIDs, image IDs, installed builds, revisions and receipts
 live in a namespace ConfigMap named `gp-rollout-<module-name-hash>`.
 Resource-version updates serialize runs independently of the GameServer owner.
 After a failure, inspect the journal and target before retrying the same phase
 with the same plan. After a runner crash, verify that process has exited before
 supplying its exact recorded token with `--recover-owner`. Archive the completed
-journal before deleting it to start a different plan. Restrict this runner to
+journal before deleting it to start a different plan. Archive an old journal
+that lacks writer evidence and start a fresh rehearsal with a backup that records it.
+Restrict this runner to
 trusted release operators: it reads cluster-wide GameServers and module state,
 reads namespaced pods/workloads/PVCs, patches named GameServers, creates clone
 Restores and journal ConfigMaps, and uses namespaced pod exec and port-forward.

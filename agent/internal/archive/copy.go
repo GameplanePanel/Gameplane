@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/GameplanePanel/gameplane/agent/internal/recoverybuild"
 )
 
 const (
@@ -58,12 +60,31 @@ func runCopy(opts Options, getenv func(string) string, stderr io.Writer) int {
 	if err != nil {
 		return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error()}, stderr)
 	}
+	if expected := getenv("ARCHIVE_SOURCE_GAME_BUILD"); expected != "" {
+		if err := checkCopyBuild(targetsDir, expected); err != nil {
+			return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error()}, stderr)
+		}
+	}
 	copied, err := copyVolumes(filepath.Join(cfg.StagingDir, "unpacked"), targetsDir, cfg.Volumes)
 	res := copyResult{CopiedVolumes: copied}
 	if err != nil {
 		res.Error = truncateError(err.Error())
 	}
 	return reportCopy(opts, res, stderr)
+}
+
+// Check before emptying any target volume, including volumes ordered before primary.
+func checkCopyBuild(targets, expected string) error {
+	build, err := recoverybuild.Inspect(filepath.Join(targets, "primary"))
+	if err != nil {
+		return fmt.Errorf("inspect target game build: %w", err)
+	}
+	kind, _, _ := strings.Cut(build, ":")
+	sourceKind, _, _ := strings.Cut(expected, ":")
+	if build != "" && kind == sourceKind && build != expected {
+		return fmt.Errorf("target game build %q differs from archive build %q", build, expected)
+	}
+	return nil
 }
 
 // reportCopy writes the termination message and returns the exit code.

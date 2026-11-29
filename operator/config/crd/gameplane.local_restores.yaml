@@ -243,6 +243,31 @@ spec:
                     type: string
                   manifestDigest:
                     type: string
+                  runtime:
+                    description: Runtime records the target evidence available before
+                      copying.
+                    properties:
+                      gameBuild:
+                        description: GameBuild identifies the installed game independently
+                          of its wrapper image.
+                        type: string
+                      image:
+                        description: Image is the game container's image reference,
+                          including a server override.
+                        type: string
+                      imageID:
+                        description: ImageID is the runtime's opaque image identifier
+                          for the observed game container.
+                        type: string
+                    type: object
+                  runtimeCompatibility:
+                    description: RuntimeCompatibility is Unknown when either the image
+                      or installed build lacks evidence.
+                    enum:
+                    - Unknown
+                    - Verified
+                    - Mismatch
+                    type: string
                   targetUID:
                     type: string
                   templateRevision:
@@ -339,6 +364,24 @@ spec:
                         type: string
                       namespace:
                         type: string
+                      runtime:
+                        description: |-
+                          RecoveryRuntimeIdentity identifies the writer independently of the template version.
+                          Missing observations are unknown, including in older recovery manifests.
+                        properties:
+                          gameBuild:
+                            description: GameBuild identifies the installed game independently
+                              of its wrapper image.
+                            type: string
+                          image:
+                            description: Image is the game container's image reference,
+                              including a server override.
+                            type: string
+                          imageID:
+                            description: ImageID is the runtime's opaque image identifier
+                              for the observed game container.
+                            type: string
+                        type: object
                       serverName:
                         type: string
                       serverUID:
