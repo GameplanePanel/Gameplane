@@ -16,7 +16,7 @@ func TestRunCopyReportsMissingStagedVolume(t *testing.T) {
 	code := runCopy(Options{TerminationLog: term}, gapEnv(map[string]string{
 		"ARCHIVE_COPY_VOLUMES": "world",
 		"ARCHIVE_STAGING_DIR":  t.TempDir(),
-	}), &stderr)
+	}), &stderr, t.TempDir())
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -39,7 +39,7 @@ func TestRunCopyReportsMissingStagedVolume(t *testing.T) {
 func TestRunCopyRejectsBadConfig(t *testing.T) {
 	term := filepath.Join(t.TempDir(), "termination-log")
 	var stderr bytes.Buffer
-	if code := runCopy(Options{TerminationLog: term}, gapEnv(nil), &stderr); code != 1 {
+	if code := runCopy(Options{TerminationLog: term}, gapEnv(nil), &stderr, t.TempDir()); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 	raw, err := os.ReadFile(term)
@@ -65,6 +65,44 @@ func TestUploadRefusesSameWrapperDifferentInstalledBuild(t *testing.T) {
 	}
 	if err := checkCopyBuild(targets, "marker:build-b"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUploadChecksPrimaryBuildBeforeCopyingAnyVolume(t *testing.T) {
+	for _, tc := range []struct{ name, marker, reason string }{
+		{"different", "build-b", "differs from archive build"},
+		{"unreadable", "invalid marker", "inspect target game build"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			targets, staging := t.TempDir(), t.TempDir()
+			for _, volume := range []string{"world", "primary"} {
+				if err := os.Mkdir(filepath.Join(targets, volume), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(staging, "unpacked", "volumes", volume), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			marker := filepath.Join(targets, "world", "existing-save")
+			if err := os.WriteFile(marker, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(targets, "primary", ".gameplane-build-id"), []byte(tc.marker), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			options := Options{TerminationLog: filepath.Join(t.TempDir(), "report")}
+			var stderr bytes.Buffer
+			code := runCopy(options, gapEnv(map[string]string{
+				"ARCHIVE_COPY_VOLUMES": "world,primary", "ARCHIVE_STAGING_DIR": staging,
+				"ARCHIVE_SOURCE_GAME_BUILD": "marker:build-a",
+			}), &stderr, targets)
+			if code != 1 || !strings.Contains(stderr.String(), tc.reason) {
+				t.Fatalf("exit %d, stderr %q", code, stderr.String())
+			}
+			if data, err := os.ReadFile(marker); err != nil || string(data) != "original" {
+				t.Fatalf("copy changed the save in the first volume: %q, %v", data, err)
+			}
+		})
 	}
 }
 

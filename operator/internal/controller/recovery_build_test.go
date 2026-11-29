@@ -13,7 +13,7 @@ func TestRecoveryBuildReaderMountsOnlyPrimaryReadOnly(t *testing.T) {
 		{LogicalName: "extra", Included: true, ClaimName: "extra", SnapshotRoot: "/volumes/extra"},
 		{LogicalName: "primary", Included: true, ClaimName: "game-data", SnapshotRoot: "/volumes/primary"},
 	}
-	b := &v1.Backup{}
+	b := &v1.Backup{Spec: v1.BackupSpec{RepoRef: &v1.SecretKeySelector{Name: "repo"}}}
 	b.Spec.VolumePolicy = "all-data"
 	b.Status.CaptureManifest = &v1.BackupCaptureManifest{Volumes: volumes}
 	rs := &v1.Restore{}

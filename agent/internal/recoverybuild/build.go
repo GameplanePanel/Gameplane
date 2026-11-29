@@ -113,20 +113,27 @@ func readRegular(dir *os.File, name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := verifyRegular(dir, name, info, int64(len(data))); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func verifyRegular(dir *os.File, name string, info os.FileInfo, sizeRead int64) error {
 	// Installers can replace the file atomically without changing our open inode.
 	current, err := openAt(int(dir.Fd()), name, 0)
 	if err != nil {
-		return nil, fmt.Errorf("%s disappeared or changed during inspection", name)
+		return fmt.Errorf("%s disappeared or changed during inspection: %w", name, err)
 	}
 	defer func() { _ = current.Close() }()
 	linked, err := current.Stat()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if !os.SameFile(info, linked) || int64(len(data)) != info.Size() || linked.Size() != info.Size() || !linked.ModTime().Equal(info.ModTime()) {
-		return nil, fmt.Errorf("%s changed during inspection", name)
+	if !os.SameFile(info, linked) || sizeRead != info.Size() || linked.Size() != info.Size() || !linked.ModTime().Equal(info.ModTime()) {
+		return fmt.Errorf("%s changed during inspection", name)
 	}
-	return data, nil
+	return nil
 }
 
 // Steam writes a quoted KeyValues document. Only scalar fields directly in

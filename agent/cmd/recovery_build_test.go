@@ -32,10 +32,10 @@ func TestRecoveryBuildReportModes(t *testing.T) {
 			if tc.mode != "" {
 				args = append([]string{tc.mode}, args...)
 			}
-			report := filepath.Join(t.TempDir(), "termination")
+			reportDir := t.TempDir()
 			var out, diag bytes.Buffer
-			got := recoveryBuild(args, &out, &diag, report)
-			data, err := os.ReadFile(report)
+			got := recoveryBuild(args, &out, &diag, reportDir)
+			data, err := os.ReadFile(filepath.Join(reportDir, "termination-log"))
 			if got != tc.exit || out.String() != tc.stdout || string(data) != tc.report || (err != nil && !os.IsNotExist(err)) {
 				t.Fatalf("exit=%d, stdout=%q, report=%q (%v), stderr=%q", got, out.String(), data, err, diag.String())
 			}

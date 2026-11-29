@@ -105,3 +105,35 @@ func TestReaderRejectsLinksAndSpecialFiles(t *testing.T) {
 	}
 	expect(t, root, "", true)
 }
+
+func TestBuildMarkerMustStillIdentifyTheFileRead(t *testing.T) {
+	root := t.TempDir()
+	const markerName = ".gameplane-build-id"
+	put(t, root, markerName, "first")
+	dir, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	name := filepath.Join(root, markerName)
+	original, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRegular(dir, markerName, original, original.Size()-1); err == nil {
+		t.Fatal("accepted an incomplete read")
+	}
+	put(t, root, "new-marker", "other")
+	if err := os.Rename(filepath.Join(root, "new-marker"), name); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRegular(dir, markerName, original, original.Size()); err == nil {
+		t.Fatal("accepted a replacement with the same size")
+	}
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRegular(dir, markerName, original, original.Size()); err == nil {
+		t.Fatal("accepted a removed build marker")
+	}
+}
