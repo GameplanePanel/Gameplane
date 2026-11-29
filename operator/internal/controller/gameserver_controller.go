@@ -2076,6 +2076,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			}
 			return nil
 		}
+		preserveBaseline, err := r.preserveBaselinePodTemplate(ctx, &live, ss)
+		if err != nil {
+			return err
+		}
 		if actualReplicas > 0 && live.Annotations[annoRestoreCreatedBy] != "" {
 			claim, err := r.snapshotTargetClaim(ctx, &live)
 			if err != nil {
@@ -2084,10 +2088,6 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			if claim == nil {
 				return fmt.Errorf("CSI restore target PVC %s/%s-data is missing", live.Namespace, live.Name)
 			}
-		}
-		preserveBaseline, err := r.preserveBaselinePodTemplate(ctx, &live, ss)
-		if err != nil {
-			return err
 		}
 		// Root-override hold (spec 030, OD-4, R9): while the cluster does not
 		// allow root overrides, a stopped server that saves one is not scaled

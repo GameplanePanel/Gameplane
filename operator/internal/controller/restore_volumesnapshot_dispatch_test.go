@@ -39,11 +39,12 @@ func TestVolumeSnapshotRestoreReconcileKeepsBoundStrategy(t *testing.T) {
 				target.Status.Phase = gameplanev1alpha1.GameServerPhaseRunning
 				if state != "missing" {
 					claim := snapshotClaimFixture(target, rs.Status.SnapshotID)
-					if state == "running" {
+					switch state {
+					case "running":
 						claim.Status.Phase = corev1.ClaimBound
 						claim.Spec.VolumeName = "world-storage"
 						want = gameplanev1alpha1.RestorePhaseSucceeded
-					} else if state == "unbound-deadline" {
+					case "unbound-deadline":
 						started = metav1.NewTime(time.Now().Add(-VolumeSnapshotRestoreDeadline - time.Minute))
 						want = gameplanev1alpha1.RestorePhaseFailed
 					}
