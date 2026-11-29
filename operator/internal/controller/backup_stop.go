@@ -175,11 +175,11 @@ func (s *stoppedBackup) writerChanged(pod *corev1.Pod) bool {
 		return true
 	}
 	game := stoppedGameContainer(pod)
-	if game == nil || s.GameRestartCount == nil {
+	if game == nil {
 		return false
 	}
-	return game.RestartCount != *s.GameRestartCount ||
-		(game.ContainerID != "" && game.ContainerID != s.GameContainerID) ||
+	return (s.GameRestartCount != nil && game.RestartCount != *s.GameRestartCount) ||
+		(s.GameContainerID != "" && game.ContainerID != "" && game.ContainerID != s.GameContainerID) ||
 		(s.Runtime != nil && s.Runtime.ImageID != "" && game.ImageID != "" && game.ImageID != s.Runtime.ImageID)
 }
 

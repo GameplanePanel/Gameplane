@@ -81,9 +81,24 @@ func TestStoppedBackupTracksWriterThroughDrain(t *testing.T) {
 				if ready, err := r.prepareStoppedBackup(ctx, b, gs); ready || !errors.Is(err, errBackupSourceChanged) {
 					t.Fatalf("restarted writer was accepted: %t, %v", ready, err)
 				}
+				if err := c.Delete(ctx, pod); client.IgnoreNotFound(err) != nil {
+					t.Fatal(err)
+				}
+				*ss.Spec.Replicas = 0
+				if err := c.Update(ctx, &ss); err != nil {
+					t.Fatal(err)
+				}
+				if ready, err := stoppedBackupCleanup(ctx, c, c, gs, op.StoppedBackup); !ready || err != nil {
+					t.Fatalf("rejected capture did not release after drain: %t, %v", ready, err)
+				}
 				return
 			case "older stop record":
 				op.StoppedBackup.GameContainerID, op.StoppedBackup.GameRestartCount = "", nil
+				replaced := pod.DeepCopy()
+				replaced.Status.ContainerStatuses[0].ImageID = "cri://replacement"
+				if !op.StoppedBackup.writerChanged(replaced) {
+					t.Fatal("an older stop record accepted a different observed image")
+				}
 				gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
 				if err := c.Update(ctx, gs); err != nil {
 					t.Fatal(err)
