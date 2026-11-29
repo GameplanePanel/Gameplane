@@ -88,8 +88,11 @@ across later template changes.
 For an all-data backup, inspect `status.captureManifest.runtime` alongside the
 volume list. `image` is the game container's image reference and `imageID` is
 the identifier reported by the container runtime. The operator retains the
-last observed writer for a stopped server. A newly installed operator may have
-no observation for a server that was already stopped. `gameBuild` identifies
+last observed writer for a stopped server. If the Pod disappears before the
+operator can confirm which game container terminated, a stopped backup keeps
+only a matching immutable image pin. A mutable image remains unknown in that
+case. A newly installed operator may have no observation for a server that
+was already stopped. `gameBuild` identifies
 the installed game when the primary volume provides build evidence.
 [Module build evidence](module-authoring.md#installed-game-build)
 

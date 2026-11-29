@@ -22,18 +22,21 @@ def require(ok, reason):
         raise Halt(reason)
 
 
+IMAGE_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
 def image_id_parts(image_id):
     kind, separator, value = image_id.partition("://")
     if not separator:
         kind, value = "", image_id
-    digest = re.search(r"@sha256:[0-9a-f]{64}$", value)
+    digest = IMAGE_DIGEST.search(value)
     return ("pullable", digest[0]) if digest else (kind, value)
 
 
 def compare_writer(observed, expected):
     """Check each known field. CRI IDs and OCI manifest pins are separate namespaces."""
     a, b = observed.get("image", ""), expected.get("image", "")
-    pin_a, pin_b = (re.search(r"@sha256:[0-9a-f]{64}$", ref) for ref in (a, b))
+    pin_a, pin_b = (IMAGE_DIGEST.search(ref) for ref in (a, b))
     pinned = bool(pin_a and pin_b)
     require(not pinned or pin_a[0] == pin_b[0], "save writer mismatch: image")
     same_id = False
@@ -49,12 +52,18 @@ def compare_writer(observed, expected):
     return same_id or pinned
 
 
-def verify_writer(runtime, image, expected=None):
-    """Only a complete observation can certify the writer of a save."""
-    fields = ("image", "imageID", "gameBuild")
+def verify_writer(runtime, image, expected=None, *, capture=False):
+    """A stopped capture can retain an OCI pin even after its last CRI ID is lost."""
+    fields = ("image", "gameBuild")
     require(isinstance(runtime, dict) and all(isinstance(runtime.get(k), str) and runtime[k].strip()
             for k in fields), "runtime image or installed game build is unknown")
     require(runtime["image"] == image, "observed game image differs from the planned image")
+    image_id = runtime.get("imageID", "")
+    if capture and image_id == "":
+        require(IMAGE_DIGEST.search(image), "captured image is unknown without a CRI ID or immutable pin")
+    else:
+        require(isinstance(image_id, str) and image_id.strip(), "runtime image ID is unknown")
+        fields += ("imageID",)
     if expected is not None:
         require(compare_writer(runtime, expected), "cannot compare runtime image IDs without a matching OCI digest")
     return {k: runtime[k] for k in fields}
@@ -102,7 +111,7 @@ def validate_restore(backup, restore, source, clone):
     target_claims = {v["claimName"]: v["claimUID"] for v in plan.get("volumes", []) if v["included"]}
     require(target_claims and all(target_claims.values()), "missing restored claim identities")
     captured = manifest.get("runtime") or {}
-    writer = verify_writer(captured, captured.get("image"))
+    writer = verify_writer(captured, captured.get("image"), capture=True)
     require(plan.get("runtimeCompatibility") in ("Verified", "Unknown"),
             "restore has missing or mismatched runtime provenance")
     # A fresh clone may lack a pre-copy writer. Its running writer is verified
@@ -439,7 +448,7 @@ def run_phase(cluster, journal, phase):
     else:
         require(inventory == data.get("inventory"), "preflight missing or fleet identities changed")
     provenance = validate_restore(backup, restore, source, clone)
-    baseline = verify_writer(provenance["runtime"], p["baseline"]["image"])
+    baseline = verify_writer(provenance["runtime"], p["baseline"]["image"], capture=True)
     require(backup["status"]["captureManifest"]["templateRevision"] == p["baseline"]["revision"],
             "backup was made with another baseline revision")
     live_claims = cluster.claims(clone)

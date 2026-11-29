@@ -157,6 +157,7 @@ func parseUploadSummary(message string) (uploadSummary, error) {
 // non-empty reason when the archive must be refused.
 func checkUploadArchive(s uploadSummary, confirmedTemplate string, target uploadArchiveTarget) ([]string, string) {
 	var warnings []string
+	var archivedRuntime *gameplanev1alpha1.RecoveryRuntimeIdentity
 	switch s.Kind {
 	case "plain":
 		if confirmedTemplate != target.TemplateName {
@@ -169,9 +170,7 @@ func checkUploadArchive(s uploadSummary, confirmedTemplate string, target upload
 		if s.Manifest.Template.Name != target.TemplateName {
 			return nil, fmt.Sprintf("archive is for %s, this server runs %s", s.Manifest.Template.Name, target.TemplateName)
 		}
-		if _, err := compareRecoveryRuntime(s.Manifest.Runtime, target.Runtime); err != nil {
-			return nil, err.Error()
-		}
+		archivedRuntime = s.Manifest.Runtime
 		if !legacyArchiveLayout(s.Kind, s.Volumes, target.VolumeNames) {
 			present := make(map[string]bool, len(s.Volumes))
 			for _, v := range s.Volumes {
@@ -192,6 +191,17 @@ func checkUploadArchive(s uploadSummary, confirmedTemplate string, target upload
 	}
 	if s.ZipPermissionsReset {
 		warnings = append(warnings, "zip file permissions were reset; file modes in the archive were not preserved")
+	}
+	compatibility, err := compareRecoveryRuntime(archivedRuntime, target.Runtime)
+	if err != nil {
+		return nil, err.Error()
+	}
+	if compatibility == "Unknown" {
+		warning := "Runtime compatibility is unknown because the archive and target lack comparable image or installed game-build evidence."
+		if archivedRuntime == nil || archivedRuntime.GameBuild == "" {
+			warning = "Installed game-build compatibility is unknown because the archive has no build evidence."
+		}
+		warnings = append(warnings, warning)
 	}
 	return warnings, ""
 }
@@ -454,9 +464,6 @@ func (r *RestoreReconciler) uploadReceiving(ctx context.Context, rs *gameplanev1
 	}
 	if reason != "" {
 		return r.failUpload(ctx, rs, reason)
-	}
-	if summary.Manifest == nil || summary.Manifest.Runtime == nil || summary.Manifest.Runtime.GameBuild == "" {
-		warnings = append(warnings, "Installed game-build compatibility is unknown because the archive has no build evidence.")
 	}
 	now := metav1.Now()
 	rs.Status.Upload = &gameplanev1alpha1.RestoreUploadStatus{

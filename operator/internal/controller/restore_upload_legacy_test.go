@@ -1,6 +1,9 @@
 package controller
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLegacyArchiveLayout(t *testing.T) {
 	cases := []struct {
@@ -32,7 +35,7 @@ func TestCheckUploadArchiveAcceptsCaptureFormatOne(t *testing.T) {
 		GameVersion: "1.21.0",
 		Template:    uploadManifestTmpl{Name: "minecraft"},
 	}}
-	if warn, reason := checkUploadArchive(s, "", target); reason != "" || len(warn) != 0 {
+	if warn, reason := checkUploadArchive(s, "", target); reason != "" || len(warn) != 1 || !strings.Contains(warn[0], "archive has no build evidence") {
 		t.Fatalf("capture format 1 archive refused: %q, warnings %v", reason, warn)
 	}
 	s.Manifest.Template.Name = "terraria"

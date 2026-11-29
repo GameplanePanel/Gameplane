@@ -185,6 +185,21 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(Halt, "imageID"):
             verify_writer({**writer, "imageID": "registry/game@sha256:"+"d"*64}, pin, writer)
 
+    def test_stopped_capture_keeps_an_immutable_pin_after_the_pod_disappears(self):
+        pin = "registry/game@sha256:"+"a"*64
+        fleet = Fleet("compatible")
+        fleet.plan["baseline"]["image"] = pin
+        fleet.writers["baseline"]["image"] = pin
+        fleet.captured = {"image": pin, "gameBuild": "marker:baseline"}
+        journal = SimpleNamespace(data={"plan": "1234567890", "receipts": {}}, write=lambda: None)
+        run_phase(fleet, journal, "preflight")
+        fleet.lane = "candidate"
+        run_phase(fleet, journal, "canary")
+        self.assertEqual(journal.data["origin"]["runtime"], fleet.captured)
+        self.assertTrue(journal.data["receipts"]["restored-baseline"]["runtime"]["imageID"])
+        with self.assertRaisesRegex(Halt, "unknown"):
+            verify_writer(fleet.captured, pin)
+
     def test_live_writer_is_read_from_the_agents_primary_mount(self):
         cluster = object.__new__(Cluster)
         cluster.k = ["kubectl"]

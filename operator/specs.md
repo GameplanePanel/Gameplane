@@ -1010,6 +1010,16 @@ ownership and its compatibility guards; unresolved owners retain the condition.
 See [the recovery contract](../specs/done_033-stopped-multivolume-recovery/contracts/recovery.md)
 and [operator operations](../docs/operator-operations.md) for defaults and failures.
 
+### Recovery runtime identity
+
+An all-data backup records the game container's image reference and observed CRI image ID in `status.captureManifest.runtime`. The observation comes from the owned StatefulSet's ordinal using the primary PVC. A stopped server can reuse its last observation while the StatefulSet UID, primary PVC UID and data revision still match. Before an in-place restore or wipe can write, the operator stamps the stopped, fenced StatefulSet's Pod template with the operation's data revision. A subsequent capture needs an observation from a Pod carrying that revision.
+
+A stopped backup binds the admitted game process to its Pod UID, container ID and restart count. An observed replacement during shutdown fails the capture. If the Pod disappears between observations, the capture retains a matching immutable image pin and drops the unconfirmed CRI image ID. The prepared backup worker reads the installed build from the primary volume read-only.
+
+A native restore compares the target's selected image and available runtime evidence with the capture, then checks the installed build before releasing the copy token. `status.recoveryPlan.runtimeCompatibility` is `Verified` when both the image and build match. A known mismatch fails before writing. Incomplete or incomparable evidence allows recovery with `Unknown` compatibility, including on a blank clone. A restore from a legacy primary-only backup reports `RuntimeCompatible=Unknown`.
+
+An archive export includes `runtime` in `gameplane-backup.json` when its source capture provides runtime evidence. Upload restore checks the target image during admission. Its copy worker compares the installed build before clearing any volume. [Agent inspection contract](../agent/specs.md#installed-game-build)
+
 ### Restic parent selection and accounting
 
 New workers use the bound GameServer UID as their Restic host. The first backup after upgrading may have no matching parent. Historical snapshots remain restorable by ID. `status.size` records the logical bytes processed. `status.bytesAdded` records the packed bytes added by that run, including a measured zero. Retention and pruning operate on shared repository data independently.

@@ -740,7 +740,7 @@ func TestStoppedBackupGracefulDebtAcrossReconcileAndForceDeletion(t *testing.T) 
 			if err := c.Status().Update(t.Context(), &ss); err != nil {
 				t.Fatal(err)
 			}
-			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "original-pod", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(&ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}}, Spec: ss.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "original-pod", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(&ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}}, Spec: ss.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{backupRunningGameStatus()}}}
 			pod.Spec.NodeName = "node"
 			if err := c.Create(t.Context(), pod); err != nil {
 				t.Fatal(err)

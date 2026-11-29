@@ -137,11 +137,13 @@ def run(context, prefix, join):
                     "fixture did not install the baseline writer")
             cluster.read(name, "sh", "-ec", "echo world-a > /data/marker; echo extra-a > /extra/marker; "
                          +"echo "+("source-package" if name == source else "clone-package")+" > /mods/sample.pk3; sync")
+        source_writer = cluster.writer(cluster.pod(cluster.server(source), rev, base["image"]))
         cluster.create("Backup", plan["backup"], {"serverRef": {"name": source},
                        "repoRef": {"name": "e2e-restic-creds", "key": "repo"},
                        "powerPolicy": "stop-copy-restart", "volumePolicy": "all-data", "quiesce": False})
         captured = cluster.phase("backup", plan["backup"])["status"]["captureManifest"]["runtime"]
-        require(captured["image"] == base["image"] and captured["imageID"] and captured["gameBuild"] == "marker:baseline",
+        require(captured["image"] == source_writer["image"] and captured["gameBuild"] == source_writer["gameBuild"]
+                and (not captured.get("imageID") or captured["imageID"] == source_writer["imageID"]),
                 "backup did not record the installed baseline writer")
         # Source and target must demonstrably differ before restoring.
         cluster.read(clone, "sh", "-ec", "echo corrupt > /data/marker; echo corrupt > /extra/marker; sync")

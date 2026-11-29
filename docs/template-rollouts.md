@@ -148,6 +148,9 @@ its observed image ID when available, and any supported installed build ID.
 Inspect `status.captureManifest.runtime` on the Backup and
 `status.recoveryPlan.runtimeCompatibility` on the Restore. A known mismatch
 blocks copying. A legacy or incomplete observation leaves the writer unknown.
+When the source Pod disappears during a stopped backup, its immutable image pin
+and installed build can identify the captured writer. A mutable tag alone cannot.
+The runner checks the CRI image ID on every live game Pod it qualifies.
 Restores copy included data/mod roots and report excluded rebuildable content
 as reconstruction prerequisites. CSI
 restores copy the source server's effective template at restore planning time,
@@ -185,9 +188,10 @@ every retained claim. Use the server name in each real claim name.
 The rollout needs an identifiable installation on both the baseline and
 candidate. Its agent reads a supported Steam app manifest or the installer's
 `.gameplane-build-id` in the primary data root. A custom installer should
-write that file after each successful installation or update, using the exact
-installed build or artifact identifier. Verify that the agent in the Pod can
-report it. Substitute the primary volume's actual agent mount path.
+write one token of up to 128 ASCII characters after each successful install
+or update. A verified SHA-256 digest such as `sha256:<64 hex digits>` fits.
+Use the primary volume's actual agent mount path to check the recorded value.
+[Accepted marker characters and Steam manifests](module-authoring.md#installed-game-build)
 
 ```sh
 kubectl -n games exec survival-clone-0 -c agent -- /agent recovery-build /data
