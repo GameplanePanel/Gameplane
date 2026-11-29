@@ -240,8 +240,11 @@ func TestGameServerLosingOrphanRecoveryRaceLeavesSuccessorPaused(t *testing.T) {
 			// The GameServer already read the old owner. Let the successor
 			// finish predecessor cleanup and issue its own save-off before the
 			// GameServer receives the result of its orphan check.
-			guardPass(t, r, next.Name)
-			if guardGetBackup(t, r, next.Name).Annotations[backupAuthorizedWorkerAnnotation] == "" {
+			guardPassContext(ctx, t, r, next.Name)
+			if err := r.Get(ctx, client.ObjectKeyFromObject(next), next); err != nil {
+				t.Fatal(err)
+			}
+			if next.Annotations[backupAuthorizedWorkerAnnotation] == "" {
 				t.Fatal("successor never reached copy authorization in the race")
 			}
 			acquired = true
