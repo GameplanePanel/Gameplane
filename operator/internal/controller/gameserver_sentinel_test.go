@@ -1,13 +1,60 @@
 package controller
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
+
+func TestSentinelDeploymentOwnership(t *testing.T) {
+	for _, owner := range []string{"current", "previous", "unowned"} {
+		t.Run(owner, func(t *testing.T) {
+			gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "servers", UID: "current"}}
+			dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "game-waker", Namespace: gs.Namespace, UID: "waker"}}
+			if owner != "unowned" {
+				ref := metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))
+				if owner == "previous" {
+					ref.UID = "previous"
+				}
+				dep.OwnerReferences = []metav1.OwnerReference{*ref}
+			}
+			deleted := false
+			scheme := wipeScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dep).WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					deleted = true
+					p := (&client.DeleteOptions{}).ApplyOptions(opts).Preconditions
+					if p == nil || p.UID == nil || *p.UID != dep.UID || p.ResourceVersion == nil || *p.ResourceVersion != obj.GetResourceVersion() {
+						t.Fatalf("delete preconditions = %+v for Deployment %s at version %s", p, dep.UID, obj.GetResourceVersion())
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			}).Build()
+			r := GameServerReconciler{Client: c, Scheme: scheme}
+			tmpl := singlePortTemplate(true, "minecraft")
+			if owner != "current" {
+				if err := r.reconcileSentinel(t.Context(), gs, tmpl, true); err == nil {
+					t.Fatal("adopted an existing waker without a matching GameServer owner")
+				}
+			}
+			if err := r.reconcileSentinel(t.Context(), gs, tmpl, false); err != nil {
+				t.Fatal(err)
+			}
+			if deleted != (owner == "current") {
+				t.Fatalf("delete called = %t for %s owner", deleted, owner)
+			}
+		})
+	}
+}
 
 // singlePortTemplate builds a GameTemplate with one port, letting each case
 // control whether it's advertised and what wakeProtocol it declares.

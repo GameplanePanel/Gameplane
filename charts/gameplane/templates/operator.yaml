@@ -155,6 +155,13 @@ rules:
   - apiGroups: ["apps"]
     resources: [statefulsets, deployments]
     verbs: [get, list, watch, create, update, patch, delete]
+  # Check the live advertised route and sentinel Pod ownership before idle handoff.
+  - apiGroups: ["discovery.k8s.io"]
+    resources: [endpointslices]
+    verbs: [list]
+  - apiGroups: ["apps"]
+    resources: [replicasets]
+    verbs: [get]
   - apiGroups: ["batch"]
     resources: [jobs]
     verbs: [get, list, watch, create, update, patch, delete]

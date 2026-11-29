@@ -27,7 +27,7 @@ func TestReconcileIdle_InvalidWakeWindowReturnsScheduleError(t *testing.T) {
 	}
 	r := newTestGameServerReconciler(t, gs)
 
-	_, _, _, idleScheduleErr, err := r.reconcileIdle(context.Background(), gs)
+	_, _, _, idleScheduleErr, err := r.reconcileIdle(context.Background(), gs, false)
 	if err != nil {
 		t.Fatalf("reconcileIdle: unexpected fatal error: %v", err)
 	}

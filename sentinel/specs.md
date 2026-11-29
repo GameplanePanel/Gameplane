@@ -47,7 +47,7 @@ sentinel/
 └── .testcoverage.yml # 70% coverage gate
 ```
 
-Single executable module; no subdirectories or packages.
+The image also contains `/sentinel-ready`, built from `cmd/sentinel-ready`.
 
 ## External Interface / Configuration
 
@@ -183,6 +183,8 @@ The UDP heuristic is **PARTIAL depth** in e2e testing because it's a heuristic, 
 To reach **JOINED depth**, the test would need to establish an actual game connection to the woken server and verify that gameplay works end-to-end. Most e2e tests for UDP are **PARTIAL** (heuristic fires, waker called, annotation patched) rather than **JOINED** (actual player login confirmed in-game).
 
 ## Shutdown and Listener Failure
+
+The sentinel binds every enabled TCP and UDP port before publishing readiness. The kubelet runs `/sentinel-ready`, which connects to a Linux abstract Unix datagram socket in the Pod's network namespace. The probe needs no writable filesystem, sends no packets to game ports, and cannot request a wake. A configuration with no enabled listeners stays unready. The sentinel closes the readiness socket on shutdown or listener failure, before draining sessions. Images built before the probe was introduced lack the probe executable and fail its readiness check.
 
 Each accepted TCP connection runs as a *session* under its own context, separate from the listeners' context:
 

@@ -138,16 +138,6 @@ for provider in frp tailscale playit; do
   wait_for provider_ready
   echo "$provider relay ready on $aux"
 done
-k drain "$aux" --pod-selector="app.kubernetes.io/name=gameplane-tunnel,app.kubernetes.io/instance=$game" \
-  --ignore-daemonsets --delete-emptydir-data --timeout=3m
-unschedulable() {
-  k -n "$ns" get pods -l "app.kubernetes.io/name=gameplane-tunnel,app.kubernetes.io/instance=$game" -o json |
-    jq -e 'any(.items[]; .metadata.deletionTimestamp==null and any(.status.conditions[]?; .type=="PodScheduled" and .reason=="Unschedulable"))' >/dev/null
-}
-wait_for unschedulable
-k uncordon "$aux"
-wait_for pod_on tunnel "$aux"
-relay=$(pod_on tunnel "$aux")
 # Players join from outside the games namespace. A relay may only reach its
 # own server's pods on the advertised ports, not node or load-balancer
 # addresses, so the join checks run from a client pod on the same
@@ -158,9 +148,79 @@ k -n default run "$client" --image="$image" --restart=Never --command \
   --overrides="$(jq -nc --arg node "$aux" --arg key "$key" '{spec:{nodeName:$node,tolerations:[{key:$key,operator:"Exists",effect:"NoSchedule"}]}}')" \
   -- sleep 3600 >/dev/null
 k -n default wait --for=condition=Ready "pod/$client" --timeout=2m >/dev/null
+k drain "$aux" --pod-selector="app.kubernetes.io/name=gameplane-tunnel,app.kubernetes.io/instance=$game" \
+  --ignore-daemonsets --delete-emptydir-data --timeout=3m
+unschedulable() {
+  k -n "$ns" get pods -l "app.kubernetes.io/name=gameplane-$1,app.kubernetes.io/instance=$game" -o json |
+    jq -e 'any(.items[]; .metadata.deletionTimestamp==null and any(.status.conditions[]?; .type=="PodScheduled" and .reason=="Unschedulable"))' >/dev/null
+}
+wait_for unschedulable tunnel
 nodeIP=$(k get node "$games" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+
+service_points_to() {
+  local app=$1 pod_uid=$2
+  k -n "$ns" get svc "$game" -o json |
+    jq -e --arg app "gameplane-$app" '.spec.selector["app.kubernetes.io/name"] == $app' >/dev/null &&
+  k -n "$ns" get endpointslices -l "kubernetes.io/service-name=$game" -o json |
+    jq -e --arg uid "$pod_uid" '[.items[].endpoints[]? | select(.conditions.ready == true and .conditions.terminating != true)]
+      | length > 0 and all(.[]; .targetRef.uid == $uid)' >/dev/null
+}
+join_world() { [[ "$(k -n default exec "$client" -- wget -T 6 -qO- "http://$endpoint/world" 2>/dev/null)" == "$marker" ]]; }
+
+listener_wait_reported() {
+  k -n "$ns" get gameserver "$game" -o json | jq -e '
+    .metadata.annotations["gameplane.local/idle-sentinel-preparing"] != null and
+    .metadata.annotations["gameplane.local/idle-asleep-since"] == null and
+    (.status.idle.asleep // false) == false and
+    ((.status.idle.reason // "") | startswith("waiting for the wake sentinel to bind its listeners"))' >/dev/null
+}
+original_game_serving() {
+  [[ "$(k -n "$ns" get sts "$game" -o jsonpath='{.spec.replicas}')" == 1 ]] &&
+    service_points_to game "$1" && join_world
+}
+report_players() {
+  k -n "$ns" patch gameserver "$game" --subresource=status --type=merge \
+    -p "$(jq -nc --argjson players "$1" '{status:{agent:{playersOnline:$players,lastHeartbeat:(now|todateiso8601)}}}')" >/dev/null
+}
+wake_acknowledged() {
+  k -n "$ns" get gameserver "$game" -o json | jq -e --arg previous "$1" '
+    .metadata.annotations["gameplane.local/idle-wake-requested"] as $token |
+    $token != null and $token != $previous and $token == .metadata.annotations["gameplane.local/idle-wake-completed"]' >/dev/null
+}
+# The auxiliary worker is already cordoned for the relay drill. Real
+# scheduling and EndpointSlices remain active, and the client and game run
+# on their existing Pods. Only this fixture's player-count report is driven.
+pending_empty_sleep() {
+  if unschedulable waker && listener_wait_reported; then return 0; fi
+  k -n "$ns" patch gameserver "$game" --subresource=status --type=merge \
+    -p "$(jq -nc '{status:{agent:{playersOnline:0,lastHeartbeat:(now|todateiso8601)},idle:{emptySince:(now-7200|todateiso8601)}}}')" >/dev/null
+  return 1
+}
+cancel_pending_sleep() {
+  local waker
+  report_players 1 || return 1
+  waker=$(k -n "$ns" get deployment "$game-waker" --ignore-not-found -o name) || return 1
+  [[ -z "$waker" ]] && k -n "$ns" get gameserver "$game" -o json |
+    jq -e '.metadata.annotations["gameplane.local/idle-sentinel-preparing"] == null and
+      .metadata.annotations["gameplane.local/idle-asleep-since"] == null' >/dev/null
+}
+delayed_service_handoff() {
+  local original_uid
+  original_uid=$(k -n "$ns" get pod "$game-0" -o jsonpath='{.metadata.uid}')
+  wait_for original_game_serving "$original_uid"
+  wait_for pending_empty_sleep
+  original_game_serving "$original_uid"
+  wait_for cancel_pending_sleep
+  original_game_serving "$original_uid"
+  # With no player now reported, start a second handoff under the same
+  # scheduling constraint and let the actual sentinel take over the Service.
+  wait_for pending_empty_sleep
+  k uncordon "$aux"
+  wait_for pod_on tunnel "$aux"
+}
+
 exercise_modes() {
-  local marker claim pv mode worker endpoint service_type
+  local marker claim pv mode worker endpoint service_type waker waker_uid wake_before
   marker=$(world)
   claim=$(k -n "$ns" get pvc "$game-data" -o jsonpath='{.metadata.uid}')
   pv=$(k -n "$ns" get pvc "$game-data" -o jsonpath='{.spec.volumeName}')
@@ -178,8 +238,12 @@ exercise_modes() {
          (([.spec.template.spec.containers[]|select(.name=="game")|.ports[]|.hostPort // 0]|max > 0)==($mode=="Hostport"))' >/dev/null
     }
     wait_for mode_ready
-    k -n "$ns" annotate gameserver "$game" "gameplane.local/idle-asleep-since=$(date -u +%FT%TZ)" --overwrite
     endpoint=$game.$ns.svc:12345; worker=$aux
+    if [[ "$mode" == ClusterIP && "$game" == "$local_game" ]]; then
+      delayed_service_handoff
+    else
+      k -n "$ns" annotate gameserver "$game" "gameplane.local/idle-asleep-since=$(date -u +%FT%TZ)" --overwrite
+    fi
     if [[ "$mode" == Hostport ]]; then
       worker=$games
       endpoint=$nodeIP:12345
@@ -192,11 +256,29 @@ exercise_modes() {
     fi
     wait_for pod_on waker "$worker"
     parked() {
+      if [[ "$mode" == ClusterIP && "$game" == "$local_game" ]] &&
+         [[ "$(k -n "$ns" get sts "$game" -o jsonpath='{.spec.replicas}')" == 1 ]]; then
+        report_players 0 || return 1
+      fi
       [[ "$(k -n "$ns" get sts "$game" -o jsonpath='{.spec.replicas}')" == 0 &&
-         -z "$(k -n "$ns" get pod "$game-0" --ignore-not-found -o name)" ]]
+         -z "$(k -n "$ns" get pod "$game-0" --ignore-not-found -o name)" ]] &&
+      k -n "$ns" get gameserver "$game" -o json | jq -e '
+        .metadata.annotations["gameplane.local/idle-asleep-since"] != null and
+        .metadata.annotations["gameplane.local/idle-sentinel-preparing"] == null and
+        .status.idle.asleep == true' >/dev/null
     }
     wait_for parked
-    join_world() { [[ "$(k -n default exec "$client" -- wget -T 6 -qO- "http://$endpoint/world" 2>/dev/null)" == "$marker" ]]; }
+    if [[ "$mode" != Hostport ]]; then
+      waker=$(pod_on waker "$worker")
+      waker_uid=$(k -n "$ns" get pod "$waker" -o jsonpath='{.metadata.uid}')
+      wait_for service_points_to waker "$waker_uid"
+    fi
+    wake_before=$(k -n "$ns" get gameserver "$game" -o json | jq -r '.metadata.annotations["gameplane.local/idle-wake-requested"] // ""')
+    wait_for join_world
+    wait_for wake_acknowledged "$wake_before"
+    if [[ "$mode" != Hostport ]]; then
+      wait_for service_points_to game "$(k -n "$ns" get pod "$game-0" -o jsonpath='{.metadata.uid}')"
+    fi
     wait_for join_world
     [[ "$(k -n "$ns" get pod "$game-0" -o jsonpath='{.spec.nodeName}')" == "$games" ]]
     [[ "$(k -n "$ns" get pvc "$game-data" -o jsonpath='{.metadata.uid}')" == "$claim" ]]
