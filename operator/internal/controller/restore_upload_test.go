@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -96,7 +95,7 @@ func TestParseUploadSummary(t *testing.T) {
 }
 
 func TestCheckUploadArchive(t *testing.T) {
-	runtime := &v1.RecoveryRuntimeIdentity{Image: "game@sha256:" + strings.Repeat("a", 64), GameBuild: "marker:A"}
+	runtime := &gameplanev1alpha1.RecoveryRuntimeIdentity{Image: "game@sha256:" + strings.Repeat("a", 64), GameBuild: "marker:A"}
 	target := uploadArchiveTarget{TemplateName: "minecraft", GameVersion: "1.21.0", VolumeNames: []string{"primary"}, Runtime: runtime}
 	gameplane := func(template, version string, volumes ...string) uploadSummary {
 		return uploadSummary{Kind: "gameplane", Volumes: volumes, Manifest: &uploadManifest{
@@ -143,7 +142,7 @@ func TestCheckUploadArchive(t *testing.T) {
 func TestUploadArchiveRuntimeCompatibility(t *testing.T) {
 	image := "game@sha256:" + strings.Repeat("a", 64)
 	archive := uploadSummary{Kind: "gameplane", Volumes: []string{"primary"}, Manifest: &uploadManifest{
-		Template: uploadManifestTmpl{Name: "game"}, Runtime: &v1.RecoveryRuntimeIdentity{Image: image, GameBuild: "marker:A"},
+		Template: uploadManifestTmpl{Name: "game"}, Runtime: &gameplanev1alpha1.RecoveryRuntimeIdentity{Image: image, GameBuild: "marker:A"},
 	}}
 	for _, tc := range []struct {
 		name, image, build string
@@ -158,7 +157,7 @@ func TestUploadArchiveRuntimeCompatibility(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := uploadArchiveTarget{TemplateName: "game", VolumeNames: []string{"primary"},
-				Runtime: &v1.RecoveryRuntimeIdentity{Image: tc.image, GameBuild: tc.build}}
+				Runtime: &gameplanev1alpha1.RecoveryRuntimeIdentity{Image: tc.image, GameBuild: tc.build}}
 			warnings, reason := checkUploadArchive(archive, "", target)
 			if (reason != "") != tc.refuse {
 				t.Fatalf("refusal = %q, want refused=%v", reason, tc.refuse)
