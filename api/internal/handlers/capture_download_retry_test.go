@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,7 +34,7 @@ func TestGetCaptureFileRetriesRefusedDial(t *testing.T) {
 		return captureFileResponse("pcap"), nil
 	})}}
 
-	req := httptest.NewRequest(http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
 	req.Header.Set("Range", "bytes=0-3")
 	req.Header.Set("Cookie", "session=secret")
 	req.Header.Set("Authorization", "Bearer secret")
@@ -62,7 +63,7 @@ func TestWriteCaptureFetchError(t *testing.T) {
 		t.Fatal("request sent for a target that cannot be built")
 		return nil, nil
 	})}}
-	req := httptest.NewRequest(http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
 	resp, buildErr := h.getCaptureFile(req, "https://bad host/")
 	if resp != nil {
 		_ = resp.Body.Close()
@@ -104,7 +105,7 @@ func TestProxyFileDownloadStreamsSidecarFile(t *testing.T) {
 	}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
 	status := h.proxyFileDownload(rr, req, host, "cap-1")
 
 	if status != http.StatusOK || rr.Code != http.StatusOK {
