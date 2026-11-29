@@ -1,14 +1,16 @@
 # Open decisions: spec 047 Android and iOS app
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. All four are open.
+Only a decision valgul answers is written here as settled. OD-1 to OD-4 were raised on 2026-11-29 with the first spec draft and asked as decision cards. OD-1 is settled. OD-2 to OD-4 are open.
 
-## OD-1: What does "direct GPU render to Electron or other web tech" mean? (OPEN)
+## OD-1: What does "direct GPU render to Electron or other web tech" mean? (SETTLED: A, valgul 2026-11-29)
 
 The sentence can be read two ways, and the spec's FR-002 depends on it.
 
 - A. Direct rendering in preference to web technology: the app draws its own screens through the graphics hardware and contains no embedded browser, no Electron-style shell and no web view. (Recommended: fits "native to both" and "never go through the official front end".)
 - B. Either is acceptable: direct rendering or a web-technology shell, whichever planning finds best, as long as there is one source and the app talks to the API.
 - C. Web technology is wanted: the app is built with web technology in a native shell.
+
+**Settled (valgul, decision card 2026-11-29):** A, "GPU-drawn, no web tech": the app draws its own screens and contains no web view, no Electron-style shell and no embedded browser.
 
 ## OD-2: What is in the first release? (OPEN)
 

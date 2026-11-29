@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft (OD-1 to OD-4 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
+**Status**: Draft (OD-1 settled; OD-2 to OD-4 open; see `OPEN-DECISIONS.md`). Not v1 scope: written now, built after v1 unless valgul says otherwise.
 
 **Input**: User description: "An android and IOS app using direc gpu render to electron or other web tech. it need to be native to both with a single source code. it will talk directly to the app and nver go trought the official front end."
 
@@ -15,7 +15,7 @@ Today the only client for a person is the web dashboard (`web/`). It works on a 
 This feature adds a Gameplane app for Android and iOS:
 
 - **One source, two platforms.** The app is written once and built for both Android and iOS. It is a real app on each platform, not the website in a wrapper.
-- **Drawn directly, no web technology (reading to confirm, OD-1).** The description is read as "direct GPU rendering in preference to Electron or other web technology": the app draws its own screens through the device's graphics hardware and contains no embedded browser.
+- **Drawn directly, no web technology (OD-1, settled).** "Direct GPU render to Electron or other web tech" means direct GPU rendering in preference to Electron or other web technology: the app draws its own screens through the device's graphics hardware and contains no embedded browser.
 - **Talks to Gameplane directly.** The app speaks to the Gameplane API of the user's own panel and never loads, embeds or passes through the web dashboard. A panel whose dashboard is unreachable but whose API answers still works in the app.
 
 The API stays the only authority: the app is a second client next to the dashboard, with the same accounts, roles, audit trail and rate limits. Nothing a user cannot do in the dashboard becomes possible in the app.
@@ -166,7 +166,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 **The app itself**
 
 - **FR-001**: The app MUST run on Android and iOS phones and tablets from one shared source: every screen and every rule is written once.
-- **FR-002**: The app MUST draw its own interface and MUST NOT contain an embedded browser or show any Gameplane screen as a web page (reading to confirm: OD-1).
+- **FR-002**: The app MUST draw its own interface and MUST NOT contain an embedded browser or show any Gameplane screen as a web page (OD-1).
 - **FR-003**: The app MUST get all data and do all actions through the Gameplane API of the panel the user added. It MUST NOT load, embed, scrape or depend on the web dashboard, and MUST work when only the API is reachable.
 - **FR-004**: The app MUST NOT send panel addresses, account names, server names or any panel data to anyone but the user's own panel, except what the chosen alert delivery needs (OD-3).
 
@@ -240,7 +240,7 @@ A server owner adds a Gameplane widget to the phone's home screen and picks what
 
 ## Assumptions
 
-- "Direct GPU render to Electron or other web tech" means direct rendering is chosen in preference to web technology (OD-1 confirms). The spec names no toolkit; planning picks one that meets FR-001 and FR-002.
+- "Direct GPU render to Electron or other web tech" means direct rendering is chosen in preference to web technology (OD-1, settled by valgul 2026-11-29). The spec names no toolkit; planning picks one that meets FR-001 and FR-002.
 - "The app" in "talk directly to the app" is the Gameplane API; "the official front end" is the web dashboard in `web/`.
 - The app is for people who already have an account on a Gameplane panel. It is not a player app, has no public server browser and creates no accounts.
 - Admin work (users, roles, clusters, settings, module and theme sources, DNS, storage) stays in the dashboard in the first release under every option of OD-2.
