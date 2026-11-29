@@ -234,9 +234,10 @@ class Cluster:
 
     def verify_running_writer(self, gs, pins, expected):
         pod = self.pod(gs, pins["revision"], pins["image"])
-        verify_writer(self.writer(pod), pins["image"], expected)
+        writer = verify_writer(self.writer(pod), pins["image"], expected)
         require(game_process(pod) == game_process(self.pod(gs, pins["revision"], pins["image"])),
                 "game process changed while identifying its writer")
+        return writer
 
     def client_join(self, address):
         result = subprocess.run([self.args.join, "-game", self.plan["game"], "-addr", address,
@@ -375,6 +376,38 @@ def selected_image(template, server):
     return selected["image"]
 
 
+def restore_baseline(cluster, journal, gs, active, revision):
+    p, data = cluster.plan, journal.data
+    name = active["name"]
+    restore_name = "gp-rollback-"+data["plan"][:20]
+    restore_uid = active.get("rollbackRestoreUID")
+    if restore_uid:
+        restore = cluster.get("restores.gameplane.local", restore_name)
+        require(restore["metadata"]["uid"] == restore_uid, "validated rollback Restore was replaced")
+    else:
+        cluster.patch(gs, {"/spec/templateRollout/requestedRevision": revision, "/spec/suspend": True})
+        gs = cluster.wait_server(name, active["serverUID"], revision, suspended=True)
+        restore = cluster.restore(name, p["backup"], restore_name)
+
+    gs = cluster.server(name)
+    require(gs["metadata"]["uid"] == active["serverUID"] and cluster.claims(gs) == active["pvcs"]
+            and gs["spec"]["templateRollout"].get("requestedRevision") == revision,
+            "rollback clone, claims or requested revision changed")
+    restored = validate_restore(cluster.get("backup", p["backup"]), restore, cluster.server(p["source"]), gs)
+    origin = data["origin"]
+    require(all(restored[k] == origin[k] for k in ("backupUID", "snapshotID", "manifestDigest", "restoredClaims", "runtime")),
+            "rollback restored another snapshot, mapping or writer")
+    if not restore_uid:
+        require(gs["spec"].get("suspend"), "clone resumed before rollback restore was validated")
+        active["rollbackRestoreUID"] = restored["restoreUID"]
+        active["rollbackSuspendGeneration"] = gs["metadata"]["generation"]
+        journal.write()
+    if gs["spec"].get("suspend"):
+        require(gs["metadata"]["generation"] == active.get("rollbackSuspendGeneration"),
+                "suspended clone changed after rollback restore was validated")
+        cluster.patch(gs, {"/spec/suspend": False})
+
+
 def admit(cluster, journal, target, lane, label, expected=None):
     p, data = cluster.plan, journal.data
     name, pins = target["name"], p[lane]
@@ -385,37 +418,30 @@ def admit(cluster, journal, target, lane, label, expected=None):
             f"{name}: desired revision or resolved game image differs from the signed plan")
     prior_lane = "baseline" if lane == "candidate" else "candidate"
     prior = p[prior_lane]["revision"]
-    fresh = data.get("active", {}).get("label") != label
+    active = data.get("active", {})
+    fresh = active.get("label") != label
+    restore_required = lane == "baseline" and p["rollback"] == "restore-required"
     if fresh:
         require(not data.get("active"), "another target is unfinished")
         require(not gs["spec"].get("suspend") and rev.get("effective") == rev.get("running") == prior
                 and gs["spec"]["templateRollout"].get("requestedRevision") != pins["revision"],
                 f"{name} is not running the expected previous revision")
-        data["active"] = {"label": label, "name": name, "serverUID": gs["metadata"]["uid"],
-                          "pvcs": cluster.claims(gs), "from": prior, "to": pins["revision"]}
-        journal.write()
-    active = data["active"]
+        active = {"label": label, "name": name, "serverUID": gs["metadata"]["uid"],
+                  "pvcs": cluster.claims(gs), "from": prior, "to": pins["revision"]}
     require(active["serverUID"] == gs["metadata"]["uid"] and active["pvcs"] == cluster.claims(gs),
             f"{name}: server or claim replaced during admission")
     if rev.get("running") == prior:
         prior_writer = data["origin"]["runtime"] if prior_lane == "baseline" else data["receipts"]["candidate-canary"]["runtime"]
-        cluster.verify_running_writer(gs, p[prior_lane], prior_writer)
-    restore_required = lane == "baseline" and p["rollback"] == "restore-required"
-    patch = {"/spec/templateRollout/requestedRevision": pins["revision"]}
+        writer = cluster.verify_running_writer(gs, p[prior_lane], prior_writer)
+        if restore_required:
+            require(writer["gameBuild"] == data["origin"]["runtime"]["gameBuild"],
+                    "restore-required rollback needs the captured gameBuild on the clone")
+    data["active"] = active
+    journal.write()  # Persist the validated admission before changing the server.
     if restore_required:
-        patch["/spec/suspend"] = True
-    journal.write()  # Check the current resourceVersion before each admission.
-    cluster.patch(gs, patch)
-    if restore_required:
-        gs = cluster.wait_server(name, active["serverUID"], pins["revision"], suspended=True)
-        restore = cluster.restore(name, p["backup"], "gp-rollback-"+data["plan"][:20])
-        source, backup = cluster.server(p["source"]), cluster.get("backup", p["backup"])
-        restored = validate_restore(backup, restore, source, gs)
-        require(restored["snapshotID"] == data["origin"]["snapshotID"]
-                and restored["runtime"] == data["origin"]["runtime"], "rollback restored another snapshot or writer")
-        journal.write()
-        cluster.patch(cluster.server(name), {"/spec/suspend": False})
-        active["rollbackRestoreUID"] = restored["restoreUID"]
+        restore_baseline(cluster, journal, gs, active, pins["revision"])
+    else:
+        cluster.patch(gs, {"/spec/templateRollout/requestedRevision": pins["revision"]})
     gs = cluster.wait_server(name, active["serverUID"], pins["revision"])
     receipt = cluster.probe(target, gs, pins, expected)
     require(receipt["pvcs"] == active["pvcs"], "workload changed its PVC set during rollout")

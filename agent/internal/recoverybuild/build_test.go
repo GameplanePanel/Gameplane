@@ -1,6 +1,7 @@
 package recoverybuild
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,5 +136,10 @@ func TestBuildMarkerMustStillIdentifyTheFileRead(t *testing.T) {
 	}
 	if err := verifyRegular(dir, markerName, original, original.Size()); err == nil {
 		t.Fatal("accepted a removed build marker")
+	} else if errors.Is(err, errAbsentAtOpen) {
+		t.Fatal("classified a marker removed during inspection as initially absent")
+	}
+	if _, err := readRegular(dir, markerName, 130); !errors.Is(err, errAbsentAtOpen) {
+		t.Fatalf("initially absent marker produced %v", err)
 	}
 }

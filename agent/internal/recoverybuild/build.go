@@ -16,6 +16,7 @@ import (
 
 var marker = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$`)
 var steamFilename = regexp.MustCompile(`^appmanifest_([1-9][0-9]{0,9})\.acf$`)
+var errAbsentAtOpen = errors.New("build file absent at initial lookup")
 
 // Inspect returns an empty value for a volume without a supported, unambiguous
 // installation. Invalid metadata is an error, with no partial identifier.
@@ -36,7 +37,7 @@ func Inspect(path string) (string, error) {
 		}
 		return "marker:" + id, nil
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	if !errors.Is(err, errAbsentAtOpen) {
 		return "", err
 	}
 	apps, err := openAt(int(root.Fd()), "steamapps", unix.O_DIRECTORY)
@@ -98,6 +99,9 @@ func openAt(dirFD int, name string, flags int) (*os.File, error) {
 
 func readRegular(dir *os.File, name string, limit int64) ([]byte, error) {
 	f, err := openAt(int(dir.Fd()), name, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %w", errAbsentAtOpen, err)
+	}
 	if err != nil {
 		return nil, err
 	}

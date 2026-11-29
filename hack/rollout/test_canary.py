@@ -18,12 +18,15 @@ class Fleet:
                      "baseline": {"revision": "a"*64, "image": "old"}, "candidate": {"revision": "b"*64, "image": "new"}}
         self.names = ["source", "clone", "other"]
         self.running = {n: self.plan["baseline"]["revision"] for n in self.names}
+        self.requested = {}
+        self.generation = {n: 1 for n in self.names}
         self.suspend = {n: False for n in self.names}
         self.world = {n: 1 for n in self.names}
         self.uid = {n: n+"-uid" for n in self.names}
         self.lane = "baseline"
         self.fail_join = ""
         self.admissions = []
+        self.power_writes = []
         self.restores = []
         self.volume_suffix = ""
         self.writers = {lane: {"image": self.plan[lane]["image"], "imageID": "cri:"+lane, "gameBuild": "marker:"+lane}
@@ -32,10 +35,10 @@ class Fleet:
         self.overrides = {}
 
     def server(self, name):
-        return {"metadata": {**metadata(name), "uid": self.uid[name]},
+        return {"metadata": {**metadata(name), "uid": self.uid[name], "generation": self.generation[name]},
                 "spec": {"suspend": self.suspend[name], "templateRef": {"name": "game"},
-                         "templateRollout": {"policy": "OnRequest"}},
-                "status": {"templateRevision": {"effective": self.running[name], "running": self.running[name],
+                         "templateRollout": {"policy": "OnRequest", "requestedRevision": self.requested.get(name)}},
+                "status": {"templateRevision": {"effective": self.running[name], "running": None if self.suspend[name] else self.running[name],
                                                  "desired": self.plan[self.lane]["revision"]}}}
 
     def claims(self, gs):
@@ -68,13 +71,20 @@ class Fleet:
 
     def patch(self, gs, fields):
         name = gs["metadata"]["name"]
+        before = (self.suspend[name], self.requested.get(name))
         if "/spec/suspend" in fields:
             self.suspend[name] = fields["/spec/suspend"]
+            self.power_writes.append((name, self.suspend[name]))
         if "/spec/templateRollout/requestedRevision" in fields:
-            self.running[name] = fields["/spec/templateRollout/requestedRevision"]
-            self.admissions.append((name, self.lane))
-            if self.lane == "candidate" and self.plan["rollback"] == "restore-required":
-                self.world[name] = 2
+            revision = fields["/spec/templateRollout/requestedRevision"]
+            self.requested[name] = revision
+            if self.running[name] != revision:
+                self.running[name] = revision
+                self.admissions.append((name, self.lane))
+                if self.lane == "candidate" and self.plan["rollback"] == "restore-required":
+                    self.world[name] = 2
+        if before != (self.suspend[name], self.requested.get(name)):
+            self.generation[name] += 1
 
     def wait_server(self, name, uid, revision, suspended=False):
         assert self.uid[name] == uid and self.running[name] == revision and self.suspend[name] == suspended
@@ -83,7 +93,7 @@ class Fleet:
     def verify_running_writer(self, gs, pins, expected):
         lane = "baseline" if pins == self.plan["baseline"] else "candidate"
         writer = self.overrides.get((gs["metadata"]["name"], lane), self.writers[lane])
-        verify_writer(writer, pins["image"], expected)
+        return verify_writer(writer, pins["image"], expected)
 
     def probe(self, target, gs, pins, expected=None):
         name = target["name"]
@@ -108,6 +118,14 @@ class Tests(unittest.TestCase):
         journal = SimpleNamespace(data={"plan": "1234567890", "receipts": {}}, write=lambda: None)
         run_phase(fleet, journal, "preflight")
         fleet.lane = "candidate"
+        return fleet, journal
+
+    def prepared_restore_rollback(self, *, matching_build=True):
+        fleet, journal = self.setup_fleet("restore-required")
+        if matching_build:
+            fleet.writers["candidate"]["gameBuild"] = fleet.captured["gameBuild"]
+        run_phase(fleet, journal, "canary")
+        fleet.lane = "baseline"
         return fleet, journal
 
     def test_bad_canary_never_admits_a_fleet_member(self):
@@ -139,6 +157,10 @@ class Tests(unittest.TestCase):
         for mode in ("compatible", "restore-required"):
             with self.subTest(mode=mode):
                 fleet, journal = self.setup_fleet(mode)
+                if mode == "restore-required":
+                    # The candidate wrapper can migrate world data without
+                    # installing a different game build on the primary claim.
+                    fleet.writers["candidate"]["gameBuild"] = fleet.captured["gameBuild"]
                 run_phase(fleet, journal, "canary")
                 fleet.lane = "baseline"
                 run_phase(fleet, journal, "rollback")
@@ -152,6 +174,107 @@ class Tests(unittest.TestCase):
                 run_phase(fleet, journal, "promote")
                 self.assertTrue(journal.data["complete"])
                 self.assertEqual(journal.data["receipts"]["fleet/other"]["from"], "a"*64)
+
+    def test_restore_required_build_mismatch_leaves_candidate_running(self):
+        fleet, journal = self.prepared_restore_rollback(matching_build=False)
+        writes = []
+        journal.write = lambda: writes.append(deepcopy(journal.data))
+        for _ in range(2):
+            with self.assertRaises(Halt):
+                run_phase(fleet, journal, "rollback")
+            self.assertNotIn("active", journal.data)
+            self.assertTrue(all("active" not in entry for entry in writes))
+            self.assertEqual(fleet.admissions, [("clone", "candidate")])
+            self.assertEqual(fleet.running["clone"], fleet.plan["candidate"]["revision"])
+            self.assertFalse(fleet.suspend["clone"])
+            self.assertFalse(fleet.power_writes or fleet.restores)
+            self.assertNotIn("rollback-canary", journal.data["receipts"])
+
+    def test_restore_required_preflight_reads_the_live_build_before_admission(self):
+        fleet, journal = self.prepared_restore_rollback()
+        fleet.overrides[("clone", "candidate")] = {**fleet.writers["candidate"], "gameBuild": "marker:updated"}
+        with self.assertRaises(Halt):
+            run_phase(fleet, journal, "rollback")
+        self.assertNotIn("active", journal.data)
+        self.assertFalse(fleet.power_writes or fleet.restores)
+
+    def test_restore_failure_after_possible_write_keeps_clone_stopped(self):
+        fleet, journal = self.prepared_restore_rollback()
+        def interrupted(name, backup, restore_name):
+            self.assertTrue(fleet.suspend[name])
+            fleet.world[name] = "partial"
+            raise Halt("lost contact after worker started")
+        with patch.object(fleet, "restore", side_effect=interrupted):
+            with self.assertRaisesRegex(Halt, "lost contact"):
+                run_phase(fleet, journal, "rollback")
+        self.assertTrue(fleet.suspend["clone"])
+        self.assertEqual(fleet.world["source"], 1)
+        self.assertEqual(journal.data["active"]["serverUID"], fleet.uid["clone"])
+        self.assertNotIn("rollbackRestoreUID", journal.data["active"])
+        self.assertNotIn("rollback-canary", journal.data["receipts"])
+
+    def test_restored_clone_retries_qualification_without_suspending_or_copying_again(self):
+        for changed in ("", "restore UID", "restored claim"):
+            with self.subTest(changed=changed):
+                fleet, journal = self.prepared_restore_rollback()
+                fleet.fail_join = "clone"
+                persisted = []
+                journal.write = lambda: persisted.append((deepcopy(journal.data), fleet.suspend["clone"]))
+                with self.assertRaisesRegex(Halt, "PARTIAL"):
+                    run_phase(fleet, journal, "rollback")
+                active = journal.data["active"]
+                self.assertTrue(any(stopped and d.get("active", {}).get("rollbackRestoreUID") == active["rollbackRestoreUID"]
+                                    and d["active"]["rollbackSuspendGeneration"] == fleet.generation["clone"] - 1
+                                    for d, stopped in persisted))
+                self.assertNotIn("rollback-canary", journal.data["receipts"])
+                self.assertEqual(fleet.power_writes, [("clone", True), ("clone", False)])
+                get = fleet.get
+                def reread(kind, name):
+                    obj = get(kind, name)
+                    if name.startswith("gp-rollback-"):
+                        if changed == "restore UID":
+                            obj["metadata"]["uid"] = "replacement"
+                        elif changed == "restored claim":
+                            obj["status"]["recoveryPlan"]["volumes"][0]["claimUID"] = "another-claim"
+                    return obj
+                fleet.get, fleet.fail_join = reread, ""
+                if changed:
+                    with self.assertRaises(Halt):
+                        run_phase(fleet, journal, "rollback")
+                    self.assertNotIn("rollback-canary", journal.data["receipts"])
+                else:
+                    run_phase(fleet, journal, "rollback")
+                    self.assertNotIn("active", journal.data)
+                    self.assertIn("rollback-canary", journal.data["receipts"])
+                self.assertEqual(fleet.power_writes, [("clone", True), ("clone", False)])
+                self.assertEqual(fleet.restores, ["clone"])
+
+    def test_crash_before_resume_does_not_copy_again_or_override_later_power_request(self):
+        for manual_stop in (False, True):
+            with self.subTest(manual_stop=manual_stop):
+                fleet, journal = self.prepared_restore_rollback()
+                apply = fleet.patch
+                def crash_before_resume(gs, fields):
+                    if fields.get("/spec/suspend") is False:
+                        raise Halt("interrupted before resume")
+                    apply(gs, fields)
+                with patch.object(fleet, "patch", side_effect=crash_before_resume):
+                    with self.assertRaisesRegex(Halt, "interrupted before resume"):
+                        run_phase(fleet, journal, "rollback")
+                self.assertTrue(fleet.suspend["clone"])
+                self.assertEqual(journal.data["active"]["rollbackSuspendGeneration"], fleet.generation["clone"])
+                if manual_stop:
+                    apply(fleet.server("clone"), {"/spec/suspend": False})
+                    apply(fleet.server("clone"), {"/spec/suspend": True})
+                    with self.assertRaises(Halt):
+                        run_phase(fleet, journal, "rollback")
+                    self.assertTrue(fleet.suspend["clone"])
+                    self.assertNotIn("rollback-canary", journal.data["receipts"])
+                else:
+                    run_phase(fleet, journal, "rollback")
+                    self.assertEqual(fleet.power_writes, [("clone", True), ("clone", False)])
+                    self.assertIn("rollback-canary", journal.data["receipts"])
+                self.assertEqual(fleet.restores, ["clone"])
 
     def test_changed_or_omitted_claims_refuse_admission(self):
         fleet, journal = self.setup_fleet()
@@ -216,6 +339,8 @@ class Tests(unittest.TestCase):
         for mode in ("compatible", "restore-required"):
             with self.subTest(mode=mode):
                 fleet, journal = self.setup_fleet(mode)
+                if mode == "restore-required":
+                    fleet.writers["candidate"]["gameBuild"] = fleet.captured["gameBuild"]
                 run_phase(fleet, journal, "canary")
                 fleet.lane = "baseline"
                 fleet.writers["baseline"]["gameBuild"] = "marker:new-install"

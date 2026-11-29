@@ -242,8 +242,14 @@ Before admitting the candidate, the runner matches the booted clone's image
 and installed build to the backup, joins, checks the restored markers and saves.
 The first successful candidate probe records its own writer. A compatible
 rollback must boot the captured writer on the migrated save. For `restore-required`,
-the runner requests a suspended baseline and waits for its pod to disappear
-before restoring the original snapshot and starting it. The
+the runner first checks the installed build on the live candidate against the
+backup. If they differ, it leaves the candidate running. Use a separate clone
+to rehearse recovery when the candidate has replaced the installed build.
+When the builds match, the runner requests a suspended baseline, waits for the
+Pod to disappear, and restores the original snapshot. It records the validated
+Restore UID before starting the clone. A retry checks that same Restore and
+the clone's claims before collecting a new receipt. A failed or unverified copy
+keeps the clone suspended for inspection. The
 production targets stay on the baseline throughout this rehearsal. Promotion
 requalifies the candidate on the clone and admits one fleet member at a time.
 Each member must start on the expected baseline, retain its PVCs, run the
