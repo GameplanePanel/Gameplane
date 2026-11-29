@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -26,6 +28,10 @@ const (
 	// API's :start/:stop verbs patch it), so overloading it would make an
 	// automatic sleep indistinguishable from a deliberate stop.
 	IdleAsleepSinceAnnotation = "gameplane.local/idle-asleep-since"
+
+	// Other controllers and the file API use IdleAsleepSinceAnnotation as
+	// stopped power intent. Keep a pending Service handoff separate from it.
+	idleSentinelPreparingAnnotation = "gameplane.local/idle-sentinel-preparing"
 
 	// IdleWakeRequestedAnnotation carries the token of a wake request stamped
 	// by the API's :wake verb; IdleWakeCompletedAnnotation echoes it back once
@@ -57,6 +63,8 @@ const (
 	// idleAsleep means the operator has parked this server; desiredReplicas
 	// must drive it down through the same graceful path as spec.suspend.
 	idleAsleep
+	// The game remains up while its public Service hands off to the sentinel.
+	idlePreparing
 )
 
 // idleInputs is everything idleDecide needs, gathered from the object so the
@@ -86,6 +94,7 @@ type idleInputs struct {
 	lastWakeTime *time.Time
 	// wakePending is a wake request that has not been acked yet.
 	wakePending bool
+	preparing   bool
 
 	now time.Time
 }
@@ -137,6 +146,11 @@ func idleDecide(in idleInputs) idleOutcome {
 	if in.suspended {
 		st.Reason = "stopped by user"
 		return idleOutcome{state: idleAwake, wake: in.asleepSince != nil, status: st, err: scheduleErr}
+	}
+
+	if in.preparing && in.hbFresh && in.playersOnline != nil && *in.playersOnline > 0 {
+		st.Reason = fmt.Sprintf("sleep cancelled: %d player(s) online", *in.playersOnline)
+		return idleOutcome{state: idleAwake, wake: true, status: st, err: scheduleErr}
 	}
 
 	// An explicit wake request outranks the wake windows and the idle clock:
@@ -290,17 +304,33 @@ func untilNext(next, now time.Time) time.Duration {
 // never wedges the reconcile), and a fatal error from writing the sleep/wake
 // annotation.
 func (r *GameServerReconciler) reconcileIdle(
-	ctx context.Context, gs *gameplanev1alpha1.GameServer,
+	ctx context.Context, gs *gameplanev1alpha1.GameServer, serviceWake bool,
 ) (idleState, *gameplanev1alpha1.IdleStatus, time.Duration, error, error) {
+	asleepSince := parseAnnotationTime(gs, IdleAsleepSinceAnnotation)
+	preparingSince := parseAnnotationTime(gs, idleSentinelPreparingAnnotation)
+	state := idleAwake
+	if asleepSince != nil {
+		state = idleAsleep
+	} else if preparingSince != nil {
+		state, asleepSince = idlePreparing, preparingSince
+	}
+	if state == idleAsleep && serviceWake && !gs.Spec.Suspend && gs.Annotations[stopRequestedAtAnnotation] == "" {
+		// Adopt an in-flight sleep from an older operator. A game that
+		// already scaled to zero must stay asleep even if its waker restarts.
+		var ss appsv1.StatefulSet
+		err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(gs), &ss)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return idleAwake, nil, 0, nil, err
+		}
+		if err == nil && metav1.IsControlledBy(&ss, gs) && (ss.Spec.Replicas == nil || *ss.Spec.Replicas > 0) {
+			state = idlePreparing
+		}
+	}
 	// Keep both sleep and wake intent unchanged while an operation owns the
 	// workload. In particular, waking a stopped backup source is deferred.
 	if _, held, err := lifecycleOwner(gs); err != nil {
 		return idleAwake, nil, 0, nil, err
 	} else if held {
-		state := idleAwake
-		if parseAnnotationTime(gs, IdleAsleepSinceAnnotation) != nil {
-			state = idleAsleep
-		}
 		return state, gs.Status.Idle.DeepCopy(), idleReevaluate, nil, nil
 	}
 	in := idleInputs{
@@ -311,7 +341,8 @@ func (r *GameServerReconciler) reconcileIdle(
 		busy: tokenPending(gs, RestartRequestedAnnotation, RestartCompletedAnnotation) ||
 			tokenPending(gs, WipeRequestedAnnotation, WipeCompletedAnnotation),
 		wakePending: tokenPending(gs, IdleWakeRequestedAnnotation, IdleWakeCompletedAnnotation),
-		asleepSince: parseAnnotationTime(gs, IdleAsleepSinceAnnotation),
+		asleepSince: asleepSince,
+		preparing:   state == idlePreparing,
 		now:         time.Now().UTC(),
 	}
 	if gs.Status.Agent != nil {
@@ -329,7 +360,10 @@ func (r *GameServerReconciler) reconcileIdle(
 	}
 
 	out := idleDecide(in)
-	if out.wake && in.asleepSince != nil && !in.suspended && in.spec != nil && in.spec.Enabled && r.WakeStartLimit > 0 {
+	if in.preparing && !serviceWake && !out.wake {
+		out = idleOutcome{state: idleAwake, wake: true, status: &gameplanev1alpha1.IdleStatus{Reason: "wake-on-connect handoff cancelled"}, err: out.err}
+	}
+	if out.wake && in.asleepSince != nil && !in.preparing && !in.suspended && in.spec != nil && in.spec.Enabled && r.WakeStartLimit > 0 {
 		// A server that saves a root override while the cluster disallows one
 		// takes no wake slot and is not admitted (spec 030, OD-9 item 4). Its
 		// SecurityAllowed condition explains the hold.
@@ -355,6 +389,9 @@ func (r *GameServerReconciler) reconcileIdle(
 		}
 		out.status.Reason = "cold start admitted; waiting for game readiness"
 	}
+	if out.state == idleAsleep && (in.preparing || (out.sleep && serviceWake)) {
+		out.state = idlePreparing
+	}
 	if out.sleep || out.wake {
 		if err := r.applyIdleTransition(ctx, gs, out, in.now); err != nil {
 			return idleAwake, nil, 0, nil, err
@@ -374,10 +411,13 @@ func (r *GameServerReconciler) applyIdleTransition(
 		gs.Annotations = map[string]string{}
 	}
 	switch {
+	case out.state == idlePreparing:
+		gs.Annotations[idleSentinelPreparingAnnotation] = now.Format(time.RFC3339)
 	case out.sleep:
 		gs.Annotations[IdleAsleepSinceAnnotation] = now.Format(time.RFC3339)
 	case out.wake:
 		delete(gs.Annotations, IdleAsleepSinceAnnotation)
+		delete(gs.Annotations, idleSentinelPreparingAnnotation)
 		// Drop the soft-stop grace clock too: a wake that lands mid-drain must
 		// not leave a stale stamp that instantly expires the *next* sleep's
 		// grace period and hard-kills the game.

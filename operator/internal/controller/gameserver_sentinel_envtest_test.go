@@ -4,11 +4,15 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
@@ -445,18 +449,34 @@ func clearAsleep(t *testing.T, ns, name string) {
 	}
 }
 
-// TestGameServer_WakeOnConnectServiceSelector drives the real Reconcile()
-// through a full sleep -> wake cycle in a Service-backed Expose mode
-// (ClusterIP, the default) and asserts on the game Service's
-// .spec.selector at each step. This is the fatal-bug-#1 regression test:
-// before the fix, reconcileService always won the race and the selector
-// never moved off the game pod labels no matter what the sentinel was
-// doing.
-//
-// It also locks in the hold-open half of the wake design (bug #4): once
-// woken, the Service must keep routing to the sentinel — and the sentinel
-// must stay up — until the game pod itself reports Ready, not the instant
-// the wake is decided.
+// Envtest has no workload controllers or kubelet. Use the reconciled Pod
+// template so the sentinel has the same listener probe it would in a cluster.
+func createServiceHandoffPod(t *testing.T, ns, name string, owner metav1.OwnerReference, template corev1.PodTemplateSpec) *corev1.Pod {
+	t.Helper()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: template.Labels, OwnerReferences: []metav1.OwnerReference{owner}},
+		Spec:       *template.Spec.DeepCopy(),
+	}
+	pod.Spec.NodeName = "test-worker"
+	if err := k8sClient.Create(t.Context(), pod); err != nil {
+		t.Fatalf("create Pod %s: %v", name, err)
+	}
+	return pod
+}
+
+func markServiceHandoffPodReady(t *testing.T, pod *corev1.Pod, ip string) {
+	t.Helper()
+	pod.Status.Phase = corev1.PodRunning
+	pod.Status.PodIP = ip
+	pod.Status.PodIPs = []corev1.PodIP{{IP: ip}}
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	if err := k8sClient.Status().Update(t.Context(), pod); err != nil {
+		t.Fatalf("mark Pod %s Ready: %v", pod.Name, err)
+	}
+}
+
+// Hold the old advertised endpoint across both selector changes. The old
+// backend must stay running until the EndpointSlice reflects the new target.
 func TestGameServer_WakeOnConnectServiceSelector(t *testing.T) {
 	ns := newNamespace(t)
 	startMgr(t, ns, withGameServerReconciler(t, ns))
@@ -479,66 +499,127 @@ func TestGameServer_WakeOnConnectServiceSelector(t *testing.T) {
 		t.Fatalf("create gameserver: %v", err)
 	}
 
-	// Bring the game pod up like any normal awake server, and fake it Ready
-	// (envtest has no kubelet to do this itself).
 	eventually(t, func() (bool, string) {
-		return ssReplicas(t, ns, "wakesel") == 1, "statefulset not scaled up yet"
+		return ssReplicas(t, ns, gs.Name) == 1 && gameServiceSelectorName(t, ns, gs.Name) == "gameplane-game", "game Service or StatefulSet not ready"
 	})
-	setSSStatus(t, ns, "wakesel", 1, 1)
-	eventually(t, func() (bool, string) {
-		return gameServiceSelectorName(t, ns, "wakesel") == "gameplane-game", "service not routed to game pod yet"
-	})
-
-	// Put it to sleep the same way the idle policy does (see
-	// applyIdleTransition): stamp the asleep annotation.
-	setAsleep(t, ns, "wakesel")
-
-	// The sentinel comes up; the Service must not cut over until it
-	// reports Ready, so a player is never blackholed between "game pod
-	// gone" and "sentinel serving".
-	eventually(t, func() (bool, string) {
-		return deploymentExists(t, ns, "wakesel-waker"), "sentinel deployment not created"
-	})
-	setDeploymentReady(t, ns, "wakesel-waker", 1)
-	eventually(t, func() (bool, string) {
-		return gameServiceSelectorName(t, ns, "wakesel") == sentinelValue, "service not routed to sentinel"
-	})
-
-	// The game pod is genuinely gone while asleep (nothing simulates the
-	// kubelet actually tearing it down in envtest, so tell the fixture).
-	setSSStatus(t, ns, "wakesel", 0, 0)
-
-	// Wake it: clearing the asleep annotation is exactly what
-	// applyIdleTransition does on a real wake decision.
-	clearAsleep(t, ns, "wakesel")
-
-	// Regression guard: the sentinel and the Service's routing to it must
-	// both survive the wake decision until the game pod is actually Ready
-	// again — not flip back (or delete the sentinel) the instant idleState
-	// reads idleAwake.
-	consistently(t, 2*time.Second, func() (bool, string) {
-		if got := gameServiceSelectorName(t, ns, "wakesel"); got != sentinelValue {
-			return false, "service selector flipped back early: " + got
+	var ss appsv1.StatefulSet
+	var svc corev1.Service
+	for _, obj := range []client.Object{&ss, &svc} {
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(gs), obj); err != nil {
+			t.Fatal(err)
 		}
-		if !deploymentExists(t, ns, "wakesel-waker") {
-			return false, "sentinel deleted before the game pod was ready"
+	}
+	gameOwner := *metav1.NewControllerRef(&ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))
+	game := createServiceHandoffPod(t, ns, gs.Name+"-0", gameOwner, ss.Spec.Template)
+	markServiceHandoffPodReady(t, game, "10.244.0.11")
+	setSSStatus(t, ns, gs.Name, 1, 1)
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            svc.Name + "-public",
+			Namespace:       ns,
+			Labels:          map[string]string{discoveryv1.LabelServiceName: svc.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(&svc, corev1.SchemeGroupVersion.WithKind("Service"))},
+		},
+		AddressType: discoveryv1.AddressTypeIPv4,
+	}
+	for _, p := range svc.Spec.Ports {
+		slice.Ports = append(slice.Ports, discoveryv1.EndpointPort{Name: ptrTo(p.Name), Port: ptrTo(p.TargetPort.IntVal), Protocol: ptrTo(p.Protocol)})
+	}
+	if err := k8sClient.Create(ctx, slice); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(pod *corev1.Pod) {
+		t.Helper()
+		slice.Endpoints = []discoveryv1.Endpoint{{
+			Addresses:  []string{pod.Status.PodIP},
+			Conditions: discoveryv1.EndpointConditions{Ready: ptrTo(true)},
+			TargetRef:  &corev1.ObjectReference{Kind: "Pod", Namespace: ns, Name: pod.Name, UID: pod.UID},
+		}}
+		if err := k8sClient.Update(ctx, slice); err != nil {
+			t.Fatalf("publish Pod %s: %v", pod.Name, err)
 		}
-		return true, ""
-	})
-
-	// Let the game pod actually come up.
+	}
+	publish(game)
+	setAgentPlayers(t, ns, gs.Name, ptrTo(int32(0)))
 	eventually(t, func() (bool, string) {
-		return ssReplicas(t, ns, "wakesel") == 1, "statefulset not scaled back up"
+		idle := getGameServer(t, ns, gs.Name).Status.Idle
+		return idle != nil && idle.EmptySince != nil, "idle clock not started"
 	})
-	setSSStatus(t, ns, "wakesel", 1, 1)
-
-	// Once Ready, the Service must flip back to the game pod and the
-	// sentinel must go away.
+	backdateEmptySince(t, ns, gs.Name, 2*time.Hour)
+	wakerName := gs.Name + "-waker"
+	var dep appsv1.Deployment
 	eventually(t, func() (bool, string) {
-		return gameServiceSelectorName(t, ns, "wakesel") == "gameplane-game", "service did not flip back to the game pod"
+		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: wakerName}, &dep)
+		return err == nil, "sentinel Deployment not created"
 	})
+	rs := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            wakerName + "-rs",
+			Namespace:       ns,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(&dep, appsv1.SchemeGroupVersion.WithKind("Deployment"))},
+		},
+		Spec: appsv1.ReplicaSetSpec{Selector: dep.Spec.Selector, Template: dep.Spec.Template},
+	}
+	if err := k8sClient.Create(ctx, rs); err != nil {
+		t.Fatal(err)
+	}
+	wakerOwner := *metav1.NewControllerRef(rs, appsv1.SchemeGroupVersion.WithKind("ReplicaSet"))
+	waker := createServiceHandoffPod(t, ns, rs.Name+"-pod", wakerOwner, rs.Spec.Template)
+	sleepWaiting := func(reason, selector string) (bool, string) {
+		g := getGameServer(t, ns, gs.Name)
+		if g.Annotations[idleSentinelPreparingAnnotation] == "" || g.Annotations[IdleAsleepSinceAnnotation] != "" {
+			return false, "expected preparation marker with no completed sleep"
+		}
+		if g.Status.Idle == nil || g.Status.Idle.Asleep || !strings.HasPrefix(g.Status.Idle.Reason, reason) {
+			return false, fmt.Sprintf("expected awake game while %s, got idle=%+v", reason, g.Status.Idle)
+		}
+		return ssReplicas(t, ns, gs.Name) == 1 && gameServiceSelectorName(t, ns, gs.Name) == selector, "expected live game and selector " + selector
+	}
+	setDeploymentReady(t, ns, wakerName, 1)
 	eventually(t, func() (bool, string) {
-		return !deploymentExists(t, ns, "wakesel-waker"), "sentinel not deleted after wake"
+		return sleepWaiting("waiting for the wake sentinel to bind its listeners", "gameplane-game")
+	})
+	consistently(t, time.Second, func() (bool, string) {
+		return sleepWaiting("waiting for the wake sentinel to bind its listeners", "gameplane-game")
+	})
+	setAgentPlayers(t, ns, gs.Name, ptrTo(int32(0)))
+	markServiceHandoffPodReady(t, waker, "10.244.0.12")
+	eventually(t, func() (bool, string) {
+		return sleepWaiting("waiting for the Service to route to the wake sentinel", sentinelValue)
+	})
+	publish(waker)
+	// EndpointSlice updates can be observed on the bounded route recheck.
+	eventuallyWith(t, 20*time.Second, func() (bool, string) {
+		g := getGameServer(t, ns, gs.Name)
+		if g.Annotations[idleSentinelPreparingAnnotation] != "" || g.Annotations[IdleAsleepSinceAnnotation] == "" {
+			return false, "verified sentinel route did not commit sleep"
+		}
+		return ssReplicas(t, ns, gs.Name) == 0, "game still running after verified sentinel route"
+	})
+	if err := k8sClient.Delete(ctx, game, &client.DeleteOptions{GracePeriodSeconds: ptrTo(int64(0))}); err != nil {
+		t.Fatal(err)
+	}
+	setSSStatus(t, ns, gs.Name, 0, 0)
+	clearAsleep(t, ns, gs.Name)
+	eventually(t, func() (bool, string) {
+		return ssReplicas(t, ns, gs.Name) == 1, "game not scaled back up"
+	})
+	game = createServiceHandoffPod(t, ns, gs.Name+"-0", gameOwner, ss.Spec.Template)
+	consistently(t, time.Second, func() (bool, string) {
+		return gameServiceSelectorName(t, ns, gs.Name) == sentinelValue && deploymentExists(t, ns, wakerName), "sentinel lost before game readiness"
+	})
+	markServiceHandoffPodReady(t, game, "10.244.0.13")
+	setSSStatus(t, ns, gs.Name, 1, 1)
+	eventually(t, func() (bool, string) {
+		return gameServiceSelectorName(t, ns, gs.Name) == "gameplane-game", "Service did not switch back to the ready game"
+	})
+	consistently(t, time.Second, func() (bool, string) {
+		return deploymentExists(t, ns, wakerName), "sentinel deleted while the public endpoint still points to it"
+	})
+	publish(game)
+	eventuallyWith(t, 20*time.Second, func() (bool, string) {
+		err := k8sClient.Get(ctx, client.ObjectKeyFromObject(&dep), &dep)
+		return apierrors.IsNotFound(err), "sentinel not deleted after game endpoint publication"
 	})
 }
 

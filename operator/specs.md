@@ -213,6 +213,21 @@ handoff; the historical "briefly Pending, self-heals" sequence in the archived
 is superseded by this specification. Service-backed wake retains its
 established-session drain behavior. Auxiliary resource defaults are defined separately.
 
+For ClusterIP, NodePort and LoadBalancer, an idle sleep request keeps the game
+serving until the waker's readiness probe confirms every enabled listener has
+bound. The operator then switches the public Service selector. It waits for
+ready EndpointSlices for each Service IP family to point exclusively to the
+owned waker on the advertised target ports before issuing a stop or scaling
+down. During preparation, `status.idle.reason` reports the listener or routing
+delay. A fresh positive player count cancels the pending sleep. If the count
+becomes unknown or stale, the game keeps serving until the agent reports zero.
+The operator
+keeps the request in `gameplane.local/idle-sentinel-preparing` until cutover,
+then moves its timestamp to `gameplane.local/idle-asleep-since` with a
+resource-version check against competing updates.
+On wake, the waker keeps serving until the public endpoints point to the ready
+game. Existing proxied connections can then finish during the waker's drain.
+
 The sentinel starts the join deadline before its Kubernetes wake PATCH, whose
 separate five-second maximum fits inside that budget. Concurrent callers share
 the in-flight PATCH result. UDP reads enqueue coalesced requests to one bounded

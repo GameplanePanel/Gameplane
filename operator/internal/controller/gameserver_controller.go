@@ -528,7 +528,8 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// decided this pass is already reflected in the count below. It writes
 	// only annotations; its status read model is folded into reconcileStatus'
 	// single status patch further down.
-	idle, idleStatus, idleRequeue, idleScheduleErr, err := r.reconcileIdle(ctx, &gs)
+	serviceWake := gs.Spec.Networking.Expose != "Hostport" && wakeOnConnectEligible(&gs, &tmpl)
+	idle, idleStatus, idleRequeue, idleScheduleErr, err := r.reconcileIdle(ctx, &gs, serviceWake)
 	if err != nil {
 		if apierrors.IsConflict(err) {
 			return ctrl.Result{RequeueAfter: lifecycleConflictRetry}, nil
@@ -537,14 +538,8 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// planSentinel is the single source of truth for whether the wake
-	// sentinel should exist this pass and whether the game Service should
-	// route to it instead of the game pod — see its doc comment for why
-	// that decision must live in exactly one place. Deliberately NOT an
-	// early-return-and-skip-everything-else when the sentinel isn't ready
-	// yet: a sentinel that cannot start (ImagePullBackOff, quota) must
-	// degrade to "no wake-on-connect this pass", never to "this GameServer
-	// stops reconciling" — so every step below still runs regardless.
+	// Keep reconciling the running game and its status throughout a delayed handoff.
+	idleVersion := gs.ResourceVersion
 	plan, err := r.planSentinel(ctx, &gs, &tmpl, idle)
 	if err != nil {
 		logger.Error(err, "plan wake sentinel")
@@ -611,6 +606,22 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		} else if err != nil {
 			logger.Error(err, "reconcile Service")
 			return ctrl.Result{}, err
+		}
+	}
+
+	if idle == idlePreparing && plan.waitReason != "" {
+		if plan.routeToSentinel && !unpublished && !serviceReplacing {
+			done, err := r.finishServiceSleep(ctx, &gs, &tmpl, idleVersion)
+			if err != nil {
+				return requeueOnConflict(ctrl.Result{}, err)
+			}
+			if done {
+				idle = idleAsleep
+			}
+		}
+		if idle == idlePreparing && idleStatus != nil {
+			idleStatus.Asleep, idleStatus.AsleepSince = false, nil
+			idleStatus.Reason = plan.waitReason
 		}
 	}
 
@@ -907,13 +918,7 @@ func (r *GameServerReconciler) reconcileService(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
 		wasLoadBalancer := svc.ResourceVersion != "" && svc.Spec.Type == corev1.ServiceTypeLoadBalancer
-		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		switch gs.Spec.Networking.Expose {
-		case "NodePort":
-			svc.Spec.Type = corev1.ServiceTypeNodePort
-		case "LoadBalancer":
-			svc.Spec.Type = corev1.ServiceTypeLoadBalancer
-		}
+		svc.Spec.Type = gameServiceType(gs)
 		// The class can only be set as the Service becomes a LoadBalancer
 		// (Kubernetes clears it when it stops being one, and rejects any
 		// change after that), so it is set only on that transition. An
@@ -932,17 +937,11 @@ func (r *GameServerReconciler) reconcileService(
 		} else {
 			svc.Spec.LoadBalancerSourceRanges = nil
 		}
+		target := "gameplane-game"
 		if routeToSentinel {
-			svc.Spec.Selector = map[string]string{
-				sentinelLabel:                sentinelValue,
-				"app.kubernetes.io/instance": gs.Name,
-			}
-		} else {
-			svc.Spec.Selector = map[string]string{
-				"app.kubernetes.io/name":     "gameplane-game",
-				"app.kubernetes.io/instance": gs.Name,
-			}
+			target = sentinelValue
 		}
+		svc.Spec.Selector = serviceRouteSelector(gs, target)
 		svc.Spec.Ports = svcPortsFromTemplate(tmpl, gs)
 		// Address-pool translation. NOTE: svc.Spec.LoadBalancerIP is never
 		// written here or anywhere else — Kubernetes deprecated it in 1.24
@@ -1685,9 +1684,8 @@ func (r *GameServerReconciler) desiredReplicas(
 		return 1, 0, nil
 	}
 
-	// A player joining mid-drain cancels the sleep: the next reconcile reads a
-	// non-zero count, reconcileIdle clears the marker, and this falls back to
-	// the running branch — which also drops the soft-stop bookkeeping.
+	// A pending Service handoff keeps the game running. Only a completed
+	// idle decision enters the same graceful stop as an explicit suspension.
 	stopping := gs.Spec.Suspend || restart == restartDraining || idle == idleAsleep
 	if !stopping {
 		// Running: drop any stale soft-stop bookkeeping from a prior stop.

@@ -4,6 +4,11 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -29,6 +34,79 @@ func runningEmpty() idleInputs {
 		hbFresh:       true,
 		playersOnline: idlePtr(int32(0)),
 		now:           baseTime,
+	}
+}
+
+func TestIdleOccupiedHeartbeatDuringServiceHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		preparing, fresh bool
+		players          *int32
+		cancel           bool
+	}{
+		{"player joined during handoff", true, true, idlePtr(int32(1)), true},
+		{"stale player count", true, false, idlePtr(int32(1)), false},
+		{"unknown player count", true, true, nil, false},
+		{"empty game", true, true, idlePtr(int32(0)), false},
+		{"cutover already committed", false, true, idlePtr(int32(1)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := runningEmpty()
+			in.asleepSince = idlePtr(baseTime.Add(-time.Minute))
+			in.preparing, in.hbFresh, in.playersOnline = tc.preparing, tc.fresh, tc.players
+			out := idleDecide(in)
+			if out.wake != tc.cancel || (out.state == idleAwake) != tc.cancel || out.status.EmptySince != nil {
+				t.Fatalf("unexpected idle decision: %+v, status %+v", out, out.status)
+			}
+		})
+	}
+}
+
+func TestServiceSleepCutoverRacesPlayerHeartbeat(t *testing.T) {
+	f := newServiceRouteFixture()
+	f.gs.Annotations = map[string]string{idleSentinelPreparingAnnotation: baseTime.Format(time.RFC3339)}
+	f.gs.Spec.Idle = &gameplanev1alpha1.IdleSpec{Enabled: true, WakeOnConnect: true}
+	r := f.reconciler(t)
+	r.Client = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(f.gs).WithStatusSubresource(f.gs).Build()
+	var snapshot gameplanev1alpha1.GameServer
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(f.gs), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	joined := snapshot.DeepCopy()
+	now := metav1.Now()
+	joined.Status.Agent = &gameplanev1alpha1.AgentStatus{LastHeartbeat: &now, PlayersOnline: idlePtr(int32(1))}
+	if err := r.Status().Update(t.Context(), joined); err != nil {
+		t.Fatal(err)
+	}
+	// The public route has already converged, but the occupied heartbeat
+	// arrived after the idle check. No stop may follow this decision.
+	done, err := r.finishServiceSleep(t.Context(), &snapshot, f.tmpl, snapshot.ResourceVersion)
+	if done || !apierrors.IsConflict(err) {
+		t.Fatalf("stale cutover committed=%v, err=%v", done, err)
+	}
+	r.WakeStartLimit = 1
+	state, _, _, _, err := r.reconcileIdle(t.Context(), joined, true)
+	if err != nil || state != idleAwake || joined.Annotations[IdleAsleepSinceAnnotation] != "" || joined.Annotations[idleSentinelPreparingAnnotation] != "" {
+		t.Fatalf("cancel pending handoff: state=%v, annotations=%v, err=%v", state, joined.Annotations, err)
+	}
+}
+
+func TestServiceSleepWaitsForPlayerTelemetry(t *testing.T) {
+	f := newServiceRouteFixture()
+	f.gs.Spec.Idle = &gameplanev1alpha1.IdleSpec{Enabled: true, WakeOnConnect: true}
+	f.gs.Annotations = map[string]string{idleSentinelPreparingAnnotation: baseTime.Format(time.RFC3339)}
+	r := f.reconciler(t)
+	stale, fresh := metav1.NewTime(time.Now().Add(-2*heartbeatFreshness)), metav1.Now()
+	for _, tc := range []struct {
+		heartbeat *metav1.Time
+		players   *int32
+		route     bool
+	}{{&stale, idlePtr(int32(0)), false}, {&fresh, nil, false}, {&fresh, idlePtr(int32(0)), true}} {
+		f.gs.Status.Agent = &gameplanev1alpha1.AgentStatus{LastHeartbeat: tc.heartbeat, PlayersOnline: tc.players}
+		plan, err := r.planSentinel(t.Context(), f.gs, f.tmpl, idlePreparing)
+		if err != nil || !plan.wantSentinel || plan.routeToSentinel != tc.route {
+			t.Fatalf("heartbeat=%v, players=%v: plan=%+v, err=%v", tc.heartbeat, tc.players, plan, err)
+		}
 	}
 }
 
