@@ -1878,9 +1878,13 @@ probes:
     failureThreshold: 10
 ```
 
-Many game images don't expose HTTP. The `itzg/minecraft-server` image
-ships a `mc-health` exec probe; Source images usually expose nothing
-useful, so readiness falls back to TCP on the game port.
+Choose a probe that succeeds when the game has loaded its world. For example,
+the `itzg/minecraft-server` image ships the `mc-health` command for an exec
+probe. For a UDP game, a declared A2S player query or an RCON player-list
+command can supply the startup signal when the game has no readiness probe.
+A server can also set `spec.probes.readiness` for its particular image.
+Fleets with a positive `operator.wakeStartLimit` use this evidence to decide
+when another sleeping game can start. [Cold-wake qualification](wake-qualification.md)
 
 ### Storage layout
 

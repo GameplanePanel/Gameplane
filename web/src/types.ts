@@ -688,6 +688,7 @@ export interface GameServer {
     endpoints?: GameServerEndpoint[];
     agent?: {
       lastHeartbeat?: string;
+      playerQuery?: { podUID: string; observedAt: string };
       // null/absent means "unknown" (agent couldn't query the game, or
       // the heartbeat is stale and the API blanked it).
       playersOnline?: number | null;

@@ -126,7 +126,8 @@ type sentinelPlan struct {
 //
 //   - ClusterIP / NodePort / LoadBalancer: the sentinel doesn't compete
 //     with the game pod for anything, so it is kept alive — and the
-//     Service kept routed to it — until the game pod itself reports Ready.
+//     Service kept routed to it — until the game Pod is ready to serve.
+//     Limited wakes also require the configured game-level startup signal.
 //     A player connection the sentinel is holding open can then be handed
 //     straight through instead of being dropped mid-wake. Once the public
 //     endpoints point to the ready game the Deployment is deleted. The pod's long
@@ -207,17 +208,38 @@ func (r *GameServerReconciler) planSentinel(
 	if err != nil || waker == nil {
 		return sentinelPlan{}, err
 	}
-	gamePods, _, err := r.serviceRoutePods(ctx, gs, tmpl, "gameplane-game")
+	gameReady, err := r.gameReadyForWake(ctx, gs, tmpl)
 	if err != nil {
 		return sentinelPlan{}, err
 	}
-	if len(gamePods) > 0 {
+	if gameReady {
 		routed, err := r.gameRouteReady(ctx, gs, tmpl)
 		return sentinelPlan{wantSentinel: !routed}, err
 	}
 	// Keep the last route until there is a game to switch to. A cancelled
 	// preparation may never have routed the Service away from the game.
 	return r.keepServiceRoute(ctx, gs)
+}
+
+// The Service must have an owned, ready game Pod with the advertised ports.
+// Limited wakes also require the current game process to pass its startup check.
+func (r *GameServerReconciler) gameReadyForWake(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (bool, error) {
+	pods, _, err := r.serviceRoutePods(ctx, gs, tmpl, "gameplane-game")
+	if err != nil || len(pods) == 0 {
+		return false, err
+	}
+	episode := gs.Annotations[wakeStartEpisodeAnnotation]
+	if r.WakeStartLimit <= 0 || (episode == "" && !templateStartupSignalConfigured(gs, tmpl)) {
+		return true, nil
+	}
+	var since time.Time
+	if episode != "" {
+		since, err = time.Parse(time.RFC3339, episode)
+		if err != nil {
+			return false, fmt.Errorf("invalid wake-start episode: %w", err)
+		}
+	}
+	return qualifiedGameStartup(ctx, r.hostportReader(), gs, since)
 }
 
 func (r *GameServerReconciler) keepServiceRoute(ctx context.Context, gs *gameplanev1alpha1.GameServer) (sentinelPlan, error) {
