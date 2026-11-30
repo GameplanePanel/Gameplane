@@ -17,7 +17,7 @@ import type {
 } from "@/types";
 
 import { englishIntl } from "@/lib/i18n/format";
-import { MAX_CUSTOM_CSS_LEN } from "@/lib/theme-sanitize";
+import { MAX_CUSTOM_CSS_LEN, sanitizeCustomCss } from "@/lib/theme-sanitize";
 
 export const THEME_EXPORT_FORMAT = "gameplane-theme";
 export const THEME_EXPORT_VERSION = 1;
@@ -297,6 +297,12 @@ export function validateThemeExport(raw: string, intl: IntlShape = englishIntl):
     }
     if (utf8Len(prefs.customCss) > MAX_CUSTOM_CSS_LEN) {
       return fail(MESSAGES.custom_css_too_long, { max: String(MAX_CUSTOM_CSS_LEN) });
+    }
+    // The same gate as the CSS editor: an imported document is third-party
+    // text, and Apply mounts it before the server has checked it.
+    const sanitized = sanitizeCustomCss(prefs.customCss);
+    if (!sanitized.ok) {
+      return { ok: false, error: sanitized.error };
     }
     customCss = prefs.customCss;
   }
