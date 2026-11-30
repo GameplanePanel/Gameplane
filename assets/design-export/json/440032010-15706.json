@@ -1,0 +1,1013 @@
+{
+  "file": "440032010-15706",
+  "name": "Screen/Mobile — Server Detail — Settings · Networking · DNS records",
+  "type": "FRAME",
+  "x": 21280,
+  "y": 51997,
+  "width": 390,
+  "height": 1065,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "VERTICAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["HUG", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Mobile header",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 64,
+      "component": "Gameplane/Mobile TopBar",
+      "componentId": "1:1782",
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [0, 16, 0, 16],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "texts": ["mc-survival", "AD"]
+    },
+    {
+      "name": "Server detail header",
+      "type": "FRAME",
+      "x": 0,
+      "y": 64,
+      "width": 390,
+      "height": 244,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 16,
+        "padding": [16, 16, 0, 16],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Wrapped server header",
+          "type": "FRAME",
+          "x": 16,
+          "y": 16,
+          "width": 343,
+          "height": 166,
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 16,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background"},
+          "children": [
+            {
+              "name": "srvLeft",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 343,
+              "height": 70,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 12,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "gameIcon",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 17,
+                  "width": 36,
+                  "height": 36,
+                  "fills": [{"type": "SOLID", "color": "#5B9A3E33", "opacity": 0.2}],
+                  "cornerRadius": 6,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 0,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "children": [
+                    {
+                      "name": "gameIconLabel",
+                      "type": "TEXT",
+                      "x": 8,
+                      "y": 7.5,
+                      "width": 20,
+                      "height": 21,
+                      "fills": [{"type": "SOLID", "color": "#5B9A3E"}],
+                      "text": "MI",
+                      "font": ["JetBrains Mono", 700, 16],
+                      "variables": {"fontFamily": "typography/font-mono"}
+                    }
+                  ]
+                },
+                {
+                  "name": "srvTitle",
+                  "type": "FRAME",
+                  "x": 48,
+                  "y": 0,
+                  "width": 295,
+                  "height": 70,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 6,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "children": [
+                    {
+                      "name": "srvNameRow",
+                      "type": "FRAME",
+                      "x": 0,
+                      "y": 0,
+                      "width": 249,
+                      "height": 32,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 10,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "HUG"]
+                      },
+                      "children": [
+                        {
+                          "name": "srvName",
+                          "type": "TEXT",
+                          "x": 0,
+                          "y": 0,
+                          "width": 159,
+                          "height": 32,
+                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                          "text": "mc-survival",
+                          "font": ["JetBrains Mono", 600, 24],
+                          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
+                        },
+                        {
+                          "name": "statusBadge",
+                          "type": "INSTANCE",
+                          "x": 169,
+                          "y": 6,
+                          "width": 80,
+                          "height": 20,
+                          "component": "Status=Running",
+                          "fills": [{"type": "SOLID", "color": "#17C964", "opacity": 0.15}],
+                          "cornerRadius": 9999,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 6,
+                            "padding": [2, 8, 2, 8],
+                            "primary": "CENTER",
+                            "counter": "CENTER",
+                            "sizing": ["HUG", "HUG"]
+                          },
+                          "variables": {"fills/0/color": "success/soft"},
+                          "texts": ["Running"]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "srvSubtitle",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 38,
+                      "width": 295,
+                      "height": 32,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "site: remote-lab · minecraft-java · 1.21.4-fabric · ns: gameplane-games",
+                      "font": ["Geist", 400, 12],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "Wrapped server actions",
+              "type": "FRAME",
+              "x": 0,
+              "y": 86,
+              "width": 343,
+              "height": 80,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 8,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Lifecycle actions",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 244,
+                  "height": 36,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "children": [
+                    {
+                      "name": "Restart",
+                      "type": "INSTANCE",
+                      "x": 0,
+                      "y": 0,
+                      "width": 105,
+                      "height": 36,
+                      "component": "Button/Outline/MD",
+                      "componentId": "1:1794",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [8, 16, 8, 16],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "itemSpacing": "spacing/2",
+                        "paddingRight": "spacing/4",
+                        "paddingLeft": "spacing/4",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Restart"]
+                    },
+                    {
+                      "name": "Stop",
+                      "type": "INSTANCE",
+                      "x": 113,
+                      "y": 0,
+                      "width": 87,
+                      "height": 36,
+                      "component": "Button/Outline/MD",
+                      "componentId": "1:1794",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 8,
+                        "padding": [8, 16, 8, 16],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["HUG", "FIXED"]
+                      },
+                      "variables": {
+                        "itemSpacing": "spacing/2",
+                        "paddingRight": "spacing/4",
+                        "paddingLeft": "spacing/4",
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      },
+                      "texts": ["Stop"]
+                    },
+                    {
+                      "name": "More",
+                      "type": "INSTANCE",
+                      "x": 208,
+                      "y": 0,
+                      "width": 36,
+                      "height": 36,
+                      "component": "Button/Outline/Icon/MD",
+                      "componentId": "1:774",
+                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 12,
+                      "layout": {
+                        "mode": "HORIZONTAL",
+                        "gap": 0,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "CENTER",
+                        "counter": "CENTER",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "variables": {
+                        "topLeftRadius": "radius/xl",
+                        "topRightRadius": "radius/xl",
+                        "bottomLeftRadius": "radius/xl",
+                        "bottomRightRadius": "radius/xl",
+                        "strokes/0/color": "border-2"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "name": "Open console",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 44,
+                  "width": 146,
+                  "height": 36,
+                  "component": "Button/Primary/MD",
+                  "componentId": "1:1094",
+                  "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "cornerRadius": 24,
+                  "layout": {
+                    "mode": "HORIZONTAL",
+                    "gap": 8,
+                    "padding": [8, 16, 8, 16],
+                    "primary": "CENTER",
+                    "counter": "CENTER",
+                    "sizing": ["HUG", "FIXED"]
+                  },
+                  "variables": {
+                    "itemSpacing": "spacing/2",
+                    "cornerRadius": "radius/3xl",
+                    "paddingRight": "spacing/4",
+                    "paddingLeft": "spacing/4",
+                    "fills/0/color": "accent/accent"
+                  },
+                  "texts": ["Open console"]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Server tabs — scrolled to Settings",
+          "type": "FRAME",
+          "x": 16,
+          "y": 198,
+          "width": 343,
+          "height": 46,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 4,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "clips": true,
+          "children": [
+            {
+              "name": "Backups tab",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 7,
+              "width": 90,
+              "height": 32,
+              "component": "Tab/Inactive",
+              "componentId": "1:967",
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 16, 0, 16],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "topLeftRadius": "radius/xl",
+                "topRightRadius": "radius/xl",
+                "bottomLeftRadius": "radius/xl",
+                "bottomRightRadius": "radius/xl"
+              },
+              "texts": ["Backups"]
+            },
+            {
+              "name": "Capture tab",
+              "type": "INSTANCE",
+              "x": 94,
+              "y": 7,
+              "width": 85,
+              "height": 32,
+              "component": "Tab/Inactive",
+              "componentId": "1:967",
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 16, 0, 16],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "topLeftRadius": "radius/xl",
+                "topRightRadius": "radius/xl",
+                "bottomLeftRadius": "radius/xl",
+                "bottomRightRadius": "radius/xl"
+              },
+              "texts": ["Capture"]
+            },
+            {
+              "name": "Settings tab",
+              "type": "INSTANCE",
+              "x": 183,
+              "y": 7,
+              "width": 87,
+              "height": 32,
+              "component": "Tab/Active",
+              "componentId": "1:965",
+              "fills": [{"type": "SOLID", "color": "#1D1B22"}],
+              "effects": [{"type": "DROP_SHADOW", "radius": 3, "visible": true}],
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 16, 0, 16],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "topLeftRadius": "radius/xl",
+                "topRightRadius": "radius/xl",
+                "bottomLeftRadius": "radius/xl",
+                "bottomRightRadius": "radius/xl",
+                "fills/0/color": "segment"
+              },
+              "texts": ["Settings"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Settings section tabs — scrolled to Security",
+      "type": "FRAME",
+      "x": 0,
+      "y": 308,
+      "width": 390,
+      "height": 50,
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [8, 8, 8, 8],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "clips": true,
+      "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "snPlacement2",
+          "type": "FRAME",
+          "x": 8,
+          "y": 8,
+          "width": 92,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "cornerRadius": 6,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "text",
+              "type": "TEXT",
+              "x": 12,
+              "y": 8,
+              "width": 68,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "text": "Resources",
+              "font": ["Geist", 400, 14],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            }
+          ]
+        },
+        {
+          "name": "snSecurity",
+          "type": "FRAME",
+          "x": 100,
+          "y": 8,
+          "width": 99,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#17151A"}],
+          "cornerRadius": 6,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "variables": {"fills/0/color": "surface/secondary"},
+          "children": [
+            {
+              "name": "text",
+              "type": "TEXT",
+              "x": 12,
+              "y": 8,
+              "width": 75,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "text": "Networking",
+              "font": ["Geist", 400, 14],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+            }
+          ]
+        },
+        {
+          "name": "snRBACaccess",
+          "type": "FRAME",
+          "x": 199,
+          "y": 8,
+          "width": 105,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "cornerRadius": 6,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "text",
+              "type": "TEXT",
+              "x": 12,
+              "y": 8,
+              "width": 81,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "text": "Environment",
+              "font": ["Geist", 400, 14],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            }
+          ]
+        },
+        {
+          "name": "snSharelinks",
+          "type": "FRAME",
+          "x": 304,
+          "y": 8,
+          "width": 81,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "cornerRadius": 6,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [8, 12, 8, 12],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "text",
+              "type": "TEXT",
+              "x": 12,
+              "y": 8,
+              "width": 57,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "text": "Lifecycle",
+              "font": ["Geist", 400, 14],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Form Body",
+      "type": "FRAME",
+      "x": 0,
+      "y": 358,
+      "width": 390,
+      "height": 651,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 24,
+        "padding": [24, 24, 24, 24],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Field Hostname",
+          "type": "FRAME",
+          "x": 24,
+          "y": 24,
+          "width": 342,
+          "height": 98,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "lbl",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 342,
+              "height": 54,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "t",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 66,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Hostname",
+                  "font": ["Geist", 400, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "h",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 22,
+                  "width": 342,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Leave blank for the template hostname or load balancer address.",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Input",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 62,
+              "width": 342,
+              "height": 36,
+              "component": "Gameplane/Input",
+              "componentId": "1:706",
+              "fills": [{"type": "SOLID", "color": "#17151A"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [8, 12, 8, 12],
+                "primary": "MIN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {
+                "cornerRadius": "radius/xl",
+                "fills/0/color": "field/background",
+                "strokes/0/color": "field/border"
+              },
+              "texts": ["play.example.com"]
+            }
+          ]
+        },
+        {
+          "name": "Field Publish to DNS",
+          "type": "FRAME",
+          "x": 24,
+          "y": 146,
+          "width": 342,
+          "height": 82,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "lbl",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 342,
+              "height": 54,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "t",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 97,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Publish to DNS",
+                  "font": ["Geist", 400, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "h",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 22,
+                  "width": 342,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Create DNS records for this server's hostname when it is in a connected zone. On by default.",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "ctrl",
+              "type": "FRAME",
+              "x": 0,
+              "y": 62,
+              "width": 64,
+              "height": 20,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 12,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "CENTER",
+                "sizing": ["HUG", "HUG"]
+              },
+              "children": [
+                {
+                  "name": "toggle",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 0,
+                  "width": 36,
+                  "height": 20,
+                  "component": "Gameplane/Switch/On",
+                  "componentId": "1:1532",
+                  "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "cornerRadius": 24,
+                  "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "accent/accent"}
+                },
+                {
+                  "name": "state",
+                  "type": "TEXT",
+                  "x": 48,
+                  "y": 2,
+                  "width": 16,
+                  "height": 16,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "text": "On",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "muted"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Field DNS records",
+          "type": "FRAME",
+          "x": 24,
+          "y": 252,
+          "width": 342,
+          "height": 375,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "lbl",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 342,
+              "height": 54,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "t",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 81,
+                  "height": 18,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "DNS records",
+                  "font": ["Geist", 400, 14],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "h",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 22,
+                  "width": 342,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "What Gameplane publishes for this server's hostname, and why a record is not published.",
+                  "font": ["Geist", 400, 12],
+                  "variables": {"fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "DNS Records Card",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 62,
+              "width": 342,
+              "height": 313,
+              "component": "Gameplane/DNS Records Card/Mobile",
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 12,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "clips": true,
+              "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+              "texts": [
+                "A",
+                "Published",
+                "play.example.com",
+                "198.51.100.7",
+                "AAAA",
+                "Pending",
+                "play.example.com",
+                "2001:db8::7",
+                "Pending: provider not accepting changes since 14:02",
+                "SRV",
+                "Not published",
+                "_minecraft._tcp.play.example.com",
+                "Not published: public port unknown",
+                "Published through zone example.com"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Form Footer",
+      "type": "FRAME",
+      "x": 0,
+      "y": 1009,
+      "width": 390,
+      "height": 56,
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 12,
+        "padding": [12, 24, 12, 24],
+        "primary": "MAX",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"strokes/0/color": "border/border"},
+      "children": [
+        {
+          "name": "Btn Discard",
+          "type": "INSTANCE",
+          "x": 163,
+          "y": 12,
+          "width": 86,
+          "height": 32,
+          "component": "Gameplane/Button/Small/Ghost",
+          "componentId": "1:1124",
+          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "texts": ["Discard"]
+        },
+        {
+          "name": "Btn Save Changes",
+          "type": "INSTANCE",
+          "x": 261,
+          "y": 12,
+          "width": 105,
+          "height": 32,
+          "component": "Gameplane/Button/Small/Default",
+          "componentId": "1:709",
+          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "texts": ["Save changes"]
+        }
+      ]
+    }
+  ]
+}
