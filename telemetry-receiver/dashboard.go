@@ -236,14 +236,16 @@ func (d *dashboard) loginPage(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (d *dashboard) loginSubmit(w http.ResponseWriter, r *http.Request) {
+	// The origin check comes first: a form posted from another site must not
+	// spend the login attempts of the visitor's address.
+	if !sameOrigin(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	if !d.logins.allow(sourceIP(r, d.s.cfg.trustedProxyCIDRs), d.s.now()) {
 		d.s.rateLimited.WithLabelValues(routeLogin).Inc()
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, "too many attempts", http.StatusTooManyRequests)
-		return
-	}
-	if !sameOrigin(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
