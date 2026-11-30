@@ -54,7 +54,7 @@ const (
 	// dnsProviderLabel selects provider credential Secrets. The value is the
 	// provider name. The domain is the one written in the DNSZone CRD comment
 	// (gameplane.io), which the manager reads.
-	dnsProviderLabel = "gameplane.io/dns-credentials"
+	dnsProviderLabel    = "gameplane.io/dns-credentials"
 	dnsDefaultTTL       = 300
 	dnsMinTTL           = 60
 	dnsMaxTTL           = 86400
