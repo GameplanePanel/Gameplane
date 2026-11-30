@@ -1,0 +1,3 @@
+# Dashboard and SFTP file access in additional game namespaces
+
+The chart now passes `nativeRBAC.additionalAPIGameNamespaces` to the API as its namespace allow-list, and installs the control-plane access NetworkPolicies (`allow-api-to-agent`, `allow-api-to-files`, `allow-api-to-archive-workers`, plus the capture and Prometheus rules when enabled) in every namespace of `operator.gameNamespaces`. Before, a server in an additional namespace could be opened over SFTP but its files could not be listed, and the dashboard refused the namespace. If you already created policies with those names in an additional namespace, delete them or let Helm adopt them before upgrading. See [Installing](../../docs/install.md) and [Native Kubernetes permissions](../../docs/native-rbac.md).
