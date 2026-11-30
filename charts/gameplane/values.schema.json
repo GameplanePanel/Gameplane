@@ -60,7 +60,22 @@
         "tolerations": { "type": "array" },
         "affinity": { "type": "object" },
         "topologySpreadConstraints": { "type": "array" },
-        "priorityClassName": { "type": "string" }
+        "priorityClassName": { "type": "string" },
+        "panelSubjects": {
+          "type": "array",
+          "description": "Remote operator-only installs: subjects of the central panel's kubeconfig that may manage DNS zones on this cluster.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["ServiceAccount", "User", "Group"] },
+              "name": { "type": "string", "minLength": 1 },
+              "namespace": { "type": "string" },
+              "apiGroup": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "additionalProperties": false
     }

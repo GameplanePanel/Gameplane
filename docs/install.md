@@ -403,6 +403,7 @@ Top-level knobs (see `values.yaml` for the full list):
   - `dns.clusterID` — stable cluster identity in ownership markers; empty uses `gateway.clusterID`, then the `kube-system` UID read from the live cluster (an offline render must set it)
   - `dns.managers.<cloudflare|ovh|hetzner|rfc2136|zone>.enabled` — one Deployment per enabled manager; at least one is required, and none may be enabled while `dns.enabled` is off
   - `dns.managers.zone.serviceType` / `loadBalancerIP` / `nodePort` — the hidden-primary zone manager's public Service on port 53 TCP and UDP (`LoadBalancer` or `NodePort`; `externalTrafficPolicy: Local` keeps the secondaries' source addresses)
+  - `dns.panelSubjects` — remote operator-only installs (`api.enabled=false`): the subjects of the central panel's kubeconfig for this cluster, granted what the API needs to manage zones here (DNSZone objects, the Admin record sets in the control-plane namespace, the credential Secrets in the DNS namespace); empty grants nothing and the panel cannot manage zones on this cluster
   - `dns.managers.rfc2136.ports` — egress ports of the dynamic-update server when network policies are on (default 53)
   - `dns.hub.image`, `dns.image` — `{repository, tag}` of the hub and manager images; empty means `{image.registry}/dns-hub` and `dns-manager` at the chart's image tag
 - `updates.channel` — informational release-channel label (e.g., `stable`, `edge`) shown read-only in the dashboard's Admin Settings → Updates section; purely informational (Gameplane upgrades via Helm, not auto-update)

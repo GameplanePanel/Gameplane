@@ -23,6 +23,14 @@
 {{- $nativeAPI := and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.standalone) }}
 {{- $tlsChecksum := include (print .Template.BasePath "/dns-tls.yaml") . | sha256sum }}
 {{- $zoneDNSPort := 5353 }}
+{{- /* Who manages zones: the native API, or on a remote operator-only install the central
+  panel's identity on this cluster (dns.panelSubjects). */}}
+{{- $apiSubjects := list }}
+{{- if $nativeAPI }}
+{{- $apiSubjects = list (dict "kind" "ServiceAccount" "name" "gameplane-api" "namespace" $ns) }}
+{{- else if not (eq (include "gameplane.apiEnabled" .) "true") }}
+{{- $apiSubjects = $dns.panelSubjects | default list }}
+{{- end }}
 # DNS Secrets only (OD-10): the provider credentials and TSIG keys the API writes and the
 # managers read. Kept on uninstall so a reinstall finds the zones' credentials again.
 apiVersion: v1
@@ -502,7 +510,7 @@ spec:
     {{- end }}
 {{- end }}
 {{- end }}
-{{- if $nativeAPI }}
+{{- if $apiSubjects }}
 ---
 # The API manages zones, the Admin record set and credential Secrets for the dashboard (spec 046).
 # Zones are cluster-scoped; game record sets are listed cluster-wide and only read.
@@ -525,10 +533,7 @@ metadata:
   name: {{ .Release.Name }}-api-dns
   labels: {{- include "gameplane.labels" . | nindent 4 }}
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Name }}-api-dns }
-subjects:
-  - kind: ServiceAccount
-    name: gameplane-api
-    namespace: {{ $ns }}
+subjects: {{- toYaml $apiSubjects | nindent 2 }}
 ---
 # Control-plane namespace: the Admin DNSRecordSet of each zone.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -549,10 +554,7 @@ metadata:
   namespace: {{ $adminNS }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns }
-subjects:
-  - kind: ServiceAccount
-    name: gameplane-api
-    namespace: {{ $ns }}
+subjects: {{- toYaml $apiSubjects | nindent 2 }}
 ---
 # DNS credentials namespace: the provider credential and TSIG Secrets of the zones. They are
 # written (never listed) by name, so the verbs carry no list or watch.
@@ -574,9 +576,6 @@ metadata:
   namespace: {{ $credNS }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns-credentials }
-subjects:
-  - kind: ServiceAccount
-    name: gameplane-api
-    namespace: {{ $ns }}
+subjects: {{- toYaml $apiSubjects | nindent 2 }}
 {{- end }}
 {{- end }}

@@ -950,6 +950,12 @@ dns:
       nodePort: null
   # Image of every manager. Empty repository and tag => {image.registry}/dns-manager:{image tag}.
   image: {repository: "", tag: ""}
+  # Remote operator-only installs (api.enabled=false): the identity the central panel uses on
+  # this cluster, as subjects of its registered kubeconfig. They get what the API needs to manage
+  # zones here: DNSZone objects, the Admin record sets in the control-plane namespace and the
+  # credential Secrets in the DNS namespace. Empty creates no grant, and zones on this cluster
+  # cannot be managed from the panel. Same shape as operator.securitySettingsSubjects.
+  panelSubjects: []
   # Placement of the hub and every manager.
   nodeSelector: {}
   tolerations: []
