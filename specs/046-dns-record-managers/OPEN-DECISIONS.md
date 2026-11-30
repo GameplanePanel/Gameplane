@@ -71,3 +71,23 @@ Raised by planning (research.md R2). Each cluster runs its own operator today; a
 - B. One hub next to the panel for all clusters, reading every cluster's record orders through the API. One copy of each credential, but needs new panel storage for standalone panels and writes status across clusters from outside the operator.
 
 **Settled (valgul, decision card 2026-11-27):** A, "One hub per game cluster": each game cluster runs its own hub and managers from its chart; zones are set per cluster, and the dashboard can add one zone to several clusters at once.
+
+## OD-10: May DNS be enabled when the control-plane namespace holds other Secrets? (OPEN)
+
+Raised by the chart build (PR D). Each manager's Role can `get` every Secret in the control-plane namespace: Kubernetes RBAC cannot select Secrets by label, and the credential Secret names are chosen when an admin adds a zone. The manager itself only reads Secrets with the `gameplane.io/dns-credentials` label.
+
+- A. The chart refuses `dns.enabled=true` unless the control-plane namespace is a dedicated one (not the release namespace, the agent CA namespace, the module namespace or a game namespace). An admin of a default install sets `operator.controlPlaneNamespace` first. (Recommended, and what the chart does today: a manager that is broken into reaches DNS credentials only.)
+- B. The chart allows any control-plane namespace. Simpler to turn on, but a manager's ServiceAccount can then read the other Gameplane Secrets in that namespace.
+
+## Chart values that differ from contracts/helm-values.md as first written (PR D)
+
+Recorded here so the contract is not read as settled where the chart went further. None changes a decision above.
+
+- Image references default to `{image.registry}/dns-hub` and `{image.registry}/dns-manager` with the release image tag (and `image.digests`), like every other chart image, instead of a fixed `ghcr.io/gameplanepanel/...` repository.
+- `dns.clusterID` is new: the cluster identity written into ownership markers (default `gateway.clusterID`, then the UID of `kube-system`).
+- `dns.managers.rfc2136.ports` is new: egress ports of the dynamic-update server for the NetworkPolicy (default 53).
+- `dns.enabled` is refused with `argoCD.enabled`: the DNS CA and certificates are generated at install time.
+- The zone manager listens on 5353 in the pod (non-root) and its Service exposes 53.
+- The hub runs as a single replica.
+- The DNS layer has its own CA and certificates (`dns-tls.yaml`) instead of the `mtls.yaml` helpers.
+- Placement values `dns.nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`, `priorityClassName` are new.

@@ -31,3 +31,8 @@
 	url = https://github.com/GameplanePanel/sftp.git
 	branch = master
 	component = true
+[submodule "dns"]
+	path = dns
+	url = https://github.com/GameplanePanel/dns.git
+	branch = master
+	component = true
