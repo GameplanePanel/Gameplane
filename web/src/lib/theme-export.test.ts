@@ -244,4 +244,31 @@ describe("validateThemeExport — customColors and customCss", () => {
   it("rejects a non-string customCss", () => {
     expectError(validateThemeExport(rawDoc({ customCss: 42 })), /preferences\.customCss must be a string or null/);
   });
+
+  // An imported document is third-party text: it goes through the same
+  // sanitizer as the CSS editor before Apply can mount it.
+  it("rejects customCss the editor's sanitizer refuses", () => {
+    expectError(
+      validateThemeExport(rawDoc({ customCss: "body { background: url(https://evil.example/t.png); }" })),
+      /external url\(\) reference 'https:\/\/evil\.example\/t\.png' is not allowed/,
+    );
+    expectError(
+      validateThemeExport(rawDoc({ customCss: '@import "//evil.example/x.css";' })),
+      /@import rules are not allowed/,
+    );
+    expectError(
+      validateThemeExport(rawDoc({ customCss: "a { background: image-set('https://evil.example/t.png' 1x); }" })),
+      /external references are not allowed/,
+    );
+    expectError(validateThemeExport(rawDoc({ customCss: "a { color: red; } </style><script>" })), /HTML delimiter/);
+  });
+
+  it("accepts customCss the sanitizer allows", () => {
+    const css = ".card { background: url(data:image/png;base64,AAAA); border-radius: 8px; }";
+    const result = validateThemeExport(rawDoc({ customCss: css }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.export.preferences.customCss).toBe(css);
+    }
+  });
 });
