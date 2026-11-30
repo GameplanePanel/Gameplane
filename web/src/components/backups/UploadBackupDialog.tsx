@@ -12,6 +12,8 @@ import {
   Button,
   Checkbox,
   Description,
+  Radio,
+  RadioGroup,
   Spinner,
 } from "@heroui/react";
 import { AlertCircle, AlertTriangle, CheckCircle2, RotateCcw, Upload } from "lucide-react";
@@ -72,6 +74,8 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
   const [template, setTemplate] = useState("");
   const [upload, setUpload] = useState<UploadState>({ kind: "idle" });
   const [sendError, setSendError] = useState<unknown>(null);
+  // Whether to keep a plain archive's single top folder; nothing is chosen at first.
+  const [topFolderChoice, setTopFolderChoice] = useState<"" | "keep" | "drop">("");
   const restoreName = upload.kind === "sent" ? upload.restore : null;
 
   const { data: templates } = useQuery({
@@ -98,7 +102,13 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
   });
 
   const confirm = useMutation({
-    mutationFn: (current: Restore) => confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, current.metadata.generation ?? 0),
+    mutationFn: (current: Restore) => {
+      const generation = current.metadata.generation ?? 0;
+      // The choice is sent only for an archive that has a top folder.
+      return current.status?.upload?.topFolder && topFolderChoice !== ""
+        ? confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation, topFolderChoice === "drop")
+        : confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation);
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: ["resource", resourceTarget.cluster, resourceTarget.namespace ?? "", "upload-restore", restoreName] }),
   });
 
@@ -282,6 +292,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
       subtitle = stepTitle(4, intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.step_review", defaultMessage: "Review", description: "Upload dialog: name of step 4, reviewing the checked archive" }));
       const manifest = uploadStatus?.manifest;
       const isPlain = uploadStatus?.kind === "plain";
+      const topFolder = isPlain ? uploadStatus?.topFolder ?? "" : "";
       const rows: Array<[string, string]> = isPlain
         ? [
             [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.source", defaultMessage: "Source", description: "Upload dialog: review row label for where the archive came from" }), intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.source_plain", defaultMessage: "Plain archive, no Gameplane manifest", description: "Upload dialog: review value for an archive without a Gameplane manifest" })],
@@ -305,6 +316,37 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
               </div>
             ))}
           </dl>
+          {topFolder !== "" && (
+            <div className="space-y-2">
+              <p id="upload-top-folder-question" className="text-xs text-muted">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.top_folder_question", defaultMessage: "Every file is inside one folder, \"{folder}\". Where should the files go?", description: "Upload dialog: question above two choices on the review step, shown when all files of a plain archive sit in one top folder; {folder} is that folder's name" }, { folder: topFolder })}</p>
+              <RadioGroup
+                value={topFolderChoice}
+                onChange={(v) => setTopFolderChoice(v === "drop" ? "drop" : "keep")}
+                aria-labelledby="upload-top-folder-question"
+                isDisabled={confirm.isPending || confirm.isSuccess}
+                className="space-y-2"
+              >
+                <Radio value="keep">
+                  <Radio.Content className="flex w-full items-start gap-3">
+                    <Radio.Control className="mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.top_folder_keep", defaultMessage: "Keep the folder", description: "Upload dialog: choice that keeps the archive's top folder on the server" })}</div>
+                      <div className="text-xs text-muted">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.top_folder_keep_hint", defaultMessage: "Files go into {folder}/ on the data volume.", description: "Upload dialog: hint under the keep-the-folder choice; {folder} is the top folder's name and the slash after it marks a folder" }, { folder: topFolder })}</div>
+                    </div>
+                  </Radio.Content>
+                </Radio>
+                <Radio value="drop">
+                  <Radio.Content className="flex w-full items-start gap-3">
+                    <Radio.Control className="mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.top_folder_drop", defaultMessage: "Use the folder's contents", description: "Upload dialog: choice that copies what is inside the archive's top folder, without the folder itself" })}</div>
+                      <div className="text-xs text-muted">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.top_folder_drop_hint", defaultMessage: "Files go to the top of the data volume.", description: "Upload dialog: hint under the use-the-contents choice" })}</div>
+                    </div>
+                  </Radio.Content>
+                </Radio>
+              </RadioGroup>
+            </div>
+          )}
           {isPlain && (
             <Note tone="warning" heading={intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.cannot_check", defaultMessage: "Gameplane cannot check the contents", description: "Upload dialog: warning heading for a plain archive" })}>
               {intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.cannot_check_hint", defaultMessage: "Only the safety checks ran. The archive is written onto the primary data volume as-is.", description: "Upload dialog: warning text for a plain archive" })}
@@ -326,7 +368,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
       footer = (
         <>
           <Button variant="ghost" onPress={cancel} isDisabled={confirm.isPending || discard.isPending}>{cancelLabel}</Button>
-          <Button variant="danger" isDisabled={confirm.isPending || confirm.isSuccess || discard.isPending} onPress={() => confirm.mutate(restore)}>
+          <Button variant="danger" isDisabled={confirm.isPending || confirm.isSuccess || discard.isPending || (topFolder !== "" && topFolderChoice === "")} onPress={() => confirm.mutate(restore)}>
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             {intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.confirm", defaultMessage: "Confirm restore", description: "Upload dialog: button that confirms and starts the restore; keep it short" })}
           </Button>
