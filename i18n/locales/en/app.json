@@ -247,6 +247,18 @@
     "defaultMessage": "The data wipe could not start. Correct the worker placement settings before requesting another wipe.",
     "description": "DataWipe condition when worker placement prevents the wipe from starting."
   },
+  "condition.dnspublished.notpublished": {
+    "defaultMessage": "A DNS record for this server could not be published.",
+    "description": "DNSPublished condition when the DNS layer refused a record, for example because the name is already used by a record Gameplane does not own."
+  },
+  "condition.dnspublished.pending": {
+    "defaultMessage": "DNS records for this server are waiting to be published.",
+    "description": "DNSPublished condition while the DNS layer has not applied every record yet."
+  },
+  "condition.dnspublished.published": {
+    "defaultMessage": "All DNS records for this server are published.",
+    "description": "DNSPublished condition once every DNS record of the server is published or already present."
+  },
   "condition.failed.capture_already_in_progress": {
     "defaultMessage": "Another capture is already running on this server.",
     "description": "Failed condition when two captures target one server."
@@ -1151,6 +1163,10 @@
     "defaultMessage": "This restore is not waiting for confirmation. Refresh and try again.",
     "description": "API error from the restore confirm route (backup_archives.go:confirm) when the Restore is not in AwaitingConfirmation or its generation does not match the request."
   },
+  "server.restore.confirm.top_folder_choice_required": {
+    "defaultMessage": "Choose whether to keep the archive's top folder before you confirm.",
+    "description": "API error from the restore confirm route (backup_archives_upload.go:confirm) when the uploaded archive has a single top folder and the request does not say whether to keep it."
+  },
   "server.restore.upload.bad_request": {
     "defaultMessage": "The upload request is not valid: {message}",
     "description": "API error from the upload route (backup_archives.go:upload) for a bad format, file name, server or template. {message} names the problem."
@@ -1164,7 +1180,7 @@
     "description": "API error from the upload route (backup_archives.go:upload) when the request has no usable Content-Length."
   },
   "server.restore.upload.no_storage_class": {
-    "defaultMessage": "No storage class is available to check uploads. Ask an administrator to configure one.",
+    "defaultMessage": "No storage class is available to check uploads. Ask an administrator to set the Helm value backups.uploadStagingStorageClass or to add a default storage class.",
     "description": "API error from the upload route (backup_archives.go:upload) when the operator reports NoStagingStorageClass: no storage class is configured or defaulted for the temporary staging volume."
   },
   "server.restore.upload.server_busy": {
@@ -1943,18 +1959,6 @@
     "defaultMessage": "Format",
     "description": "Download dialog: label of the archive format choice (.tar.gz or .zip)"
   },
-  "web.components.backups.backup_download_dialog.preparing": {
-    "defaultMessage": "Preparing download…",
-    "description": "Download dialog: heading shown after Download was pressed while the backup worker starts"
-  },
-  "web.components.backups.backup_download_dialog.preparing_failure_hint": {
-    "defaultMessage": "If the download fails, your browser's download list shows the reason.",
-    "description": "Download dialog: tells the user where to look when the download fails, because the page cannot see the error"
-  },
-  "web.components.backups.backup_download_dialog.preparing_hint": {
-    "defaultMessage": "The backup worker can take up to about 30 seconds before bytes flow.",
-    "description": "Download dialog: explains why the download has not started yet"
-  },
   "web.components.backups.backup_download_dialog.tar_gz": {
     "defaultMessage": ".tar.gz (default)",
     "description": "Download dialog: option label for the .tar.gz archive format; keep the .tar.gz extension as is"
@@ -2074,6 +2078,18 @@
   "web.components.backups.download_action.snapshot_note": {
     "defaultMessage": "Snapshot backups stay inside the storage system.",
     "description": "Backups list: tooltip on the dash shown instead of a Download button for a volume snapshot backup"
+  },
+  "web.components.backups.download_started_note.dismiss": {
+    "defaultMessage": "Dismiss",
+    "description": "Backups: accessible name of the button that closes the download note; keep it short"
+  },
+  "web.components.backups.download_started_note.hint": {
+    "defaultMessage": "Your browser shows it within about 30 seconds. If it fails, the browser's download list shows the reason.",
+    "description": "Backups: rest of the download note; the backup worker needs up to about 30 seconds before the file appears, and the page cannot see a failed download"
+  },
+  "web.components.backups.download_started_note.title": {
+    "defaultMessage": "Download started.",
+    "description": "Backups: start of the note shown above the backups table after a backup download was handed to the browser"
   },
   "web.components.backups.restore_dialog.a_server_named_target_already_exists": {
     "defaultMessage": "A server named \"{target}\" already exists — choose a new name.",
@@ -2498,6 +2514,26 @@
   "web.components.backups.upload_backup_dialog.too_large_hint": {
     "defaultMessage": "This file is {size}. Ask an administrator to raise backups.maxUploadSize in the Helm values, or use a smaller archive.",
     "description": "Upload dialog: text under the too-large heading; {size} is the file size including its unit; backups.maxUploadSize is a Helm value name and stays as is"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_drop": {
+    "defaultMessage": "Use the folder's contents",
+    "description": "Upload dialog: choice that copies what is inside the archive's top folder, without the folder itself"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_drop_hint": {
+    "defaultMessage": "Files go to the top of the data volume.",
+    "description": "Upload dialog: hint under the use-the-contents choice"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_keep": {
+    "defaultMessage": "Keep the folder",
+    "description": "Upload dialog: choice that keeps the archive's top folder on the server"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_keep_hint": {
+    "defaultMessage": "Files go into {folder}/ on the data volume.",
+    "description": "Upload dialog: hint under the keep-the-folder choice; {folder} is the top folder's name and the slash after it marks a folder"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_question": {
+    "defaultMessage": "Every file is inside one folder, \"{folder}\". Where should the files go?",
+    "description": "Upload dialog: question above two choices on the review step, shown when all files of a plain archive sit in one top folder; {folder} is that folder's name"
   },
   "web.components.backups.upload_backup_dialog.upload_failed": {
     "defaultMessage": "The upload failed. Try again.",

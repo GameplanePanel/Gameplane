@@ -38,7 +38,7 @@ Validation (reconciler, before any Pod): Backup exists, UID matches, `phase=Succ
 
 ## `Restore` changes
 
-`spec.backupRef` becomes optional; CEL: exactly one of `backupRef` and `upload`. Both immutable after creation except `upload.confirmed`.
+`spec.backupRef` becomes optional; CEL: exactly one of `backupRef` and `upload`. Both immutable after creation except `upload.confirmed` and `upload.dropTopFolder` (which is fixed once confirmed).
 
 ```go
 type RestoreUpload struct {
@@ -51,6 +51,10 @@ type RestoreUpload struct {
     // ConfirmedTemplate is required for a plain archive (OD-4): the game the user said it is for.
     // +optional
     ConfirmedTemplate string `json:"confirmedTemplate,omitempty"`
+    // DropTopFolder is the user's choice for status.upload.topFolder (FR-010a): true copies
+    // the folder's contents, false or unset keeps the folder. Set with confirmed; fixed afterwards.
+    // +optional
+    DropTopFolder *bool `json:"dropTopFolder,omitempty"`
     // Confirmed is set by the user after reviewing status.upload; only false → true.
     // +optional
     Confirmed bool `json:"confirmed,omitempty"`
@@ -65,6 +69,8 @@ type RestoreUploadStatus struct {
     Kind             string `json:"kind,omitempty"`
     Manifest         *ArchiveManifestSummary `json:"manifest,omitempty"`
     UnpackedBytes    int64  `json:"unpackedBytes,omitempty"`
+    // TopFolder is the one folder holding every file of a plain archive, or empty (FR-010a).
+    TopFolder        string `json:"topFolder,omitempty"`
     StagingClaimName string `json:"stagingClaimName,omitempty"`
     ReceiverService  string `json:"receiverService,omitempty"`
     // Warnings shown before confirmation, e.g. older game version, zip permission reset.

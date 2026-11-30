@@ -15,6 +15,7 @@ import { ErrorBanner } from "@/components/backups/ErrorBanner";
 import { ScheduleForm } from "@/components/backups/ScheduleForm";
 import { RestoreDialog } from "@/components/backups/RestoreDialog";
 import { BackupDownloadDialog } from "@/components/backups/BackupDownloadDialog";
+import { DownloadStartedNote } from "@/components/backups/DownloadStartedNote";
 import { DownloadAction } from "@/components/backups/DownloadAction";
 import { UploadBackupDialog } from "@/components/backups/UploadBackupDialog";
 import { BackupDetailDrawer } from "@/components/backups/BackupDetailDrawer";
@@ -45,6 +46,8 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   const [restoringBackup, setRestoringBackup] = useState<Backup | null>(null);
   const [selectedBackup, setSelectedBackup] = useState<string | null>(null);
   const [downloadingBackup, setDownloadingBackup] = useState<Backup | null>(null);
+  // Counts started downloads; 0 hides the note. A new count remounts the note, so its timer starts over.
+  const [downloadNote, setDownloadNote] = useState(0);
   const [uploading, setUploading] = useState(false);
 
   const { data: backupsData, error: backupRequestError } = useQuery({
@@ -309,6 +312,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
           </div>
         </div>
         {createNow.error && <ErrorBanner err={createNow.error} />}
+        {downloadNote > 0 && <DownloadStartedNote key={downloadNote} onDismiss={() => setDownloadNote(0)} />}
         <Table.Root>
           <Table.ScrollContainer>
             <Table.Content aria-label={intl.formatMessage({ id: "web.routes.tabs.backups.backups_table", defaultMessage: "Backups table", description: "Backups tab: accessible label of the backups table, read by screen readers; not shown as text" })} keyboardNavigationBehavior="arrow">
@@ -362,6 +366,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
         target={resourceTarget}
         ns={ns}
         onClose={() => setDownloadingBackup(null)}
+        onStarted={() => setDownloadNote((n) => n + 1)}
       />
       {uploading && canUploadBackups(permissions) && (
         <UploadBackupDialog serverName={name} target={resourceTarget} ns={ns} onClose={() => setUploading(false)} />

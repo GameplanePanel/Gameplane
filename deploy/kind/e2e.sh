@@ -209,12 +209,30 @@ up)
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 ${kind_networking}
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
 nodes:
   - role: control-plane
 ${extra_nodes}
 EOF
 
     kubectl cluster-info --context "kind-${CLUSTER}" >/dev/null
+
+    # Pull Docker Hub images through Google's public mirror first. The nodes
+    # pull anonymously, so a busy runner address hits Docker Hub's rate limit
+    # (429) and the game or init container never starts. containerd falls
+    # back to Docker Hub itself for anything the mirror does not hold.
+    for node in $(kind get nodes --name "${CLUSTER}"); do
+        docker exec "${node}" mkdir -p /etc/containerd/certs.d/docker.io
+        cat <<EOF | docker exec -i "${node}" tee /etc/containerd/certs.d/docker.io/hosts.toml >/dev/null
+server = "https://registry-1.docker.io"
+
+[host."https://mirror.gcr.io"]
+  capabilities = ["pull", "resolve"]
+EOF
+    done
 
     if [ "${CNI}" = cilium ]; then
         # Pin the enforcing CNI; kindnet does not implement NetworkPolicy.

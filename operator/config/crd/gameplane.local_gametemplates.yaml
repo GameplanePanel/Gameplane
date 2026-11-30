@@ -2419,6 +2419,68 @@ spec:
                   requires an advertised port. Only a template with no advertised port
                   keeps the legacy namespace-wide sentinel allowances.
                 type: boolean
+              srv:
+                description: |-
+                  SRV declares DNS SRV records Gameplane publishes for servers of this
+                  template (spec 046). Each entry points at an advertised port, and a
+                  (service, protocol) pair appears at most once. The port reference is
+                  not checked at admission (a rule over spec.ports exceeds the CRD's
+                  validation cost budget): gp-module validate rejects it, and the
+                  operator publishes no SRV record for an entry whose port is missing or
+                  not advertised, with the reason in the server's status.dns.
+                items:
+                  description: GameTemplateSRV declares one DNS SRV record for a template
+                    port.
+                  properties:
+                    port:
+                      description: |-
+                        Port is the name of an advertised spec.ports entry with the same
+                        protocol. The CRD does not check the reference: the operator skips an
+                        entry that names no advertised port, or a port of the other protocol,
+                        and reports why in the server's status.dns.reason.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    priority:
+                      default: 0
+                      description: Priority is the SRV priority.
+                      format: int32
+                      maximum: 65535
+                      minimum: 0
+                      type: integer
+                    protocol:
+                      description: Protocol is the transport the SRV record names
+                        (_service._protocol).
+                      enum:
+                      - tcp
+                      - udp
+                      type: string
+                    service:
+                      description: |-
+                        Service is the RFC 6335 service name without the leading underscore
+                        (for example "minecraft"). It needs at least one letter and no two
+                        hyphens in a row; the operator skips an entry that breaks either rule.
+                      maxLength: 15
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$
+                      type: string
+                    weight:
+                      default: 0
+                      description: Weight is the SRV weight.
+                      format: int32
+                      maximum: 65535
+                      minimum: 0
+                      type: integer
+                  required:
+                  - port
+                  - protocol
+                  - service
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - service
+                - protocol
+                x-kubernetes-list-type: map
               storage:
                 description: Storage describes the default persistent storage layout.
                 properties:

@@ -1,6 +1,6 @@
 # Native Kubernetes permissions
 
-Helm preserves the full native dashboard's existing access on upgrade. Use the following values for a single-cluster installation where GitOps owns catalogs, runtime credentials and backup destinations. Add each API-managed game namespace to both lists. The API retains writes in its primary games namespace. Operator-managed namespaces receive additional API writes only when explicitly listed.
+Helm preserves the full native dashboard's existing access on upgrade. Use the following values for a single-cluster installation where GitOps owns catalogs, runtime credentials and backup destinations. Add each API-managed game namespace to both lists. The API retains writes in its primary games namespace. Operator-managed namespaces receive additional API writes only when explicitly listed. The chart passes the same list to the API as `GAMEPLANE_EXTRA_NAMESPACES`, its namespace allow-list: the dashboard and SFTP refuse a namespace that is not on it.
 
 ```yaml
 operator:

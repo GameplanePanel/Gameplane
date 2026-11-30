@@ -5,37 +5,12 @@ on:
     branches: [master]
     # Every master push runs the full suite, including docs/submodule changes.
   pull_request:
-    # Docs-only changes can't affect anything the suites test — don't spend
-    # kind minutes on a markdown diff. Any non-ignored file in the change
-    # set still triggers the workflow. "website" (no slash) matches the
-    # submodule gitlink itself — a plain submodule pointer bump; the /**
-    # variant covers any future in-tree files under that path.
-    # paths + negations (not paths-ignore, which cannot re-include) so that a
-    # change touching only a specs.md still runs make check-specs (ruling D5).
-    # Docs re-inclusion entries run the dedicated documentation gates (check-links,
-    # check-doc-versions) on docs-only changes so stale versions and broken links
-    # are caught without running unrelated test suites.
-    paths:
-      - "**"
-      - "!**.md"
-      - "!docs/**"
-      - "!design.fig"
-      - "!website"
-      - "!website/**"
-      - "!LICENSE"
-      - "**/specs.md"
-      - "README.md"
-      - "docs/**"
-      - "telemetry-receiver/README.md"
-      - "CHANGELOG.md"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "LICENSE"
-      - "specs/**/outreach.md"
-      - "specs/**/coverage-gaps.md"
-      # Feature catalog and the website gitlink feed the features sync gate (spec 024).
-      - "FEATURES.md"
-      - "website"
+    # No path filter: the `ci gate` job below is a required status check, and a
+    # required check that never starts leaves the pull request blocked forever.
+    # Every pull request therefore starts this workflow. A change that touches
+    # only Markdown outside the documentation gates, design.fig or the website
+    # tree selects no suite in the `changes` job, so it runs the few ungated
+    # jobs, `detect changes` and the gate, and spends no kind minutes.
   # An empty dispatch runs the full suite (spec 023 OD-7). A tag runs the release consumer.
   workflow_dispatch:
     inputs:
@@ -1627,7 +1602,7 @@ jobs:
           assert ('Job', 'gameplane-crd-apply') in resources, "reuse-values disabled the crd-apply hook"
           manifests = next(d for d in docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'gameplane-crd-manifests')
           hook_crds = {yaml.safe_load(v)['metadata']['name'] for v in manifests['data'].values()}
-          assert len(hook_crds) == 10, f"reuse-values dropped CRDs from the crd-apply hook: {hook_crds}"
+          assert len(hook_crds) == 12, f"reuse-values dropped CRDs from the crd-apply hook: {hook_crds}"
           assert ('Deployment', 'gameplane-gateway') not in resources
           assert ('NetworkPolicy', 'allow-api-to-agent') in resources
           assert ('NetworkPolicy', 'allow-api-to-capture') not in resources, "legacy values without capture enabled its ingress"
@@ -2817,6 +2792,109 @@ jobs:
       - name: delete kind cluster
         if: always()
         run: kind delete cluster --name "$CLUSTER" || true
+
+  # Meant to be the one required status check of the "protect main" ruleset
+  # (the maintainer adds "ci gate" there; until then it only reports). It fails
+  # when any job of this run failed, was cancelled or timed out, so a red suite
+  # blocks the merge; `ci report` only describes the run and never fails. A
+  # skipped job counts as passed: the `changes` job skipped it because the
+  # change cannot affect it. Keep `needs` equal to the report job's list plus
+  # telemetry-default-gate and move-parity, minus e2e-capture-overhead: that job
+  # must never block a merge (spec 007 OD-1), so both steps leave it out. The
+  # second step reads the run's job list, so any other job that is missing from
+  # `needs` fails the gate instead of slipping past it.
+  gate:
+    name: ci gate
+    needs:
+      [
+        changes,
+        build-images,
+        build-images-arm64,
+        vuln-images,
+        capture-sidecar-setcap-proof,
+        docs,
+        codegen-drift,
+        submodule-freshness,
+        dependency-review,
+        vuln-go,
+        lint,
+        go,
+        web,
+        web-e2e-mock,
+        helm,
+        chart-template,
+        standalone-compose,
+        workflow-lint,
+        go-e2e-unit,
+        api-postgres,
+        e2e-buckets,
+        e2e-go,
+        e2e-go-arm64,
+        e2e-multicluster,
+        e2e-multicluster-arm64,
+        e2e-upgrade,
+        e2e-upgrade-arm64,
+        e2e-web-live,
+        e2e-web-live-arm64,
+        e2e-game-bot,
+        e2e-postgres,
+        e2e-kind-ingress-smoke,
+        telemetry-default-gate,
+        move-parity,
+      ]
+    if: always() && (github.event_name != 'workflow_dispatch' || inputs.published_release == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Lists this run's jobs.
+      actions: read
+    steps:
+      - name: fail when a needed job did not pass
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          bad="$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"' <<<"$NEEDS_JSON")"
+          if [ "$(jq -r '.changes.result' <<<"$NEEDS_JSON")" != success ]; then
+            bad="${bad:+$bad$'\n'}changes: did not succeed, so no suite was selected"
+          fi
+          if [ -n "$bad" ]; then
+            echo "::error::ci gate: these jobs did not pass"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "every needed job passed or was skipped by the change selection"
+      - name: fail when a job of this run is not covered by needs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Default page size on purpose: larger pages of this endpoint answer
+          # 502 on runs with many jobs.
+          jobs=""
+          for attempt in 1 2 3; do
+            if jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv')"; then
+              break
+            fi
+            jobs=""
+            sleep $((attempt * 10))
+          done
+          if [ -z "$jobs" ]; then
+            echo "::warning::could not list the jobs of this run; the needs results above stand"
+            exit 0
+          fi
+          bad=0
+          while IFS=$'\t' read -r name status conclusion; do
+            case "$name" in "ci gate" | "ci report" | "e2e capture overhead (kind)") continue ;; esac
+            if [ "$status" != completed ]; then
+              echo "::error::job '$name' was still $status when the gate ran: add it to the gate job's needs"
+              bad=1
+            elif [ "$conclusion" != success ] && [ "$conclusion" != skipped ]; then
+              echo "::error::job '$name' ended as $conclusion"
+              bad=1
+            fi
+          done <<<"$jobs"
+          exit "$bad"
 
   # Runs after every other job and publishes one build report: which jobs
   # failed and where, measured coverage against each gate, changed files by

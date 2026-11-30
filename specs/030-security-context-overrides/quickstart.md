@@ -31,6 +31,7 @@ cd web && npx tsc --noEmit && cd ..
 
 **Prerequisites**:
 
+- Know which workload mode the cluster runs. The chart default is `podSecurity.enforceRestricted: true`, which starts the operator with `--restricted-workloads`; `make dev-up` keeps that default, and only the E2E and upgrade installs turn it off. S1 step 4, S5 step 2 and all of S5a need it off (`--set podSecurity.enforceRestricted=false`), because restricted mode refuses a server without a positive run-as user and filesystem group, and every root value. S5b needs it on. The other scenarios pass in either mode.
 - `git submodule update --init modules` and `make dev-up`, then `make images && make dev-load && make dev-install` with this branch's operator and API.
 - A game template with a security block. The E2E busybox fixture (`test/e2e/test_helpers_e2e_test.go:42`) is enough: add `security: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}` to it and apply it.
 - Two sign-ins: the bootstrap admin, and a user bound to the built-in `operator` role (holds `servers:write`, not `servers:security`).
@@ -43,8 +44,8 @@ cd web && npx tsc --noEmit && cd ..
    - **Expect** uid 1000, gid 1000; the data volume's group is 1000.
 3. `GET` the server.
    - **Expect** `status.security.desired` and `applied` both showing 1000 with `source: ModuleDefault`, the ownership check `OnlyWhenWrong` with `BuiltInDefault`, and `pending: false`.
-4. Repeat with a template that sets no `security`.
-   - **Expect** the pod has no `securityContext` on the game container and no `fsGroup`; every id has `source: ImageDefault`.
+4. With restricted workload mode off, repeat with a template that sets no `security`.
+   - **Expect** the pod has no `securityContext` on the game container and no `fsGroup`; every id has `source: ImageDefault`. With the mode on, the server is instead reported failed with the restricted-mode message (S5b).
 
 ### S2: override at create time (US2; FR-002, FR-003)
 
@@ -86,7 +87,7 @@ cd web && npx tsc --noEmit && cd ..
 1. As admin, `PUT /security-settings?cluster=<id> {"allowRootOverrides": true}` ([cluster-setting.md](contracts/cluster-setting.md)).
    - **Expect** 200, and `GET` shows `allowRootOverrides: true`.
 2. Create a server with `fsGroup { value: 0 }`, then one with `runAsUser { useImageDefault: true }`.
-   - **Expect** both accepted.
+   - **Expect** both accepted by the API (201). With restricted workload mode on they are then reported failed (S5b), so run S5a with the mode off.
 3. Turn the setting off (`PUT /security-settings?cluster=<id> {"allowRootOverrides": false}`) and save an unrelated change to the first server.
    - **Expect** 200 and the override remains; a new server with a root value is refused again. `kubectl get configmap gameplane-security-settings -n <control-plane namespace> -o yaml` shows `allowRootOverrides: "false"`.
 
@@ -95,7 +96,7 @@ cd web && npx tsc --noEmit && cd ..
 
 ### S5a: turning the setting off with root-override servers (FR-005a; OD-4)
 
-Prerequisite: S5 step 2 left two servers holding root overrides (`fsGroup { value: 0 }` and `runAsUser { useImageDefault: true }`) and the setting is on. Stop the first one (Suspend), keep the second running, then turn the setting off.
+Prerequisite: S5 step 2 left two servers holding root overrides (`fsGroup { value: 0 }` and `runAsUser { useImageDefault: true }`) and the setting is on. Restricted workload mode is off. Stop the first one (Suspend), keep the second running, then turn the setting off.
 
 1. Note the second server's pod UID and restart count, then `PUT /security-settings?cluster=<id> {"allowRootOverrides": false}`.
    - **Expect** the running server's pod UID and restart count do not change; no server restarts or stops. Its `SecurityAllowed` condition is `False` with reason `RootOverrideDisallowed` and a message that it will not start again until the override is cleared or the setting is on.
@@ -117,7 +118,7 @@ Prerequisite: the operator runs with `--restricted-workloads` (chart value) and 
 2. Replace the override with `runAsUser { value: 2000 }`.
    - **Expect** the server leaves the failed state and starts.
 3. With a server already running, save `runAsUser { useImageDefault: true }`.
-   - **Expect** the running pod is untouched (same pod UID, `pending: true`); the next start would fail with the same message.
+   - **Expect** the server is reported failed with the same message, the running pod is untouched (same pod UID), and `status.security` shows the saved value as `desired` with `pending: true`; the next start would fail with the same message.
 
 ### S6: ownership check and the upgrade (FR-001, FR-002a, SC-006; research R8)
 

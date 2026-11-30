@@ -1,0 +1,92 @@
+# Version compatibility
+
+What a Gameplane release needs from the cluster around it, which versions CI
+actually runs, and which combinations of Gameplane's own parts are supported.
+"Tested" means a CI job runs it on every relevant change. "Required" means the
+chart or the code refuses anything else. Everything else is expected to work
+and is not verified.
+
+The values on this page describe the current chart. When they change, the
+source named in the last column changes first.
+
+## Platform
+
+| Dependency | Required | Tested in CI | Source |
+| --- | --- | --- | --- |
+| Kubernetes | 1.30 or newer, with ValidatingAdmissionPolicy and Pod Security admission | Kind clusters (end-to-end) and Kubernetes 1.36 control-plane binaries (envtest) | `kubeVersion` in `charts/gameplane/Chart.yaml`, `.devcontainer/versions.toml` |
+| Pod Security admission level | Restricted, pinned to the policy version `v1.34` by default | The pinned version | `podSecurity.version` |
+| Helm | 3.13 or newer | The Helm version pinned for CI and the dev containers | [`install.md`](install.md#prerequisites), `.devcontainer/versions.toml` |
+| CPU architecture | amd64 or arm64 | Both. Every release image is a two-platform index. | Release workflow |
+| Storage | A default StorageClass with ReadWriteOnce volumes | Kind's local-path provisioner | [`install.md`](install.md#prerequisites) |
+| CSI volume snapshots | Optional. Only for the `volume-snapshot` backup strategy. | Not in the default suites | [`operator-operations.md`](operator-operations.md) |
+| Network plugin | One that enforces NetworkPolicy, for the isolation the chart renders | Cilium, in the `network-isolation` bucket. The other suites run on kindnet, which does not enforce NetworkPolicy. | [`networking.md`](networking.md#networkpolicy-isolation-and-migration) |
+| Ingress controller | Optional. The chart's annotations and the upload and share-link Ingresses are written for ingress-nginx. | ingress-nginx | `ingress.*` in `values.yaml` |
+| Load balancer address pools | Optional. MetalLB or Cilium LB IPAM. | MetalLB | [`networking.md`](networking.md#choosing-a-load-balancer-implementation) |
+
+Other ingress controllers can route the dashboard, but the nginx-specific
+annotations (body size, timeouts, rate limits, access-log suppression for
+share links) have no effect on them. Set the equivalents yourself.
+
+## Database
+
+| Driver | Status | Tested in CI | API replicas |
+| --- | --- | --- | --- |
+| SQLite (default) | Production-tested | Every API and end-to-end suite | Exactly 1 |
+| PostgreSQL | Experimental | PostgreSQL 17: database tests, the auth, roles and RBAC end-to-end buckets, and the `postgres-availability`, `postgres-pitr` and `postgres-ha` buckets | 1, or 2 and more with `api.postgresHA.enabled` on a combined install |
+
+The release API image contains both drivers. The exact conditions for more
+than one API replica are in
+[API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability).
+A standalone panel always runs one API process.
+
+## Gameplane components with each other
+
+One release is one set: the chart, its images, the CRDs and the database
+schema carry the same version, and the chart's `appVersion` pins the images.
+
+| Combination | Supported |
+| --- | --- |
+| Chart, operator, API, web and agent of the same release | Yes. This is the only combination CI runs. |
+| A GameTemplate that pins an older agent image | Works for existing features. Newer features that need agent support (for example per-server disk usage) stay unavailable until the pin is updated. |
+| Central panel and remote operators, gateways and agents | Keep them on the same release: upgrade the remote operators, gateways and agents to the version of the panel. See [standalone upgrades](standalone-panel.md#upgrading). |
+| CRDs older than the operator | Not supported. The chart's pre-upgrade hook applies the CRDs. If you manage CRDs yourself, apply them before the operator starts. See [Helm CRD caveat](install.md#helm-crd-caveat). |
+| Database schema newer than the API (a downgrade) | Not supported. Migrations only move forward. Restore a database backup taken before the upgrade. |
+| Official modules and the chart | The default OCI module source serves the module versions published for this release line. A module can set `gameplaneMinVersion`, and an older operator refuses to install it. |
+
+CRDs are served as `gameplane.local/v1alpha1`. A field can still change
+between releases while the project is before v1. Breaking changes are marked
+`Breaking:` in the [changelog](../CHANGELOG.md).
+
+## Upgrades
+
+| Path | Status |
+| --- | --- |
+| From the previous published release to the current one | Tested end to end on amd64 and arm64, with a populated SQLite database and a running server |
+| Skipping one or more releases | Not tested. Upgrade one release at a time. |
+| A PostgreSQL install from a previous release | Not tested as an upgrade. The PostgreSQL buckets run on the current chart only. |
+| Downgrade or `helm rollback` across a schema change | Not supported |
+
+Details: [what upgrades are tested](install.md#what-upgrades-are-tested).
+
+## Images the operator starts
+
+| Image | Default | Value |
+| --- | --- | --- |
+| Backup, restore and prune workers | `restic/restic:0.19.1` | `operator.resticImage` |
+| Config initializer | `busybox:1.38.0` | `operator.configInitImage` |
+| CRD apply hook | `registry.k8s.io/kubectl:v1.36.3` | `crds.autoApply.image` |
+
+A replacement restic image must provide the restic CLI with
+`snapshots --retry-lock`. Mirror these three for air-gapped installs.
+
+## Tools for building and authoring
+
+| Tool | Version | Used for |
+| --- | --- | --- |
+| Go | 1.27 | Every Go module |
+| Node.js | 24 | Dashboard and website |
+| oras | 1.2 or newer | Pushing module bundles |
+| kind | The release pinned in `.devcontainer/versions.toml` | Local and CI clusters |
+
+`.devcontainer/versions.toml` is the single place these are pinned. See
+[`contributing.md`](contributing.md) and [`dependencies.md`](dependencies.md).

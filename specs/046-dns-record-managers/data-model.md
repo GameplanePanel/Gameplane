@@ -44,7 +44,7 @@ GameServer record sets are created, updated and deleted only by the operator (ow
 
 ## GameTemplate addition
 
-- `spec.srv[]`: `service` (RFC 6335 service name, 1-15 chars, letters, digits, hyphens), `protocol` (`tcp`/`udp`), `port` (name of an advertised `spec.ports[]` entry), `priority` (0-65535, default 0), `weight` (0-65535, default 0). Validated by CEL in the CRD and by `gp-module validate` (FR-020).
+- `spec.srv[]`: `service` (RFC 6335 service name, 1-15 chars, letters, digits, hyphens), `protocol` (`tcp`/`udp`), `port` (name of an advertised `spec.ports[]` entry), `priority` (0-65535, default 0), `weight` (0-65535, default 0). Shape and uniqueness validated by the CRD; the port reference by `gp-module validate` and by the operator at publish time (FR-020; see contracts/crds.md).
 
 ## State transitions of one record
 

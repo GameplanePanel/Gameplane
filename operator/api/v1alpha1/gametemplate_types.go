@@ -98,6 +98,20 @@ type GameTemplateSpec struct {
 	// +optional
 	Ports []GamePort `json:"ports,omitempty"`
 
+	// SRV declares DNS SRV records Gameplane publishes for servers of this
+	// template (spec 046). Each entry points at an advertised port, and a
+	// (service, protocol) pair appears at most once. The port reference is
+	// not checked at admission (a rule over spec.ports exceeds the CRD's
+	// validation cost budget): gp-module validate rejects it, and the
+	// operator publishes no SRV record for an entry whose port is missing or
+	// not advertised, with the reason in the server's status.dns.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=service
+	// +listMapKey=protocol
+	// +optional
+	SRV []GameTemplateSRV `json:"srv,omitempty"`
+
 	// SentinelIsolation restricts a wake sentinel to its own server's advertised
 	// ports. A template that advertises any port gets this by default (a
 	// running server takes it at its next start); true applies it at once and
@@ -1057,6 +1071,42 @@ type LifecycleSpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	Stop []string `json:"stop"`
+}
+
+// GameTemplateSRV declares one DNS SRV record for a template port.
+type GameTemplateSRV struct {
+	// Service is the RFC 6335 service name without the leading underscore
+	// (for example "minecraft"). It needs at least one letter and no two
+	// hyphens in a row; the operator skips an entry that breaks either rule.
+	// +kubebuilder:validation:MaxLength=15
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`
+	Service string `json:"service"`
+
+	// Protocol is the transport the SRV record names (_service._protocol).
+	// +kubebuilder:validation:Enum=tcp;udp
+	Protocol string `json:"protocol"`
+
+	// Port is the name of an advertised spec.ports entry with the same
+	// protocol. The CRD does not check the reference: the operator skips an
+	// entry that names no advertised port, or a port of the other protocol,
+	// and reports why in the server's status.dns.reason.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Port string `json:"port"`
+
+	// Priority is the SRV priority.
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Priority int32 `json:"priority,omitempty"`
+
+	// Weight is the SRV weight.
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Weight int32 `json:"weight,omitempty"`
 }
 
 // GamePort is a single exposed port.

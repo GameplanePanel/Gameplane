@@ -381,6 +381,32 @@ intended for local `kind` development where mTLS is overkill.
 
 **Console-injection guard.** Free text folded into an RCON/stdin command (module action string params and player kick/ban reasons) passes through `gameaction.CheckText`, which rejects ASCII control characters and the metacharacters ; & | $ ` \ " '. The agent applies it independently of the API.
 
+## Hardened hosting profile
+
+The chart defaults suit a homelab, where one admin owns the cluster and every
+game server on it. They are not the settings for a shared cluster whose tenants
+do not trust each other. [`charts/gameplane/examples/hardened-hosting-values.yaml`](../charts/gameplane/examples/hardened-hosting-values.yaml)
+collects the stricter choices in one values file. Copy it, replace every
+placeholder address, and pass it with `-f`.
+
+| Setting | Homelab default | Hardened profile | Why |
+|---|---|---|---|
+| `networkPolicies.strict` | `false` | `true` | Fails closed unless real kubelet and API server addresses are given. |
+| `networkPolicies.tenantIsolation` | `false` | `true` | Baseline policies per tenant namespace, no cross-tenant traffic. See [Tenant network profile](#tenant-network-profile). |
+| `networkPolicies.gameEgress.enabled` | `true` | `false` | Game pods get no general egress; approved destinations are opened explicitly. |
+| `operator.gameNamespaces` | `[]` | one namespace per tenant | Separate quotas, Secrets and policies per tenant. |
+| `api.trustedProxies` | every private range | the ingress controller's range | See [Client IP extraction](#client-ip-extraction-from-forwarded-headers). |
+| `operator.allowedImageRegistries` | `[]` (any registry) | an approved list | Limits where an admin's image override may pull from. |
+| `image.digests` | `{}` (tags) | the release's `image-digests.yaml` | See [Released images](#released-images-digests-sbom-and-provenance). |
+| `api.telemetry.enabled` | `true` | `false` | Hard off for privacy-sensitive hosting. |
+
+Signature verification of the official module and theme catalogs is on by
+default in every profile. The profile does not change the shared process
+namespace between a game container and its agent, described under
+[Pod security](#pod-security): for tenants that must not be able to affect
+each other even after a game process is compromised, run their servers on
+separate nodes or separate clusters.
+
 ## NetworkPolicies
 
 ### Tenant network profile
@@ -743,15 +769,50 @@ boundary. Three controls protect it:
   needed). The operator's verification is intentionally offline/keyed, keeping
   air-gapped and self-hosted clusters functional. Opt-in enforcement of
   transparency log inclusion is future work. Signing is an OCI concept, so
-  switch the default source to `type: oci` and enable
-  `defaultModuleSource.oci.verify.enabled`.
+  it applies to the default `type: oci` source, where
+  `defaultModuleSource.oci.verify.enabled` is on by default: the operator
+  refuses an official bundle that is not signed by the shipped key. The
+  official theme source (`themes.officialSource.verify.enabled`) is verified
+  by default in the same way.
 - **Digest pinning.** `Module.spec.digest` pins exact bundle content; a moved
   tag fails the install with `DigestMismatch`.
 
-Verification and pinning are opt-in. A source with neither is trusted to
+For third-party sources, verification and pinning are opt-in. A source with neither is trusted to
 serve a `GameTemplate` whose image/command runs in your cluster — only point
 Gameplane at module sources you trust, and prefer signed, pinned installs for
 third-party games. Authoring details: [`module-authoring.md`](module-authoring.md).
+
+## Released images: digests, SBOM and provenance
+
+Every image the release workflow publishes is pushed by digest, scanned,
+signed with the project key and only then tagged, so a release tag always
+names a signed image. Three more things come with each release:
+
+- **Digest pinning.** The GitHub release carries `image-digests.yaml`, a values
+  file that sets `image.digests` for every Gameplane image. Passed with `-f`,
+  it makes the chart reference `<registry>/<name>@sha256:…` instead of a tag,
+  so a moved or re-pushed tag cannot change what runs.
+- **SBOM.** Each image index carries an SPDX software bill of materials, which
+  is the generated inventory of everything inside the image.
+  [`dependencies.md`](dependencies.md) stays the hand-written account of why
+  each direct dependency is there.
+- **Build provenance.** Each image index carries a SLSA provenance statement
+  naming the source commit and the workflow that built it.
+
+Check a release before you install it:
+
+```sh
+IMAGE=ghcr.io/gameplanepanel/gameplane/operator
+DIGEST=sha256:…   # from image-digests.yaml
+cosign verify --key signing/cosign.pub "$IMAGE@$DIGEST"
+docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{ json .SBOM }}'
+docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{ json .Provenance }}'
+```
+
+The SBOM and the provenance statement are stored in the image index, under the
+digest the signature covers, so a passing `cosign verify` on that digest also
+vouches for them. `:edge` images built from `master` carry the same
+attachments.
 
 ## Agent file browser (path confinement)
 
@@ -816,7 +877,10 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   the connection, and a file request the API answers with 401 closes it at once.
   The API also re-checks every running SFTP upload or download against its
   session every 5 seconds, on SQLite as well as PostgreSQL, so a transfer stops
-  when its session is revoked or expires.
+  when its session is revoked or expires. Dashboard streams (console, logs, live
+  events, file transfers) are re-checked the same way: logout, session expiry, a
+  password reset, a changed role or a removed server grant closes them within
+  about 5 seconds.
 - **API hop.** The SFTP pod refuses an `http` API URL unless it is started with
   `--allow-insecure-api`. The chart sets that only in local mode, where the pod
   talks to the API Service over the cluster's pod network and its
@@ -1666,6 +1730,13 @@ refuses new and SSO-managed users that match no rule, but cannot lock out users 
 role was set by hand (they are always admitted with their stored role), and
 `bootstrap-admin` remains the break-glass path. Every such change is a
 `PUT /admin/config/auth` recorded in the audit log.
+
+## Reporting a vulnerability
+
+Report security problems privately, as described in
+[`SECURITY.md`](../SECURITY.md). The settings to change before hosting
+servers for people who do not trust each other are collected in
+[hardened multi-tenant hosting](hardened-multi-tenant.md).
 
 ## Pre-auth screens
 

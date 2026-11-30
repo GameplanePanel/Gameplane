@@ -549,10 +549,11 @@ log recording. The default (no `--tlog-upload`) keeps signing local/offline for
 air-gapped authoring. Signing is mandatory: a missing `COSIGN_PRIVATE_KEY`
 fails the job rather than publishing unsigned bundles.
 
-**Verifying the official source (operator).** Signing is an OCI concept, so
-switch the default source to `type: oci` and turn verification on. The official
-module-signing public key already ships in the chart's
-`defaultModuleSource.oci.verify.cosignPublicKey`, so you only flip `enabled`:
+**Verifying the official source (operator).** Signing is an OCI concept, so it
+applies to the default `type: oci` source. Verification is on by default and
+the official module-signing public key already ships in the chart's
+`defaultModuleSource.oci.verify.cosignPublicKey`, so these are the values an
+install already has:
 
 ```yaml
 # values.yaml
@@ -1328,6 +1329,60 @@ If a template's game genuinely needs one of these ports, pick a
 different port for the game and remap it at the game's own config
 layer where possible — the agent's ports are not configurable per
 template today.
+
+### DNS SRV records (`spec.srv`)
+
+When the cluster runs with DNS publishing enabled (the operator's
+`--dns-enabled` flag) and a server has a DNS hostname, Gameplane publishes
+`_service._protocol.<hostname>` SRV records for that server. A client that
+looks up the record connects to the hostname without the player typing the
+port. Declare the records a template needs under `spec.srv`:
+
+```yaml
+spec:
+  ports:
+    - name: game
+      containerPort: 25565
+      protocol: TCP
+  srv:
+    - service: minecraft   # RFC 6335 service name, without the leading underscore
+      protocol: tcp        # tcp or udp
+      port: game           # name of an entry in spec.ports
+      priority: 0          # optional, 0-65535, default 0
+      weight: 0            # optional, 0-65535, default 0
+```
+
+The example publishes `_minecraft._tcp.<hostname>`, which lets a Minecraft
+Java player join with the bare hostname.
+
+Fields:
+
+- `service`: the RFC 6335 service name (for example `minecraft`).
+- `protocol`: `tcp` or `udp`, the transport the record names.
+- `port`: the name of a `spec.ports` entry that the record points at.
+- `priority` and `weight`: optional SRV values, each 0-65535.
+
+`gp-module validate` checks each entry and reports a failure as
+`template-schema-violation`, with the entry index in the message:
+
+- `service` is 1 to 15 lowercase letters, digits and hyphens, with at least
+  one letter and no leading, trailing or doubled hyphen.
+- `protocol` is `tcp` or `udp`.
+- `port` names an entry of `spec.ports` that is advertised (`advertise` is
+  not `false`).
+- `protocol` equals the protocol of that port. A port that declares no
+  protocol is TCP.
+- Each `service` and `protocol` pair appears once in the list.
+- The list holds at most 8 entries.
+- `priority` and `weight`, when set, are integers from 0 to 65535.
+
+The operator applies the same port rules when it builds the records. An entry
+that names no advertised port, or a port of the other protocol, publishes no
+record, and the reason appears in the server's `status.dns`.
+
+A server pinned to an older template revision keeps that revision's
+`spec.srv` declaration. Changes to `spec.srv` in a newer revision reach that
+server when it moves to the newer revision.
 
 ### Installed game build
 

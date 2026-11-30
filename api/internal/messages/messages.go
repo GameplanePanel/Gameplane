@@ -79,6 +79,12 @@ var entries = []Entry{
 		Status:      http.StatusConflict,
 	},
 	{
+		ID:          "server.restore.confirm.top_folder_choice_required",
+		English:     "Choose whether to keep the archive's top folder before you confirm.",
+		Description: "API error from the restore confirm route (backup_archives_upload.go:confirm) when the uploaded archive has a single top folder and the request does not say whether to keep it.",
+		Status:      http.StatusBadRequest,
+	},
+	{
 		ID:          "server.restore.upload.bad_request",
 		English:     "The upload request is not valid: {message}",
 		Description: "API error from the upload route (backup_archives.go:upload) for a bad format, file name, server or template. {message} names the problem.",
@@ -98,7 +104,7 @@ var entries = []Entry{
 	},
 	{
 		ID:          "server.restore.upload.no_storage_class",
-		English:     "No storage class is available to check uploads. Ask an administrator to configure one.",
+		English:     "No storage class is available to check uploads. Ask an administrator to set the Helm value backups.uploadStagingStorageClass or to add a default storage class.",
 		Description: "API error from the upload route (backup_archives.go:upload) when the operator reports NoStagingStorageClass: no storage class is configured or defaulted for the temporary staging volume.",
 		Status:      http.StatusConflict,
 	},

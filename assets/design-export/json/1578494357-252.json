@@ -3,7 +3,7 @@
   "name": "Screen/Dialog/Upload Backup — Plain archive (Light)",
   "type": "FRAME",
   "x": 13280,
-  "y": 40233,
+  "y": 44037,
   "width": 760,
   "height": 520,
   "fills": [{"type": "SOLID", "color": "#FFF7FB"}],

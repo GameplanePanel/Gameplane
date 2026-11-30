@@ -307,9 +307,15 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+		// It reads as the game's user, so files only their owner may read are included.
+		runAs, err := appliedBackupRunAs(ctx, r.backupAPIReader(), bound, tmpl)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 		backoff, deadline := resolveJobLimits(r.JobBackoffLimit, r.JobActiveDeadlineSeconds)
 		job = batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: backupJobName(b.Name), Namespace: b.Namespace, Annotations: map[string]string{backupWorkerProtocolAnnotation: "v1"}}, Spec: batchv1.JobSpec{BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline,
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{backupRestoreJobLabel: backupRestoreJobValue, backupUIDLabel: string(b.UID)}}, Spec: r.buildPreparedBackupPodSpec(b, tmpl, source, bound.UID, preparation, appliedFSGroup)}}}
+		runAs.apply(&job.Spec.Template.Spec)
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
 		if source.NodeName == "" {
 			// A scheduled game Pod has already bound its mounted claims.

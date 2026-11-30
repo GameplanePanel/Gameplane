@@ -31,3 +31,46 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
       - name: govulncheck every go.work module
         run: ./hack/govulncheck-all.sh
+
+  # The split components keep their own go.mod outside go.work, so the job
+  # above never sees them. Their own CI runs govulncheck on each pull request
+  # only; this scans the commit each submodule pointer names on master, which
+  # is the code the released images are built from.
+  vuln-components:
+    name: vuln (go) weekly, split components
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          persist-credentials: false
+      - name: init component submodules
+        run: ./hack/submodules.sh init
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: vuln-weekly-components
+      - name: install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: govulncheck every component submodule
+        env:
+          # Each component is its own module, outside the workspace.
+          GOWORK: "off"
+        run: |
+          mapfile -t components < <(./hack/submodules.sh components)
+          if ((${#components[@]} == 0)); then
+            echo "::error::hack/submodules.sh listed no component submodule"
+            exit 1
+          fi
+          failed=()
+          for path in "${components[@]}"; do
+            echo "::group::govulncheck ${path}"
+            if ! (cd "${path}" && govulncheck ./...); then
+              failed+=("${path}")
+            fi
+            echo "::endgroup::"
+          done
+          if ((${#failed[@]} > 0)); then
+            echo "::error::govulncheck found reachable vulnerabilities (or failed) in: ${failed[*]}"
+            exit 1
+          fi
