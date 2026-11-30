@@ -922,6 +922,8 @@ dns:
   # publishes so two clusters that share a zone never touch each other's records. Empty uses
   # gateway.clusterID, then the UID of kube-system (read from the live cluster at install or
   # upgrade). An offline render (helm template, Argo CD) with none of them fails: set it.
+  # The identity in use is stored in the ConfigMap gameplane-dns-identity and never changes on its
+  # own afterwards; a different explicit value here is refused.
   clusterID: ""
   hub:
     # Empty repository and tag => {image.registry}/dns-hub:{image tag} (image.digests applies).

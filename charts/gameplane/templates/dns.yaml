@@ -33,6 +33,19 @@ metadata:
   annotations:
     helm.sh/resource-policy: keep
 ---
+# The cluster identity written into every ownership marker. Stored so it never changes by
+# accident (see gameplane.dnsClusterID); kept on uninstall with the records it marks.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-dns-identity
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  clusterID: {{ $clusterID | quote }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:

@@ -37,11 +37,25 @@ Cluster identity that goes into ownership markers (TXT value v=1;cluster=<id>;..
 and unique per cluster. An explicit dns.clusterID wins; then gateway.clusterID; then the UID of
 kube-system, which lookup returns on a live install or upgrade. An offline render has none of these
 and fails rather than invent an identity that would change on the next render.
+Once chosen, the identity is kept in the ConfigMap gameplane-dns-identity and reused: a derived value
+(gateway.clusterID, kube-system UID) that changes later is ignored, and an explicit dns.clusterID that
+differs from the stored one fails the render.
 */ -}}
 {{- define "gameplane.dnsClusterID" -}}
 {{- $id := (.Values.dns | default dict).clusterID | default ((.Values.gateway | default dict).clusterID) | default "" -}}
 {{- if not $id -}}
 {{- $id = dig "metadata" "uid" "" (lookup "v1" "Namespace" "" "kube-system" | default dict) -}}
+{{- end -}}
+{{- /* The identity in use is stored in a ConfigMap, so a later change of gateway.clusterID cannot silently orphan every published record. */ -}}
+{{- $stored := dig "data" "clusterID" "" (lookup "v1" "ConfigMap" .Release.Namespace "gameplane-dns-identity" | default dict) -}}
+{{- if and $stored $id (ne (toString $stored) (toString $id)) -}}
+{{- if (.Values.dns | default dict).clusterID -}}
+{{- fail (printf "dns.clusterID %q differs from the identity %q this cluster already publishes records with: records carrying the old identity would no longer be managed. Set dns.clusterID=%s, or delete the ConfigMap gameplane-dns-identity to adopt the new identity on purpose" $id $stored $stored) -}}
+{{- end -}}
+{{- $id = $stored -}}
+{{- end -}}
+{{- if and $stored (not $id) -}}
+{{- $id = $stored -}}
 {{- end -}}
 {{- if not $id -}}
 {{- fail "dns.enabled needs a cluster identity for ownership markers: set dns.clusterID (a stable lowercase DNS label, unique among the clusters that share a zone)" -}}
