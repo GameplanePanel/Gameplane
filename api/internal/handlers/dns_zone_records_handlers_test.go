@@ -153,7 +153,7 @@ func TestDNSRecordsCreateRejects(t *testing.T) {
 			if tc.detail != "" && !strings.Contains(rr.Body.String(), tc.detail) {
 				t.Fatalf("body = %s, want the detail %q", rr.Body.String(), tc.detail)
 			}
-			if got := f.adminRecords("example.com"); len(got) != 2 {
+			if got := f.adminRecords(t.Context(), "example.com"); len(got) != 2 {
 				t.Fatalf("a refused create changed the admin records: %+v", got)
 			}
 		})
@@ -213,7 +213,7 @@ func TestDNSRecordsCreateLimit(t *testing.T) {
 	if !strings.Contains(rr.Body.String(), "at most 64") {
 		t.Fatalf("body = %s, want the limit named", rr.Body.String())
 	}
-	if got := f.adminRecords("example.com"); len(got) != dnsMaxRecordsPerZone {
+	if got := f.adminRecords(t.Context(), "example.com"); len(got) != dnsMaxRecordsPerZone {
 		t.Fatalf("records = %d, want %d", len(got), dnsMaxRecordsPerZone)
 	}
 }
@@ -234,7 +234,7 @@ func TestDNSRecordsCreateSucceeds(t *testing.T) {
 		if vals, _ := got["values"].([]any); len(vals) != 1 || vals[0] != "v=spf1 -all" {
 			t.Fatalf("values = %v, want the trimmed value", got["values"])
 		}
-		if stored := f.adminRecords("example.com"); len(stored) != 1 || stored[0].TTL != 900 {
+		if stored := f.adminRecords(t.Context(), "example.com"); len(stored) != 1 || stored[0].TTL != 900 {
 			t.Fatalf("stored = %+v", stored)
 		}
 	})
@@ -243,7 +243,7 @@ func TestDNSRecordsCreateSucceeds(t *testing.T) {
 		f := newRecFx(t)
 		rr := f.admin(http.MethodPost, dnsFxRecordsPath, `{"name":"new.example.com","type":"A","ttl":120,"values":["192.0.2.7","192.0.2.8"]}`)
 		dnsFxWant(t, rr, http.StatusCreated, "")
-		stored := f.adminRecords("example.com")
+		stored := f.adminRecords(t.Context(), "example.com")
 		if len(stored) != 3 || stored[2].Name != "new.example.com" || stored[2].TTL != 120 || len(stored[2].Values) != 2 {
 			t.Fatalf("stored = %+v", stored)
 		}
@@ -253,7 +253,7 @@ func TestDNSRecordsCreateSucceeds(t *testing.T) {
 		f := newRecFx(t)
 		rr := f.admin(http.MethodPost, dnsFxRecordsPath, `{"name":"www.example.com","type":"AAAA","values":["2001:db8::1"]}`)
 		dnsFxWant(t, rr, http.StatusCreated, "")
-		if stored := f.adminRecords("example.com"); len(stored) != 3 {
+		if stored := f.adminRecords(t.Context(), "example.com"); len(stored) != 3 {
 			t.Fatalf("stored = %+v", stored)
 		}
 	})
@@ -301,7 +301,7 @@ func TestDNSRecordsUpdate(t *testing.T) {
 		if got["id"] != dnsRecordID("web.example.com", "A") || got["state"] != "Pending" {
 			t.Fatalf("row = %v", got)
 		}
-		stored := f.adminRecords("example.com")
+		stored := f.adminRecords(t.Context(), "example.com")
 		if len(stored) != 2 || stored[0].Name != "web.example.com" {
 			t.Fatalf("stored = %+v, want the record renamed in place", stored)
 		}
@@ -350,7 +350,7 @@ func TestDNSRecordsUpdate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRecFx(t)
 			dnsFxWant(t, f.admin(http.MethodPut, tc.path, tc.body), tc.status, tc.msgID)
-			stored := f.adminRecords("example.com")
+			stored := f.adminRecords(t.Context(), "example.com")
 			if len(stored) != 2 || stored[0].Values[0] != "192.0.2.1" {
 				t.Fatalf("a refused update changed the admin records: %+v", stored)
 			}
@@ -408,7 +408,7 @@ func TestDNSRecordsDelete(t *testing.T) {
 		}, nil)
 		f := newDNSFx(t, seed[0], set)
 		dnsFxWant(t, f.admin(http.MethodDelete, recURL("b.example.com", "A"), ""), http.StatusNoContent, "")
-		stored := f.adminRecords("example.com")
+		stored := f.adminRecords(t.Context(), "example.com")
 		if len(stored) != 2 || stored[0].Name != "a.example.com" || stored[1].Name != "c.example.com" {
 			t.Fatalf("stored = %+v", stored)
 		}
@@ -418,7 +418,7 @@ func TestDNSRecordsDelete(t *testing.T) {
 		f := newRecFx(t)
 		dnsFxWant(t, f.admin(http.MethodDelete, wwwID, ""), http.StatusNoContent, "")
 		dnsFxWant(t, f.admin(http.MethodDelete, recURL("mc.example.com", "A"), ""), http.StatusNoContent, "")
-		if stored := f.adminRecords("example.com"); len(stored) != 0 {
+		if stored := f.adminRecords(t.Context(), "example.com"); len(stored) != 0 {
 			t.Fatalf("stored = %+v, want an empty set", stored)
 		}
 	})
@@ -437,7 +437,7 @@ func TestDNSRecordsDelete(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRecFx(t)
 			dnsFxWant(t, f.admin(http.MethodDelete, tc.path, ""), tc.status, tc.msgID)
-			if stored := f.adminRecords("example.com"); len(stored) != 2 {
+			if stored := f.adminRecords(t.Context(), "example.com"); len(stored) != 2 {
 				t.Fatalf("a refused delete changed the admin records: %+v", stored)
 			}
 		})
@@ -490,7 +490,7 @@ func TestDNSRecordsCNAMEExclusive(t *testing.T) {
 		if !strings.Contains(rr.Body.String(), "only record for its name") {
 			t.Fatalf("body = %s", rr.Body.String())
 		}
-		if got := f.adminRecords("example.com"); len(got) != 2 {
+		if got := f.adminRecords(t.Context(), "example.com"); len(got) != 2 {
 			t.Fatalf("records = %+v, want unchanged", got)
 		}
 	})
@@ -503,7 +503,7 @@ func TestDNSRecordsCNAMEExclusive(t *testing.T) {
 		if !strings.Contains(rr.Body.String(), "cannot hold other records") {
 			t.Fatalf("body = %s", rr.Body.String())
 		}
-		if got := f.adminRecords("example.com"); len(got) != 3 {
+		if got := f.adminRecords(t.Context(), "example.com"); len(got) != 3 {
 			t.Fatalf("records = %+v, want only the CNAME added", got)
 		}
 	})
@@ -517,7 +517,7 @@ func TestDNSRecordsCNAMEExclusive(t *testing.T) {
 		f := newDNSFx(t, seed[0], set)
 		rr := f.admin(http.MethodPut, recURL("www.example.com", "A"), `{"name":"alias.example.com","values":["192.0.2.1"]}`)
 		dnsFxWant(t, rr, http.StatusUnprocessableEntity, recordInvalid)
-		if got := f.adminRecords("example.com"); got[0].Name != "www.example.com" {
+		if got := f.adminRecords(t.Context(), "example.com"); got[0].Name != "www.example.com" {
 			t.Fatalf("records = %+v, want unchanged", got)
 		}
 	})
@@ -553,7 +553,7 @@ func TestDNSRecordsCNAMEExclusive(t *testing.T) {
 		f := newDNSFx(t, seed[0], set)
 		rr := f.admin(http.MethodPut, recURL("alias.example.com", "CNAME"), `{"values":["mc.example.com."],"ttl":600}`)
 		dnsFxWant(t, rr, http.StatusOK, "")
-		got := f.adminRecords("example.com")
+		got := f.adminRecords(t.Context(), "example.com")
 		if got[1].Values[0] != "mc.example.com." || got[1].TTL != 600 {
 			t.Fatalf("records = %+v", got)
 		}

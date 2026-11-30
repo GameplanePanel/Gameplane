@@ -523,7 +523,7 @@ func TestImportZoneRoute(t *testing.T) {
 		set := dnsFxAdminSet(zone, []any{dnsFxRec("old.example.com", "A", 300, "192.0.2.9")}, nil)
 		f := newDNSFx(t, dnsFxHostedZone(zone), set)
 		dnsFxWant(t, importDo(t, f, dnsFxAdmin(), name, strings.NewReader(file)), http.StatusConflict, "server.dns.import_not_empty")
-		if got := f.adminRecords(zone); len(got) != 1 || got[0].Name != "old.example.com" {
+		if got := f.adminRecords(t.Context(), zone); len(got) != 1 || got[0].Name != "old.example.com" {
 			t.Fatalf("records changed by a refused import: %+v", got)
 		}
 	})
@@ -533,7 +533,7 @@ func TestImportZoneRoute(t *testing.T) {
 		f := newDNSFx(t, dnsFxHostedZone(zone), set)
 		rr := importDo(t, f, dnsFxAdmin(), name, strings.NewReader(file))
 		dnsFxWant(t, rr, http.StatusOK, "")
-		if got := f.adminRecords(zone); len(got) != 2 {
+		if got := f.adminRecords(t.Context(), zone); len(got) != 2 {
 			t.Fatalf("records = %+v, want the two imported sets", got)
 		}
 	})
@@ -576,7 +576,7 @@ func TestImportZoneRoute(t *testing.T) {
 		if line["line"] != float64(4) || line["text"] != "bad IN A nope" {
 			t.Fatalf("rejected line = %v", line)
 		}
-		got := f.adminRecords(zone)
+		got := f.adminRecords(t.Context(), zone)
 		if len(got) != 1 || got[0].Name != "www.example.com" || got[0].TTL != 900 {
 			t.Fatalf("stored records = %+v, want www at the zone default ttl 900", got)
 		}
