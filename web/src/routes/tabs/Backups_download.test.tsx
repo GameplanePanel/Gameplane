@@ -7,7 +7,7 @@ import { server } from "@/test/server";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { makeBackup, makeRestore } from "@/test/factories";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
-import { DOWNLOAD_HANDOFF_MS } from "@/components/backups/BackupDownloadDialog";
+import { DOWNLOAD_NOTE_MS } from "@/components/backups/DownloadStartedNote";
 import { BackupsTab } from "./Backups";
 
 function renderTab(permissions: string[], props: { cluster?: string; ns?: string } = {}): ReturnType<typeof baseRenderWithQuery> {
@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe("BackupsTab download action", () => {
-  it("downloads a restic backup as .tar.gz by default and shows the preparing state", async () => {
+  it("downloads a restic backup as .tar.gz by default and shows the download notice", async () => {
     const clicked = captureDownloads();
     server.use(http.get("/backups", () => HttpResponse.json({ items: [makeBackup({ status: { phase: "Succeeded", snapshotID: "s1", size: "1434Mi" } })] })));
     renderTab(READ);
@@ -53,9 +53,10 @@ describe("BackupsTab download action", () => {
     expect(screen.getByRole("radio", { name: /^\.tar\.gz/ })).toBeChecked();
     await userEvent.click(within(dialog).getByRole("button", { name: /^download$/i }));
     expect(clicked).toEqual(["/backups/alpha-2026-05-07:download?format=tar.gz&namespace=gameplane-games|true"]);
-    expect(await screen.findByText("Preparing download…")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
-    await waitFor(() => expect(screen.queryByText("Preparing download…")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Download started.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
+    await waitFor(() => expect(screen.queryByText("Download started.")).not.toBeInTheDocument());
   });
 
   it("downloads a .zip when chosen, with the cluster and namespace of the server", async () => {
@@ -77,18 +78,18 @@ describe("BackupsTab download action", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(/Estimated size\s*—/);
   });
 
-  it("closes the dialog by itself once the handoff window has passed", async () => {
+  it("hides the download notice by itself after 30 seconds", async () => {
     captureDownloads();
     server.use(http.get("/backups", () => HttpResponse.json({ items: [makeBackup({ status: { phase: "Succeeded", snapshotID: "s1" } })] })));
     renderTab(READ);
     const timers = vi.spyOn(globalThis, "setTimeout");
     await userEvent.click(await screen.findByRole("button", { name: /^download$/i }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^download$/i }));
-    expect(await screen.findByText("Preparing download…")).toBeInTheDocument();
-    const handoff = timers.mock.calls.find(([, delay]) => delay === DOWNLOAD_HANDOFF_MS);
+    expect(await screen.findByText("Download started.")).toBeInTheDocument();
+    const handoff = timers.mock.calls.find(([, delay]) => delay === DOWNLOAD_NOTE_MS);
     expect(handoff).toBeDefined();
     act(() => { (handoff?.[0] as () => void)(); });
-    await waitFor(() => expect(screen.queryByText("Preparing download…")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Download started.")).not.toBeInTheDocument());
   });
 
   it("starts over with the default format when the dialog is opened again", async () => {

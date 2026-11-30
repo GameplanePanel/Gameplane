@@ -1939,18 +1939,6 @@
     "defaultMessage": "Format",
     "description": "Download dialog: label of the archive format choice (.tar.gz or .zip)"
   },
-  "web.components.backups.backup_download_dialog.preparing": {
-    "defaultMessage": "Preparing download…",
-    "description": "Download dialog: heading shown after Download was pressed while the backup worker starts"
-  },
-  "web.components.backups.backup_download_dialog.preparing_failure_hint": {
-    "defaultMessage": "If the download fails, your browser's download list shows the reason.",
-    "description": "Download dialog: tells the user where to look when the download fails, because the page cannot see the error"
-  },
-  "web.components.backups.backup_download_dialog.preparing_hint": {
-    "defaultMessage": "The backup worker can take up to about 30 seconds before bytes flow.",
-    "description": "Download dialog: explains why the download has not started yet"
-  },
   "web.components.backups.backup_download_dialog.tar_gz": {
     "defaultMessage": ".tar.gz (default)",
     "description": "Download dialog: option label for the .tar.gz archive format; keep the .tar.gz extension as is"
@@ -2070,6 +2058,18 @@
   "web.components.backups.download_action.snapshot_note": {
     "defaultMessage": "Snapshot backups stay inside the storage system.",
     "description": "Backups list: tooltip on the dash shown instead of a Download button for a volume snapshot backup"
+  },
+  "web.components.backups.download_started_note.dismiss": {
+    "defaultMessage": "Dismiss",
+    "description": "Backups: accessible name of the button that closes the download note; keep it short"
+  },
+  "web.components.backups.download_started_note.hint": {
+    "defaultMessage": "Your browser shows it within about 30 seconds. If it fails, the browser's download list shows the reason.",
+    "description": "Backups: rest of the download note; the backup worker needs up to about 30 seconds before the file appears, and the page cannot see a failed download"
+  },
+  "web.components.backups.download_started_note.title": {
+    "defaultMessage": "Download started.",
+    "description": "Backups: start of the note shown above the backups table after a backup download was handed to the browser"
   },
   "web.components.backups.restore_dialog.a_server_named_target_already_exists": {
     "defaultMessage": "A server named \"{target}\" already exists — choose a new name.",
