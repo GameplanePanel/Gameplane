@@ -382,6 +382,25 @@ func (t dnsTarget) serverOwns(ctx context.Context, zone string, rec dnsRecord) (
 }
 
 // indexOfRecord returns the position of the record with id, or -1.
+// cnameConflict enforces the DNS rule that a CNAME is the only record for its
+// name: it reports an error when rec and another Admin record (skip is the
+// index of the record being replaced, or -1) would break it. The zone file
+// import applies the same rule.
+func cnameConflict(recs []dnsRecord, skip int, rec dnsRecord) error {
+	for i, r := range recs {
+		if i == skip || r.Name != rec.Name || r.Type == rec.Type {
+			continue
+		}
+		if rec.Type == "CNAME" {
+			return errors.New("a CNAME must be the only record for its name")
+		}
+		if r.Type == "CNAME" {
+			return errors.New("a name with a CNAME cannot hold other records")
+		}
+	}
+	return nil
+}
+
 func indexOfRecord(recs []dnsRecord, id string) int {
 	for i, r := range recs {
 		if dnsRecordID(r.Name, r.Type) == id {
@@ -510,6 +529,10 @@ func (h dnsZonesHandler) createRecord(w http.ResponseWriter, req *http.Request) 
 		httperr.WriteMessage(w, req, messages.New("server.dns.record_exists", nil))
 		return
 	}
+	if err := cnameConflict(recs, -1, rec); err != nil {
+		httperr.Write(w, req, badRecord(err))
+		return
+	}
 	owned, err := t.serverOwns(ctx, zone, rec)
 	if err != nil {
 		writeDNSErr(w, req, err)
@@ -568,6 +591,10 @@ func (h dnsZonesHandler) updateRecord(w http.ResponseWriter, req *http.Request) 
 	newID := dnsRecordID(rec.Name, rec.Type)
 	if j := indexOfRecord(recs, newID); j >= 0 && j != idx {
 		httperr.WriteMessage(w, req, messages.New("server.dns.record_exists", nil))
+		return
+	}
+	if err := cnameConflict(recs, idx, rec); err != nil {
+		httperr.Write(w, req, badRecord(err))
 		return
 	}
 	owned, err := t.serverOwns(ctx, zone, rec)
