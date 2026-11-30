@@ -1667,6 +1667,13 @@ role was set by hand (they are always admitted with their stored role), and
 `bootstrap-admin` remains the break-glass path. Every such change is a
 `PUT /admin/config/auth` recorded in the audit log.
 
+## Reporting a vulnerability
+
+Report security problems privately, as described in
+[`SECURITY.md`](../SECURITY.md). The settings to change before hosting
+servers for people who do not trust each other are collected in
+[hardened multi-tenant hosting](hardened-multi-tenant.md).
+
 ## Pre-auth screens
 
 No internal infrastructure metrics are displayed on the login page or

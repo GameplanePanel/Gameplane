@@ -77,9 +77,12 @@ Each Deployment also supports `pdb.enabled` and either `pdb.minAvailable` or
 both the component name and Helm release. Disabled components get no PDB. Hook
 Jobs have placement settings but no disruption budget.
 
-The API remains one process for both SQLite and PostgreSQL. Its optional PDB
-only permits `maxUnavailable: 1`, so a voluntary node drain can evict it and will
-cause API downtime. A PDB is not an availability guarantee and does not prevent
+The API is one process with SQLite, on a standalone panel, and by default with
+PostgreSQL. Its optional PDB only permits `maxUnavailable: 1`, so a voluntary
+node drain can evict it and will cause API downtime. A combined install on
+PostgreSQL can run two or more API replicas with `api.postgresHA.enabled`; the
+chart then always installs the API PDB and places each replica on a different
+node. See [API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability). A PDB is not an availability guarantee and does not prevent
 node failures. The persistent telemetry receiver is also a singleton; avoid a
 zero-unavailable budget unless intentionally accepting a blocked drain.
 

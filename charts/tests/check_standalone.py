@@ -131,6 +131,13 @@ def check_native_permissions():
                                    "gameplane-operator-snapshot-reclaim"})
     games = [o for o in objects if o.get("kind") == "Role" and o["metadata"]["name"] == "gameplane-api-games"]
     assert {o["metadata"]["namespace"] for o in games} == {"gameplane-games", "tenant-b"}
+    # The API acts only in its allow-list, so the granted namespace must reach it too.
+    api = next(c for c in one(objects, "Deployment", "gameplane-api")["spec"]["template"]["spec"]["containers"]
+               if c["name"] == "api")
+    assert {e["name"]: e.get("value") for e in api["env"]}["GAMEPLANE_EXTRA_NAMESPACES"] == "tenant-b"
+    # The operator closes game pods in every managed namespace, so each needs the control-plane rule.
+    assert {o["metadata"]["namespace"] for o in objects if o.get("kind") == "NetworkPolicy"
+            and o["metadata"]["name"] == "allow-api-to-agent"} == {"gameplane-games", "tenant-b", "tenant-c"}
     assert all(not set(rule["resources"]).intersection({"secrets", "pods/attach"}) for o in games for rule in o["rules"])
     # The API's PTY toggle leaves the operator's graceful-stop capability available.
     operator = [o for o in objects if o.get("kind") == "Role" and o["metadata"]["name"] == "gameplane-operator-manage"]

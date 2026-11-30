@@ -146,7 +146,7 @@
 
 **Goal**: files of a stopped or asleep server are reachable through a short-lived file-only pod, over SFTP and in the Files tab, without waking the game (OD-4).
 
-**Independent Test**: stop A, list it over SFTP: a `gameplane-files` pod serves it, A stays stopped, no player port opens; idle past the timeout removes the pod; start A while files are open: SFTP gets "server is starting" and A starts after the pod is gone; an asleep server is not woken (quickstart §8).
+**Independent Test**: stop A, list it over SFTP: a `gameplane-files` pod serves it, A stays stopped, no player port opens; idle past the timeout removes the pod; start A while files are open: SFTP gets "server not available, try again" and A starts after the pod is gone; an asleep server is not woken (quickstart §8).
 
 ### Tests for User Story 5
 

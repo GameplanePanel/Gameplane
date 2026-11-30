@@ -51,7 +51,7 @@ Here are a few items to keep in mind:
 - **Multi-cluster access**: Pod stdout/startup logs and PTY attach use the selected Kubernetes API. An [optional private gateway](docs/multicluster-agent-gateway.md), updated operator and UID-aware agents add remote RCON, game log files, files, players, module actions and agent-based mods. The central API still needs direct Kubernetes connectivity. Capture downloads and cleanup require an upgraded gateway and sidecar with persisted file identity. Modpack and ID-list configuration use the selected Kubernetes client.
 - **Idle auto-sleep & wake-on-connect**: Sleeping servers require normal game boot time when waking up. Minecraft Java and Terraria support full protocol handshake parsing to hold client connections while waking; other games use packet heuristics where players reconnect once the server is ready.
 - **Relay Tunnels**: Integrated `frp`, `Tailscale`, and `playit` relays run as supervised sidecar pods. For `playit`, port-forward mappings are managed directly through your playit.gg account.
-- **Production readiness**: Automated release upgrade testing runs on every PR. Disaster-recovery runbooks and fine-tuned workload resource guidance are actively being finalized (see [`docs/roadmap.md`](docs/roadmap.md)).
+- **Production readiness**: Automated release upgrade testing runs on every PR. There is a [disaster recovery runbook](docs/disaster-recovery.md) and a [sizing guide](docs/sizing.md); tested capacity figures for large fleets are still open (see [`docs/roadmap.md`](docs/roadmap.md)).
 
 [`docs/roadmap.md`](docs/roadmap.md) tracks all items leading to a v1 GA release.
 
@@ -259,6 +259,19 @@ add `--set image.tag=edge`. Then seed an admin user and log in — see
 [`docs/install.md`](docs/install.md) for the full flow, OIDC, Postgres, and
 values reference. For address pool configuration (pinning servers to specific
 public IP addresses), see [`docs/networking.md`](docs/networking.md).
+
+Guides for running it:
+
+| Guide | Use it when |
+| --- | --- |
+| [Homelab install](docs/homelab.md) | You want one k3s machine with the panel and a few servers |
+| [Hardened multi-tenant hosting](docs/hardened-multi-tenant.md) | You host servers for people who do not trust each other |
+| [Sizing](docs/sizing.md) | You are choosing node sizes and quotas |
+| [Version compatibility](docs/compatibility.md) | You need to know which Kubernetes, database and component versions go together |
+| [Disaster recovery runbook](docs/disaster-recovery.md) | You are planning backups, or something is lost |
+| [Troubleshooting](docs/troubleshooting.md) | Something does not work |
+
+To report a security problem, see [`SECURITY.md`](SECURITY.md).
 
 All published images, the Helm chart, and official module bundles are signed
 with the project's cosign key ([`cosign.pub`](signing/cosign.pub), also baked into
