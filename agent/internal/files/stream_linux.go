@@ -52,7 +52,6 @@ func (h *handler) stream(w http.ResponseWriter, req *http.Request) {
 // streamHeadroomBytes is the free space an upload of unknown length (chunked,
 // as every SFTP write is) must leave on the volume. Such an upload is refused
 // before writing when the floor is not met, and aborted once it is breached.
-// The value is pending the maintainer's confirmation.
 const streamHeadroomBytes = 64 << 20
 
 // streamRecheckBytes is how many body bytes an unknown-length upload copies

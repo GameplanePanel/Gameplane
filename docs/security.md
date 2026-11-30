@@ -905,8 +905,7 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   not fit beside the bytes other in-flight uploads have reserved. An upload of
   unknown length (chunked, which includes every SFTP write) is refused, and
   aborted mid-copy, once the free space beyond those reservations, plus the
-  resume offset, falls below a 64 MiB headroom floor (`streamHeadroomBytes`, value pending the maintainer's
-  confirmation). Small files therefore cannot be written to a volume with less
+  resume offset, falls below a 64 MiB headroom floor (`streamHeadroomBytes`). Small files therefore cannot be written to a volume with less
   than that floor free. Idle sessions close after `sftp.idleTimeout`.
 
 ## Runtime mod installs (agent)
