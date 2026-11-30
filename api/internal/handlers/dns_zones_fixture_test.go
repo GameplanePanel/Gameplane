@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -301,9 +302,9 @@ func dnsFxServerSet(setName, zone string, records, status []any) *unstructured.U
 }
 
 // adminRecords reads back the Admin record set of a zone.
-func (f *dnsFx) adminRecords(zone string) []dnsRecord {
+func (f *dnsFx) adminRecords(ctx context.Context, zone string) []dnsRecord {
 	f.t.Helper()
-	set, err := getAdminSet(f.t.Context(), f.target(), dnsFxObjName(zone))
+	set, err := getAdminSet(ctx, f.target(), dnsFxObjName(zone))
 	if err != nil {
 		f.t.Fatalf("get admin set: %v", err)
 	}

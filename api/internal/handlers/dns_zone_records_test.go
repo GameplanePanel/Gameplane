@@ -362,7 +362,7 @@ func TestSaveAdminSet(t *testing.T) {
 		if z, _, _ := unstructured.NestedString(saved.Object, "spec", "zone"); z != "example.com" {
 			t.Fatalf("spec.zone = %q", z)
 		}
-		if got := f.adminRecords("example.com"); len(got) != 1 || got[0].Name != "www.example.com" || got[0].TTL != 300 {
+		if got := f.adminRecords(ctx, "example.com"); len(got) != 1 || got[0].Name != "www.example.com" || got[0].TTL != 300 {
 			t.Fatalf("stored records = %+v", got)
 		}
 	})
