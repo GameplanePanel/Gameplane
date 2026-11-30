@@ -91,5 +91,6 @@ Recorded here so the contract is not read as settled where the chart went furthe
 - `dns.enabled` is refused with `argoCD.enabled`: the DNS CA and certificates are generated at install time.
 - The zone manager listens on 5353 in the pod (non-root) and its Service exposes 53.
 - The hub runs as a single replica.
+- `dns.panelSubjects` is new: on a remote operator-only install it grants the central panel's kubeconfig identity the DNS access the native API gets (DNSZone objects, Admin record sets, credential Secrets), like `operator.securitySettingsSubjects`. Empty grants nothing.
 - The DNS layer has its own CA and certificates (`dns-tls.yaml`) instead of the `mtls.yaml` helpers.
 - Placement values `dns.nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`, `priorityClassName` are new.
