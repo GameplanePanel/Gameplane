@@ -17,9 +17,10 @@ and on a fresh cluster the ModuleSource kind does not exist yet.
 
 Why a Job and not templates/: the CRDs can't live in templates/ (their
 descriptions contain Go-template syntax like `{{"{{"}}.Params.message{{"}}"}}`
-that Helm would try to evaluate), and the large gametemplates CRD needs
-server-side apply to avoid the client-side last-applied-annotation size
-limit. So the CRDs are shipped in crd-manifests/ (readable by .Files, unlike
+that Helm would try to evaluate), and server-side apply keeps the two large
+CRDs (gameservers, gametemplates: about 100 KiB each as JSON) clear of the
+262144-byte annotation limit, which a client-side apply spends on its
+last-applied copy. So the CRDs are shipped in crd-manifests/ (readable by .Files, unlike
 the special crds/ dir), mounted into the Job via a ConfigMap.
 
 All resources are hook-scoped and cleaned up after a successful run; only

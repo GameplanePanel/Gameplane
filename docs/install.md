@@ -5,7 +5,7 @@ For a central dashboard/API on a host without Kubernetes, use the
 panel-only Helm profile. The instructions below describe the default combined
 installation, with an operator and a local game cluster.
 
-For an offline Helm renderer, see the [Argo CD delivery guide](argocd.md).
+For an offline Helm renderer, see the [Argo CD delivery guide](argocd.md). For Flux, see the [Flux CD delivery guide](flux.md).
 
 For a single machine at home, the [homelab install](homelab.md) is the short
 path. For hosting other people's servers, read
@@ -1040,7 +1040,8 @@ kubectl apply --server-side --field-manager=helm -f charts/gameplane/crd-manifes
 ```
 
 The same CRDs are published on their own as the
-`oci://ghcr.io/gameplanepanel/charts/gameplane-crds` chart.
+`oci://ghcr.io/gameplanepanel/charts/gameplane-crds` chart. The
+[Flux CD delivery guide](flux.md#a-separate-crd-release) uses it.
 
 ```mermaid
 flowchart TD
