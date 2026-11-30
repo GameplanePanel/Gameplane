@@ -70,11 +70,13 @@ export function DnsRecordsCard({ publish, status }: DnsRecordsCardProps) {
     <div className="space-y-3">
       <div className="overflow-hidden rounded-lg border border-border bg-surface/40" data-testid="dns-records-card">
         <ul aria-label={intl.formatMessage(M.recordsList)} className="divide-y divide-border">
-          {records.map((r) => {
+          {records.map((r, index) => {
             const badge = recordBadge(r.state);
             const reason = reasonOf(r);
             return (
-              <li key={`${r.type}/${r.name}`} className="grid grid-cols-[1fr_auto] items-start gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[3rem_1fr_auto]" data-testid="dns-record-status">
+              // Two records can share type and name (one per zone), so the
+              // position is part of the key.
+              <li key={`${r.type}/${r.name}/${index}`} className="grid grid-cols-[1fr_auto] items-start gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[3rem_1fr_auto]" data-testid="dns-record-status">
                 <span className="order-1 pt-0.5 font-mono text-[11px] text-muted">{r.type}</span>
                 <span className="order-2 justify-self-end sm:order-3">
                   <Chip color={badge.color} size="sm" variant="soft">{intl.formatMessage(badge.label)}</Chip>

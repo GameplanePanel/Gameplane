@@ -161,7 +161,10 @@ export function HostedRecordsTable({ zone }: { zone: DNSZoneView }) {
                 const badge = recordBadge(row.state);
                 const editable = hosted && row.owner === "admin";
                 return (
-                  <Table.Row key={row.id} id={row.id} className="border-b border-border last:border-0" data-testid="dns-record-row">
+                  // A hosted zone can hold an admin record and a server record
+                  // with the same name and type, so the same id: the row key
+                  // carries the owner. PUT and DELETE keep using row.id.
+                  <Table.Row key={`${row.owner}/${row.id}`} id={`${row.owner}/${row.id}`} className="border-b border-border last:border-0" data-testid="dns-record-row">
                     <Table.Cell className="break-all px-3 py-3 font-mono text-xs">{relName(row)}</Table.Cell>
                     <Table.Cell className="px-3 py-3 font-mono text-[11px]">{row.type}</Table.Cell>
                     <Table.Cell className="px-3 py-3 text-xs text-muted">{row.ttl}</Table.Cell>
