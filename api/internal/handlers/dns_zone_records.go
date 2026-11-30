@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -606,6 +607,9 @@ func (h dnsZonesHandler) updateRecord(w http.ResponseWriter, req *http.Request) 
 		httperr.WriteMessage(w, req, messages.New("server.dns.record_exists", nil))
 		return
 	}
+	// The status describes what the hub last published. It still holds for
+	// this record only when the edit left name, type, TTL and values alone.
+	unchanged := reflect.DeepEqual(recs[idx], rec)
 	recs[idx] = rec
 	saved, err := saveAdminSet(ctx, t, obj.GetName(), zone, set, recs)
 	if err != nil {
@@ -615,7 +619,7 @@ func (h dnsZonesHandler) updateRecord(w http.ResponseWriter, req *http.Request) 
 	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSRecordUpdate,
 		"zone", zone, "cluster", t.id, "type", rec.Type, "name", rec.Name))
 	state := dnsStatePending
-	if states := statusStates(saved, zone); states[recordKey(rec.Name, rec.Type)] != "" {
+	if states := statusStates(saved, zone); unchanged && states[recordKey(rec.Name, rec.Type)] != "" {
 		state = states[recordKey(rec.Name, rec.Type)]
 	}
 	writeJSON(w, rowFor(rec, dnsOwnerAdmin, state))

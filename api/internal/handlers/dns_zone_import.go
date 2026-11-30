@@ -240,6 +240,7 @@ func parseZoneFile(text, zone string, defaultTTL int64) zoneFileParse {
 			reject(e, "no record data")
 			continue
 		}
+		rdata = qualifyZoneTarget(typ, rdata, origin)
 		if len(rdata) > dnsMaxValueLen {
 			reject(e, fmt.Sprintf("value is longer than %d characters", dnsMaxValueLen))
 			continue
@@ -377,6 +378,34 @@ func tokenizeZoneLine(line string) ([]string, int) {
 	}
 	flush()
 	return toks, delta
+}
+
+// qualifyZoneTarget makes the host name in the data of a CNAME, NS, MX or SRV
+// record absolute. In a zone file a target without a trailing dot is relative
+// to the origin, while the records API reads every target as absolute, so the
+// import has to spell the name out. Other types are returned unchanged.
+func qualifyZoneTarget(typ, rdata, origin string) string {
+	fields := strings.Fields(rdata)
+	var at int
+	switch typ {
+	case "CNAME", "NS":
+		at = 0
+	case "MX":
+		at = 1
+	case "SRV":
+		at = 3
+	default:
+		return rdata
+	}
+	if len(fields) != at+1 {
+		return rdata
+	}
+	if strings.HasSuffix(fields[at], ".") {
+		// Already absolute: keep it as written.
+		return rdata
+	}
+	fields[at] = qualifyZoneName(fields[at], origin)
+	return strings.Join(fields, " ")
 }
 
 // qualifyZoneName turns a master-file owner name into an absolute, lower-case
