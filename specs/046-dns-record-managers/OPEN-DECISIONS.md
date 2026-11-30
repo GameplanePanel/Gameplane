@@ -71,3 +71,26 @@ Raised by planning (research.md R2). Each cluster runs its own operator today; a
 - B. One hub next to the panel for all clusters, reading every cluster's record orders through the API. One copy of each credential, but needs new panel storage for standalone panels and writes status across clusters from outside the operator.
 
 **Settled (valgul, decision card 2026-11-27):** A, "One hub per game cluster": each game cluster runs its own hub and managers from its chart; zones are set per cluster, and the dashboard can add one zone to several clusters at once.
+
+## OD-9: API details the contract left open (SETTLED: all 13 as built, valgul 2026-11-30)
+
+Raised while building the API (tasks T041, T051). Each row is what the code does.
+
+| # | Question | Settled answer |
+|---|---|---|
+| 1 | List response shape | `{items: [...]}`, like every other Gameplane list |
+| 2 | Route prefix | `/dns/...`, no `/api/v1` prefix |
+| 3 | Zone create on several clusters when one fails | All or nothing: every cluster is checked first, then created, and everything is undone if one fails |
+| 4 | Namespace of credentials Secrets and of the Admin record set | The control-plane (release) namespace |
+| 5 | Credentials Secret when a zone is deleted | Kept; the API never deletes it. Creating a zone whose Secret already exists is refused with 409 |
+| 6 | TSIG keys of hosted zones | The admin creates the Secrets; the API never creates or returns a key |
+| 7 | Limits | The CRD limits apply: 64 records per record set, TTL 60 to 86400. An import with more than 64 record sets is refused as a whole |
+| 8 | Import line that collides with a server-owned record | The whole import is refused with 409 |
+| 9 | Record id | First 16 hex characters of sha256(name + type); renaming a record changes its id |
+| 10 | `/test` | Stamps an annotation on the zone and returns the current state at once |
+| 11 | DNS CRDs missing | Every `/dns` route returns 404 |
+| 12 | Admin check | Admin of the target cluster (permission `*` on that cluster), checked for each entry of `clusters[]` |
+| 13 | Audit | The standard audit row after the request, no extra synchronous write |
+
+**Settled (valgul, decision card 2026-11-30):** "Accept all 13".
+
