@@ -148,7 +148,7 @@ func TestDNSZones_CreateProviderNeverLeaksCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get credentials secret: %v", err)
 	}
-	if sec.Labels[dnsCredentialsLabel] != "cloudflare" || sec.Labels[ManagedByLabel] != managedByValue {
+	if sec.Labels[dnsProviderLabel] != "cloudflare" || sec.Labels[ManagedByLabel] != managedByValue {
 		t.Fatalf("secret labels = %v, want the credentials and managed-by labels", sec.Labels)
 	}
 
@@ -303,7 +303,7 @@ func TestDNSZones_CreateRefusesExistingCredentialsSecret(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      secName,
 			Namespace: ns,
-			Labels:    map[string]string{dnsCredentialsLabel: "cloudflare", ManagedByLabel: managedByValue},
+			Labels:    map[string]string{dnsProviderLabel: "cloudflare", ManagedByLabel: managedByValue},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{"apiToken": []byte(oldValue)},
