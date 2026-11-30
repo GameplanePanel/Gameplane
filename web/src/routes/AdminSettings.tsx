@@ -1,4 +1,5 @@
 import { useModRegistrySave, type RegistryChange } from "@/lib/useModRegistrySave";
+import { ZoneList } from "@/components/dns/ZoneList";
 import { useInstallation } from "@/lib/useInstallation";
 import { Fragment, useState, useEffect, useRef, type ChangeEvent, type ComponentType, type ReactNode, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -93,11 +94,11 @@ import { listedLanguages } from "@/lib/i18n/languages";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 
 type Section =
-  | "general" | "auth" | "backups" | "modules" | "modRegistries" | "notifications"
+  | "general" | "auth" | "backups" | "modules" | "modRegistries" | "dnsZones" | "notifications"
   | "telemetry" | "updates" | "about";
 
 const SECTIONS: readonly Section[] = [
-  "general", "auth", "backups", "modules", "modRegistries", "notifications",
+  "general", "auth", "backups", "modules", "modRegistries", "dnsZones", "notifications",
   "telemetry", "updates", "about",
 ];
 
@@ -161,6 +162,7 @@ export function AdminSettingsPage() {
           {section === "backups"                   && <LegacyBackupSettings />}
           {section === "modules"                   && <ModuleSourcesPanel />}
           {cfg.data && section === "modRegistries" && <ModRegistriesSection initial={cfg.data.modRegistries} />}
+          {section === "dnsZones"                  && <ZoneList />}
           {cfg.data && section === "notifications" && <NotificationsSection initial={cfg.data.notifications} />}
           {cfg.data && section === "telemetry"     && <TelemetrySection     initial={cfg.data.telemetry} />}
           {section === "updates"                   && <UpdatesSection />}

@@ -1,5 +1,5 @@
 import {
-  RootRoute, Route, Outlet,
+  Navigate, RootRoute, Route, Outlet,
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
@@ -26,6 +26,7 @@ import { CreateServerWizard } from "@/routes/CreateServer";
 import { BackupsPage } from "@/routes/Backups";
 import { AuditLogPage } from "@/routes/AuditLog";
 import { AdminLogsPage } from "@/routes/AdminLogs";
+import { DnsZoneDetailPage } from "@/routes/DnsZoneDetail";
 import { NotFoundPage } from "@/routes/NotFound";
 
 const rootRoute = new RootRoute({ component: Outlet });
@@ -230,6 +231,30 @@ const adminLogsRoute = new Route({
   ),
 });
 
+// DNS zones (spec 046). The list is the "DNS zones" section of /admin; this
+// path only exists so the breadcrumb above a zone leads back to it.
+const dnsZonesRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/admin/dns-zones",
+  component: () => <Navigate to="/admin" search={{ section: "dnsZones" }} replace />,
+});
+
+// One zone's detail page. $name is the DNSZone object name; the cluster it
+// lives in rides in ?cluster=. The API guards every /dns route with the admin
+// wildcard permission ("*"), so the page gates on the same.
+const dnsZoneDetailRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/admin/dns-zones/$name",
+  validateSearch: (search: Record<string, unknown>): { cluster?: string } => ({
+    cluster: typeof search.cluster === "string" && search.cluster !== "" ? search.cluster : undefined,
+  }),
+  component: () => (
+    <RequirePermission perm="*">
+      <DnsZoneDetailPage />
+    </RequirePermission>
+  ),
+});
+
 const backupsRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/backups",
@@ -273,6 +298,8 @@ export const routeTree = rootRoute.addChildren([
     mcpTokensRoute,
     auditLogRoute,
     adminLogsRoute,
+    dnsZonesRoute,
+    dnsZoneDetailRoute,
     backupsRoute,
     notFoundRoute,
   ]),
