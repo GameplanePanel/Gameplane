@@ -82,7 +82,12 @@ export function useZoneActions(handlers: ZoneActionHandlers) {
       handlers.onDialogError(null);
       handlers.onError(null);
       handlers.onRemoved?.(zone);
-      await invalidate();
+      // The zone is gone: drop its detail and its records from the cache
+      // instead of refetching them (that would answer 404), and refresh only
+      // the list.
+      queryClient.removeQueries({ queryKey: [DNS_ZONE_KEY, zone.cluster, zone.name] });
+      queryClient.removeQueries({ queryKey: [DNS_RECORDS_KEY, zone.cluster, zone.name] });
+      await queryClient.invalidateQueries({ queryKey: [DNS_ZONES_KEY] });
     },
     onError: (err) => handlers.onDialogError(dnsErrorText(intl, err)),
   });

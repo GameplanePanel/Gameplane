@@ -9,7 +9,6 @@ import { Button, Card, Chip } from "@heroui/react";
 import { ChevronLeft, Info, Pencil, RefreshCcw } from "lucide-react";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
-import { getDNSZone } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { formatRelative } from "@/lib/utils";
 import type { DNSZoneView } from "@/types";
@@ -18,9 +17,9 @@ import { EditZoneDialog } from "./EditZoneDialog";
 import { HostedRecordsTable } from "./HostedRecordsTable";
 import { dnsCommonMessages as C, zoneDetailMessages as M, zoneDialogMessages as D } from "./messages";
 import {
-  DNS_ZONE_KEY,
   PROVIDER_LABEL,
   dnsErrorText,
+  dnsZoneQuery,
   isDnsDisabled,
   useDnsClusters,
   zoneBadge,
@@ -50,11 +49,11 @@ export function ZoneDetail({ name, cluster }: { name: string; cluster: string })
   const clusters = useDnsClusters();
   const clusterLabel = clusters.clusters.find((c) => c.name === cluster)?.label ?? cluster;
 
-  const zoneQuery = useQuery({
-    queryKey: [DNS_ZONE_KEY, cluster, name],
-    queryFn: () => getDNSZone(name, cluster),
-    retry: false,
-  });
+  // Set once the zone is disconnected: the page then stops reading the zone
+  // (a refetch would answer 404) while it navigates back to the list.
+  const [removed, setRemoved] = useState(false);
+
+  const zoneQuery = useQuery({ ...dnsZoneQuery(name, cluster), enabled: !removed });
 
   const backToList = () => void navigate({ to: "/admin", search: { section: "dnsZones" } });
 
@@ -64,6 +63,7 @@ export function ZoneDetail({ name, cluster }: { name: string; cluster: string })
     onDialogError: setDialogError,
     onSaved: () => setEditing(null),
     onRemoved: () => {
+      setRemoved(true);
       setDisconnecting(null);
       backToList();
     },
@@ -76,7 +76,7 @@ export function ZoneDetail({ name, cluster }: { name: string; cluster: string })
     </Link>
   );
 
-  if (zoneQuery.isLoading) {
+  if (removed || zoneQuery.isLoading) {
     return <div className="space-y-4">{back}<LoadingCard /></div>;
   }
   if (zoneQuery.isError || !zoneQuery.data) {
