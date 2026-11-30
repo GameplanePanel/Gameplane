@@ -14,6 +14,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import type { Expose, GameServer, GameServerNetworking, GameServerTunnel, RemotePortMapping } from "@/types";
 import { PortOverridesEditor } from "@/components/server/PortOverridesEditor";
+import { DnsRecordsCard, showsDnsRecords } from "@/components/dns/DnsRecordsCard";
+import { serverDnsMessages } from "@/components/dns/messages";
 
 import { errorTextIntl } from "@/lib/errors";
 import { assignmentAddress } from "@/lib/connectionAddress";
@@ -68,6 +70,7 @@ export function NetworkingSection({ draft, onChange, onValidityChange }: Section
   const { Servers } = resourceClient;
   const net = draft.spec.networking ?? {};
   const tunnel = net.tunnel;
+  const dnsPublish = net.dns?.publish !== false;
   const serverName = draft.metadata.name;
   const serverNamespace = draft.metadata.namespace;
 
@@ -101,6 +104,14 @@ export function NetworkingSection({ draft, onChange, onValidityChange }: Section
     if (next.addressPool) cleaned.addressPool = next.addressPool;
     if (next.address) cleaned.address = next.address;
     if (next.tunnel) cleaned.tunnel = next.tunnel;
+    // publish is written only when it is off (absent means on); the public
+    // mappings are not editable here and are kept as they are.
+    if (next.dns && (next.dns.publish === false || (next.dns.publicMappings?.length ?? 0) > 0)) {
+      cleaned.dns = {
+        ...(next.dns.publish === false ? { publish: false } : {}),
+        ...(next.dns.publicMappings?.length ? { publicMappings: next.dns.publicMappings } : {}),
+      };
+    }
     onChange({
       ...draft,
       spec: {
@@ -468,6 +479,29 @@ export function NetworkingSection({ draft, onChange, onValidityChange }: Section
           spellCheck={false}
         />
       </Field>
+
+      <Field label={intl.formatMessage(serverDnsMessages.publishLabel)} hint={intl.formatMessage(serverDnsMessages.publishHint)}>
+        <div className="flex items-center gap-3 sm:pt-2">
+          <Switch
+            isSelected={dnsPublish}
+            onChange={(selected) => setNet({ ...net, dns: { ...net.dns, publish: selected ? undefined : false } })}
+            aria-label={intl.formatMessage(serverDnsMessages.publishLabel)}
+          >
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+            </Switch.Content>
+          </Switch>
+          <span className="text-xs text-muted">{intl.formatMessage(dnsPublish ? serverDnsMessages.on : serverDnsMessages.off)}</span>
+        </div>
+      </Field>
+
+      {showsDnsRecords(dnsPublish, draft.status?.dns) && (
+        <Field label={intl.formatMessage(serverDnsMessages.recordsLabel)} hint={intl.formatMessage(serverDnsMessages.recordsHint)}>
+          <DnsRecordsCard publish={dnsPublish} status={draft.status?.dns} />
+        </Field>
+      )}
 
       <Field
         label={intl.formatMessage({ id: "web.routes.tabs.settings.networking.service_annotations", defaultMessage: "Service annotations", description: "Networking: field label for the optional annotations added to the Kubernetes Service" })}
