@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -362,6 +363,31 @@ func (r *GameServerReconciler) recordObservedSecurity(ctx context.Context, gs *g
 		return fmt.Errorf("record observed security on statefulset: %w", err)
 	}
 	return nil
+}
+
+// setRestrictedSecurityRefused reports a server whose effective identity
+// restricted mode refuses (OD-5 A). It sets the Failed phase like setPhase and,
+// in the same patch, refreshes status.security. The reconcile pass ends here,
+// before reconcileStatus, so without this a refused override saved on a running
+// server would never show as pending. If the applied values cannot be read,
+// status.security is left as it was and the read error is returned too.
+func (r *GameServerReconciler) setRestrictedSecurityRefused(
+	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, msg string,
+) error {
+	base := gs.DeepCopy()
+	applied, readErr := readAppliedSecurity(ctx, r.wipeReader(), gs)
+	if readErr != nil {
+		readErr = fmt.Errorf("read applied security: %w", readErr)
+	} else {
+		desired := resolveGameSecurity(tmpl, gs).settings()
+		gs.Status.Security = &gameplanev1alpha1.GameServerSecurityStatus{
+			Desired: &desired,
+			Applied: applied,
+			Pending: securityPending(desired, applied),
+		}
+	}
+	markFailed(gs, msg)
+	return errors.Join(readErr, r.Status().Patch(ctx, gs, client.MergeFrom(base)))
 }
 
 // restoreContainerSecurityContext keeps the named container's run-as user and

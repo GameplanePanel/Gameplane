@@ -442,7 +442,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// silently ignores what the user asked for.
 	if r.RestrictedWorkloads {
 		if err := validateRestrictedSecurity(resolveGameSecurity(&tmpl, &gs)); err != nil {
-			return ctrl.Result{}, r.setPhase(ctx, &gs, err.Error())
+			return ctrl.Result{}, r.setRestrictedSecurityRefused(ctx, &gs, &tmpl, err.Error())
 		}
 	}
 	if err := r.GameWorkloadPolicy.validate(&gs, &tmpl); err != nil {
@@ -3251,6 +3251,13 @@ func (r *GameServerReconciler) setPhase(
 	// Patch (not Update) so we don't carry/revert the agent's concurrently
 	// written status.agent — see reconcileStatus for the full rationale.
 	base := gs.DeepCopy()
+	markFailed(gs, msg)
+	return r.Status().Patch(ctx, gs, client.MergeFrom(base))
+}
+
+// markFailed sets the Failed phase and the Ready=False condition with msg on
+// gs, without writing it. The caller patches the status.
+func markFailed(gs *gameplanev1alpha1.GameServer, msg string) {
 	phase := gameplanev1alpha1.GameServerPhaseFailed
 	gs.Status.Phase = phase
 	gs.Status.Conditions = upsertCondition(gs.Status.Conditions, metav1.Condition{
@@ -3261,7 +3268,6 @@ func (r *GameServerReconciler) setPhase(
 		ObservedGeneration: gs.Generation,
 	})
 	setConditionArgs(&gs.Status, "Ready", map[string]string{"detail": msg})
-	return r.Status().Patch(ctx, gs, client.MergeFrom(base))
 }
 
 // listServiceEvents fetches the recent events on the game Service into the
