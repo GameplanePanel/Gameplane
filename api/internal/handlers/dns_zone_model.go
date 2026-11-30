@@ -324,7 +324,7 @@ func statusString(obj *unstructured.Unstructured, field string) string {
 // Only a Secret that Gameplane created (managed-by plus the credentials label) is
 // replaced. created reports whether this call created it.
 func putDNSCredentials(ctx context.Context, t dnsTarget, name, provider string, data map[string][]byte) (created bool, err error) {
-	labels := map[string]string{dnsCredentialsLabel: provider, ManagedByLabel: managedByValue}
+	labels := map[string]string{dnsProviderLabel: provider, ManagedByLabel: managedByValue}
 	secrets := t.client.Secrets(t.ns)
 	desired := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: t.ns, Labels: labels},
@@ -342,10 +342,10 @@ func putDNSCredentials(ctx context.Context, t dnsTarget, name, provider string, 
 	if err != nil {
 		return false, err
 	}
-	if existing.Labels[ManagedByLabel] != managedByValue || existing.Labels[dnsCredentialsLabel] == "" {
+	if existing.Labels[ManagedByLabel] != managedByValue || existing.Labels[dnsProviderLabel] == "" {
 		return false, messages.New("server.dns.secret_not_managed", nil)
 	}
-	existing.Labels[dnsCredentialsLabel] = provider
+	existing.Labels[dnsProviderLabel] = provider
 	existing.Labels[ManagedByLabel] = managedByValue
 	existing.Data = data
 	existing.StringData = nil
@@ -361,7 +361,7 @@ func createDNSCredentials(ctx context.Context, t dnsTarget, name, provider strin
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: t.ns,
-			Labels:    map[string]string{dnsCredentialsLabel: provider, ManagedByLabel: managedByValue},
+			Labels:    map[string]string{dnsProviderLabel: provider, ManagedByLabel: managedByValue},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: data,

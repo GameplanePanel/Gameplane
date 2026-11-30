@@ -51,10 +51,10 @@ const (
 	// dnsTestAnnotation is stamped on a DNSZone by POST /test; the DNS hub
 	// re-checks the zone when it sees a new value (spec 046 T031).
 	dnsTestAnnotation = "gameplane.local/dns-test-requested-at"
-	// dnsCredentialsLabel selects provider credential Secrets. The value is the
+	// dnsProviderLabel selects provider credential Secrets. The value is the
 	// provider name. The domain is the one written in the DNSZone CRD comment
 	// (gameplane.io), which the manager reads.
-	dnsCredentialsLabel = "gameplane.io/dns-credentials"
+	dnsProviderLabel    = "gameplane.io/dns-credentials"
 	dnsDefaultTTL       = 300
 	dnsMinTTL           = 60
 	dnsMaxTTL           = 86400
