@@ -1076,7 +1076,8 @@ type LifecycleSpec struct {
 // GameTemplateSRV declares one DNS SRV record for a template port.
 type GameTemplateSRV struct {
 	// Service is the RFC 6335 service name without the leading underscore
-	// (for example "minecraft").
+	// (for example "minecraft"). It needs at least one letter and no two
+	// hyphens in a row; the operator skips an entry that breaks either rule.
 	// +kubebuilder:validation:MaxLength=15
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`
 	Service string `json:"service"`
@@ -1085,7 +1086,10 @@ type GameTemplateSRV struct {
 	// +kubebuilder:validation:Enum=tcp;udp
 	Protocol string `json:"protocol"`
 
-	// Port is the name of an advertised spec.ports entry.
+	// Port is the name of an advertised spec.ports entry with the same
+	// protocol. The CRD does not check the reference: the operator skips an
+	// entry that names no advertised port, or a port of the other protocol,
+	// and reports why in the server's status.dns.reason.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	Port string `json:"port"`

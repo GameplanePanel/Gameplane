@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +20,31 @@ import (
 
 // defaultDNSRecordTTL is the TTL, in seconds, of the records a game server publishes.
 const defaultDNSRecordTTL int32 = 300
+
+// maxDNSNameLength is the longest owner name a DNSRecord accepts.
+const maxDNSNameLength = 253
+
+// validSRVServiceName reports whether name is an RFC 6335 service name: 1 to 15
+// lowercase letters, digits and hyphens, at least one letter, no hyphen at
+// either end and no two hyphens in a row. The CRD pattern covers the character
+// set and the ends; the letter and double-hyphen rules are checked here.
+func validSRVServiceName(name string) bool {
+	if name == "" || len(name) > 15 || strings.Contains(name, "--") ||
+		strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
+		return false
+	}
+	letter := false
+	for _, c := range name {
+		switch {
+		case c >= 'a' && c <= 'z':
+			letter = true
+		case c >= '0' && c <= '9', c == '-':
+		default:
+			return false
+		}
+	}
+	return letter
+}
 
 // dnsPortPublication is how one advertised template port can be reached from
 // outside the cluster. ip or hostAddr is set when an address is known; port is
@@ -64,12 +90,14 @@ func desiredDNSRecords(
 	}
 
 	pubs := make(map[string]dnsPortPublication)
+	protocols := make(map[string]corev1.Protocol)
 	var order []string
 	for _, p := range tmpl.Spec.Ports {
 		if !p.Advertise {
 			continue
 		}
 		order = append(order, p.Name)
+		protocols[p.Name] = p.Protocol
 		pub := resolveDNSPortPublication(gs, p, endpoints, svc, nodeIP)
 		pubs[p.Name] = pub
 		if pub.ip == "" && pub.hostAddr == "" {
@@ -99,9 +127,22 @@ func desiredDNSRecords(
 	}
 
 	for _, srv := range tmpl.Spec.SRV {
+		if !validSRVServiceName(srv.Service) {
+			addReason(fmt.Sprintf("Not published: SRV service name %q is not valid", srv.Service))
+			continue
+		}
 		pub, ok := pubs[srv.Port]
 		if !ok {
 			addReason(fmt.Sprintf("Not published: SRV %s names no advertised port", srv.Service))
+			continue
+		}
+		if !strings.EqualFold(srv.Protocol, string(cmp.Or(protocols[srv.Port], corev1.ProtocolTCP))) {
+			addReason(fmt.Sprintf("Not published: SRV %s is %s but port %s is not", srv.Service, srv.Protocol, srv.Port))
+			continue
+		}
+		owner := fmt.Sprintf("_%s._%s.%s", srv.Service, srv.Protocol, hostname)
+		if len(owner) > maxDNSNameLength {
+			addReason(fmt.Sprintf("Not published: SRV %s name is longer than %d characters", srv.Service, maxDNSNameLength))
 			continue
 		}
 		if pub.ip == "" && pub.hostAddr == "" {
@@ -128,7 +169,7 @@ func desiredDNSRecords(
 			continue
 		}
 		records = append(records, gameplanev1alpha1.DNSRecord{
-			Name: fmt.Sprintf("_%s._%s.%s", srv.Service, srv.Protocol, hostname),
+			Name: owner,
 			Type: gameplanev1alpha1.DNSRecordTypeSRV,
 			TTL:  ttl,
 			Values: []string{fmt.Sprintf("%d %d %d %s.",
@@ -329,6 +370,19 @@ func (r *GameServerReconciler) reconcileDNSRecordSet(
 		}
 	case err != nil:
 		return fmt.Errorf("get DNSRecordSet %s: %w", gs.Name, err)
+	case !metav1.IsControlledBy(&rs, gs):
+		// A record set with this server's name that this server does not
+		// control belongs to someone else: leave it alone and say so.
+		gs.Status.DNS = &gameplanev1alpha1.GameServerDNSStatus{Reason: dnsRecordSetCollisionReason}
+		gs.Status.Conditions = upsertCondition(gs.Status.Conditions, metav1.Condition{
+			Type:               gameplanev1alpha1.GameServerConditionDNSPublished,
+			Status:             metav1.ConditionFalse,
+			Reason:             "NotPublished",
+			Message:            "A DNS record for this server could not be published.",
+			ObservedGeneration: gs.Generation,
+			LastTransitionTime: metav1.Now(),
+		})
+		return nil
 	default:
 		if !equality.Semantic.DeepEqual(rs.Spec, desired) {
 			rs.Spec = desired
@@ -338,9 +392,55 @@ func (r *GameServerReconciler) reconcileDNSRecordSet(
 		}
 	}
 
-	gs.Status.DNS = &gameplanev1alpha1.GameServerDNSStatus{Reason: reason, Records: rs.Status.Records}
-	gs.Status.Conditions = upsertCondition(gs.Status.Conditions, dnsPublishedCondition(gs, records, rs.Status.Records))
+	observed := observedDNSRecords(records, &rs)
+	gs.Status.DNS = &gameplanev1alpha1.GameServerDNSStatus{Reason: reason, Records: observed}
+	gs.Status.Conditions = upsertCondition(gs.Status.Conditions, dnsPublishedCondition(gs, records, observed))
 	return nil
+}
+
+// dnsRecordSetCollisionReason is shown when a DNSRecordSet with the server's
+// name exists and is not controlled by the server.
+const dnsRecordSetCollisionReason = "Not published: a DNS record set with this server's name belongs to something else"
+
+// observedDNSRecords returns the hub's per-record status for the desired
+// records, keeping only what describes them as they are now. A status for a
+// record that is no longer desired is dropped. A Published or Present status
+// counts only when the hub has seen the current spec and the values in the zone
+// are the desired ones; otherwise the record is reported Pending, so a status
+// written for older values never reads as published.
+func observedDNSRecords(desired []gameplanev1alpha1.DNSRecord, rs *gameplanev1alpha1.DNSRecordSet) []gameplanev1alpha1.DNSRecordStatus {
+	current := rs.Status.ObservedGeneration == rs.Generation
+	var out []gameplanev1alpha1.DNSRecordStatus
+	for _, want := range desired {
+		for _, got := range rs.Status.Records {
+			if got.Name != want.Name || got.Type != want.Type {
+				continue
+			}
+			published := got.State == gameplanev1alpha1.DNSRecordStatePublished || got.State == gameplanev1alpha1.DNSRecordStatePresent
+			switch {
+			case published && (!current || !sameDNSValues(got.AppliedValues, want.Values)):
+				got.State = gameplanev1alpha1.DNSRecordStatePending
+				got.Reason = ""
+			case !published && !current:
+				got.State = gameplanev1alpha1.DNSRecordStatePending
+				got.Reason = ""
+			}
+			out = append(out, got)
+			break
+		}
+	}
+	return out
+}
+
+// sameDNSValues reports whether two value lists hold the same values, in any order.
+func sameDNSValues(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	as, bs := slices.Clone(a), slices.Clone(b)
+	slices.Sort(as)
+	slices.Sort(bs)
+	return slices.Equal(as, bs)
 }
 
 // dnsPublishedCondition derives the DNSPublished condition from the desired
@@ -392,7 +492,8 @@ func dnsPublishedCondition(
 	return cond
 }
 
-// deleteDNSRecordSet removes the game server's DNSRecordSet when one exists.
+// deleteDNSRecordSet removes the game server's DNSRecordSet when one exists
+// and the server controls it.
 func (r *GameServerReconciler) deleteDNSRecordSet(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
 	var rs gameplanev1alpha1.DNSRecordSet
 	if err := r.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name}, &rs); err != nil {
@@ -400,6 +501,10 @@ func (r *GameServerReconciler) deleteDNSRecordSet(ctx context.Context, gs *gamep
 			return nil
 		}
 		return fmt.Errorf("get DNSRecordSet %s: %w", gs.Name, err)
+	}
+	if !metav1.IsControlledBy(&rs, gs) {
+		// Not this server's record set: never delete it.
+		return nil
 	}
 	if err := r.Delete(ctx, &rs); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete DNSRecordSet %s: %w", gs.Name, err)

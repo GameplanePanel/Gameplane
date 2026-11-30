@@ -643,7 +643,10 @@ type GameServerDNS struct {
 	// PublicMappings gives the public address and port of a template port
 	// when a router or edge forwards traffic to the server. A mapping wins
 	// over the address the operator would otherwise derive for that port.
+	// At most one mapping per port.
 	// +kubebuilder:validation:MaxItems=16
+	// +listType=map
+	// +listMapKey=port
 	// +optional
 	PublicMappings []DNSPublicMapping `json:"publicMappings,omitempty"`
 }

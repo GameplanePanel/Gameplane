@@ -195,7 +195,10 @@ type DNSZone struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   DNSZoneSpec   `json:"spec,omitempty"`
+	// Spec is required, so the immutable zone and kind always have an old
+	// value to be compared with.
+	// +kubebuilder:validation:Required
+	Spec   DNSZoneSpec   `json:"spec"`
 	Status DNSZoneStatus `json:"status,omitempty"`
 }
 

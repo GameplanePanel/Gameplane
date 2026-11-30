@@ -154,7 +154,8 @@ type DNSRecordSet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   DNSRecordSetSpec   `json:"spec,omitempty"`
+	// +kubebuilder:validation:Required
+	Spec   DNSRecordSetSpec   `json:"spec"`
 	Status DNSRecordSetStatus `json:"status,omitempty"`
 }
 

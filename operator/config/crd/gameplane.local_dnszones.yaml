@@ -54,7 +54,9 @@ spec:
           metadata:
             type: object
           spec:
-            description: DNSZoneSpec describes one zone Gameplane may publish into.
+            description: |-
+              Spec is required, so the immutable zone and kind always have an old
+              value to be compared with.
             properties:
               credentialsSecretRef:
                 description: |-
@@ -399,6 +401,8 @@ spec:
                 - Pending
                 type: string
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true
