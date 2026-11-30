@@ -390,6 +390,8 @@ export interface GameTemplate {
       advertise: boolean;
       wakeProtocol?: "minecraft" | "terraria" | "generic" | "none";
     }>;
+    // DNS SRV records published for servers of this template (spec 046).
+    srv?: GameTemplateSRV[];
     logPath?: string;
     consoleMode?: "rcon" | "pty" | "none";
     // authentication: whether the console requires a password (default true).
@@ -513,6 +515,22 @@ export interface GameServerNetworking {
   // operator-side, not by the CRD.
   address?: string;
   tunnel?: GameServerTunnel;
+  // DNS publication for this server (spec 046). Absent means publish: true.
+  dns?: GameServerDNS;
+}
+
+// One template port's public address and port, when a router or edge forwards
+// traffic to the server (spec 046). Wins over the address the operator derives.
+export interface DNSPublicMapping {
+  port: string;
+  address: string;
+  publicPort: number;
+}
+
+export interface GameServerDNS {
+  // false stops Gameplane writing this server's records. Absent means true.
+  publish?: boolean;
+  publicMappings?: DNSPublicMapping[];
 }
 
 export interface GameServerStorage {
@@ -739,6 +757,9 @@ export interface GameServer {
     // Observed state of the capture sidecar for this server.
     capture?: CaptureStatus;
     security?: GameServerSecurityStatus;
+    // Published DNS records of this server (spec 046). Absent when the
+    // cluster runs no DNS hub or nothing was reconciled yet.
+    dns?: GameServerDNSStatus;
   };
 }
 
@@ -1174,9 +1195,9 @@ export interface ThemeSourceInput {
 }
 
 // ---------------------------------------------------------------------
-// DNS zones and hosted records (spec 046, contracts/rest-api.md). These are
-// the REST shapes only. The CRD mirrors (DNSZone, DNSRecordSet) are a separate
-// task (T010) and are not defined here.
+// DNS zones and hosted records (spec 046). The REST shapes of
+// contracts/rest-api.md come first; the CRD mirrors (DNSZone, DNSRecordSet,
+// operator/api/v1alpha1/dns*_types.go, T010) follow them.
 // ---------------------------------------------------------------------
 
 export type DNSZoneKind = "Provider" | "Hosted";
@@ -1310,6 +1331,79 @@ export interface DNSImportResult {
   parsed: number;
   ignored: number;
   rejected: DNSImportRejected[];
+}
+
+// One SRV record a GameTemplate declares for a template port (spec.srv[]).
+export interface GameTemplateSRV {
+  /** RFC 6335 service name without the leading underscore, e.g. "minecraft". */
+  service: string;
+  protocol: "tcp" | "udp";
+  /** Name of an advertised spec.ports entry. */
+  port: string;
+  priority?: number;
+  weight?: number;
+}
+
+/** One desired record of a DNSRecordSet: FQDN name without a trailing dot. */
+export interface DNSRecord {
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+/** Observed state of one desired record (DNSRecordSet.status.records[], GameServer.status.dns.records[]). */
+export interface DNSRecordStatus {
+  name: string;
+  type: DNSRecordType;
+  zone?: string;
+  state?: DNSRecordState;
+  /** Explains a state other than Published. */
+  reason?: string;
+  appliedValues?: string[];
+  lastAppliedTime?: string;
+}
+
+export interface GameServerDNSStatus {
+  /** Explains why nothing (or not everything) is published. */
+  reason?: string;
+  records?: DNSRecordStatus[];
+}
+
+export interface DNSRecordSet {
+  metadata: ObjectMeta;
+  spec: {
+    owner: { kind: "GameServer" | "Admin"; name?: string };
+    /** Admin record sets only. */
+    zone?: string;
+    records?: DNSRecord[];
+  };
+  status?: {
+    observedGeneration?: number;
+    records?: DNSRecordStatus[];
+  };
+}
+
+export interface DNSZone {
+  metadata: ObjectMeta;
+  spec: {
+    zone: string;
+    kind: DNSZoneKind;
+    provider?: DNSProvider;
+    credentialsSecretRef?: string;
+    defaultTTL?: number;
+    paused?: boolean;
+    hosted?: DNSZoneHosted;
+  };
+  status?: {
+    state?: DNSZoneState;
+    message?: string;
+    lastSyncTime?: string;
+    ownedRecords?: number;
+    /** Hosted zones only. */
+    serial?: number;
+    conditions?: Array<{ type: string; status: string; reason?: string; message?: string; lastTransitionTime?: string }>;
+  };
 }
 
 // A named set of catalog permissions.
