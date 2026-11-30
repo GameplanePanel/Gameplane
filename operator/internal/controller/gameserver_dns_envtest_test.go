@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -236,4 +237,69 @@ func TestGameServer_DNSRecordSetDeletedWhenPublishIsFalse(t *testing.T) {
 		}
 		return false, "DNSRecordSet still present"
 	})
+}
+
+// TestGameServer_DNSRecordSetOfAnotherOwnerIsLeftAlone — a DNSRecordSet that
+// has the server's name but is not controlled by it is neither rewritten nor
+// deleted; the server reports why nothing is published.
+func TestGameServer_DNSRecordSetOfAnotherOwnerIsLeftAlone(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withGameServerReconcilerDNS(t, ns))
+
+	foreign := &gameplanev1alpha1.DNSRecordSet{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "smp"},
+		Spec: gameplanev1alpha1.DNSRecordSetSpec{
+			Owner: gameplanev1alpha1.DNSRecordOwner{Kind: gameplanev1alpha1.DNSRecordOwnerAdmin},
+			Zone:  "example.com",
+			Records: []gameplanev1alpha1.DNSRecord{{
+				Name: "www.example.com", Type: gameplanev1alpha1.DNSRecordTypeA, TTL: 300, Values: []string{"192.0.2.10"},
+			}},
+		},
+	}
+	if err := k8sClient.Create(context.Background(), foreign); err != nil {
+		t.Fatalf("create foreign record set: %v", err)
+	}
+	deleteCleanup(t, foreign)
+
+	tmpl := dnsEnvtestTemplate(t)
+	gs := buildGameServer(ns, "smp", tmpl.Name)
+	gs.Spec.Networking = gameplanev1alpha1.GameServerNetworking{
+		Expose:   "LoadBalancer",
+		Hostname: "play.example.com",
+	}
+	if err := k8sClient.Create(context.Background(), gs); err != nil {
+		t.Fatalf("create gameserver: %v", err)
+	}
+
+	key := types.NamespacedName{Namespace: ns, Name: "smp"}
+	eventually(t, func() (bool, string) {
+		var svc corev1.Service
+		if err := k8sClient.Get(context.Background(), key, &svc); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	})
+	dnsEnvtestSetLoadBalancerIP(t, key, "203.0.113.5")
+
+	eventually(t, func() (bool, string) {
+		var cur gameplanev1alpha1.GameServer
+		if err := k8sClient.Get(context.Background(), key, &cur); err != nil {
+			return false, err.Error()
+		}
+		if cur.Status.DNS == nil || cur.Status.DNS.Reason != dnsRecordSetCollisionReason {
+			return false, "collision reason not reported yet"
+		}
+		return true, ""
+	})
+
+	var rs gameplanev1alpha1.DNSRecordSet
+	if err := k8sClient.Get(context.Background(), key, &rs); err != nil {
+		t.Fatalf("get record set: %v", err)
+	}
+	if rs.Spec.Owner.Kind != gameplanev1alpha1.DNSRecordOwnerAdmin || len(rs.Spec.Records) != 1 || rs.Spec.Records[0].Name != "www.example.com" {
+		t.Errorf("foreign record set was changed: %+v", rs.Spec)
+	}
+	if len(rs.OwnerReferences) != 0 {
+		t.Errorf("foreign record set gained owner references: %+v", rs.OwnerReferences)
+	}
 }

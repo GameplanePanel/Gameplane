@@ -2,6 +2,7 @@ package controller
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -11,6 +12,10 @@ import (
 )
 
 const dnsTestHost = "play.example.com"
+
+// dnsTestLongHost is a valid 253-character hostname: with "_minecraft._tcp."
+// in front the SRV owner name passes the 253-character limit.
+var dnsTestLongHost = strings.Repeat(strings.Repeat("a", 61)+".", 4) + "bb.co"
 
 // dnsTestTemplate returns a template with an advertised "game" port (25565)
 // and the given extra ports, plus the SRV entries.
@@ -234,14 +239,56 @@ func TestDesiredDNSRecords(t *testing.T) {
 		{
 			name:     "two SRV entries with priority and weight",
 			gs:       dnsTestServer("LoadBalancer"),
-			tmpl:     dnsTestTemplate(nil, tcpSRV, gameplanev1alpha1.GameTemplateSRV{Service: "minecraft", Protocol: "udp", Port: "game", Priority: 5, Weight: 10}),
+			tmpl:     dnsTestTemplate(nil, tcpSRV, gameplanev1alpha1.GameTemplateSRV{Service: "mc-alt", Protocol: "tcp", Port: "game", Priority: 5, Weight: 10}),
 			svc:      dnsTestLBService("203.0.113.5", ""),
 			hostname: dnsTestHost,
 			wantRec: []gameplanev1alpha1.DNSRecord{
 				dnsTestARecord("203.0.113.5"),
 				srvSmp,
-				dnsTestSRVRecord("minecraft", "udp", "5 10 25565 play.example.com."),
+				dnsTestSRVRecord("mc-alt", "tcp", "5 10 25565 play.example.com."),
 			},
+		},
+		{
+			name:       "SRV protocol differs from the port protocol",
+			gs:         dnsTestServer("LoadBalancer"),
+			tmpl:       dnsTestTemplate(nil, dnsTestMinecraftSRV("udp")),
+			svc:        dnsTestLBService("203.0.113.5", ""),
+			hostname:   dnsTestHost,
+			wantRec:    []gameplanev1alpha1.DNSRecord{dnsTestARecord("203.0.113.5")},
+			wantReason: "Not published: SRV minecraft is udp but port game is not",
+		},
+		{
+			name: "SRV on a port with no protocol set is TCP",
+			gs:   dnsTestServer("LoadBalancer"),
+			tmpl: &gameplanev1alpha1.GameTemplate{Spec: gameplanev1alpha1.GameTemplateSpec{
+				Ports: []gameplanev1alpha1.GamePort{{Name: "game", ContainerPort: 25565, Advertise: true}},
+				SRV:   []gameplanev1alpha1.GameTemplateSRV{tcpSRV},
+			}},
+			svc:      dnsTestLBService("203.0.113.5", ""),
+			hostname: dnsTestHost,
+			wantRec:  []gameplanev1alpha1.DNSRecord{dnsTestARecord("203.0.113.5"), srvSmp},
+		},
+		{
+			name: "SRV service names without a letter or with two hyphens are skipped",
+			gs:   dnsTestServer("LoadBalancer"),
+			tmpl: dnsTestTemplate(nil,
+				gameplanev1alpha1.GameTemplateSRV{Service: "123", Protocol: "tcp", Port: "game"},
+				gameplanev1alpha1.GameTemplateSRV{Service: "a--b", Protocol: "tcp", Port: "game"}),
+			svc:        dnsTestLBService("203.0.113.5", ""),
+			hostname:   dnsTestHost,
+			wantRec:    []gameplanev1alpha1.DNSRecord{dnsTestARecord("203.0.113.5")},
+			wantReason: `Not published: SRV service name "123" is not valid; Not published: SRV service name "a--b" is not valid`,
+		},
+		{
+			name:     "SRV name longer than 253 characters is skipped",
+			gs:       dnsTestServer("LoadBalancer"),
+			tmpl:     dnsTestTemplate(nil, tcpSRV),
+			svc:      dnsTestLBService("203.0.113.5", ""),
+			hostname: dnsTestLongHost,
+			wantRec: []gameplanev1alpha1.DNSRecord{
+				{Name: dnsTestLongHost, Type: gameplanev1alpha1.DNSRecordTypeA, TTL: 300, Values: []string{"203.0.113.5"}},
+			},
+			wantReason: "Not published: SRV minecraft name is longer than 253 characters",
 		},
 		{
 			name: "SRV port unknown is skipped",
@@ -264,6 +311,94 @@ func TestDesiredDNSRecords(t *testing.T) {
 			}
 			if gotReason != tc.wantReason {
 				t.Errorf("reason = %q, want %q", gotReason, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestObservedDNSRecords(t *testing.T) {
+	desired := []gameplanev1alpha1.DNSRecord{
+		dnsTestARecord("203.0.113.5"),
+		dnsTestSRVRecord("minecraft", "tcp", "0 0 25565 play.example.com."),
+	}
+	srvName := "_minecraft._tcp." + dnsTestHost
+	status := func(name string, typ gameplanev1alpha1.DNSRecordType, state gameplanev1alpha1.DNSRecordState, values ...string) gameplanev1alpha1.DNSRecordStatus {
+		return gameplanev1alpha1.DNSRecordStatus{Name: name, Type: typ, State: state, AppliedValues: values}
+	}
+	a, srv := gameplanev1alpha1.DNSRecordTypeA, gameplanev1alpha1.DNSRecordTypeSRV
+	published, present := gameplanev1alpha1.DNSRecordStatePublished, gameplanev1alpha1.DNSRecordStatePresent
+	pending, refused := gameplanev1alpha1.DNSRecordStatePending, gameplanev1alpha1.DNSRecordStateNotPublished
+
+	tests := []struct {
+		name       string
+		generation int64
+		observed   int64
+		records    []gameplanev1alpha1.DNSRecordStatus
+		wantStates []gameplanev1alpha1.DNSRecordState
+		wantReason string
+	}{
+		{
+			name: "current status with the desired values is published", generation: 2, observed: 2,
+			records: []gameplanev1alpha1.DNSRecordStatus{
+				status(dnsTestHost, a, published, "203.0.113.5"),
+				status(srvName, srv, present, "0 0 25565 play.example.com."),
+			},
+			wantStates: []gameplanev1alpha1.DNSRecordState{published, present},
+			wantReason: "Published",
+		},
+		{
+			name: "status for an older spec is pending", generation: 3, observed: 2,
+			records: []gameplanev1alpha1.DNSRecordStatus{
+				status(dnsTestHost, a, published, "203.0.113.5"),
+				status(srvName, srv, published, "0 0 25565 play.example.com."),
+			},
+			wantStates: []gameplanev1alpha1.DNSRecordState{pending, pending},
+			wantReason: "Pending",
+		},
+		{
+			name: "published with other values is pending", generation: 2, observed: 2,
+			records: []gameplanev1alpha1.DNSRecordStatus{
+				status(dnsTestHost, a, published, "203.0.113.5"),
+				status(srvName, srv, published, "0 0 31000 play.example.com."),
+			},
+			wantStates: []gameplanev1alpha1.DNSRecordState{published, pending},
+			wantReason: "Pending",
+		},
+		{
+			name: "a record that is no longer desired is dropped", generation: 2, observed: 2,
+			records: []gameplanev1alpha1.DNSRecordStatus{
+				status(dnsTestHost, a, published, "203.0.113.5"),
+				status("_old._tcp."+dnsTestHost, srv, published, "0 0 1 play.example.com."),
+			},
+			wantStates: []gameplanev1alpha1.DNSRecordState{published},
+			wantReason: "Pending",
+		},
+		{
+			name: "a current refusal is not published", generation: 2, observed: 2,
+			records: []gameplanev1alpha1.DNSRecordStatus{
+				status(dnsTestHost, a, refused),
+				status(srvName, srv, published, "0 0 25565 play.example.com."),
+			},
+			wantStates: []gameplanev1alpha1.DNSRecordState{refused, published},
+			wantReason: "NotPublished",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := &gameplanev1alpha1.DNSRecordSet{
+				ObjectMeta: metav1.ObjectMeta{Generation: tc.generation},
+				Status:     gameplanev1alpha1.DNSRecordSetStatus{ObservedGeneration: tc.observed, Records: tc.records},
+			}
+			got := observedDNSRecords(desired, rs)
+			var states []gameplanev1alpha1.DNSRecordState
+			for _, r := range got {
+				states = append(states, r.State)
+			}
+			if !reflect.DeepEqual(states, tc.wantStates) {
+				t.Errorf("states = %v, want %v", states, tc.wantStates)
+			}
+			if cond := dnsPublishedCondition(dnsTestServer("LoadBalancer"), desired, got); cond.Reason != tc.wantReason {
+				t.Errorf("condition reason = %q, want %q", cond.Reason, tc.wantReason)
 			}
 		})
 	}
