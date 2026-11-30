@@ -90,6 +90,11 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 	}
 	// A length of 0 is a known, empty body; only a negative length is unknown.
 	known := contentLength >= 0
+	// offset is non-negative (checked by stream).
+	var prefix uint64
+	if offset > 0 {
+		prefix = uint64(offset)
+	}
 	var res *reservation
 	if known {
 		// offset is non-negative and offset+contentLength at most maxUploadBytes
@@ -99,7 +104,7 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 			return err
 		}
 		defer res.release()
-	} else if err := h.checkHeadroom(free, uint64(offset)); err != nil {
+	} else if err := h.checkHeadroom(free, prefix); err != nil {
 		return err
 	}
 
@@ -134,7 +139,11 @@ type reservation struct {
 // with errNoSpace when need does not fit beside the bytes other uploads have
 // reserved. The claim is held until the reservation is released.
 func (h *handler) reserve(need int64, free uint64) (*reservation, error) {
-	n := uint64(need)
+	// need is never negative; a zero claim always fits.
+	var n uint64
+	if need > 0 {
+		n = uint64(need)
+	}
 	h.reserveMu.Lock()
 	defer h.reserveMu.Unlock()
 	if n > availableBytes(free, h.reserved) {

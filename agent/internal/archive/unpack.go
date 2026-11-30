@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -130,10 +131,15 @@ func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) 
 	if err := unix.Fstatfs(rootFD, &st); err != nil {
 		return UnpackResult{}, fmt.Errorf("statfs unpack root: %w", err)
 	}
+	// A count beyond int64 cannot be reached by an archive; treat it as no cap.
+	var maxEntries int64
+	if st.Files <= math.MaxInt64 {
+		maxEntries = int64(st.Files)
+	}
 	x := &extractor{
 		rootFD:     rootFD,
 		max:        opts.MaxBytes,
-		maxEntries: int64(st.Files),
+		maxEntries: maxEntries,
 		zip:        opts.Format == "zip",
 		files:      map[string]int64{},
 		dirs:       map[string]fs.FileMode{},

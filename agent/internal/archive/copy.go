@@ -279,7 +279,9 @@ func measureStaged(src *os.Root, bsize int64) (blocks, entries uint64, err error
 			return err
 		}
 		if info.Mode().IsRegular() {
-			blocks += uint64((info.Size() + bsize - 1) / bsize)
+			if n := (info.Size() + bsize - 1) / bsize; n > 0 {
+				blocks += uint64(n)
+			}
 		} else {
 			blocks++
 		}
