@@ -8,8 +8,8 @@
   access to any Secret and one broken manager restarts nothing else. One hub per
   game cluster (OD-8): it is installed with this cluster's chart.
 
-  The only plain HTTP is the kubelet health probe of the hub on :8081, which
-  carries no data. Everything else, internal links included, is HTTPS.
+  Nothing listens on plain HTTP: every link, internal ones included, is HTTPS,
+  and the kubelet probes are TCP checks of the HTTPS ports.
 */}}
 {{- $dns := .Values.dns }}
 {{- $hub := $dns.hub | default dict }}
@@ -103,13 +103,13 @@ spec:
             - --tls-ca=/etc/gameplane/dns/ca.crt
             # HTTPS only, with the hub's own certificate (same directory as the client pair).
             - --metrics-bind-address=:8443
-            - --health-probe-bind-address=:8081
+            # No plain-HTTP listener at all: the health endpoint is off and the kubelet
+            # probes the HTTPS metrics port with a TCP check, like the managers.
+            - --health-probe-bind-address=0
           ports:
             - { name: metrics, containerPort: 8443 }
-            - { name: health, containerPort: 8081 }
-          # The one plain-HTTP spot: kubelet health probes on :8081, no data.
-          livenessProbe:  { httpGet: { path: /healthz, port: health }, initialDelaySeconds: 10, periodSeconds: 20 }
-          readinessProbe: { httpGet: { path: /readyz, port: health }, initialDelaySeconds: 5, periodSeconds: 10 }
+          livenessProbe:  { tcpSocket: { port: metrics }, initialDelaySeconds: 10, periodSeconds: 20 }
+          readinessProbe: { tcpSocket: { port: metrics }, initialDelaySeconds: 5, periodSeconds: 10 }
           {{- with $hub.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -189,7 +189,7 @@ spec:
     - from:
         {{- include "gameplane.dnsKubeletPeers" . | nindent 8 }}
       ports:
-        - { protocol: TCP, port: 8081 }
+        - { protocol: TCP, port: 8443 }
     {{- if $metrics }}
     {{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
     - from:
