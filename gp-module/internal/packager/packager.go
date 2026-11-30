@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/gp-module/internal/common"
 	"github.com/GameplanePanel/gameplane/i18n/pack"
 	"gopkg.in/yaml.v3"
 )
@@ -322,6 +324,9 @@ func RunOras(ctx context.Context, dir string, args ...string) error {
 	return cmd.Run()
 }
 
+// ociTagRegex is the tag grammar of the OCI distribution specification.
+var ociTagRegex = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+
 // PushOCI packages and pushes a module directory to an OCI registry using ORAS.
 func PushOCI(opts PackageOptions) ([]PackageWarning, error) {
 	files, err := ReadModuleFiles(opts.ModuleDir)
@@ -383,6 +388,14 @@ func PushOCI(opts PackageOptions) ([]PackageWarning, error) {
 	}
 	if tag == "" {
 		return nil, fmt.Errorf("module.yaml is missing version and no --tag was provided")
+	}
+	// Both values become part of the pushed reference: a name or tag holding
+	// "/", ":" or "@" would push to another repository of the registry.
+	if err := common.ValidateModuleName(modName); err != nil {
+		return nil, fmt.Errorf("module.yaml name: %w", err)
+	}
+	if !ociTagRegex.MatchString(tag) {
+		return nil, fmt.Errorf("tag %q is not a valid OCI tag (letters, digits, '_', '.' and '-', at most 128 characters, not starting with '.' or '-')", tag)
 	}
 
 	if _, err := exec.LookPath("oras"); err != nil {
