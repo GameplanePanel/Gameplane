@@ -50,7 +50,7 @@ import (
 const (
 	// dnsTestAnnotation is stamped on a DNSZone by POST /test; the DNS hub
 	// re-checks the zone when it sees a new value (spec 046 T031).
-	dnsTestAnnotation = "gameplane.local/dns-test-requested-at"
+	dnsTestAnnotation = "gameplane.local/dns-test"
 	// dnsProviderLabel selects provider credential Secrets. The value is the
 	// provider name. The domain is the one written in the DNSZone CRD comment
 	// (gameplane.io), which the manager reads.
