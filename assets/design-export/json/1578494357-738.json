@@ -3,7 +3,7 @@
   "name": "Screen/Dialog/Upload Backup — Refused (Light)",
   "type": "FRAME",
   "x": 28640,
-  "y": 40233,
+  "y": 44037,
   "width": 760,
   "height": 260,
   "fills": [{"type": "SOLID", "color": "#FFF7FB"}],

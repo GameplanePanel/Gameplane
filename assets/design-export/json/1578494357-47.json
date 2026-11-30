@@ -3,7 +3,7 @@
   "name": "Screen/Dialog/Backup Download (Light)",
   "type": "FRAME",
   "x": 7520,
-  "y": 40233,
+  "y": 44037,
   "width": 760,
   "height": 420,
   "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
