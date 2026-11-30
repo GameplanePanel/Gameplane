@@ -62,7 +62,12 @@ type GameServerReconciler struct {
 	// OD-7). Empty disables key sharing and disallows root overrides (fail
 	// closed).
 	ControlPlaneNamespace string
-	Scheme                *runtime.Scheme
+	// DNSEnabled turns on DNSRecordSet publication for game servers (spec
+	// 046). When false the reconciler builds no record sets and does not
+	// watch DNSRecordSet objects, so the CRD may be absent.
+	DNSEnabled bool
+
+	Scheme *runtime.Scheme
 
 	// EventRecorder emits a Warning event on a GameServer held back from
 	// starting by the root-override rule. Nil-safe: unit and envtest setups
@@ -322,6 +327,8 @@ const (
 // since the operator only ever needs to know whether one named pool exists.
 // +kubebuilder:rbac:groups=metallb.io,resources=ipaddresspools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;list;watch
+// +kubebuilder:rbac:groups=gameplane.local,resources=dnsrecordsets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=gameplane.local,resources=dnszones,verbs=get;list;watch
 
 func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, reconcileErr error) {
 	logger := log.FromContext(ctx)
@@ -785,7 +792,7 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 // SetupWithManager configures the controller manager to watch GameServer and its owned resources.
 func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&gameplanev1alpha1.GameServer{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&appsv1.Deployment{}).
@@ -806,8 +813,12 @@ func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			builder.WithPredicates(gameServerBackupEvents())).
 		Watches(&gameplanev1alpha1.GameTemplate{}, handler.EnqueueRequestsFromMapFunc(r.mapTemplateToGameServers),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers)).
-		Complete(r)
+		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapSecuritySettingsToGameServers))
+	// The DNSRecordSet CRD may be absent, so it is only watched when DNS is on.
+	if r.DNSEnabled {
+		b = b.Owns(&gameplanev1alpha1.DNSRecordSet{})
+	}
+	return b.Complete(r)
 }
 
 // Every deletion can leave a backup owner to recover. Modpack changes also

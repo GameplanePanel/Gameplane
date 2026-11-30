@@ -14,6 +14,7 @@ EXPECTED_CRDS = {
     "restores.gameplane.local", "modules.gameplane.local",
     "modulesources.gameplane.local", "clusters.gameplane.local",
     "networkcaptures.gameplane.local", "backupexports.gameplane.local",
+    "dnszones.gameplane.local", "dnsrecordsets.gameplane.local",
 }
 
 

@@ -10,22 +10,22 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 valgul creates the repository `GameplanePanel/dns` (default branch `master`, rulesets copied from `GameplanePanel/tunnel`); sessions cannot create repositories. Blocks every `dns/` task.
+- [X] T001 valgul creates the repository `GameplanePanel/dns` (default branch `master`, rulesets copied from `GameplanePanel/tunnel`); sessions cannot create repositories. Blocks every `dns/` task.
 - [ ] T002 Scaffold `dns/`: `go.mod` (`module github.com/GameplanePanel/gameplane/dns`, go 1.27.0), `README.md`, `CLAUDE.md` and `AGENTS.md` modelled on `tunnel/CLAUDE.md`, `.github/workflows/ci.yaml` calling Gameplane's shared `go-component.yaml` pinned by SHA, `.testcoverage.yml` (threshold 80), `dependabot.yml`.
 - [ ] T003 Add the submodule in Gameplane: `.gitmodules` entry `dns` with `component = true`, the path filters `hack/submodules.sh check` asks for, and `dns` in the split list of `hack/submodules.sh init`.
 - [ ] T004 [P] Add image targets `image-dns-hub` and `image-dns-manager` to `Makefile` (pattern of `image-tunnel-frp`, line 356), and both images to `.github/workflows/publish-edge.yaml` and `.github/workflows/release.yaml` with cosign signing like the tunnel images.
 
 ## Phase 2: Foundational (blocks every story)
 
-- [ ] T005 Add `DNSZone` (cluster-scoped, short name `dnsz`) to new `operator/api/v1alpha1/dnszone_types.go` per contracts/crds.md, with CEL rules: `hosted` required iff `kind=Hosted`, `provider` + `credentialsSecretRef` required iff `kind=Provider`, `zone` and `kind` immutable, `defaultTTL` 60..86400.
-- [ ] T006 Add `DNSRecordSet` (namespaced, short name `dnsrs`) to new `operator/api/v1alpha1/dnsrecordset_types.go` per contracts/crds.md (record type rules per owner kind, max 64 records, no SOA).
-- [ ] T007 Add `spec.networking.dns` (`publish` *bool default true, `publicMappings[]`) and `status.dns` (`reason`, `records[]`) to `operator/api/v1alpha1/gameserver_types.go`; condition type constant `DNSPublished`.
-- [ ] T008 Add `spec.srv[]` (`service`, `protocol`, `port`, `priority`, `weight`) to `operator/api/v1alpha1/gametemplate_types.go` with CEL: port names an advertised `spec.ports[]` entry, `(service, protocol)` unique, max 8, service matches `^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`.
-- [ ] T009 Run `make generate && make manifests`; commit `zz_generated.deepcopy.go`, `operator/config/{crd,rbac}/`, `charts/gameplane/charts/gameplane-crds/crds/`, `charts/gameplane/crd-manifests/` (CLAUDE.md rule 7).
+- [X] T005 Add `DNSZone` (cluster-scoped, short name `dnsz`) to new `operator/api/v1alpha1/dnszone_types.go` per contracts/crds.md, with CEL rules: `hosted` required iff `kind=Hosted`, `provider` + `credentialsSecretRef` required iff `kind=Provider`, `zone` and `kind` immutable, `defaultTTL` 60..86400.
+- [X] T006 Add `DNSRecordSet` (namespaced, short name `dnsrs`) to new `operator/api/v1alpha1/dnsrecordset_types.go` per contracts/crds.md (record type rules per owner kind, max 64 records, no SOA).
+- [X] T007 Add `spec.networking.dns` (`publish` *bool default true, `publicMappings[]`) and `status.dns` (`reason`, `records[]`) to `operator/api/v1alpha1/gameserver_types.go`; condition type constant `DNSPublished`.
+- [X] T008 Add `spec.srv[]` (`service`, `protocol`, `port`, `priority`, `weight`) to `operator/api/v1alpha1/gametemplate_types.go` with CEL: port names an advertised `spec.ports[]` entry, `(service, protocol)` unique, max 8, service matches `^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`. **Changed in PR #1171**: the two CEL rules are withdrawn because they exceed the API server's CEL cost budget for the GameTemplate CRD (CI `go (api/operator)` on #1171, "exceeds budget by factor of more than 100x"). `(service, protocol)` uniqueness is a list map key instead; the port reference, the port protocol and the full RFC 6335 name rules are checked by the operator when it builds the records (`gameserver_dns.go`, reason in `status.dns.reason`) and by `gp-module validate` (T053). See `contracts/crds.md`.
+- [X] T009 Run `make generate && make manifests`; commit `zz_generated.deepcopy.go`, `operator/config/{crd,rbac}/`, `charts/gameplane/charts/gameplane-crds/crds/`, `charts/gameplane/crd-manifests/` (CLAUDE.md rule 7).
 - [ ] T010 [P] Mirror the new GameServer/GameTemplate fields and `DNSZone`/`DNSRecordSet` types in `web/src/types.ts`.
 - [ ] T011 [P] CRD validation e2e cases (bad SRV port name, duplicate service, hosted without SOA, provider without secret ref) in `test/e2e/crd_validation_e2e_test.go` (needs sign-off, test change).
-- [ ] T012 Operator flag `--dns-enabled` in `operator/cmd/main.go`, wired to a `DNSEnabled bool` on `GameServerReconciler` in `operator/internal/controller/gameserver_controller.go`; when false nothing below runs (FR-026).
-- [ ] T013 RBAC markers so the operator can create/update/delete `dnsrecordsets` and read `dnszones` (regenerate with `make manifests`).
+- [X] T012 Operator flag `--dns-enabled` in `operator/cmd/main.go`, wired to a `DNSEnabled bool` on `GameServerReconciler` in `operator/internal/controller/gameserver_controller.go`; when false nothing below runs (FR-026).
+- [X] T013 RBAC markers so the operator can create/update/delete `dnsrecordsets` and read `dnszones` (regenerate with `make manifests`).
 - [ ] T014 [P] `dns/internal/managerapi/`: request/response types, error codes, mTLS client and server helpers per contracts/manager-api.md, with unit tests `dns/internal/managerapi/*_test.go`.
 - [ ] T015 [P] `dns/internal/crd/`: minimal Go types and a controller-runtime scheme for `DNSZone` and `DNSRecordSet` (JSON-compatible with T005/T006; no import of the operator module, as `mcp-server` does).
 - [ ] T016 [P] `dns/internal/owner/`: build and parse the `_gameplane-owner.<name>` TXT marker `v=1;cluster=..;ref=..;type=..` (research R6) with unit tests.
@@ -40,11 +40,11 @@
 
 ### Operator (record orders)
 
-- [ ] T017 [US1] `operator/internal/controller/gameserver_dns.go`: `desiredDNSRecords(gs, tmpl, endpoints, nodeIP)` implementing research R7 and R8 (table per exposure mode; publicMappings win; Tailscale and ClusterIP never; no guessed values, return a reason instead, FR-004).
-- [ ] T018 [US1] Same file: create/update/delete the `DNSRecordSet` named after the GameServer with an owner reference; delete it when hostname is cleared, `publish=false`, or no record is publishable (FR-005, FR-006, FR-007a); call it from `reconcileStatus` in `operator/internal/controller/gameserver_status.go` after endpoints are computed. The ExternalDNS hint in `gameserver_controller.go` stays untouched (OD-1).
-- [ ] T019 [US1] Mirror `DNSRecordSet.status.records` into `GameServer.status.dns.records` and set the `DNSPublished` condition; watch `DNSRecordSet` in the GameServer controller setup.
-- [ ] T020 [P] [US1] Unit tests for `desiredDNSRecords` per exposure mode in `operator/internal/controller/gameserver_dns_test.go` (LB IP, LB hostname, NodePort, Hostport, frp, playit, tailscale, ClusterIP, publicMappings, missing node IP).
-- [ ] T021 [US1] Envtest `operator/internal/controller/gameserver_dns_envtest_test.go`: record set created, follows a port override, deleted on publish=false and on GameServer delete, hint still on the Service.
+- [X] T017 [US1] `operator/internal/controller/gameserver_dns.go`: `desiredDNSRecords(gs, tmpl, endpoints, nodeIP)` implementing research R7 and R8 (table per exposure mode; publicMappings win; Tailscale and ClusterIP never; no guessed values, return a reason instead, FR-004).
+- [X] T018 [US1] Same file: create/update/delete the `DNSRecordSet` named after the GameServer with an owner reference; delete it when hostname is cleared, `publish=false`, or no record is publishable (FR-005, FR-006, FR-007a); call it from `reconcileStatus` in `operator/internal/controller/gameserver_status.go` after endpoints are computed. The ExternalDNS hint in `gameserver_controller.go` stays untouched (OD-1).
+- [X] T019 [US1] Mirror `DNSRecordSet.status.records` into `GameServer.status.dns.records` and set the `DNSPublished` condition; watch `DNSRecordSet` in the GameServer controller setup.
+- [X] T020 [P] [US1] Unit tests for `desiredDNSRecords` per exposure mode in `operator/internal/controller/gameserver_dns_test.go` (LB IP, LB hostname, NodePort, Hostport, frp, playit, tailscale, ClusterIP, publicMappings, missing node IP).
+- [X] T021 [US1] Envtest `operator/internal/controller/gameserver_dns_envtest_test.go`: record set created, follows a port override, deleted on publish=false and on GameServer delete, hint still on the Service.
 
 ### Hub
 
@@ -130,7 +130,7 @@
 - [ ] T065 E2E Minecraft Java join through the SRV record resolved via the BIND secondary, using the existing handshake client (Principle I real join) in `test/e2e/dns_e2e_test.go`.
 - [ ] T066 [P] E2E tests for Cloudflare, OVH, Hetzner that `t.Skip` unless `DNS_E2E_<PROVIDER>_*` secrets are set (written, never withdrawn) in `test/e2e/dns_providers_e2e_test.go`.
 - [ ] T067 [P] `docs/networking.md`: hostname section explains the hint stays and the DNS layer publishes; new `docs/dns.md` (providers, exposure modes and mapping sources, hosted-zone secondary setup, ExternalDNS hand-over); `docs/security.md` credentials and TSIG notes; `docs/architecture.md` component table (FR-027).
-- [ ] T068 [P] `operator/specs.md` record-set builder section; `README.md` features list and `check-features-sync` inputs.
+- [ ] T068 [P] `operator/specs.md` record-set builder section; `README.md` features list and `check-features-sync` inputs. (`operator/specs.md` section written in PR #1171; the `README.md` part is still open.)
 - [ ] T069 [P] Website docs page for DNS in `GameplanePanel/website` (design-first per website rules) and pointer bump.
 - [ ] T070 Changelog entries `changelog/unreleased/<PR>-dns-*.md` in each user-visible PR (CRD fields, Helm values, API routes, modules SRV).
 - [ ] T071 Run quickstart.md end to end on a dev cluster (valgul, manual walk), then archive per CLAUDE.md rule 16.

@@ -164,6 +164,7 @@ func main() {
 		gameDataStorageClass             string
 		captureEnabled                   bool
 		restrictedWorkloads              bool
+		dnsEnabled                       bool
 		agentTokenExpirationSeconds      int64
 		diagnosticsNamespace             string
 		diagnosticsStorageClass          string
@@ -248,6 +249,7 @@ func main() {
 		"Image for the Playit tunnel relay pod that routes players through a Playit tunnel. "+
 			"Point at a private registry mirror for air-gapped installs.")
 	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
+	flag.BoolVar(&dnsEnabled, "dns-enabled", false, "Build DNSRecordSet resources for game servers (spec 046); needs the DNS hub.")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
 	flag.StringVar(&diagnosticsNamespace, "diagnostics-namespace", "", "Opt in to node diagnostics in this dedicated privileged namespace")
 	flag.StringVar(&diagnosticsStorageClass, "diagnostics-storage-class", "", "StorageClass for bounded node capture artifact PVCs")
@@ -587,6 +589,7 @@ func main() {
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
 		Scheme:                  mgr.GetScheme(),
+		DNSEnabled:              dnsEnabled,
 		AgentImage:              agentImage,
 		AgentResources:          agentResources,
 		SentinelResources:       sentinelResources,
