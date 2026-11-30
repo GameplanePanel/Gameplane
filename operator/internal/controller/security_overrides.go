@@ -437,31 +437,96 @@ const backupDefaultFSGroup int64 = 65532
 // override reaches the volume only when the server restarts. The result is
 // never nil.
 func appliedBackupFSGroup(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (*int64, error) {
-	recorded, preFeature, err := securityAppliedRecorded(ctx, reader, gs)
+	_, _, group, err := appliedBackupIDs(ctx, reader, gs, tmpl)
 	if err != nil {
 		return nil, fmt.Errorf("read applied filesystem group: %w", err)
-	}
-	var applied *gameplanev1alpha1.SecuritySettings
-	if recorded {
-		applied, err = readAppliedSecurity(ctx, reader, gs)
-		if err != nil {
-			return nil, fmt.Errorf("read applied filesystem group: %w", err)
-		}
-	}
-	var group *int64
-	switch {
-	case applied != nil:
-		group = applied.FSGroup.Value
-	case preFeature:
-		group = resolveGameSecurity(tmpl, nil).FSGroup.Value
-	default:
-		group = resolveGameSecurity(tmpl, gs).FSGroup.Value
 	}
 	if group == nil {
 		def := backupDefaultFSGroup
 		return &def, nil
 	}
 	return copyInt64(*group), nil
+}
+
+// backupRunAs is the user and group a backup or restore job runs
+// as when the game server runs as a known, non-root user. Game files that only
+// their owner may read (Minecraft writes level.dat that way) are then readable
+// by the backup, and restored files belong to the game's user again.
+type backupRunAs struct {
+	User  int64
+	Group *int64
+}
+
+// appliedBackupRunAs returns the user a backup or restore job for
+// gs runs as, picked from the same record as appliedBackupFSGroup. It is nil
+// when no user applies (image default) or the user is root: those pods keep the
+// standard non-root user 65532.
+func appliedBackupRunAs(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (*backupRunAs, error) {
+	user, group, _, err := appliedBackupIDs(ctx, reader, gs, tmpl)
+	if err != nil {
+		return nil, fmt.Errorf("read applied user: %w", err)
+	}
+	if user == nil || *user <= 0 {
+		return nil, nil
+	}
+	out := &backupRunAs{User: *user}
+	if group != nil && *group > 0 {
+		out.Group = copyInt64(*group)
+	}
+	return out, nil
+}
+
+// apply makes every container of spec run as the game's user. The group is the
+// game's group when one applies, else the user's id as group. Everything else
+// (non-root, no privilege escalation, dropped capabilities, filesystem group)
+// stays as the pod was built. A nil receiver changes nothing.
+func (a *backupRunAs) apply(spec *corev1.PodSpec) {
+	if a == nil {
+		return
+	}
+	group := a.User
+	if a.Group != nil {
+		group = *a.Group
+	}
+	if spec.SecurityContext == nil {
+		spec.SecurityContext = &corev1.PodSecurityContext{}
+	}
+	spec.SecurityContext.RunAsUser = copyInt64(a.User)
+	spec.SecurityContext.RunAsGroup = copyInt64(group)
+	for _, containers := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range containers {
+			if sc := containers[i].SecurityContext; sc != nil && sc.RunAsUser != nil {
+				sc.RunAsUser = copyInt64(a.User)
+			}
+		}
+	}
+}
+
+// appliedBackupIDs returns the user, group and filesystem group the data volume
+// of gs was last set up with; see appliedBackupFSGroup for which record applies.
+// A nil id means the image default.
+func appliedBackupIDs(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (user, group, fsGroup *int64, err error) {
+	recorded, preFeature, err := securityAppliedRecorded(ctx, reader, gs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var applied *gameplanev1alpha1.SecuritySettings
+	if recorded {
+		applied, err = readAppliedSecurity(ctx, reader, gs)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	switch {
+	case applied != nil:
+		return applied.RunAsUser.Value, applied.RunAsGroup.Value, applied.FSGroup.Value, nil
+	case preFeature:
+		resolved := resolveGameSecurity(tmpl, nil)
+		return resolved.RunAsUser.Value, resolved.RunAsGroup.Value, resolved.FSGroup.Value, nil
+	default:
+		resolved := resolveGameSecurity(tmpl, gs)
+		return resolved.RunAsUser.Value, resolved.RunAsGroup.Value, resolved.FSGroup.Value, nil
+	}
 }
 
 // securityAppliedRecorded reports whether gs's own StatefulSet carries the

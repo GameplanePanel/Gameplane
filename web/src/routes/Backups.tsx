@@ -34,6 +34,7 @@ import { BackupDestinationsPanel } from "@/components/clusters/BackupDestination
 import { ScheduleForm } from "@/components/backups/ScheduleForm";
 import { RestoreDialog } from "@/components/backups/RestoreDialog";
 import { BackupDownloadDialog } from "@/components/backups/BackupDownloadDialog";
+import { DownloadStartedNote } from "@/components/backups/DownloadStartedNote";
 import { BackupDetailDrawer } from "@/components/backups/BackupDetailDrawer";
 import { BackupRow } from "@/components/backups/BackupRow";
 import { restoreSourceName } from "@/lib/backupArchives";
@@ -144,6 +145,8 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
   const [phase, setPhase] = useState("");
   const [restoringBackup, setRestoringBackup] = useState<Located<Backup> | null>(null);
   const [downloadingBackup, setDownloadingBackup] = useState<Located<Backup> | null>(null);
+  // Counts started downloads; 0 hides the note. A new count remounts the note, so its timer starts over.
+  const [downloadNote, setDownloadNote] = useState(0);
   const [selectedBackup, setSelectedBackup] = useState<Located<Backup> | null>(null);
 
   const { data: backupsFleet, error: fleetError, isLoading: fleetLoading } = useQuery({
@@ -190,6 +193,7 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
         phases={BACKUP_PHASES}
         trailing={intl.formatMessage(TRAILING_COUNT.backups, { shown: filtered.length, total: items.length })}
       />
+      {downloadNote > 0 && <DownloadStartedNote key={downloadNote} onDismiss={() => setDownloadNote(0)} />}
 
         <Table.Root>
           <Table.ScrollContainer className="@container">
@@ -234,6 +238,7 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
         backup={downloadingBackup}
         target={downloadingBackup?.fleetTarget}
         onClose={() => setDownloadingBackup(null)}
+        onStarted={() => setDownloadNote((n) => n + 1)}
       />
       <RestoreDialog
         backup={restoringBackup}

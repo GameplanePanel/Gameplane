@@ -42,7 +42,7 @@ describe("BackupsPage download action", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: /^download$/i }));
     expect(clicked).toHaveLength(1);
     expect(clicked[0]).toContain("/backups/restic-1:download?format=tar.gz");
-    await userEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+    expect(await screen.findByText("Download started.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

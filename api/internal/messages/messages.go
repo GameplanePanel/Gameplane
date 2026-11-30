@@ -98,7 +98,7 @@ var entries = []Entry{
 	},
 	{
 		ID:          "server.restore.upload.no_storage_class",
-		English:     "No storage class is available to check uploads. Ask an administrator to configure one.",
+		English:     "No storage class is available to check uploads. Ask an administrator to set the Helm value backups.uploadStagingStorageClass or to add a default storage class.",
 		Description: "API error from the upload route (backup_archives.go:upload) when the operator reports NoStagingStorageClass: no storage class is configured or defaulted for the temporary staging volume.",
 		Status:      http.StatusConflict,
 	},
