@@ -12203,7 +12203,7 @@
     "description": "Disconnect zone dialog: option that deletes Gameplane's records"
   },
   "web.components.dns.zone_dialog.remove_records_hint": {
-    "defaultMessage": "Gameplane supprime {count, plural, one {l’# enregistrement} other {les # enregistrements}} qu’il possède dans cette zone, puis se déconnecte. Les enregistrements qu’il n’a pas créés restent intacts.",
+    "defaultMessage": "Gameplane supprime {count, plural, one {l’enregistrement} other {les # enregistrements}} qu’il possède dans cette zone, puis se déconnecte. Les enregistrements qu’il n’a pas créés restent intacts.",
     "description": "Disconnect zone dialog: explanation of the Remove records option; count is the number of owned records"
   },
   "web.components.dns.zone_dialog.remove_secondary": {
