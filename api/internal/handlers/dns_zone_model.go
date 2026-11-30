@@ -254,7 +254,7 @@ func (t dnsTarget) providerCredentialsReady(ctx context.Context, obj *unstructur
 	if provider == "" || secretName == "" {
 		return false
 	}
-	sec, err := t.client.Secrets(t.ns).Get(ctx, secretName, metav1.GetOptions{})
+	sec, err := t.client.Secrets(t.secretNS).Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {
 		if !apierrors.IsNotFound(err) {
 			slog.Warn("dns credentials secret unreadable", "cluster", t.id, "secret", secretName, "err", err)
@@ -275,7 +275,7 @@ func (t dnsTarget) tsigReady(ctx context.Context, h *dnsHostedBody) bool {
 		return false
 	}
 	for _, s := range h.Secondaries {
-		if _, err := t.client.Secrets(t.ns).Get(ctx, s.TSIGSecretRef, metav1.GetOptions{}); err != nil {
+		if _, err := t.client.Secrets(t.secretNS).Get(ctx, s.TSIGSecretRef, metav1.GetOptions{}); err != nil {
 			return false
 		}
 	}
@@ -325,9 +325,9 @@ func statusString(obj *unstructured.Unstructured, field string) string {
 // replaced. created reports whether this call created it.
 func putDNSCredentials(ctx context.Context, t dnsTarget, name, provider string, data map[string][]byte) (created bool, err error) {
 	labels := map[string]string{dnsProviderLabel: provider, ManagedByLabel: managedByValue}
-	secrets := t.client.Secrets(t.ns)
+	secrets := t.client.Secrets(t.secretNS)
 	desired := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: t.ns, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: t.secretNS, Labels: labels},
 		Type:       corev1.SecretTypeOpaque,
 		Data:       data,
 	}
@@ -360,13 +360,13 @@ func createDNSCredentials(ctx context.Context, t dnsTarget, name, provider strin
 	desired := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
-			Namespace: t.ns,
+			Namespace: t.secretNS,
 			Labels:    map[string]string{dnsProviderLabel: provider, ManagedByLabel: managedByValue},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: data,
 	}
-	if _, err := t.client.Secrets(t.ns).Create(ctx, desired, metav1.CreateOptions{}); err != nil {
+	if _, err := t.client.Secrets(t.secretNS).Create(ctx, desired, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("create credentials secret %s: %w", name, err)
 	}
 	return nil
@@ -375,7 +375,7 @@ func createDNSCredentials(ctx context.Context, t dnsTarget, name, provider strin
 // preflightDNSSecret refuses a zone create whose credentials Secret name is already
 // taken, whether or not Gameplane made it: a create never overwrites a Secret.
 func preflightDNSSecret(ctx context.Context, t dnsTarget, name string) error {
-	_, err := t.client.Secrets(t.ns).Get(ctx, name, metav1.GetOptions{})
+	_, err := t.client.Secrets(t.secretNS).Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		return messages.New("server.dns.zone_exists", nil)
 	}

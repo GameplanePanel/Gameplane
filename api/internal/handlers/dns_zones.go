@@ -190,10 +190,17 @@ func dnsRequestTarget(w http.ResponseWriter, req *http.Request, reg *kube.Regist
 type dnsTarget struct {
 	id     string
 	client *kube.Client
-	// ns is the control-plane namespace. It holds the provider credential
-	// Secrets, the hosted TSIG Secrets and the Admin DNSRecordSet (open question 5).
+	// ns is the control-plane namespace. It holds the Admin DNSRecordSet.
 	ns string
+	// secretNS holds the provider credential Secrets and the hosted TSIG
+	// Secrets, and nothing else (OD-10): a DNS manager can read every Secret
+	// of the namespace it reads credentials from.
+	secretNS string
 }
+
+// dnsSecretNamespace is the namespace of the DNS Secrets of a cluster whose
+// control-plane namespace is ns. The chart creates it under the same name.
+func dnsSecretNamespace(ns string) string { return ns + "-dns" }
 
 // dnsTargetFor returns the target of cluster cl after the cluster-wide check.
 // The caller must hold "*" cluster-wide on cl (or on the "*" cluster).
@@ -211,7 +218,7 @@ func dnsTargetFor(req *http.Request, reg *kube.Registry, cl string) (dnsTarget, 
 	if err != nil {
 		return dnsTarget{}, fmt.Errorf("%w: %w", errDNSUnavailable, err)
 	}
-	return dnsTarget{id: cl, client: c, ns: ns}, nil
+	return dnsTarget{id: cl, client: c, ns: ns, secretNS: dnsSecretNamespace(ns)}, nil
 }
 
 // writeDNSErr maps a DNS error to its response. A missing DNS CRD reads as 404.
@@ -318,7 +325,7 @@ func rollbackDNSCreates(ctx context.Context, created []dnsCreatedZone) {
 			slog.Error("dns zone rollback failed", "cluster", c.target.id, "zone", c.name, "err", err)
 		}
 		if c.secretMade {
-			if err := c.target.client.Secrets(c.target.ns).Delete(ctx, c.secretName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			if err := c.target.client.Secrets(c.target.secretNS).Delete(ctx, c.secretName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				slog.Error("dns credentials rollback failed", "cluster", c.target.id, "secret", c.secretName, "err", err)
 			}
 		}
@@ -395,7 +402,7 @@ func (h dnsZonesHandler) create(w http.ResponseWriter, req *http.Request) {
 		obj, err := t.client.Dynamic.Resource(kube.GVRDNSZone).Create(ctx, plan.zoneObject(), metav1.CreateOptions{})
 		if err != nil {
 			if entry.secretMade {
-				if derr := t.client.Secrets(t.ns).Delete(ctx, entry.secretName, metav1.DeleteOptions{}); derr != nil && !apierrors.IsNotFound(derr) {
+				if derr := t.client.Secrets(t.secretNS).Delete(ctx, entry.secretName, metav1.DeleteOptions{}); derr != nil && !apierrors.IsNotFound(derr) {
 					slog.Error("dns credentials rollback failed", "cluster", t.id, "secret", entry.secretName, "err", derr)
 				}
 			}

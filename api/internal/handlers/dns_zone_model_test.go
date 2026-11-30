@@ -438,8 +438,8 @@ func TestProviderCredentialsReady(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDNSFx(t)
 			if tc.data != nil {
-				if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(),
-					dnsFxSecret(dnsFxNS, "dns-example-com", dnsFxManagedLabels("ovh"), tc.data), metav1.CreateOptions{}); err != nil {
+				if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
+					dnsFxSecret(dnsFxSecretNS, "dns-example-com", dnsFxManagedLabels("ovh"), tc.data), metav1.CreateOptions{}); err != nil {
 					t.Fatalf("create secret: %v", err)
 				}
 			}
@@ -478,8 +478,8 @@ func TestTSIGReady(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDNSFx(t)
 			for _, s := range tc.secrets {
-				if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(),
-					dnsFxSecret(dnsFxNS, s, nil, map[string][]byte{"key": []byte("k")}), metav1.CreateOptions{}); err != nil {
+				if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
+					dnsFxSecret(dnsFxSecretNS, s, nil, map[string][]byte{"key": []byte("k")}), metav1.CreateOptions{}); err != nil {
 					t.Fatalf("create secret %s: %v", s, err)
 				}
 			}
@@ -505,8 +505,8 @@ func TestZoneView(t *testing.T) {
 		if err := unstructured.SetNestedField(obj.Object, true, "spec", "paused"); err != nil {
 			t.Fatalf("set paused: %v", err)
 		}
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(),
-			dnsFxSecret(dnsFxNS, "dns-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
+			dnsFxSecret(dnsFxSecretNS, "dns-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create secret: %v", err)
 		}
 		v := f.target().zoneView(t.Context(), obj)
@@ -550,8 +550,8 @@ func TestZoneView(t *testing.T) {
 		if err := unstructured.SetNestedField(obj.Object, hosted, "spec", "hosted"); err != nil {
 			t.Fatalf("set hosted: %v", err)
 		}
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(),
-			dnsFxSecret(dnsFxNS, "tsig-a", nil, map[string][]byte{"key": []byte("k")}), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
+			dnsFxSecret(dnsFxSecretNS, "tsig-a", nil, map[string][]byte{"key": []byte("k")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create secret: %v", err)
 		}
 		if v := f.target().zoneView(t.Context(), obj); !v.CredentialsSet {
@@ -570,7 +570,7 @@ func TestPutDNSCredentials(t *testing.T) {
 		if err != nil || !created {
 			t.Fatalf("putDNSCredentials = %v, %v, want created", created, err)
 		}
-		sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(ctx, name, metav1.GetOptions{})
+		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatalf("get secret: %v", err)
 		}
@@ -581,15 +581,15 @@ func TestPutDNSCredentials(t *testing.T) {
 
 	t.Run("replaces the whole data map of a managed Secret", func(t *testing.T) {
 		f := newDNSFx(t)
-		old := dnsFxSecret(dnsFxNS, name, dnsFxManagedLabels("ovh"), map[string][]byte{"endpoint": []byte("old"), "consumerKey": []byte("old")})
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(ctx, old, metav1.CreateOptions{}); err != nil {
+		old := dnsFxSecret(dnsFxSecretNS, name, dnsFxManagedLabels("ovh"), map[string][]byte{"endpoint": []byte("old"), "consumerKey": []byte("old")})
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(ctx, old, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		created, err := putDNSCredentials(ctx, f.target(), name, "cloudflare", map[string][]byte{"apiToken": []byte("new")})
 		if err != nil || created {
 			t.Fatalf("putDNSCredentials = %v, %v, want an update", created, err)
 		}
-		sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(ctx, name, metav1.GetOptions{})
+		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatalf("get secret: %v", err)
 		}
@@ -614,15 +614,15 @@ func TestPutDNSCredentials(t *testing.T) {
 		label, labels := nm.label, nm.labels
 		t.Run("refuses a Secret that is not managed: "+label, func(t *testing.T) {
 			f := newDNSFx(t)
-			if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(ctx,
-				dnsFxSecret(dnsFxNS, name, labels, map[string][]byte{"keep": []byte("me")}), metav1.CreateOptions{}); err != nil {
+			if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(ctx,
+				dnsFxSecret(dnsFxSecretNS, name, labels, map[string][]byte{"keep": []byte("me")}), metav1.CreateOptions{}); err != nil {
 				t.Fatalf("seed secret: %v", err)
 			}
 			_, err := putDNSCredentials(ctx, f.target(), name, "cloudflare", map[string][]byte{"apiToken": []byte("x")})
 			if id := dnsFxMsgID(err); id != "server.dns.secret_not_managed" {
 				t.Fatalf("error = %v, want server.dns.secret_not_managed", err)
 			}
-			sec, getErr := f.typed.CoreV1().Secrets(dnsFxNS).Get(ctx, name, metav1.GetOptions{})
+			sec, getErr := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(ctx, name, metav1.GetOptions{})
 			if getErr != nil || string(sec.Data["keep"]) != "me" {
 				t.Fatalf("existing Secret was changed: %v %v", sec, getErr)
 			}
@@ -652,8 +652,8 @@ func TestPutDNSCredentials(t *testing.T) {
 
 	t.Run("update error", func(t *testing.T) {
 		f := newDNSFx(t)
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(ctx,
-			dnsFxSecret(dnsFxNS, name, dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("o")}), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(ctx,
+			dnsFxSecret(dnsFxSecretNS, name, dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("o")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		boom := errors.New("update failed")
@@ -671,7 +671,7 @@ func TestCreateDNSCredentials(t *testing.T) {
 	if err := createDNSCredentials(ctx, f.target(), "dns-a", "hetzner", map[string][]byte{"apiToken": []byte("t")}); err != nil {
 		t.Fatalf("createDNSCredentials: %v", err)
 	}
-	sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(ctx, "dns-a", metav1.GetOptions{})
+	sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(ctx, "dns-a", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get secret: %v", err)
 	}
@@ -686,7 +686,7 @@ func TestCreateDNSCredentials(t *testing.T) {
 	if !strings.Contains(err.Error(), "create credentials secret dns-a") {
 		t.Fatalf("error %q does not name the Secret", err)
 	}
-	sec, err = f.typed.CoreV1().Secrets(dnsFxNS).Get(ctx, "dns-a", metav1.GetOptions{})
+	sec, err = f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(ctx, "dns-a", metav1.GetOptions{})
 	if err != nil || string(sec.Data["apiToken"]) != "t" {
 		t.Fatalf("second create overwrote the Secret: %v %v", sec, err)
 	}
@@ -702,8 +702,8 @@ func TestPreflightDNSSecret(t *testing.T) {
 	})
 	t.Run("taken name", func(t *testing.T) {
 		f := newDNSFx(t)
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(ctx,
-			dnsFxSecret(dnsFxNS, "dns-taken", nil, nil), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(ctx,
+			dnsFxSecret(dnsFxSecretNS, "dns-taken", nil, nil), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		err := preflightDNSSecret(ctx, f.target(), "dns-taken")

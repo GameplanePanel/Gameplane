@@ -77,7 +77,7 @@ func TestDNSZones_ProviderLifecycleAgainstRealCRD(t *testing.T) {
 	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "CANARY-second-2") {
 		t.Fatalf("rotate status = %d or leaked value; body=%s", rr.Code, rr.Body.String())
 	}
-	sec, err := kubeC.Typed.CoreV1().Secrets(ns).Get(t.Context(), dnsSecretName(name), metav1.GetOptions{})
+	sec, err := kubeC.Typed.CoreV1().Secrets(dnsSecretNamespace(ns)).Get(t.Context(), dnsSecretName(name), metav1.GetOptions{})
 	if err != nil || string(sec.Data["apiToken"]) != "CANARY-second-2" || len(sec.Data) != 1 {
 		t.Fatalf("secret after rotation = %v, %v", sec, err)
 	}
@@ -87,7 +87,7 @@ func TestDNSZones_ProviderLifecycleAgainstRealCRD(t *testing.T) {
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown key status = %d, want 422; body=%s", rr.Code, rr.Body.String())
 	}
-	sec, err = kubeC.Typed.CoreV1().Secrets(ns).Get(t.Context(), dnsSecretName(name), metav1.GetOptions{})
+	sec, err = kubeC.Typed.CoreV1().Secrets(dnsSecretNamespace(ns)).Get(t.Context(), dnsSecretName(name), metav1.GetOptions{})
 	if err != nil || len(sec.Data) != 1 || string(sec.Data["apiToken"]) != "CANARY-second-2" {
 		t.Fatalf("secret after the refused patch = %v, %v, want the one unchanged key", sec, err)
 	}
@@ -123,7 +123,7 @@ func TestDNSZones_ProviderLifecycleAgainstRealCRD(t *testing.T) {
 	if _, err := kubeC.Dynamic.Resource(kube.GVRDNSZone).Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("zone still present after delete: %v", err)
 	}
-	if _, err := kubeC.Typed.CoreV1().Secrets(ns).Get(t.Context(), dnsSecretName(name), metav1.GetOptions{}); err != nil {
+	if _, err := kubeC.Typed.CoreV1().Secrets(dnsSecretNamespace(ns)).Get(t.Context(), dnsSecretName(name), metav1.GetOptions{}); err != nil {
 		t.Fatalf("credentials Secret removed with the zone: %v", err)
 	}
 }
