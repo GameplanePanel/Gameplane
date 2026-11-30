@@ -1,0 +1,69 @@
+# Hardened hosting profile: a starting point for a shared cluster where the
+# people who run game servers do not trust each other. The chart defaults are
+# tuned for a homelab, where one admin owns everything; this file turns on the
+# stricter choices those defaults leave off. It is an example, not a drop-in:
+# every address below is a documentation placeholder that you must replace
+# with what your cluster really uses, or the install fails closed.
+#
+#   helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+#     -f hardened-hosting-values.yaml -f image-digests.yaml
+#
+# image-digests.yaml is attached to each GitHub release; it pins every
+# Gameplane image by digest (image.digests). Read docs/security.md
+# "Hardened hosting profile" before applying this to an existing install.
+
+podSecurity:
+  # Restricted Pod Security for every game pod (already the default).
+  enforceRestricted: true
+
+operator:
+  # One pre-provisioned namespace per tenant, each with its own quota.
+  gameNamespaces: [tenant-a, tenant-b]
+  # Registries an admin's GameServer image override may pull from. Empty (the
+  # default) allows any registry. Template images are set by the module; for
+  # the official catalog they are covered by module signature verification,
+  # and a third-party module source is trusted as configured.
+  allowedImageRegistries:
+    - ghcr.io/gameplanepanel
+    - docker.io/itzg
+
+api:
+  # Read X-Forwarded-For only from the ingress controller's pods. The default
+  # trusts every private range, which lets any pod or LAN client that can reach
+  # the API choose the address used for rate limits and audit records.
+  # Replace with your ingress controller's pod or node range.
+  trustedProxies: "10.42.0.0/16"
+  telemetry:
+    # Hard off for privacy-sensitive hosting: nothing is ever sent, whatever
+    # the dashboard switches say. Remove this block to keep anonymous usage
+    # telemetry available to the admin.
+    enabled: false
+
+networkPolicies:
+  # Tenant network profile (docs/security.md): per-namespace baseline
+  # policies, no cross-tenant traffic, fail closed without real endpoints.
+  tenantIsolation: true
+  strict: true
+  # Node addresses the kubelet probes come from, and the API server
+  # endpoints, as the enforcing CNI sees them after Service translation.
+  kubeletCIDRs: [192.0.2.10/32, 192.0.2.11/32]
+  apiServerCIDRs: [192.0.2.2/32]
+  probeIngress: {enabled: true}
+  probePorts: []
+  # Game pods get no general egress; open approved destinations explicitly.
+  gameEgress: {enabled: false}
+  backupEgress:
+    enabled: true
+    toCIDRs: [192.0.2.30/32]
+    ports: [{protocol: TCP, port: 443}]
+
+# Signature verification is on by default for both official catalogs; it is
+# repeated here so the profile stays strict if a base values file turns it off.
+defaultModuleSource:
+  oci:
+    verify:
+      enabled: true
+themes:
+  officialSource:
+    verify:
+      enabled: true
