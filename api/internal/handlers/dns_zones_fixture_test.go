@@ -31,8 +31,10 @@ import (
 )
 
 const (
-	dnsFxNS     = "gp-system"
-	dnsFxHosted = `{"soa":{"mname":"ns1.example.com","rname":"hostmaster.example.com","refresh":3600,"retry":600,"expire":86400,"minimum":300},"nameservers":["ns1.example.com"]}`
+	dnsFxNS = "gp-system"
+	// dnsFxSecretNS is where the DNS Secrets of the home cluster live (OD-10).
+	dnsFxSecretNS = dnsFxNS + "-dns"
+	dnsFxHosted   = `{"soa":{"mname":"ns1.example.com","rname":"hostmaster.example.com","refresh":3600,"retry":600,"expire":86400,"minimum":300},"nameservers":["ns1.example.com"]}`
 )
 
 // dnsFx is the home cluster of one test: fake clients behind a registry and a router.
@@ -93,7 +95,7 @@ func (f *dnsFx) addCluster(id, ns string, objs ...runtime.Object) (*dynamicfake.
 
 // target is the home cluster as the handlers' dnsTarget.
 func (f *dnsFx) target() dnsTarget {
-	return dnsTarget{id: scope.DefaultCluster, client: &kube.Client{Dynamic: f.dyn, Typed: f.typed}, ns: dnsFxNS}
+	return dnsTarget{id: scope.DefaultCluster, client: &kube.Client{Dynamic: f.dyn, Typed: f.typed}, ns: dnsFxNS, secretNS: dnsFxSecretNS}
 }
 
 // do sends one request as u (nil for no user). Bodies are JSON unless the path ends in /import.
@@ -325,9 +327,9 @@ func (f *dnsFx) zoneExists(name string) bool {
 	return err == nil
 }
 
-// secretExists reports whether a Secret is stored in the home control-plane namespace.
+// secretExists reports whether a Secret is stored in the DNS Secrets namespace of the home cluster.
 func (f *dnsFx) secretExists(name string) bool {
 	f.t.Helper()
-	_, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(f.t.Context(), name, metav1.GetOptions{})
+	_, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(f.t.Context(), name, metav1.GetOptions{})
 	return err == nil
 }

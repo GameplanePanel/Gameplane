@@ -104,8 +104,8 @@ func TestDNSClusterSelection(t *testing.T) {
 	t.Run("remote cluster with its own namespace", func(t *testing.T) {
 		f := newDNSFx(t, dnsFxProviderZone("home.example.com", "cloudflare"))
 		_, typed := f.addCluster("edge", "gp-edge", dnsFxProviderZone("edge.example.com", "cloudflare"))
-		if _, err := typed.CoreV1().Secrets("gp-edge").Create(t.Context(),
-			dnsFxSecret("gp-edge", "dns-edge-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
+		if _, err := typed.CoreV1().Secrets("gp-edge-dns").Create(t.Context(),
+			dnsFxSecret("gp-edge-dns", "dns-edge-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		rr := f.admin(http.MethodGet, "/dns/zones?cluster=edge", "")
@@ -123,8 +123,8 @@ func TestDNSClusterSelection(t *testing.T) {
 	t.Run("remote cluster without a namespace uses the default one", func(t *testing.T) {
 		f := newDNSFx(t)
 		_, typed := f.addCluster("edge", "", dnsFxProviderZone("edge.example.com", "cloudflare"))
-		if _, err := typed.CoreV1().Secrets(defaultRemoteControlPlaneNamespace).Create(t.Context(),
-			dnsFxSecret(defaultRemoteControlPlaneNamespace, "dns-edge-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
+		if _, err := typed.CoreV1().Secrets(dnsSecretNamespace(defaultRemoteControlPlaneNamespace)).Create(t.Context(),
+			dnsFxSecret(dnsSecretNamespace(defaultRemoteControlPlaneNamespace), "dns-edge-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		rr := f.admin(http.MethodGet, "/dns/zones/edge-example-com?cluster=edge", "")
@@ -138,8 +138,8 @@ func TestDNSClusterSelection(t *testing.T) {
 func TestDNSZonesList(t *testing.T) {
 	t.Run("lists every zone with its credentials flag", func(t *testing.T) {
 		f := newDNSFx(t, dnsFxProviderZone("a.example.com", "cloudflare"), dnsFxHostedZone("b.example.com"))
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(),
-			dnsFxSecret(dnsFxNS, "dns-a-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
+			dnsFxSecret(dnsFxSecretNS, "dns-a-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		rr := f.admin(http.MethodGet, "/dns/zones", "")
@@ -232,7 +232,7 @@ func TestDNSZonesCreateProvider(t *testing.T) {
 	if got["credentialsSet"] != true || got["provider"] != "cloudflare" || got["state"] != "Pending" || got["defaultTTL"] != float64(300) {
 		t.Fatalf("view = %v", got)
 	}
-	sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
+	sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
 	if err != nil || string(sec.Data["apiToken"]) != canary || sec.Labels[dnsProviderLabel] != "cloudflare" {
 		t.Fatalf("secret = %v, %v", sec, err)
 	}
@@ -258,7 +258,7 @@ func TestDNSZonesCreateHosted(t *testing.T) {
 	if ns, _ := hosted["nameservers"].([]any); len(ns) != 1 {
 		t.Fatalf("hosted = %v", hosted)
 	}
-	list, err := f.typed.CoreV1().Secrets(dnsFxNS).List(t.Context(), metav1.ListOptions{})
+	list, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).List(t.Context(), metav1.ListOptions{})
 	if err != nil || len(list.Items) != 0 {
 		t.Fatalf("a hosted zone wrote %d Secrets, %v", len(list.Items), err)
 	}
@@ -295,7 +295,7 @@ func TestDNSZonesCreateMultiCluster(t *testing.T) {
 	if _, err := edgeDyn.Resource(kube.GVRDNSZone).Get(t.Context(), "example-com", metav1.GetOptions{}); err != nil {
 		t.Fatalf("edge zone: %v", err)
 	}
-	if _, err := edgeTyped.CoreV1().Secrets("gp-edge").Get(t.Context(), "dns-example-com", metav1.GetOptions{}); err != nil {
+	if _, err := edgeTyped.CoreV1().Secrets("gp-edge-dns").Get(t.Context(), "dns-example-com", metav1.GetOptions{}); err != nil {
 		t.Fatalf("edge Secret in its own control-plane namespace: %v", err)
 	}
 }
@@ -340,12 +340,12 @@ func TestDNSZonesCreateRefusesBeforeAnyWrite(t *testing.T) {
 
 	t.Run("credentials Secret name is taken by another manager", func(t *testing.T) {
 		f := newDNSFx(t)
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(),
-			dnsFxSecret(dnsFxNS, "dns-example-com", nil, map[string][]byte{"apiToken": []byte("theirs")}), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
+			dnsFxSecret(dnsFxSecretNS, "dns-example-com", nil, map[string][]byte{"apiToken": []byte("theirs")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		dnsFxWant(t, f.admin(http.MethodPost, "/dns/zones", dnsFxCloudflareBody), http.StatusConflict, "server.dns.zone_exists")
-		sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
+		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
 		if err != nil || string(sec.Data["apiToken"]) != "theirs" {
 			t.Fatalf("existing Secret was changed: %v, %v", sec, err)
 		}
@@ -373,7 +373,7 @@ func TestDNSZonesCreateRollback(t *testing.T) {
 		if f.zoneExists("example-com") || f.secretExists("dns-example-com") {
 			t.Fatal("rollback left the home zone or Secret behind")
 		}
-		if _, err := edgeTyped.CoreV1().Secrets("gp-edge").Get(t.Context(), "dns-example-com", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		if _, err := edgeTyped.CoreV1().Secrets("gp-edge-dns").Get(t.Context(), "dns-example-com", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 			t.Fatalf("edge Secret still present after rollback: %v", err)
 		}
 	})
@@ -545,10 +545,10 @@ func TestDNSZonesUpdateCredentials(t *testing.T) {
 
 	t.Run("replaces the Secret data and never echoes it", func(t *testing.T) {
 		f := newDNSFx(t, dnsFxProviderZone("example.com", "ovh"))
-		old := dnsFxSecret(dnsFxNS, "dns-example-com", dnsFxManagedLabels("ovh"), map[string][]byte{
+		old := dnsFxSecret(dnsFxSecretNS, "dns-example-com", dnsFxManagedLabels("ovh"), map[string][]byte{
 			"endpoint": []byte("o"), "applicationKey": []byte("o"), "applicationSecret": []byte("o"), "consumerKey": []byte("o"),
 		})
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(), old, metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(), old, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		body := fmt.Sprintf(`{"credentials":{"endpoint":"ovh-eu","applicationKey":"k","applicationSecret":%q,"consumerKey":"c"}}`, newValue)
@@ -560,7 +560,7 @@ func TestDNSZonesUpdateCredentials(t *testing.T) {
 		if got := dnsFxJSON(t, rr)["credentialsSet"]; got != true {
 			t.Fatalf("credentialsSet = %v, want true", got)
 		}
-		sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
+		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
 		if err != nil || string(sec.Data["applicationSecret"]) != newValue || string(sec.Data["endpoint"]) != "ovh-eu" {
 			t.Fatalf("secret = %v, %v", sec, err)
 		}
@@ -573,7 +573,7 @@ func TestDNSZonesUpdateCredentials(t *testing.T) {
 		f := newDNSFx(t, zone)
 		rr := f.admin(http.MethodPatch, dnsFxZonePath, `{"credentials":{"apiToken":"t"}}`)
 		dnsFxWant(t, rr, http.StatusOK, "")
-		sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
+		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
 		if err != nil || string(sec.Data["apiToken"]) != "t" || sec.Labels[ManagedByLabel] != managedByValue {
 			t.Fatalf("secret = %v, %v", sec, err)
 		}
@@ -581,13 +581,13 @@ func TestDNSZonesUpdateCredentials(t *testing.T) {
 
 	t.Run("refuses to replace a Secret that is not managed", func(t *testing.T) {
 		f := newDNSFx(t, dnsFxProviderZone("example.com", "cloudflare"))
-		if _, err := f.typed.CoreV1().Secrets(dnsFxNS).Create(t.Context(),
-			dnsFxSecret(dnsFxNS, "dns-example-com", nil, map[string][]byte{"apiToken": []byte("theirs")}), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
+			dnsFxSecret(dnsFxSecretNS, "dns-example-com", nil, map[string][]byte{"apiToken": []byte("theirs")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
 		rr := f.admin(http.MethodPatch, dnsFxZonePath, `{"credentials":{"apiToken":"mine"},"paused":true}`)
 		dnsFxWant(t, rr, http.StatusConflict, "server.dns.secret_not_managed")
-		sec, err := f.typed.CoreV1().Secrets(dnsFxNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
+		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
 		if err != nil || string(sec.Data["apiToken"]) != "theirs" {
 			t.Fatalf("foreign Secret was changed: %v, %v", sec, err)
 		}
