@@ -2,7 +2,7 @@
 // name conversion, the cluster list and the zone queries.
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { IntlShape, MessageDescriptor } from "react-intl";
-import { APIError, listDNSZones } from "@/lib/api";
+import { APIError, getDNSZone, listDNSZones } from "@/lib/api";
 import { Clusters } from "@/lib/endpoints";
 import { errorTextIntl } from "@/lib/errors";
 import { useInstallation } from "@/lib/useInstallation";
@@ -12,6 +12,14 @@ import { dnsCommonMessages as C, zoneDialogMessages as D } from "./messages";
 export const DNS_ZONES_KEY = "dns-zones";
 export const DNS_ZONE_KEY = "dns-zone";
 export const DNS_RECORDS_KEY = "dns-records";
+
+// The query of one zone. The zone detail page fetches it; the layout reads
+// the same cache entry for the breadcrumb (components/AppLayout.tsx).
+export const dnsZoneQuery = (name: string, cluster: string) => ({
+  queryKey: [DNS_ZONE_KEY, cluster, name] as const,
+  queryFn: () => getDNSZone(name, cluster),
+  retry: false as const,
+});
 
 export const DNS_MIN_TTL = 60;
 export const DNS_MAX_TTL = 86400;

@@ -21,6 +21,7 @@ import { AppShell } from "@/components/ui/AppShell";
 import { Sidebar, type SidebarNavGroup } from "@/components/ui/Sidebar";
 import { TopBar } from "@/components/ui/TopBar";
 import { Breadcrumbs, buildCrumbs } from "@/components/ui/Breadcrumbs";
+import { dnsZoneQuery } from "@/components/dns/model";
 import { GlobalSearch } from "@/components/ui/GlobalSearch";
 import { NotificationsPanel } from "@/components/ui/NotificationsPanel";
 import { AppLoadingSkeleton } from "@/components/ui/AppLoadingSkeleton";
@@ -103,6 +104,12 @@ export function AppLayout() {
   const canViewInventory = registry?.items.some((item) => item.canViewInventory === true) === true;
   const canManageInfrastructure = can(me, "cluster:manage") || (registry?.items.length ?? 0) > 0;
   const { pathname, search } = useLocation();
+  // DNS zone detail (/admin/dns-zones/<object>): the leaf crumb is the zone's
+  // domain (design 440032010-9551), not the object name in the URL. The page
+  // fetches the zone; this observer only reads the same cache entry.
+  const dnsZoneName = /^\/admin\/dns-zones\/([^/]+)\/?$/.exec(pathname)?.[1] ?? "";
+  const dnsZoneCluster = typeof search?.cluster === "string" && search.cluster !== "" ? search.cluster : "local";
+  const { data: dnsZone } = useQuery({ ...dnsZoneQuery(dnsZoneName, dnsZoneCluster), enabled: false });
   const matches = useMatches();
   const navigate = useNavigate();
   const [theme, setTheme, isCustomColorsActive] = useAppearance(me);
@@ -216,9 +223,10 @@ export function AppLayout() {
   // The splat route under this layout (see router/tree.tsx) is the 404 page;
   // its crumb is fixed instead of echoing the unknown URL segments.
   const onNotFound = matches.some((m) => m.routeId.endsWith("$"));
+  const crumbLabels = dnsZoneName && dnsZone ? { [`/admin/dns-zones/${dnsZoneName}`]: dnsZone.zone } : undefined;
   const crumbs = onNotFound
     ? [{ label: "gameplane", to: "/" }, { label: intl.formatMessage({ id: "web.components.app_layout.page_not_found", defaultMessage: "Page not found", description: "Breadcrumb for the 404 page" }) }]
-    : buildCrumbs(pathname, intl, search?.tab);
+    : buildCrumbs(pathname, intl, search?.tab, crumbLabels);
   // Extract the last breadcrumb label as the mobile title
   const mobileTitle = crumbs.length > 0 ? crumbs[crumbs.length - 1].label : "";
   const centralManagement = ["/users", "/admin", "/settings", ...(installation.data?.standalone === false ? ["/modules"] : [])].some(
