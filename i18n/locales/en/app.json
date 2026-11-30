@@ -979,6 +979,50 @@
     "defaultMessage": "conflict, retry",
     "description": "API error when a concurrent write changed the resource; the caller should re-read and retry."
   },
+  "server.dns.credentials_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): the credentials do not match the provider's keys; detail names the missing or unknown key, never a value."
+  },
+  "server.dns.hosted_single_cluster": {
+    "defaultMessage": "a zone hosted by Gameplane can exist in one cluster only",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because a Hosted zone targeted more than one cluster."
+  },
+  "server.dns.import_not_empty": {
+    "defaultMessage": "this zone already has records; a zone file can be imported only once",
+    "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): import refused because the admin record set already holds records."
+  },
+  "server.dns.import_too_large": {
+    "defaultMessage": "the zone file is larger than 1 MiB",
+    "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): the zone file body exceeds the 1 MiB limit."
+  },
+  "server.dns.owned_by_gameplane": {
+    "defaultMessage": "this record is managed by Gameplane and cannot be changed by hand",
+    "description": "API error from the DNS records API (handlers/dns_zone_records.go): a change targeted a record that a GameServer owns."
+  },
+  "server.dns.record_exists": {
+    "defaultMessage": "a record with this name and type already exists",
+    "description": "API error from the DNS records API (handlers/dns_zone_records.go): create or rename refused because the name and type are taken in the zone."
+  },
+  "server.dns.record_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record failed validation; detail names the field."
+  },
+  "server.dns.secret_not_managed": {
+    "defaultMessage": "a secret with that name exists but is not managed by Gameplane",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): a credentials Secret with the derived name exists without Gameplane's labels."
+  },
+  "server.dns.zone_exists": {
+    "defaultMessage": "a DNS zone with this name already exists",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone object or its name is taken in a target cluster."
+  },
+  "server.dns.zone_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): the zone request failed validation; detail names the field."
+  },
+  "server.dns.zone_not_hosted": {
+    "defaultMessage": "records can only be edited in a zone hosted by Gameplane",
+    "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record write or import targeted a Provider zone."
+  },
   "server.empty_body": {
     "defaultMessage": "empty body",
     "description": "API error when a route that expects a JSON body receives none."

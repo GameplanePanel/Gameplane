@@ -1169,6 +1169,145 @@ export interface ThemeSourceInput {
   enabled?: boolean;
 }
 
+// ---------------------------------------------------------------------
+// DNS zones and hosted records (spec 046, contracts/rest-api.md). These are
+// the REST shapes only. The CRD mirrors (DNSZone, DNSRecordSet) are a separate
+// task (T010) and are not defined here.
+// ---------------------------------------------------------------------
+
+export type DNSZoneKind = "Provider" | "Hosted";
+export type DNSProvider = "cloudflare" | "ovh" | "hetzner" | "rfc2136";
+export type DNSZoneState =
+  | "Connected"
+  | "ManagerUnreachable"
+  | "CredentialsRejected"
+  | "ZoneNotFound"
+  | "NoWritePermission"
+  | "Pending";
+export type DNSRecordType = "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "CAA" | "NS";
+export type DNSRecordState = "Published" | "Present" | "Pending" | "NotPublished";
+
+export interface DNSZoneSOA {
+  mname: string;
+  rname: string;
+  refresh: number;
+  retry: number;
+  expire: number;
+  minimum: number;
+}
+
+export interface DNSZoneSecondary {
+  address: string;
+  /** Name of the Secret holding the TSIG key (name, algorithm, secret). */
+  tsigSecretRef: string;
+}
+
+export interface DNSZoneHosted {
+  soa: DNSZoneSOA;
+  nameservers: string[];
+  secondaries?: DNSZoneSecondary[];
+}
+
+/** One zone as returned by GET/POST/PATCH /dns/zones. Credential values are never returned. */
+export interface DNSZoneView {
+  name: string;
+  zone: string;
+  kind: DNSZoneKind;
+  /** Omitted for Hosted zones. */
+  provider?: DNSProvider;
+  state: DNSZoneState;
+  message: string;
+  lastSyncTime: string | null;
+  ownedRecords: number;
+  credentialsSet: boolean;
+  defaultTTL: number;
+  paused: boolean;
+  hosted?: DNSZoneHosted;
+  /** Hosted zones only. */
+  serial?: number;
+  cluster: string;
+}
+
+/** Provider credentials, keyed by the provider's required keys. Write-only. */
+export type DNSCredentials = Record<string, string>;
+
+/** POST /dns/zones body. clusters[] overrides ?cluster= when given. */
+export interface DNSZoneCreate {
+  zone: string;
+  kind: DNSZoneKind;
+  provider?: DNSProvider;
+  credentials?: DNSCredentials;
+  defaultTTL?: number;
+  hosted?: DNSZoneHosted;
+  clusters?: string[];
+}
+
+/** PATCH /dns/zones/{name} body. At least one field. Zone and kind cannot change. */
+export interface DNSZonePatch {
+  defaultTTL?: number;
+  credentials?: DNSCredentials;
+  hosted?: DNSZoneHosted;
+  paused?: boolean;
+}
+
+/** One cluster's zone in a multi-cluster create response. */
+export interface DNSZoneClusterView {
+  cluster: string;
+  zone: DNSZoneView;
+}
+
+/** POST /dns/zones response: the zone view for one cluster, or { items } for several. */
+export type DNSZoneCreateResult = DNSZoneView | { items: DNSZoneClusterView[] };
+
+export interface DNSZoneList {
+  items: DNSZoneView[];
+}
+
+export interface DNSZoneTestResult {
+  state: DNSZoneState;
+  message: string;
+}
+
+/** One record row. owner "admin" is an Admin record, "gameplane" a GameServer or hub-owned record. */
+export interface DNSRecordRow {
+  id: string;
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+  owner: "admin" | "gameplane";
+  state: DNSRecordState;
+}
+
+/** POST /dns/zones/{name}/records body. */
+export interface DNSRecordInput {
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+/** PUT /dns/zones/{name}/records/{id} body. name and type keep their value when omitted. */
+export interface DNSRecordPatch {
+  name?: string;
+  type?: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+export interface DNSImportRejected {
+  line: number;
+  text: string;
+  reason: string;
+}
+
+/** POST /dns/zones/{name}/import response. */
+export interface DNSImportResult {
+  parsed: number;
+  ignored: number;
+  rejected: DNSImportRejected[];
+}
+
 // A named set of catalog permissions.
 export interface Role {
   name: string;
