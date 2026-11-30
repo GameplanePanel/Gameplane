@@ -26,6 +26,10 @@ REMOTE_KUBECONFIG ?= $(HOME)/kubelab.yaml
 REMOTE_CONTEXT    ?= default
 MODULE_SOURCE_URL      ?= kind-registry:5000
 MODULE_SOURCE_INSECURE ?= true
+# Dev registries hold unsigned bundles, so the dev install turns off the chart's
+# default signature check. Set true when MODULE_SOURCE_URL holds bundles signed
+# by the key in the chart.
+MODULE_SOURCE_VERIFY   ?= false
 # F-232: every helm/kubectl call the dev targets make must be pinned to the
 # selected cluster's own context, never whatever context happens to be
 # current on the operator's machine — the same hazard deploy/kind/up.sh's
@@ -487,7 +491,8 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 		--set api.telemetry.receiver.enabled=true \
 		--set defaultModuleSource.type=oci \
 		--set defaultModuleSource.oci.url=$(MODULE_SOURCE_URL) \
-		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE)
+		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE) \
+		--set defaultModuleSource.oci.verify.enabled=$(MODULE_SOURCE_VERIFY)
 
 dev-down: ## Tear down: delete the kind cluster, or uninstall on a remote cluster
 ifeq ($(CLUSTER),remote)

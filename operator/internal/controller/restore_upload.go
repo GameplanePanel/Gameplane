@@ -137,6 +137,7 @@ type uploadSummary struct {
 	UnpackedBytes       int64           `json:"unpackedBytes"`
 	Volumes             []string        `json:"volumes"`
 	ZipPermissionsReset bool            `json:"zipPermissionsReset"`
+	TopFolder           string          `json:"topFolder,omitempty"`
 	Error               string          `json:"error"`
 }
 
@@ -365,6 +366,34 @@ func archiveManifestSummary(m *uploadManifest, volumes []string) *gameplanev1alp
 	return out
 }
 
+// uploadTopFolderMax mirrors the RestoreUploadStatus.topFolder limit.
+const uploadTopFolderMax = 255
+
+// uploadTopFolder returns the top folder the user may choose to drop: only a
+// plain archive has one, and a name that is not a single safe path element or
+// does not fit the status field is never offered (the folder is then kept).
+func uploadTopFolder(s uploadSummary) string {
+	f := s.TopFolder
+	if s.Kind != "plain" || f == "" || f == "." || f == ".." || len(f) > uploadTopFolderMax || strings.ContainsAny(f, "/\\\x00") {
+		return ""
+	}
+	return f
+}
+
+// uploadDropTopFolder returns the folder whose contents the copy places at the
+// top of the data volume, or "" to copy the archive as staged. The folder is
+// dropped only when the user chose that for a plain archive that has one.
+func uploadDropTopFolder(rs *gameplanev1alpha1.Restore) string {
+	up := rs.Status.Upload
+	if up == nil || up.Kind != "plain" || up.TopFolder == "" || rs.Spec.Upload == nil {
+		return ""
+	}
+	if drop := rs.Spec.Upload.DropTopFolder; drop == nil || !*drop {
+		return ""
+	}
+	return up.TopFolder
+}
+
 // summaryFromStatus rebuilds the facts checkUploadArchive needs from status.
 func summaryFromStatus(up *gameplanev1alpha1.RestoreUploadStatus) uploadSummary {
 	s := uploadSummary{Kind: up.Kind}
@@ -472,6 +501,7 @@ func (r *RestoreReconciler) uploadReceiving(ctx context.Context, rs *gameplanev1
 		Kind:             summary.Kind,
 		Manifest:         archiveManifestSummary(summary.Manifest, summary.Volumes),
 		UnpackedBytes:    summary.UnpackedBytes,
+		TopFolder:        uploadTopFolder(summary),
 		StagingClaimName: uploadObjectName(rs, uploadStagingSuffix),
 		ReceiverService:  uploadObjectName(rs, uploadReceiverSuffix),
 		ReceivedAt:       &now,
@@ -985,6 +1015,9 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 		names = append(names, v.LogicalName)
 	}
 	env := []corev1.EnvVar{{Name: "ARCHIVE_COPY_VOLUMES", Value: strings.Join(names, ",")}}
+	if folder := uploadDropTopFolder(rs); folder != "" {
+		env = append(env, corev1.EnvVar{Name: "ARCHIVE_COPY_DROP_TOP_FOLDER", Value: folder})
+	}
 	if up := rs.Status.Upload; up != nil && up.Manifest != nil && up.Manifest.Runtime != nil && up.Manifest.Runtime.GameBuild != "" {
 		env = append(env, corev1.EnvVar{Name: "ARCHIVE_SOURCE_GAME_BUILD", Value: up.Manifest.Runtime.GameBuild})
 	}

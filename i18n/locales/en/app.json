@@ -1207,6 +1207,10 @@
     "defaultMessage": "This restore is not waiting for confirmation. Refresh and try again.",
     "description": "API error from the restore confirm route (backup_archives.go:confirm) when the Restore is not in AwaitingConfirmation or its generation does not match the request."
   },
+  "server.restore.confirm.top_folder_choice_required": {
+    "defaultMessage": "Choose whether to keep the archive's top folder before you confirm.",
+    "description": "API error from the restore confirm route (backup_archives_upload.go:confirm) when the uploaded archive has a single top folder and the request does not say whether to keep it."
+  },
   "server.restore.upload.bad_request": {
     "defaultMessage": "The upload request is not valid: {message}",
     "description": "API error from the upload route (backup_archives.go:upload) for a bad format, file name, server or template. {message} names the problem."
@@ -2554,6 +2558,26 @@
   "web.components.backups.upload_backup_dialog.too_large_hint": {
     "defaultMessage": "This file is {size}. Ask an administrator to raise backups.maxUploadSize in the Helm values, or use a smaller archive.",
     "description": "Upload dialog: text under the too-large heading; {size} is the file size including its unit; backups.maxUploadSize is a Helm value name and stays as is"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_drop": {
+    "defaultMessage": "Use the folder's contents",
+    "description": "Upload dialog: choice that copies what is inside the archive's top folder, without the folder itself"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_drop_hint": {
+    "defaultMessage": "Files go to the top of the data volume.",
+    "description": "Upload dialog: hint under the use-the-contents choice"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_keep": {
+    "defaultMessage": "Keep the folder",
+    "description": "Upload dialog: choice that keeps the archive's top folder on the server"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_keep_hint": {
+    "defaultMessage": "Files go into {folder}/ on the data volume.",
+    "description": "Upload dialog: hint under the keep-the-folder choice; {folder} is the top folder's name and the slash after it marks a folder"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_question": {
+    "defaultMessage": "Every file is inside one folder, \"{folder}\". Where should the files go?",
+    "description": "Upload dialog: question above two choices on the review step, shown when all files of a plain archive sit in one top folder; {folder} is that folder's name"
   },
   "web.components.backups.upload_backup_dialog.upload_failed": {
     "defaultMessage": "The upload failed. Try again.",

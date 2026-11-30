@@ -38,7 +38,9 @@ type receiveSummary struct {
 	UnpackedBytes       int64     `json:"unpackedBytes"`
 	Volumes             []string  `json:"volumes"`
 	ZipPermissionsReset bool      `json:"zipPermissionsReset"`
-	Error               string    `json:"error"`
+	// TopFolder is the single top folder of a plain archive, or empty.
+	TopFolder string `json:"topFolder,omitempty"`
+	Error     string `json:"error"`
 }
 
 // receiveConfigFromEnv reads ARCHIVE_FORMAT, ARCHIVE_DECLARED_BYTES,
@@ -203,6 +205,7 @@ func (rv *receiver) unpack() {
 		UnpackedBytes:       res.UnpackedBytes,
 		Volumes:             res.Volumes,
 		ZipPermissionsReset: res.ZipPermissionsReset,
+		TopFolder:           res.TopFolder,
 	}
 }
 

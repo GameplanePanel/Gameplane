@@ -28,10 +28,13 @@ type copyResult struct {
 type copyConfig struct {
 	StagingDir string
 	Volumes    []string
+	// DropTopFolder is the top folder of a plain archive whose contents, not
+	// the folder itself, fill the data volume. Empty copies the tree as staged.
+	DropTopFolder string
 }
 
-// copyConfigFromEnv reads ARCHIVE_COPY_VOLUMES and ARCHIVE_STAGING_DIR through
-// getenv and validates them.
+// copyConfigFromEnv reads ARCHIVE_COPY_VOLUMES, ARCHIVE_STAGING_DIR and
+// ARCHIVE_COPY_DROP_TOP_FOLDER through getenv and validates them.
 func copyConfigFromEnv(getenv func(string) string) (copyConfig, error) {
 	raw := getenv("ARCHIVE_COPY_VOLUMES")
 	if raw == "" {
@@ -49,7 +52,17 @@ func copyConfigFromEnv(getenv func(string) string) (copyConfig, error) {
 	if staging == "" {
 		staging = defaultStagingDir
 	}
-	return copyConfig{StagingDir: staging, Volumes: vols}, nil
+	drop := getenv("ARCHIVE_COPY_DROP_TOP_FOLDER")
+	if drop != "" {
+		// A plain archive fills one volume, and the folder is one path element.
+		if len(vols) != 1 {
+			return copyConfig{}, errors.New("ARCHIVE_COPY_DROP_TOP_FOLDER needs exactly one volume")
+		}
+		if drop == "." || drop == ".." || strings.ContainsAny(drop, "/\\\x00") {
+			return copyConfig{}, fmt.Errorf("ARCHIVE_COPY_DROP_TOP_FOLDER: invalid folder name %q", drop)
+		}
+	}
+	return copyConfig{StagingDir: staging, Volumes: vols, DropTopFolder: drop}, nil
 }
 
 // runCopy replaces the contents of each target volume with the staged tree and
@@ -65,7 +78,13 @@ func runCopy(opts Options, getenv func(string) string, stderr io.Writer, targets
 			return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error()}, stderr)
 		}
 	}
-	copied, err := copyVolumes(filepath.Join(cfg.StagingDir, "unpacked"), targets, cfg.Volumes)
+	unpacked := filepath.Join(cfg.StagingDir, "unpacked")
+	var copied []string
+	if cfg.DropTopFolder != "" {
+		copied, err = copyTopFolderContents(unpacked, targets, cfg.Volumes[0], cfg.DropTopFolder)
+	} else {
+		copied, err = copyVolumes(unpacked, targets, cfg.Volumes)
+	}
 	res := copyResult{CopiedVolumes: copied}
 	if err != nil {
 		res.Error = truncateError(err.Error())
@@ -259,4 +278,14 @@ func copyFile(srcRoot, dstRoot *os.Root, rel string, info fs.FileInfo) error {
 		return fmt.Errorf("set mode of %q: %w", filepath.Base(rel), err)
 	}
 	return dstRoot.Chtimes(rel, info.ModTime(), info.ModTime())
+}
+
+// copyTopFolderContents copies the contents of <stagingUnpacked>/volumes/<name>/<folder>
+// over <targets>/<name>: the choice to drop a plain archive's top folder.
+// copyVolume refuses a source that is a symlink or not a directory.
+func copyTopFolderContents(stagingUnpacked, targets, name, folder string) ([]string, error) {
+	if err := copyVolume(filepath.Join(stagingUnpacked, "volumes", name, folder), filepath.Join(targets, name)); err != nil {
+		return []string{}, fmt.Errorf("volume %q: %w", name, err)
+	}
+	return []string{name}, nil
 }

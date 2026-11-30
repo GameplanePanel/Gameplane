@@ -44,6 +44,7 @@ type RestoreUploadSpec struct {
 	Format            string `json:"format"`
 	DeclaredBytes     int64  `json:"declaredBytes"`
 	ConfirmedTemplate string `json:"confirmedTemplate,omitempty"`
+	DropTopFolder     *bool  `json:"dropTopFolder,omitempty"`
 	Confirmed         bool   `json:"confirmed,omitempty"`
 }
 
@@ -63,6 +64,9 @@ type RestoreSpec struct {
 type RestoreUploadStatus struct {
 	// Kind is "gameplane" or "plain" once the archive has been checked.
 	Kind string `json:"kind,omitempty"`
+	// TopFolder is the single folder that holds every file of a plain
+	// archive; the user chooses whether to keep it before confirming.
+	TopFolder string `json:"topFolder,omitempty"`
 	// StagingClaimName is the temporary staging PVC.
 	StagingClaimName string `json:"stagingClaimName,omitempty"`
 	// ReceiverService is the ClusterIP Service the upload is streamed to.
@@ -163,6 +167,18 @@ func CreateUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, server,
 // error. The patch carries the resourceVersion it read, so a concurrent write
 // makes the apiserver refuse it rather than confirm a changed upload.
 func ConfirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64) error {
+	return confirmUploadRestore(ctx, dyn, ns, name, generation, nil)
+}
+
+// ConfirmUploadRestoreTopFolder confirms as ConfirmUploadRestore does and, in
+// the same patch, records the user's choice for an archive whose files all sit
+// in one top folder: drop copies the folder's contents to the top of the data
+// volume, otherwise the folder is kept.
+func ConfirmUploadRestoreTopFolder(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64, drop bool) error {
+	return confirmUploadRestore(ctx, dyn, ns, name, generation, &drop)
+}
+
+func confirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, generation int64, dropTopFolder *bool) error {
 	u, err := dyn.Resource(GVRRestore).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("confirm restore %s: get: %w", name, err)
@@ -174,7 +190,11 @@ func ConfirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name s
 	if r.Status.Phase != RestorePhaseAwaitingConfirmation || r.Generation != generation || r.Spec.Upload == nil {
 		return apierrors.NewConflict(GVRRestore.GroupResource(), name, fmt.Errorf("restore is not awaiting confirmation at generation %d", generation))
 	}
-	patchBody := map[string]any{"spec": map[string]any{"upload": map[string]any{"confirmed": true}}}
+	upload := map[string]any{"confirmed": true}
+	if dropTopFolder != nil {
+		upload["dropTopFolder"] = *dropTopFolder
+	}
+	patchBody := map[string]any{"spec": map[string]any{"upload": upload}}
 	if r.ResourceVersion != "" {
 		patchBody["metadata"] = map[string]any{"resourceVersion": r.ResourceVersion}
 	}

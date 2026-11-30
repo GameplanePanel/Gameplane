@@ -869,6 +869,9 @@ export function uploadRestore(
 // confirmRestore confirms a checked upload restore. `generation` is the
 // restore's metadata.generation as the user reviewed it; the API refuses a
 // stale value so a changed restore cannot be confirmed by accident.
-export function confirmRestore(cluster: string, ns: string | undefined, name: string, generation: number): Promise<void> {
-  return api<void>(withNS(`/restores/${encodeURIComponent(name)}:confirm`, ns), { method: "POST", body: { generation }, cluster });
+// `dropTopFolder` is the user's choice for an archive whose files all sit in
+// one top folder (status.upload.topFolder); the API requires it there.
+export function confirmRestore(cluster: string, ns: string | undefined, name: string, generation: number, dropTopFolder?: boolean): Promise<void> {
+  const body = dropTopFolder === undefined ? { generation } : { generation, dropTopFolder };
+  return api<void>(withNS(`/restores/${encodeURIComponent(name)}:confirm`, ns), { method: "POST", body, cluster });
 }
