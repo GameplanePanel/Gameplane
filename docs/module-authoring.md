@@ -549,10 +549,11 @@ log recording. The default (no `--tlog-upload`) keeps signing local/offline for
 air-gapped authoring. Signing is mandatory: a missing `COSIGN_PRIVATE_KEY`
 fails the job rather than publishing unsigned bundles.
 
-**Verifying the official source (operator).** Signing is an OCI concept, so
-switch the default source to `type: oci` and turn verification on. The official
-module-signing public key already ships in the chart's
-`defaultModuleSource.oci.verify.cosignPublicKey`, so you only flip `enabled`:
+**Verifying the official source (operator).** Signing is an OCI concept, so it
+applies to the default `type: oci` source. Verification is on by default and
+the official module-signing public key already ships in the chart's
+`defaultModuleSource.oci.verify.cosignPublicKey`, so these are the values an
+install already has:
 
 ```yaml
 # values.yaml

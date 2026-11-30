@@ -97,6 +97,15 @@ server {
     # (login privacy, AGENTS.md core rule 3).
     server_tokens off;
 
+    # How long a client may stall while sending request headers, or between two
+    # reads of a request body, before nginx closes the connection. These are
+    # nginx's defaults, written out because the API relies on them: it sets the
+    # same 60 s limits itself (bodyReadDeadline in api/cmd/body_deadline.go) for
+    # installs that expose it without this proxy. They bound a stalled sender,
+    # not the length of an upload, a download or a WebSocket.
+    client_header_timeout 60s;
+    client_body_timeout   60s;
+
     # Matches the ingress's nginx.ingress.kubernetes.io/proxy-body-size (see
     # charts/gameplane/values.yaml, ingress.annotations). Without this, nginx's
     # compiled-in 1m default rejects dashboard file/mod uploads with 413.

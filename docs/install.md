@@ -400,6 +400,7 @@ Top-level knobs (see `values.yaml` for the full list):
   - `mcpServer.replicas` — MCP server replicas (default 1)
 - `sftp.enabled` — optional SFTP endpoint for game server files (default off); see [sftp.md](sftp.md)
 - `updates.channel` — informational release-channel label (e.g., `stable`, `edge`) shown read-only in the dashboard's Admin Settings → Updates section; purely informational (Gameplane upgrades via Helm, not auto-update)
+- `image.digests` — optional map of image name to `sha256:` digest. A listed image is pulled by digest instead of by tag. Each GitHub release carries a ready-made `image-digests.yaml`; pass it with `-f`. See [Released images](security.md#released-images-digests-sbom-and-provenance) and the [hardened hosting profile](security.md#hardened-hosting-profile).
 - `podSecurity.enforceRestricted` — defaults to true on new installs. Enables the Restricted game/config-init profile and namespace admission. Templates require positive `security.runAsUser` and `security.fsGroup`; verify image compatibility and migrate existing file ownership before upgrading. Enabling it rolls existing Pods once.
   - `podSecurity.version` — pinned PSA minor, default `v1.34`; administrator override for a tested cluster version.
   - `operator.agentTokenExpirationSeconds` — projected agent-only token lifetime, 600–3600 seconds (default 3600); rotation is handled by client-go.
@@ -418,7 +419,7 @@ Top-level knobs (see `values.yaml` for the full list):
     - `oci.insecure` — use plain HTTP (no TLS) for local registries such as kind/k3d; TLS verification is never skipped
     - `oci.modules` — which modules to pull from the registry
     - `oci.pullSecretName` — optional kubernetes.io/dockerconfigjson Secret for private registries
-    - `oci.verify.enabled` — enable cosign signature verification for official bundles (default off)
+    - `oci.verify.enabled` — cosign signature verification for official bundles (default on; set `false` only for a registry that holds unsigned bundles, such as a mirror copied without its signatures)
     - `oci.verify.cosignPublicKey` — cosign public key for verification (official key shipped in values.yaml)
 - `uploadModuleSource.enabled` — the `uploads` source backing dashboard bundle uploads (default on)
   - `uploadModuleSource.name` — name of the upload `ModuleSource` (default `uploads`)

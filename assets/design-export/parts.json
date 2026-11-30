@@ -157,7 +157,7 @@
     "name": "Gameplane/Security Advanced",
     "width": 860,
     "height": 651,
-    "hash": "0a5e2cb0165178df162a29f7e64d32b286603a6b82e1a925b3a54c7c09c6b7ae"
+    "hash": "1e8fffdf0cb5884fbb76e8184c7782a93af7599e728291a38d92500a7ddba97c"
   },
   {
     "file": "security-advanced-mobile",
@@ -165,7 +165,7 @@
     "name": "Gameplane/Security Advanced/Mobile",
     "width": 327,
     "height": 891,
-    "hash": "ea72a98b2c272e5834aa37f6524efb3e74c2ecbce37deb3e19095187e82bcad0"
+    "hash": "19032c633c2f1e9318b44dbbbfcbbeb36ab6cfffb41c49065e5405ba3c9d427a"
   },
   {
     "file": "dialog-risky-security-value",
@@ -181,7 +181,7 @@
     "name": "Gameplane/Dialog/Security File Access Warning",
     "width": 480,
     "height": 286,
-    "hash": "d3208ea98d77df1145deb95243534eb5d992a01149a4b0cd21a5124ba72020e7"
+    "hash": "c9a5790fd122b1e653c28e096481d1748912adb681c8f1a4d21bca3e1739e3b0"
   },
   {
     "file": "cluster-security-panel",
@@ -189,7 +189,7 @@
     "name": "Gameplane/Cluster Security Panel",
     "width": 1132,
     "height": 209,
-    "hash": "b1c7b6f77000bf8c14c99ac6c032ed6e2fe2101d090777a403dd1ce8ad51042c"
+    "hash": "25c919af071fa6dfca255d4efad6cf82cab7419f52fba61dff5806e5a0b3e400"
   },
   {
     "file": "UserMenu",

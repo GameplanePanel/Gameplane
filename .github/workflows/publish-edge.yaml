@@ -159,6 +159,13 @@ jobs:
           platforms: linux/amd64,linux/arm64
           outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
+          # Attach a build provenance statement and an SPDX SBOM to the image
+          # index. They are stored under the same digest the signature below
+          # covers, so the keyed signature also vouches for them. Read them
+          # back with `docker buildx imagetools inspect <image>@<digest>
+          # --format '{{ json .SBOM }}'` (or `.Provenance`); see docs/security.md.
+          provenance: mode=max
+          sbom: true
           build-args: |
             VERSION=${{ steps.image.outputs.version }}
           cache-from: type=gha,scope=edge-${{ matrix.component }}

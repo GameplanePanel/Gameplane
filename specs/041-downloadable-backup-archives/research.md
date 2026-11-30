@@ -20,7 +20,7 @@ All decisions here are planning choices made inside the settled open decisions (
 
 ## R3. Archive layout and manifest
 
-**Decision**: archive root holds `gameplane-backup.json` (manifest, first entry), then one folder per captured volume: `volumes/<logicalName>/…` for capture manifest format version 2, `data/…` for legacy (`formatVersion` absent). Manifest fields per FR-004, plus `formatVersion: 1` for the archive format itself. Plain archives (OD-4) have no manifest and are treated as the primary data volume's contents; a single top-level folder wrapping everything (common when zipping a folder) is stripped.
+**Decision**: archive root holds `gameplane-backup.json` (manifest, first entry), then one folder per captured volume: `volumes/<logicalName>/…` for capture manifest format version 2, `data/…` for legacy (`formatVersion` absent). Manifest fields per FR-004, plus `formatVersion: 1` for the archive format itself. Plain archives (OD-4) have no manifest and are treated as the primary data volume's contents; a single top-level folder wrapping everything (common when zipping a folder) was stripped at first. **Amended 2026-11-30** (walk round 2, maintainer decision): the folder is no longer stripped silently, because a zipped `world/` folder then landed directly in `/data`. The receiver reports the folder, the review step shows it and the user chooses to keep it or use its contents (FR-010a).
 
 **Why**: mirrors restic snapshot roots used by restore today (`restore_controller.go` restores `/data` or `<snapshot>:/volumes`), so an archive round-trips to the same restore layout.
 
