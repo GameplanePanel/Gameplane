@@ -903,10 +903,12 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
   free space. A known-length upload is refused before it writes when it does
   not fit beside the bytes other in-flight uploads have reserved. An upload of
-  unknown length (chunked, which includes every SFTP write) is refused, and
-  aborted mid-copy, once the free space beyond those reservations, plus the
-  resume offset, falls below a 64 MiB headroom floor (`streamHeadroomBytes`). Small files therefore cannot be written to a volume with less
-  than that floor free. Idle sessions close after `sftp.idleTimeout`.
+  unknown length (chunked, which includes every SFTP write) is refused unless
+  the free space beyond those reservations covers a 64 MiB headroom floor
+  (`streamHeadroomBytes`) plus the resume offset, and it is aborted mid-copy
+  once that free space falls below the floor. Small files therefore cannot be
+  written to a volume with less than that floor free. Idle sessions close after
+  `sftp.idleTimeout`.
 
 ## Runtime mod installs (agent)
 

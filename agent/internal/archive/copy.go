@@ -307,7 +307,8 @@ func checkFit(blocks, entries uint64, st unix.Statfs_t) error {
 }
 
 // checkDroppedLinks refuses a symlink in the staged top folder whose target
-// leaves that folder. Dropping the folder moves its contents to the root of the
+// leaves that folder, or passes through another symlink (a chain is refused
+// even when it stays inside). Dropping the folder moves its contents to the root of the
 // mount, where a link that was valid inside the folder can climb out of the
 // volume. The check reads the staged tree only, so it runs before the target
 // is cleared.
