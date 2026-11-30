@@ -118,12 +118,13 @@ For custom deployments, pass `--standalone` or `GAMEPLANE_STANDALONE=true` to th
 API. `--panel-key-file` / `GAMEPLANE_PANEL_KEY_FILE` selects the key path (default
 `/data/panel.key` for compatibility with earlier custom deployments; the supplied
 Compose/Helm profiles use `/keys/panel.key`). A persistent key file is required
-even when using the experimental PostgreSQL build. Run one API replica in
+even when using the experimental PostgreSQL driver. Run one API replica in
 Compose and custom deployments as well as Helm. Independently generated keys
 cannot serve multiple API processes against a shared database. A shared key
 with `--panel-key-provisioned` prevents independent generation but does not make
-multiple replicas supported: audit-chain and user-management locks remain
-per-process. Run standalone key storage in Linux containers on a filesystem supporting POSIX ACL
+multiple replicas supported: standalone operation has only been qualified with
+one API process, and the chart accepts `api.postgresHA.enabled` for a combined
+install only. Run standalone key storage in Linux containers on a filesystem supporting POSIX ACL
 inspection. Native non-Linux key access and uninspectable ACLs fail closed.
 
 ### Provision a key outside the database storage

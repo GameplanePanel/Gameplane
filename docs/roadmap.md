@@ -289,31 +289,66 @@ production-readiness hardening below — tracked items, not code gaps.
 
 ### Production-readiness hardening (planned)
 
-- A documented backup/restore **drill** — a runbook an operator can follow.
-  The *coverage* half of this item is already done and was stale here:
-  `TestRestore_RoundTrip` (`test/e2e/restore_e2e_test.go`) writes a marker into
-  a server's PVC, backs it up, wipes it, restores, and asserts the bytes came
-  back — against the real in-cluster restic-server that `ensureResticRepo`
-  provisions. What is missing is the human-facing runbook, not the test.
+- A documented backup/restore **drill**. The runbook now exists:
+  [`disaster-recovery.md`](disaster-recovery.md) covers one server, the panel
+  database, the backup repository and a whole-cluster rebuild, and
+  [`panel-recovery.md`](panel-recovery.md) covers the panel in depth. The test
+  half was already done: `TestRestore_RoundTrip`
+  (`test/e2e/restore_e2e_test.go`) writes a marker into a server's PVC, backs
+  it up, wipes it, restores, and asserts the bytes came back, against the real
+  in-cluster restic-server that `ensureResticRepo` provisions. Still open: a
+  whole-cluster rebuild has not been rehearsed end to end by CI or on a real
+  install.
 - Resource-limit guidance sized from real workloads rather than defaults.
+  [`sizing.md`](sizing.md) collects the defaults, the CI fixture results and a
+  method. Tested figures for a large fleet wait on #975 and #976.
 
 ### Postgres driver: production readiness (experimental)
 
-SQLite is the only production-tested driver. The Postgres driver (build tag
-`-tags postgres`) now works end to end (#518): migrations 001–012 have
-hand-written Postgres equivalents (`api/internal/db/migrations/postgres/`),
-every later migration is one portable file both drivers run
-(`migrations/common/`), the Postgres connection rewrites `?` placeholders to
-`$n`, and runtime timestamps are generated in Go. The `api (postgres)` CI job
-builds the api with the tag and runs `api/internal/db`'s tests against a real
-PostgreSQL server. It stays **experimental** until the rest lands: running the
-handler/auth/audit test suites against Postgres (the `e2e-postgres` CI job already
-runs the auth, roles and RBAC e2e buckets on it, plus the `postgres-availability`
-bucket, a deployment-strategy change and outage recovery on the working-tree
-chart, not an upgrade from a previous release), a published image built with
-`-tags postgres`, and multi-replica
-safety (the user-management lock and the audit hash chain assume a single API
-process).
+SQLite is the only production-tested driver. The Postgres driver works end to
+end (#518) and is compiled into the published API image (the `postgres` build
+tag is on by default in `api/Dockerfile`), so `api.db.driver=postgres` needs no
+custom build. Migrations 001–012 have hand-written Postgres equivalents
+(`api/internal/db/migrations/postgres/`), every later migration is one portable
+file both drivers run (`migrations/common/`), the Postgres connection rewrites
+`?` placeholders to `$n`, and runtime timestamps are generated in Go.
+
+Running more than one API replica on PostgreSQL is implemented as an explicit
+opt-in, `api.postgresHA.enabled`. The chart accepts it only for a combined
+(native API) install with `api.db.driver=postgres`, a Secret-backed DSN
+(`api.db.existingSecret`) and at least two `api.replicas`, and only after the
+HA-capable image has completed a rollout as a single replica. Every other API
+configuration is refused unless `api.replicas` is 1: SQLite, a standalone
+panel, and PostgreSQL without the opt-in. User management is serialized with a
+PostgreSQL advisory lock, audit inserts take a table lock so the hash chain has
+one writer at a time, and one replica is elected for the background workers.
+The steps are in
+[API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability),
+and the runtime behavior in
+[active-active API state](panel-recovery.md#active-active-api-state).
+
+What CI covers today: the `api (postgres)` job runs `api/internal/db`'s tests
+against a real PostgreSQL server, and the `e2e-postgres` job runs the auth,
+roles and RBAC e2e buckets on it, plus three PostgreSQL buckets on the
+working-tree chart: `postgres-availability` (a deployment-strategy change and
+outage recovery), `postgres-pitr` (point-in-time recovery to a named WAL
+restore point) and `postgres-ha` (a two-replica rolling upgrade, session
+revocation on either replica, worker election after a replica is lost, loss of
+one worker node and a PostgreSQL outage).
+
+It stays **experimental** until the rest lands:
+
+- the handler, auth and audit test suites run against Postgres, not only the
+  database package and the e2e buckets above;
+- an upgrade of a PostgreSQL install from a previous published release is
+  tested (the PostgreSQL buckets use the working-tree chart only);
+- the high-availability mode is qualified beyond the CI fixture: database
+  failover on a real PostgreSQL platform and a longer run under load. Known
+  limits of the current design: a crash between reserving and delivering a
+  notification can lose it, and a retried delivery can reach the receiver
+  twice;
+- more than one API replica for a standalone panel, which is qualified with
+  one process only.
 
 ---
 
