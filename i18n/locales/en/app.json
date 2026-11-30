@@ -1164,7 +1164,7 @@
     "description": "API error from the upload route (backup_archives.go:upload) when the request has no usable Content-Length."
   },
   "server.restore.upload.no_storage_class": {
-    "defaultMessage": "No storage class is available to check uploads. Ask an administrator to configure one.",
+    "defaultMessage": "No storage class is available to check uploads. Ask an administrator to set the Helm value backups.uploadStagingStorageClass or to add a default storage class.",
     "description": "API error from the upload route (backup_archives.go:upload) when the operator reports NoStagingStorageClass: no storage class is configured or defaulted for the temporary staging volume."
   },
   "server.restore.upload.server_busy": {
