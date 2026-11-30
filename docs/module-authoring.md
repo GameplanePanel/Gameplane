@@ -1170,6 +1170,33 @@ official modules:
 - the image manages its own RCON password in a file the operator can't
   inject into — use `passwordFile` to read from the data volume.
 
+#### Authorize an external RCON Secret
+
+Before upgrading a server that uses `rcon.passwordSecretRef`, the Secret
+owner must grant that GameServer access to the selected key. Add the grant
+to the Secret in the server's namespace. For example, grant the server
+`survival` access to the `console` key of `shared-rcon`:
+
+```sh
+server_uid=$(kubectl -n games get gameserver survival -o jsonpath='{.metadata.uid}')
+kubectl -n games annotate secret shared-rcon "gameplane.local/rcon-server-${server_uid}=console" --overwrite
+```
+
+For a new GameServer, create the server first to obtain its UID. The
+operator retries until the grant matches. Each server needs its own
+annotation, including a server recreated with the same name. A template
+that explicitly references `<server>-rcon` also requires a grant. Generated
+credentials continue to work automatically.
+
+Removing the annotation blocks starts and pod-template updates that use the
+reference. An existing GameServer can still stop. Its ordinary scale-down
+keeps the existing pod template. Hostport and lifecycle recovery can still
+fence the workload during shutdown. A pending cold wake can still be parked,
+and its scheduling gate stays in place until the workload is authorized to start.
+To retire a share, switch the server to
+another credential, apply the template revision and wait for the old pods to terminate.
+Then remove the annotation and rotate the retired credential.
+
 ### Console mode and game log
 
 ```yaml
@@ -1301,6 +1328,23 @@ If a template's game genuinely needs one of these ports, pick a
 different port for the game and remap it at the game's own config
 layer where possible — the agent's ports are not configurable per
 template today.
+
+### Installed game build
+
+For SteamCMD games, the backup worker can read a single
+`steamapps/appmanifest_<appid>.acf` directly beneath the primary volume root.
+It records the App ID and build ID from a completed installation. Multiple
+installations on one volume leave the writer ambiguous.
+
+A module can identify its writer by placing a regular file called
+`.gameplane-build-id` at the primary volume root. After a successful install
+or update, atomically replace the file with the build identifier or artifact
+checksum verified by the installer, before the game opens the world. Use one
+token of up to 128 characters, starting with a letter or digit and containing
+only ASCII letters, digits, dots, underscores, colons, plus signs or hyphens.
+The marker takes precedence over a Steam manifest. Use a value that changes
+when the installed artifact changes. Keep the artifact or record how to fetch
+that exact build, including how to disable automatic updates on recovery.
 
 ### Capabilities (moderation + backup quiesce)
 

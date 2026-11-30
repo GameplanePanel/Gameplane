@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -101,6 +102,7 @@ func (t uploadTarget) archiveTarget() uploadArchiveTarget {
 
 // uploadArchiveTarget is what an archive is checked against.
 type uploadArchiveTarget struct {
+	Runtime      *gameplanev1alpha1.RecoveryRuntimeIdentity
 	TemplateName string
 	GameVersion  string
 	VolumeNames  []string
@@ -108,13 +110,14 @@ type uploadArchiveTarget struct {
 
 // uploadManifest is the archive's gameplane-backup.json as the receiver reports it.
 type uploadManifest struct {
-	FormatVersion int32                `json:"formatVersion"`
-	Cluster       string               `json:"cluster"`
-	Namespace     string               `json:"namespace"`
-	Server        uploadManifestServer `json:"server"`
-	Template      uploadManifestTmpl   `json:"template"`
-	GameVersion   string               `json:"gameVersion"`
-	CapturedAt    string               `json:"capturedAt"`
+	Runtime       *gameplanev1alpha1.RecoveryRuntimeIdentity `json:"runtime,omitempty"`
+	FormatVersion int32                                      `json:"formatVersion"`
+	Cluster       string                                     `json:"cluster"`
+	Namespace     string                                     `json:"namespace"`
+	Server        uploadManifestServer                       `json:"server"`
+	Template      uploadManifestTmpl                         `json:"template"`
+	GameVersion   string                                     `json:"gameVersion"`
+	CapturedAt    string                                     `json:"capturedAt"`
 }
 
 type uploadManifestServer struct {
@@ -156,6 +159,7 @@ func parseUploadSummary(message string) (uploadSummary, error) {
 // non-empty reason when the archive must be refused.
 func checkUploadArchive(s uploadSummary, confirmedTemplate string, target uploadArchiveTarget) ([]string, string) {
 	var warnings []string
+	var archivedRuntime *gameplanev1alpha1.RecoveryRuntimeIdentity
 	switch s.Kind {
 	case "plain":
 		if confirmedTemplate != target.TemplateName {
@@ -168,6 +172,7 @@ func checkUploadArchive(s uploadSummary, confirmedTemplate string, target upload
 		if s.Manifest.Template.Name != target.TemplateName {
 			return nil, fmt.Sprintf("archive is for %s, this server runs %s", s.Manifest.Template.Name, target.TemplateName)
 		}
+		archivedRuntime = s.Manifest.Runtime
 		if !legacyArchiveLayout(s.Kind, s.Volumes, target.VolumeNames) {
 			present := make(map[string]bool, len(s.Volumes))
 			for _, v := range s.Volumes {
@@ -188,6 +193,17 @@ func checkUploadArchive(s uploadSummary, confirmedTemplate string, target upload
 	}
 	if s.ZipPermissionsReset {
 		warnings = append(warnings, "zip file permissions were reset; file modes in the archive were not preserved")
+	}
+	compatibility, err := compareRecoveryRuntime(archivedRuntime, target.Runtime)
+	if err != nil {
+		return nil, err.Error()
+	}
+	if compatibility == "Unknown" {
+		warning := "Runtime compatibility is unknown because the archive and target lack comparable image or installed game-build evidence."
+		if archivedRuntime == nil || archivedRuntime.GameBuild == "" {
+			warning = "Installed game-build compatibility is unknown because the archive has no build evidence."
+		}
+		warnings = append(warnings, warning)
 	}
 	return warnings, ""
 }
@@ -331,6 +347,7 @@ func archiveManifestSummary(m *uploadManifest, volumes []string) *gameplanev1alp
 		return nil
 	}
 	out := &gameplanev1alpha1.ArchiveManifestSummary{
+		Runtime:          m.Runtime,
 		FormatVersion:    m.FormatVersion,
 		Cluster:          m.Cluster,
 		Namespace:        m.Namespace,
@@ -354,6 +371,7 @@ func summaryFromStatus(up *gameplanev1alpha1.RestoreUploadStatus) uploadSummary 
 	if up.Manifest != nil {
 		s.Volumes = up.Manifest.Volumes
 		s.Manifest = &uploadManifest{
+			Runtime:     up.Manifest.Runtime,
 			GameVersion: up.Manifest.GameVersion,
 			Template:    uploadManifestTmpl{Name: up.Manifest.TemplateName},
 		}
@@ -442,7 +460,10 @@ func (r *RestoreReconciler) uploadReceiving(ctx context.Context, rs *gameplanev1
 	if reason != "" {
 		return r.failUpload(ctx, rs, reason)
 	}
-	warnings, reason := checkUploadArchive(summary, rs.Spec.Upload.ConfirmedTemplate, target.archiveTarget())
+	warnings, reason, err := r.checkUploadTarget(ctx, summary, rs.Spec.Upload.ConfirmedTemplate, target)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	if reason != "" {
 		return r.failUpload(ctx, rs, reason)
 	}
@@ -488,7 +509,9 @@ func (r *RestoreReconciler) uploadAwaitingConfirmation(ctx context.Context, rs *
 	if reason != "" {
 		return r.failUpload(ctx, rs, reason)
 	}
-	if _, reason := checkUploadArchive(summaryFromStatus(up), rs.Spec.Upload.ConfirmedTemplate, target.archiveTarget()); reason != "" {
+	if _, reason, err := r.checkUploadTarget(ctx, summaryFromStatus(up), rs.Spec.Upload.ConfirmedTemplate, target); err != nil {
+		return ctrl.Result{}, err
+	} else if reason != "" {
 		return r.failUpload(ctx, rs, reason)
 	}
 	res, proceed, err := r.bindAndClaimUpload(ctx, rs, target.gs)
@@ -596,6 +619,13 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		if !stopped {
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
+		if up := rs.Status.Upload; up != nil && up.Manifest != nil {
+			if _, reason, err := r.checkUploadTarget(ctx, summaryFromStatus(up), rs.Spec.Upload.ConfirmedTemplate, target); err != nil {
+				return ctrl.Result{}, err
+			} else if reason != "" {
+				return r.failUpload(ctx, rs, reason)
+			}
+		}
 		fsGroup, err := appliedBackupFSGroup(ctx, r.apiReader(), gs, target.tmpl)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -612,6 +642,9 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 			if up.Manifest != nil && legacyArchiveLayout(kind, up.Manifest.Volumes, target.archiveTarget().VolumeNames) {
 				kind = "plain"
 			}
+		}
+		if err := stampRecoveryDataRevision(ctx, r.Client, r.apiReader(), gs, restoreGuardAnnotation, restoreIdentityJSON(rs.Name, rs.UID)); err != nil {
+			return ctrl.Result{}, err
 		}
 		if err := r.ensureUploadObject(ctx, rs, r.buildUploadCopyPod(rs, name, target, kind, sel, fsGroup)); err != nil {
 			return ctrl.Result{}, err
@@ -693,6 +726,31 @@ func (r *RestoreReconciler) loadUploadTarget(ctx context.Context, rs *gameplanev
 		return uploadTarget{}, "", err
 	}
 	return uploadTarget{gs: &gs, tmpl: tmpl, volumes: volumes}, "", nil
+}
+
+func (r *RestoreReconciler) checkUploadTarget(ctx context.Context, summary uploadSummary, confirmedTemplate string, target uploadTarget) ([]string, string, error) {
+	facts := target.archiveTarget()
+	if summary.Manifest != nil && summary.Manifest.Runtime != nil {
+		ver, err := resolveVersion(target.gs, target.tmpl)
+		if err != nil {
+			return nil, "", err
+		}
+		selected := resolveImage(target.gs, target.tmpl, ver)
+		var ss appsv1.StatefulSet
+		err = r.apiReader().Get(ctx, client.ObjectKeyFromObject(target.gs), &ss)
+		if err != nil {
+			return nil, "", err
+		}
+		if !metav1.IsControlledBy(&ss, target.gs) {
+			return nil, "target StatefulSet has a different owner", nil
+		}
+		facts.Runtime, err = recoveryImage(ctx, r.apiReader(), target.gs, &ss, selected, false)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	warnings, reason := checkUploadArchive(summary, confirmedTemplate, facts)
+	return warnings, reason, nil
 }
 
 // uploadTargetVolumes lists the target's data volumes under the logical names
@@ -926,6 +984,10 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 		mounts = append(mounts, corev1.VolumeMount{Name: volName, MountPath: uploadTargetMountRoot + v.LogicalName})
 		names = append(names, v.LogicalName)
 	}
+	env := []corev1.EnvVar{{Name: "ARCHIVE_COPY_VOLUMES", Value: strings.Join(names, ",")}}
+	if up := rs.Status.Upload; up != nil && up.Manifest != nil && up.Manifest.Runtime != nil && up.Manifest.Runtime.GameBuild != "" {
+		env = append(env, corev1.EnvVar{Name: "ARCHIVE_SOURCE_GAME_BUILD", Value: up.Manifest.Runtime.GameBuild})
+	}
 	pod := buildArchiveWorkerPod(archiveWorkerParams{
 		Name:                 name,
 		Namespace:            rs.Namespace,
@@ -935,7 +997,7 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 		AgentImagePullPolicy: r.AgentImagePullPolicy,
 		Resources:            auxiliaryResources(r.BackupResources, "100m", "128Mi"),
 		PodSecurityContext:   buildBackupPodSecurityContext(target.tmpl, fsGroup),
-		Env:                  []corev1.EnvVar{{Name: "ARCHIVE_COPY_VOLUMES", Value: strings.Join(names, ",")}},
+		Env:                  env,
 		Volumes:              volumes,
 		VolumeMounts:         mounts,
 		Affinity:             nodeAffinityFor(sel),

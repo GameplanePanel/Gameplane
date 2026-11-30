@@ -59,8 +59,8 @@ flowchart TD
 
 ### Edge channel (latest edge build)
 
-Every push to `master` publishes rolling `:edge` images. To track them, install
-the chart and point images at the edge tag:
+When an image's inputs change on `master`, CI publishes that component under
+the rolling `:edge` tag. To try the edge images with a released chart, run:
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -69,8 +69,8 @@ helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   --set ingress.host=gameplane.your-domain.test
 ```
 
-`:edge` moves with `master`; pin a specific commit with `image.tag=sha-<short>`
-when you need reproducibility.
+Only rebuilt components receive a `sha-<short>` tag for that commit. For a
+complete set of images from one revision, follow the checkout instructions below.
 
 ### Verifying image signatures
 
@@ -91,13 +91,40 @@ trust continuity proof. Module bundles are verified the same way; the chart
 carries the key, so bundle verification is just a values flip — see
 [`module-authoring.md`](module-authoring.md#signing-official-bundles).
 
-From source (during development), the chart in this repo always renders against
-the local default image path:
+### Install from a source checkout
+
+With `image.tag` empty, the checkout chart uses the rolling `:edge` images
+and pulls them on each container start. This fallback matches only current
+`master` after its edge images have been published. For a checkout of a
+release tag, pass `--set-string image.tag=<release-tag>`. For any other
+pinned commit, set `image.tag` to a complete set of images built from that
+commit.
+
+To publish images for a pinned commit, build for your workers' Linux
+architecture and choose a registry your cluster can pull from. This example
+uses the Git commit as the tag and assumes the build host and workers share
+an architecture.
 
 ```sh
+registry=registry.example.com/gameplane  # replace with your registry and repository prefix
+tag=checkout-$(git rev-parse HEAD)
+make images REGISTRY="$registry" TAG="$tag"
+make dev-push REGISTRY="$registry" TAG="$tag"
+
 helm upgrade --install gameplane ./charts/gameplane \
-  --namespace gameplane-system --create-namespace
+  --namespace gameplane-system --create-namespace \
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
+  --set api.telemetry.receiver.enabled=true
+kubectl -n gameplane-system rollout status deployment/gameplane-operator --timeout=5m
+kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
 ```
+
+When upgrading between pinned checkouts, pass the new image tag even when using
+`--reuse-values`. For a local kind cluster, follow the
+[development quickstart](../README.md#quickstart-local-dev) to initialize the
+submodules and build and load the checkout images with `make dev-up`.
+To use published release images,
+install the OCI chart at the matching release version as shown above.
 
 > **Note:** GHCR packages are private on first publish. The maintainer makes the
 > `gameplane/operator`, `gameplane/api`, `gameplane/agent`, `charts/gameplane` and

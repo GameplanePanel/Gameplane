@@ -297,7 +297,7 @@ spec:
       containers:
         - name: api
           image: {{ include "gameplane.apiImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           args:
             {{- if $ha }}
             # An old image must exit during flag parsing, before opening the
@@ -409,17 +409,12 @@ spec:
             - --official-module-source={{ .Values.defaultModuleSource.name | default "default" }}
             {{- end }}
             {{- /*
-            An explicit updates.channel always wins. Otherwise derive it so
-            the dashboard doesn't lie: "edge" when the images actually
-            deployed track the rolling :edge build (image.tag=edge, or —
-            when image.tag is left empty so it falls back to the chart's
-            appVersion — an appVersion carrying the "edge" marker), "stable"
-            for everything else, including versioned pre-releases (e.g.
-            "0.2.0-beta.5") that went through the signed release pipeline.
+            Honor an explicit channel. A checkout using its default images and
+            a release packaged with an edge appVersion both track edge.
             */}}
             {{- $channel := .Values.updates.channel }}
             {{- if not $channel }}
-            {{- if or (eq .Values.image.tag "edge") (and (not .Values.image.tag) (contains "edge" .Chart.AppVersion)) }}
+            {{- if or (eq (include "gameplane.imageTag" .) "edge") (and (not .Values.image.tag) (contains "edge" .Chart.AppVersion)) }}
             {{- $channel = "edge" }}
             {{- else }}
             {{- $channel = "stable" }}

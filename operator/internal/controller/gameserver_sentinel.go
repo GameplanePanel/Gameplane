@@ -410,9 +410,10 @@ func (r *GameServerReconciler) reconcileSentinel(
 			dep.Spec.Template.Spec.Affinity = nil
 		}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
-			Name:      "sentinel",
-			Image:     image,
-			Resources: auxiliaryResources(r.SentinelResources, "25m", "32Mi"),
+			Name:            "sentinel",
+			Image:           image,
+			ImagePullPolicy: r.ImagePullPolicies[image],
+			Resources:       auxiliaryResources(r.SentinelResources, "25m", "32Mi"),
 			Env: []corev1.EnvVar{
 				{Name: "GAMESERVER_NAME", Value: gs.Name},
 				{Name: "GAMESERVER_NAMESPACE", Value: gs.Namespace},

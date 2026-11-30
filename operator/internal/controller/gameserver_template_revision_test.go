@@ -735,11 +735,12 @@ func TestTemplateBaselinePreservesLegacyWorkloadUntilAdmittedUpdate(t *testing.T
 }
 
 func TestTemplateBaselineAllowsRealWorkloadChanges(t *testing.T) {
-	for _, change := range []string{"inputs", "stopped", "new-workload", "credential-isolation", "restricted-profile", "probe-host"} {
+	for _, change := range []string{"inputs", "agent-pull-policy", "stopped", "new-workload", "credential-isolation", "restricted-profile", "probe-host"} {
 		t.Run(change, func(t *testing.T) {
-			r, gs, _ := revisionFixture(t)
+			r, gs, tmpl := revisionFixture(t)
+			r.AgentImage = "example.invalid/agent:edge"
 			pin := gs.Annotations[effectiveTemplateAnnotation]
-			inputs, err := r.baselineRenderInputs(gs, pin)
+			inputs, err := r.baselineRenderInputs(gs, pin, tmpl)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -747,12 +748,14 @@ func TestTemplateBaselineAllowsRealWorkloadChanges(t *testing.T) {
 			one := int32(1)
 			ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{UID: "legacy"}, Spec: appsv1.StatefulSetSpec{Replicas: &one}}
 			applyWorkloadSecurity(&ss.Spec.Template.Spec, &gameplanev1alpha1.GameTemplate{}, false, 3600)
-			if keep, err := r.preserveBaselinePodTemplate(t.Context(), gs, ss); err != nil || !keep {
+			if keep, err := r.preserveBaselinePodTemplate(t.Context(), gs, ss, tmpl); err != nil || !keep {
 				t.Fatalf("baseline not preserved: %v %v", keep, err)
 			}
 			switch change {
 			case "inputs":
 				gs.Spec.Image = "example.invalid/game:override"
+			case "agent-pull-policy":
+				r.ImagePullPolicies = map[string]corev1.PullPolicy{r.AgentImage: corev1.PullAlways}
 			case "stopped":
 				zero := int32(0)
 				ss.Spec.Replicas = &zero
@@ -767,7 +770,7 @@ func TestTemplateBaselineAllowsRealWorkloadChanges(t *testing.T) {
 			case "restricted-profile":
 				r.RestrictedWorkloads = true
 			}
-			if keep, err := r.preserveBaselinePodTemplate(t.Context(), gs, ss); err != nil || keep {
+			if keep, err := r.preserveBaselinePodTemplate(t.Context(), gs, ss, tmpl); err != nil || keep {
 				t.Fatalf("real workload change frozen: %v %v", keep, err)
 			}
 		})

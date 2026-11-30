@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-helm template gameplane charts/gameplane --namespace gameplane-system \
+helm template gameplane charts/gameplane --set-string image.tag=dev --namespace gameplane-system \
   --set mcpServer.enabled=true --set 'operator.gameNamespaces={tenant-b}' > "$scratch/enabled.yaml"
-helm template gameplane charts/gameplane --namespace gameplane-system \
+helm template gameplane charts/gameplane --set-string image.tag=dev --namespace gameplane-system \
   --set mcpServer.enabled=false > "$scratch/disabled.yaml"
 python3 - "$scratch" <<'PY'
 import pathlib,sys,yaml

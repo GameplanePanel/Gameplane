@@ -53,7 +53,7 @@ spec:
       containers:
         - name: bridge
           image: {{ include "gameplane.auditSyslogBridgeImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           env:
             - { name: LISTEN_ADDR,    value: ":8514" }
             - { name: SYSLOG_ADDR,    value: {{ $b.syslog.addr | quote }} }

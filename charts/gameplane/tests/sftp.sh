@@ -6,7 +6,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 render() { # render <out> [helm --set args...]
   local out="$1"; shift
-  helm template gameplane charts/gameplane --namespace gameplane-system "$@" > "$out"
+  helm template gameplane charts/gameplane --set-string image.tag=dev --namespace gameplane-system "$@" > "$out"
 }
 render "$scratch/off.yaml" --set sftp.enabled=false
 render "$scratch/local.yaml" --set sftp.enabled=true
@@ -18,8 +18,8 @@ render "$scratch/hostkey.yaml" --set sftp.enabled=true --set sftp.hostKeySecret=
 render "$scratch/metrics.yaml" --set sftp.enabled=true --set serviceMonitors.enabled=true \
   --set serviceMonitors.scrapeNamespaceSelector.matchLabels.name=monitoring
 # Remote mode must refuse a plain-HTTP central API URL.
-if helm template gameplane charts/gameplane --namespace gameplane-system --set api.enabled=false --set sftp.enabled=true \
-  --set sftp.apiURL=http://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token > /dev/null 2>&1; then
+if render /dev/null --set api.enabled=false --set sftp.enabled=true \
+  --set sftp.apiURL=http://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token 2>/dev/null; then
   echo 'sftp.apiURL=http:// rendered, want a failure' >&2
   exit 1
 fi

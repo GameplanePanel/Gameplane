@@ -35,10 +35,18 @@ type Manifest struct {
 	Server               ManifestServer   `json:"server,omitempty"`
 	Template             ManifestTemplate `json:"template,omitempty"`
 	GameVersion          string           `json:"gameVersion,omitempty"`
+	Runtime              *ManifestRuntime `json:"runtime,omitempty"`
 	CapturedAt           time.Time        `json:"capturedAt,omitempty"`
 	ResticSnapshotID     string           `json:"resticSnapshotID,omitempty"`
 	CaptureFormatVersion int              `json:"captureFormatVersion,omitempty"`
 	Volumes              []ManifestVolume `json:"volumes,omitempty"`
+}
+
+// ManifestRuntime preserves the writer evidence recorded by the backup controller.
+type ManifestRuntime struct {
+	Image     string `json:"image,omitempty"`
+	ImageID   string `json:"imageID,omitempty"`
+	GameBuild string `json:"gameBuild,omitempty"`
 }
 
 // ManifestServer identifies the GameServer the archive was taken from.

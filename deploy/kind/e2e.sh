@@ -419,8 +419,8 @@ EOF
     # The port pool serves TestGameServer_PortPool* (port_pool_e2e_test.go).
     helm upgrade --install gameplane "${CHART_DIR}" \
         --namespace gameplane-system --create-namespace \
-        --set "image.registry=gameplane-test" \
-        --set "image.tag=${TAG}" \
+        --set-string "image.registry=gameplane-test" \
+        --set-string "image.tag=${TAG}" \
         --set "ingress.enabled=false" \
         --set "web.enabled=false" \
         --set "operator.agentImage=gameplane-test/agent:${TAG}" \

@@ -150,9 +150,7 @@ func (x *exporter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cancel()
 	dumpErr := <-dumpDone
-	if err == nil {
-		err = dumpErr
-	}
+	err = withDumpOutcome(err, dumpErr, stderr.String())
 
 	x.record(stats, out.sent, err)
 	if err == nil {
@@ -166,6 +164,23 @@ func (x *exporter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	panic(http.ErrAbortHandler)
+}
+
+// withDumpOutcome adds what restic reported to the error of a failed export.
+// Without it a failure such as "invalid tar header" says nothing about why
+// restic sent a bad stream. err is the transcode or client error, dumpErr is
+// runDump's (it already carries the stderr tail), stderrTail is restic's
+// stderr for a dump that exited cleanly.
+func withDumpOutcome(err, dumpErr error, stderrTail string) error {
+	switch {
+	case err == nil:
+		return dumpErr
+	case dumpErr != nil && !errors.Is(err, dumpErr):
+		return fmt.Errorf("%w (%w)", err, dumpErr)
+	case dumpErr == nil && stderrTail != "":
+		return fmt.Errorf("%w (restic stderr: %s)", err, stderrTail)
+	}
+	return err
 }
 
 func (x *exporter) record(stats Stats, sent int64, err error) {

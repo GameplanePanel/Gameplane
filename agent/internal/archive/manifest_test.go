@@ -19,6 +19,7 @@ func sampleManifest() Manifest {
 		Server:               ManifestServer{Name: "mc-1", UID: "uid-123"},
 		Template:             ManifestTemplate{Name: "minecraft", Revision: "7"},
 		GameVersion:          "1.21.4",
+		Runtime:              &ManifestRuntime{Image: "example/game:v1", ImageID: "containerd://a", GameBuild: "marker:1.21.4"},
 		CapturedAt:           time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC),
 		ResticSnapshotID:     "abc123",
 		CaptureFormatVersion: 2,

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,6 +86,9 @@ type GameServerReconciler struct {
 	// (image.pullPolicy), so "Always" for :edge installs also rolls the
 	// agent sidecar.
 	AgentImagePullPolicy string
+
+	// ImagePullPolicies overrides the pull policy for exact Gameplane component image references.
+	ImagePullPolicies map[string]corev1.PullPolicy
 
 	// AgentLogLevel, when non-empty, is injected into every agent sidecar
 	// as GAMEPLANE_LOG_LEVEL. Empty injects nothing — the agent defaults
@@ -1647,7 +1651,7 @@ func (r *GameServerReconciler) desiredReplicas(
 		}
 		return replicas, poll, err
 	} else if held && lifecycleStoppingBackup(op) != nil {
-		return r.continueBackupStop(ctx, &live, tmpl, lifecycleStoppingBackup(op))
+		return r.continueBackupStop(ctx, &live, tmpl, op)
 	} else if held && op.Kind == "Backup" && op.StoppedBackup != nil && op.StoppedBackup.Stage == "Drained" {
 		return 0, 5 * time.Second, nil
 	} else if held && op.InitialStartup && len(op.Recovery) == 0 {
@@ -1967,6 +1971,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		if gs.Annotations[wakeStartParkedAnnotation] != live.Annotations[wakeStartParkedAnnotation] || gs.Annotations[wakeStartEpisodeAnnotation] != live.Annotations[wakeStartEpisodeAnnotation] {
 			return fmt.Errorf("wake reservation changed before StatefulSet mutation")
 		}
+		grantErr := r.reconcileExternalRCON(ctx, &live, resolveRCON(gs, tmpl))
+		if grantErr != nil && (ss.ResourceVersion == "" || !metav1.IsControlledBy(ss, &live)) {
+			return grantErr
+		}
 		if live.Annotations[wakeStartParkedAnnotation] != "" && live.Annotations[lifecycleOperationAnnotation] == "" {
 			// Stamp the actual workload before releasing its wake slot. A scale-up
 			// which read the old GameServer now conflicts on StatefulSet update.
@@ -1978,7 +1986,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			if ss.ResourceVersion != "" {
 				return r.parkWakeWorkload(ctx, &live, ss)
 			}
-		} else {
+		} else if grantErr == nil {
+			// An owned workload can park after revocation. Keep its scheduling
+			// gate until the agent may start with the selected credential again.
 			if err := clearWakeParkFence(ss); err != nil {
 				return err
 			}
@@ -2017,7 +2027,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			live.Annotations[hostportNodeUIDAnnotation] != gs.Annotations[hostportNodeUIDAnnotation] {
 			return fmt.Errorf("hostport endpoint changed before StatefulSet mutation")
 		}
-		clearHostportStopFence(ss)
+		if grantErr == nil {
+			clearHostportStopFence(ss)
+		}
 		op, held, err := lifecycleOwner(&live)
 		if err != nil {
 			return err
@@ -2113,7 +2125,17 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			}
 			return nil
 		}
-		preserveBaseline, err := r.preserveBaselinePodTemplate(ctx, &live, ss)
+		// A missing grant must leave the pod template alone, but it must not
+		// keep an owned workload running when the power or lifecycle logic
+		// above has selected zero replicas.
+		if grantErr != nil {
+			if actualReplicas != 0 {
+				return grantErr
+			}
+			ss.Spec.Replicas = &actualReplicas
+			return nil
+		}
+		preserveBaseline, err := r.preserveBaselinePodTemplate(ctx, &live, ss, tmpl)
 		if err != nil {
 			return err
 		}
@@ -2225,7 +2247,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		ss.Spec.Template.Spec.Containers = []corev1.Container{
 			buildGameContainer(gs, tmpl, image, ver, mc),
 			withAgentTransferFlags(
-				buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.AgentImagePullPolicy, r.AgentResources),
+				buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.agentPullPolicy(tmpl), r.AgentResources),
 				r.AgentMaxUploadBytes, false),
 		}
 		volumes := []corev1.Volume{
@@ -2476,14 +2498,15 @@ const captureContainerName = "capture"
 // NetworkCaptureReconciler (idempotent fallback injection at first capture
 // start) so the two paths can never drift apart. image falls back to
 // DefaultCaptureSidecarImage when empty.
-func buildCaptureEphemeralContainer(image, serverUID string) corev1.EphemeralContainer {
+func buildCaptureEphemeralContainer(image, serverUID string, policies map[string]corev1.PullPolicy) corev1.EphemeralContainer {
 	if image == "" {
 		image = DefaultCaptureSidecarImage
 	}
 	return corev1.EphemeralContainer{
 		EphemeralContainerCommon: corev1.EphemeralContainerCommon{
-			Name:  captureContainerName,
-			Image: image,
+			Name:            captureContainerName,
+			Image:           image,
+			ImagePullPolicy: policies[image],
 			SecurityContext: &corev1.SecurityContext{
 				// Matches the capture-sidecar Dockerfile's fixed `USER
 				// 65532:65532` on its distroless/static:nonroot final
@@ -2651,7 +2674,7 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 	}
 	if !hasCaptureEphemeralContainer(&pod) {
 		image := r.CaptureSidecarImage
-		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, buildCaptureEphemeralContainer(image, string(gs.UID)))
+		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, buildCaptureEphemeralContainer(image, string(gs.UID), r.ImagePullPolicies))
 		if err := r.SubResource("ephemeralcontainers").Update(ctx, &pod); err != nil {
 			// A requeue racing ahead of the manager cache's propagation of
 			// the previous injection can see hasCaptureEphemeralContainer
@@ -3066,21 +3089,27 @@ func gamePodSecurityContextResolved(fsGroup *int64, policy *corev1.PodFSGroupCha
 	return &corev1.PodSecurityContext{FSGroup: fsGroup, FSGroupChangePolicy: policy}
 }
 
+func agentImageForTemplate(tmpl *gameplanev1alpha1.GameTemplate, fallback string) string {
+	if tmpl.Spec.Agent != nil {
+		return cmp.Or(tmpl.Spec.Agent.Image, fallback)
+	}
+	return fallback
+}
+
+func (r *GameServerReconciler) agentPullPolicy(tmpl *gameplanev1alpha1.GameTemplate) string {
+	return cmp.Or(string(r.ImagePullPolicies[agentImageForTemplate(tmpl, r.AgentImage)]), r.AgentImagePullPolicy)
+}
+
 // buildAgentContainer constructs the sidecar management agent container definition.
 func buildAgentContainer(
 	gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
 	ver *gameplanev1alpha1.GameVersion, fallbackImage, logLevel, pullPolicy string,
 	defaults ...*corev1.ResourceRequirements,
 ) corev1.Container {
-	image := fallbackImage
+	image := agentImageForTemplate(tmpl, fallbackImage)
 	res := auxiliaryResources(optionalResources(defaults), "25m", "64Mi")
-	if tmpl.Spec.Agent != nil {
-		if tmpl.Spec.Agent.Image != "" {
-			image = tmpl.Spec.Agent.Image
-		}
-		if tmpl.Spec.Agent.Resources.Requests != nil || tmpl.Spec.Agent.Resources.Limits != nil || len(tmpl.Spec.Agent.Resources.Claims) != 0 {
-			res = *tmpl.Spec.Agent.Resources.DeepCopy()
-		}
+	if agent := tmpl.Spec.Agent; agent != nil && (agent.Resources.Requests != nil || agent.Resources.Limits != nil || len(agent.Resources.Claims) != 0) {
+		res = *agent.Resources.DeepCopy()
 	}
 	mountPath := effectiveMountPath(tmpl)
 	nonRoot := true

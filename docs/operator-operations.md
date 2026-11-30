@@ -85,6 +85,35 @@ alias one another in the archive. The API and existing coverage rows expose
 included/excluded volumes, roots and prerequisites. Captures keep that metadata
 across later template changes.
 
+For an all-data backup, inspect `status.captureManifest.runtime` alongside the
+volume list. `image` is the game container's image reference and `imageID` is
+the identifier reported by the container runtime. The operator retains the
+last observed writer for a stopped server. If the Pod disappears before the
+operator can confirm which game container terminated, a stopped backup keeps
+only a matching immutable image pin. A mutable image remains unknown in that
+case. A newly installed operator may have no observation for a server that
+was already stopped. `gameBuild` identifies
+the installed game when the primary volume provides build evidence.
+[Module build evidence](module-authoring.md#installed-game-build)
+
+Restore reports `status.recoveryPlan.runtimeCompatibility`. A known image or
+game-build mismatch stops the copy before it writes. `Verified` requires
+matching image evidence and matching installed builds. `Unknown` means that
+evidence is incomplete, as with older backups, a blank clone, or a mutable
+image tag on a stopped target. Such restores can still copy files. An installer
+can also change the build at the next boot. Use the restored-world canary
+to check the build that actually opens the world before approving a rollout.
+[Restored-world canary](template-rollouts.md)
+
+To reproduce a build, retain the pinned image and the exact server artifact or
+Steam depot manifests the installer supports, together with its configuration.
+Disable updates on boot before starting the recovered server. If the installer
+only serves the latest build, keep the source suspended and retain its backup
+and PVCs. Restore onto a dedicated, suspended GameServer with newly provisioned
+claims. Take a copy of that clone before testing a newer build, and record the
+observed build, save/load results and migration decision before directing
+players to it. A blank clone can receive data while compatibility is unknown.
+
 V2 restore preflights the saved manifest against an existing target before
 stopping it or creating a writer. Same-server recovery requires original claim
 UIDs; another existing server must match the exact logical layout, template digest

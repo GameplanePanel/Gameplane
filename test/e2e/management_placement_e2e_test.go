@@ -82,6 +82,7 @@ func TestManagementPlacementAndDisruption(t *testing.T) {
 	}
 	selector := map[string]any{"app.kubernetes.io/name": "gameplane-web", "app.kubernetes.io/instance": ns}
 	values := map[string]any{
+		"image":    map[string]string{"tag": e.Tag},
 		"operator": map[string]any{"enabled": false},
 		"api":      map[string]any{"pdb": map[string]any{"enabled": true, "maxUnavailable": 1}},
 		"web": map[string]any{

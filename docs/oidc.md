@@ -406,9 +406,13 @@ Suppose you have a Keycloak realm with groups:
 
 **2. Deploy Gameplane with Helm values**:
 
+For this checkout, use the `registry` and `tag` from the
+[source checkout instructions](install.md#install-from-a-source-checkout).
+
 ```bash
 helm install gameplane ./charts/gameplane \
   --namespace gameplane \
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
   --set api.oidc.enabled=true \
   --set api.oidc.issuer="https://keycloak.example.com/realms/master" \
   --set api.oidc.clientID="gameplane" \

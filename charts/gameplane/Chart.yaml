@@ -5,6 +5,8 @@ type: application
 version: 0.5.0
 appVersion: "0.5.0"
 kubeVersion: ">=1.30.0-0"
+annotations:
+  gameplane.local/source-checkout: "true"
 home: https://github.com/GameplanePanel/gameplane
 sources:
   - https://github.com/GameplanePanel/gameplane

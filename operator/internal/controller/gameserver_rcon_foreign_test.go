@@ -69,20 +69,25 @@ func TestReconcileRCONSecret_ReusesOwnedSecret(t *testing.T) {
 	}
 }
 
-// A template that references its own Secret named <gs>-rcon keeps using it:
-// the operator neither refuses, adopts nor rewrites it.
+// An authorized external Secret can share the generated Secret's name. Neither
+// credential generation nor external-credential cleanup may modify it.
 func TestReconcileRCONSecret_LeavesReferencedSecretWithGeneratedName(t *testing.T) {
 	gs, tmpl := rconForeignFixture()
 	tmpl.Spec.RCON.PasswordSecretRef = &gameplanev1alpha1.SecretKeySelector{Name: "srv-rcon", Key: "pw"}
 	mine := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "srv-rcon", Namespace: "ns"},
-		Data:       map[string][]byte{"pw": []byte("chosen")},
+		ObjectMeta: metav1.ObjectMeta{Name: "srv-rcon", Namespace: "ns", Annotations: map[string]string{
+			"gameplane.local/rcon-server-gs-uid": "pw",
+		}},
+		Data: map[string][]byte{"pw": []byte("chosen")},
 	}
 	s := scrapeScheme(t)
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(mine).Build()
 	r := &GameServerReconciler{Client: cl, Scheme: s}
 	if err := r.reconcileRCONSecret(context.Background(), gs, tmpl); err != nil {
 		t.Fatalf("reconcile: %v", err)
+	}
+	if err := r.reconcileExternalRCON(t.Context(), gs, resolveRCON(gs, tmpl)); err != nil {
+		t.Fatalf("authorize external Secret: %v", err)
 	}
 	var got corev1.Secret
 	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "ns", Name: "srv-rcon"}, &got); err != nil {

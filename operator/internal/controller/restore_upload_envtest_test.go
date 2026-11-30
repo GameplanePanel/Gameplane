@@ -298,6 +298,9 @@ func TestRestoreUpload_CopyFailureLeavesServerStopped(t *testing.T) {
 	})
 
 	r := getRestore(t, ns, "rs-copy")
+	if warnings := r.Status.Upload.Warnings; len(warnings) != 1 || !strings.Contains(warnings[0], "archive has no build evidence") {
+		t.Fatalf("confirmation warnings for archive without runtime evidence = %q", warnings)
+	}
 	r.Spec.Upload.Confirmed = true
 	if err := k8sClient.Update(ctx, r); err != nil {
 		t.Fatalf("confirm restore: %v", err)

@@ -395,6 +395,7 @@ func TestHelmInstall_BringYourOwnMTLSCA(t *testing.T) {
 	outBytes, err := exec.CommandContext(ctx, "helm", "template", "gameplane",
 		filepath.Join(repoRoot, "charts", "gameplane"),
 		"-n", "gameplane-system",
+		"--set-string", "image.tag="+envInstance.Tag,
 		"--set", "api.agentMTLS.caSecretRef.name=my-custom-ca",
 		"--set", "api.agentMTLS.clientCertRef.name=my-custom-client",
 	).CombinedOutput()
@@ -543,6 +544,7 @@ func runHelmTemplate(ctx context.Context, t *testing.T, chartPath, ns string, ex
 	args := append([]string{"template", "gameplane", chartPath,
 		"--kube-context", envInstance.Context,
 		"-n", ns,
+		"--set-string", "image.tag=" + envInstance.Tag,
 		"-s", "templates/mtls.yaml",
 		"--dry-run=server",
 		"--is-upgrade",

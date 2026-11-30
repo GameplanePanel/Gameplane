@@ -211,11 +211,14 @@ jobs:
         run: |
           sed -i "s/^version: .*/version: ${GITHUB_REF_NAME#v}/" charts/gameplane/Chart.yaml
           sed -i "s/^appVersion: .*/appVersion: ${GITHUB_REF_NAME#v}/" charts/gameplane/Chart.yaml
+          sed -i '/^  gameplane\.local\/source-checkout:/d' charts/gameplane/Chart.yaml
           sed -i "s/^version: .*/version: ${GITHUB_REF_NAME#v}/" charts/gameplane/charts/gameplane-crds/Chart.yaml
       # gameplane-crds is also published on its own, for GitOps setups where a
       # separate Application owns the CRDs (docs/argocd.md).
       - name: helm package
         run: helm package charts/gameplane charts/gameplane/charts/gameplane-crds -d dist
+      - name: check packaged chart image defaults
+        run: python3 charts/tests/check_source_chart.py --release-chart "dist/gameplane-${GITHUB_REF_NAME#v}.tgz" --release-version "${GITHUB_REF_NAME#v}"
       # The chart is a published artifact like the images, so it must be signed
       # too — it was previously pushed unsigned, which made the "everything we
       # publish is signed" claim untrue.

@@ -116,7 +116,7 @@ spec:
       containers:
         - name: mcp-server
           image: {{ include "gameplane.mcpServerImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           # No args: defaults to the `idle` subcommand (see mcp-server/main.go).
           # No ports, no probes: this container exposes no HTTP/TCP surface to
           # probe — its only interface is `kubectl exec -i ... -- /mcp-server
