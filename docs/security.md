@@ -1474,6 +1474,13 @@ Access to cluster credentials is protected by several layers:
   entry, including unused contexts. Remote kubeconfigs must carry tokens
   or certificate/key/CA data directly; they cannot read control-plane files
   or run local authentication commands.
+- **Destination baseline, every install.** The API and operator refuse a
+  kubeconfig that sets its own `proxy-url` or whose server is a cloud
+  metadata endpoint or a link-local address, and every remote-cluster
+  connection checks the resolved address when it dials, so a hostname that
+  resolves to one of those addresses is refused too. Private and loopback
+  addresses stay reachable and `insecure-skip-tls-verify` is still accepted
+  in the Helm install; the standalone policy below is stricter.
 - **Standalone destination policy.** Standalone clients require verified HTTPS,
   reject redirects and forward proxies, and validate all DNS answers before
   dialing a pinned address. Loopback, metadata, link-local and other unsafe
