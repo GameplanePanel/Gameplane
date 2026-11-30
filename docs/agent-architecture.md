@@ -68,6 +68,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | Change personal MCP tokens or the MCP read routes (`api/internal/auth/mcptokens.go`, `api/internal/handlers/mcp_tokens.go`, `api/internal/handlers/pods.go`, `web/src/routes/McpTokens.tsx`, the MCP tokens dialog in `web/src/routes/Users.tsx`) | `api/specs.md`, `web/specs.md`, `docs/security.md` ("mcp-server (optional)") |
 | Change MCP server RBAC or namespace scope (`charts/gameplane/templates/mcp-server.yaml`, `charts/gameplane/tests/mcp-server-rbac.sh`) | `docs/security.md` ("mcp-server (optional)"), `mcp-server/specs.md` |
 | Change SFTP access (`sftp/`, `api/internal/auth/sftp*.go`, `api/internal/handlers/sftp*.go`, `charts/gameplane/templates/sftp.yaml`, the SFTP profile page and Clusters drawer) | `docs/sftp.md`, `sftp/specs.md`, `specs/040-sftp-access/` |
+| Change DNS publishing (`operator/internal/controller/gameserver_dns.go`, `operator/api/v1alpha1/dns*_types.go`, the DNS hub and managers in `GameplanePanel/dns`) | `docs/dns.md`, `operator/specs.md` ("GameServer DNS record sets"), `specs/046-dns-record-managers/` |
 | Decide where new code goes | `docs/layout.md` |
 
 ## How to use this index
