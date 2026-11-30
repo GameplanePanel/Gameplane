@@ -49,9 +49,28 @@ func (h *handler) stream(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// streamHeadroomBytes is the free space an upload of unknown length (chunked,
+// as every SFTP write is) must leave on the volume. Such an upload is refused
+// before writing when the floor is not met, and aborted once it is breached.
+// The value is pending the maintainer's confirmation.
+const streamHeadroomBytes = 64 << 20
+
+// streamRecheckBytes is how many body bytes an unknown-length upload copies
+// between two re-checks of the volume's free space.
+const streamRecheckBytes = 8 << 20
+
 // storeStream writes the file at comps: the first offset bytes of the existing
 // file (when offset > 0), then the body. The offset prefix stays in the file
 // until the commit, so the free-space check counts it as well as the body.
+//
+// A known length (contentLength >= 0) reserves offset+contentLength bytes on the
+// volume, so concurrent uploads cannot each claim the same free space. As those
+// bytes reach the temp file the reservation shrinks by the same amount (free
+// already reflects them), and whatever is left is released when the upload
+// finishes. An unknown length reserves nothing: it must find at least
+// streamHeadroomBytes plus the resume offset free beyond the other uploads'
+// reservations, and its body is re-checked against that floor every
+// streamRecheckBytes.
 func (h *handler) storeStream(comps []string, offset, contentLength int64, body io.Reader) error {
 	rootFD, err := openRoot(h.root)
 	if err != nil {
@@ -66,30 +85,143 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 	}
 	defer closeFD(dirFD)
 
-	need := offset
-	if contentLength > 0 {
-		need += contentLength
-	}
 	free, err := h.free(dirFD)
 	if err != nil {
 		return err
 	}
-	// need is non-negative and at most maxUploadBytes (checked by stream).
-	if need > 0 && uint64(need) > free {
-		return errNoSpace
+	// A length of 0 is a known, empty body; only a negative length is unknown.
+	known := contentLength >= 0
+	var res *reservation
+	if known {
+		// offset is non-negative and offset+contentLength at most maxUploadBytes
+		// (checked by stream), so the sum is non-negative.
+		res, err = h.reserve(offset+contentLength, free)
+		if err != nil {
+			return err
+		}
+		defer res.release()
+	} else if err := h.checkHeadroom(free, uint64(offset)); err != nil {
+		return err
 	}
 
 	return h.storeFile(dirFD, parents, name, ".stream-", storeReplace, func(dst io.Writer) error {
+		if res != nil {
+			dst = &consumingWriter{dst: dst, res: res}
+		}
 		if offset > 0 {
 			if err := h.copyPrefix(dst, dirFD, parents, name, offset); err != nil {
 				return err
 			}
 		}
-		if _, err := io.Copy(dst, body); err != nil {
+		src := body
+		if !known {
+			src = &spaceGuard{h: h, dirFD: dirFD, r: body, next: streamRecheckBytes}
+		}
+		if _, err := io.Copy(dst, src); err != nil {
 			return fmt.Errorf("copy body %q: %w", name, err)
 		}
 		return nil
 	})
+}
+
+// reservation is the volume space a known-length upload has claimed and not yet
+// written. left is the part still held in handler.reserved.
+type reservation struct {
+	h    *handler
+	left uint64
+}
+
+// reserve claims need bytes on a volume whose free space is free. It refuses
+// with errNoSpace when need does not fit beside the bytes other uploads have
+// reserved. The claim is held until the reservation is released.
+func (h *handler) reserve(need int64, free uint64) (*reservation, error) {
+	n := uint64(need)
+	h.reserveMu.Lock()
+	defer h.reserveMu.Unlock()
+	if n > availableBytes(free, h.reserved) {
+		return nil, errNoSpace
+	}
+	h.reserved += n
+	return &reservation{h: h, left: n}, nil
+}
+
+// consume moves up to n bytes out of the reservation, because they have been
+// written and free now reflects them.
+func (r *reservation) consume(n uint64) {
+	r.h.reserveMu.Lock()
+	defer r.h.reserveMu.Unlock()
+	if n > r.left {
+		n = r.left
+	}
+	r.left -= n
+	r.h.reserved -= n
+}
+
+// release drops whatever the upload has not yet consumed. It is deferred, so it
+// runs on every return path.
+func (r *reservation) release() { r.consume(r.left) }
+
+// consumingWriter passes writes to dst and consumes the written bytes from res.
+type consumingWriter struct {
+	dst io.Writer
+	res *reservation
+}
+
+func (w *consumingWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	if n > 0 {
+		w.res.consume(uint64(n))
+	}
+	return n, err
+}
+
+// checkHeadroom refuses an unknown-length upload while the free space beyond
+// the reservations of other uploads is below streamHeadroomBytes plus prefix.
+// prefix is the resume offset: its bytes are copied onto the volume before the
+// body, so they count on top of the floor. A caller whose prefix is already on
+// disk passes 0.
+func (h *handler) checkHeadroom(free, prefix uint64) error {
+	h.reserveMu.Lock()
+	defer h.reserveMu.Unlock()
+	if availableBytes(free, h.reserved) < streamHeadroomBytes+prefix {
+		return errNoSpace
+	}
+	return nil
+}
+
+// availableBytes is free minus reserved, never below zero.
+func availableBytes(free, reserved uint64) uint64 {
+	if reserved >= free {
+		return 0
+	}
+	return free - reserved
+}
+
+// spaceGuard reads an unknown-length body and re-checks the free space of the
+// volume before each streamRecheckBytes it passes on. A breach returns
+// errNoSpace, which aborts the copy; storeFile then removes the temp file.
+type spaceGuard struct {
+	h     *handler
+	dirFD int
+	r     io.Reader
+	read  int64
+	next  int64
+}
+
+func (g *spaceGuard) Read(p []byte) (int, error) {
+	if g.read >= g.next {
+		free, err := g.h.free(g.dirFD)
+		if err != nil {
+			return 0, err
+		}
+		if err := g.h.checkHeadroom(free, 0); err != nil {
+			return 0, err
+		}
+		g.next = g.read + streamRecheckBytes
+	}
+	n, err := g.r.Read(p)
+	g.read += int64(n)
+	return n, err
 }
 
 // copyPrefix copies the first n bytes of the existing regular file name in

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/GameplanePanel/gameplane/agent/internal/recoverybuild"
 )
 
@@ -176,6 +178,9 @@ func copyVolume(src, dst string) error {
 	if !di.IsDir() {
 		return errors.New("target mount is not a directory")
 	}
+	if err := preflightVolume(srcRoot, dst); err != nil {
+		return err
+	}
 	if err := clearDir(dstRoot); err != nil {
 		return err
 	}
@@ -234,6 +239,107 @@ func copyVolume(src, dst string) error {
 	return nil
 }
 
+// preflightVolume refuses a staged volume that the target mount cannot hold. It
+// runs before clearDir empties the mount, so a refused restore leaves the data
+// as it was. The staged tree is measured in blocks of the target's filesystem:
+// a regular file takes its size rounded up to whole blocks, and a directory or
+// symlink takes one block of metadata. Every entry takes one inode. The tree is
+// compared with the mount's total blocks and inodes, not its free ones: how much
+// clearDir frees is not known in advance, and a tree larger than the whole
+// filesystem cannot fit whatever is removed. A filesystem reporting no inodes
+// gets no inode check.
+func preflightVolume(src *os.Root, dst string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dst, &st); err != nil {
+		return fmt.Errorf("target mount: %w", err)
+	}
+	if st.Bsize <= 0 {
+		return errors.New("target mount reports no block size")
+	}
+	blocks, entries, err := measureStaged(src, int64(st.Bsize))
+	if err != nil {
+		return err
+	}
+	return checkFit(blocks, entries, st)
+}
+
+// measureStaged returns the blocks of bsize bytes and the entries (below the
+// root, which is the mount point itself and is not counted) of the staged tree.
+func measureStaged(src *os.Root, bsize int64) (blocks, entries uint64, err error) {
+	err = fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if rel == "." {
+			return nil
+		}
+		entries++
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			blocks += uint64((info.Size() + bsize - 1) / bsize)
+		} else {
+			blocks++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("measure staged volume: %w", err)
+	}
+	return blocks, entries, nil
+}
+
+// checkFit refuses a tree of blocks blocks and entries entries that the mount
+// described by st cannot hold in total. A mount reporting no inodes gets no
+// inode check.
+func checkFit(blocks, entries uint64, st unix.Statfs_t) error {
+	if blocks > uint64(st.Blocks) {
+		return fmt.Errorf("restored volume needs %d blocks of %d bytes; the target mount has %d blocks", blocks, st.Bsize, uint64(st.Blocks))
+	}
+	if files := uint64(st.Files); files > 0 && entries > files {
+		return fmt.Errorf("restored volume has %d entries; the target mount has %d inodes", entries, files)
+	}
+	return nil
+}
+
+// checkDroppedLinks refuses a symlink in the staged top folder whose target
+// leaves that folder. Dropping the folder moves its contents to the root of the
+// mount, where a link that was valid inside the folder can climb out of the
+// volume. The check reads the staged tree only, so it runs before the target
+// is cleared.
+func checkDroppedLinks(folder string) error {
+	fd, err := unix.Open(folder, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("staged folder: %w", err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return fmt.Errorf("staged folder: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	// The floor is 0: the folder is the root the dropped contents will sit under.
+	x := &extractor{rootFD: fd}
+	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		target, err := root.Readlink(rel)
+		if err != nil {
+			return fmt.Errorf("read symlink %q: %w", rel, err)
+		}
+		if err := x.checkTargetFrom(dirPos(rel), 0, target); err != nil {
+			return fmt.Errorf("symlink %q: %w", rel, err)
+		}
+		return nil
+	})
+}
+
 // mountPointRefused reports whether err is a permission refusal on the target
 // mount point (".").
 func mountPointRefused(path string, err error) bool {
@@ -284,7 +390,12 @@ func copyFile(srcRoot, dstRoot *os.Root, rel string, info fs.FileInfo) error {
 // over <targets>/<name>: the choice to drop a plain archive's top folder.
 // copyVolume refuses a source that is a symlink or not a directory.
 func copyTopFolderContents(stagingUnpacked, targets, name, folder string) ([]string, error) {
-	if err := copyVolume(filepath.Join(stagingUnpacked, "volumes", name, folder), filepath.Join(targets, name)); err != nil {
+	src := filepath.Join(stagingUnpacked, "volumes", name, folder)
+	// Checked before copyVolume clears the target: a refused link leaves the data as it was.
+	if err := checkDroppedLinks(src); err != nil {
+		return []string{}, fmt.Errorf("volume %q: %w", name, err)
+	}
+	if err := copyVolume(src, filepath.Join(targets, name)); err != nil {
 		return []string{}, fmt.Errorf("volume %q: %w", name, err)
 	}
 	return []string{name}, nil
