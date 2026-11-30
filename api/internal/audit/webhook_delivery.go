@@ -142,7 +142,7 @@ func (s *WebhookSink) runDurable(ctx context.Context) {
 			s.releaseLease()
 			return
 		}
-		if delivered {
+		if delivered && err == nil {
 			continue // more rows may be waiting
 		}
 		select {

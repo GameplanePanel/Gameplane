@@ -242,7 +242,7 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode >= 300 {
 		webhookEvents.WithLabelValues("failed").Inc()
-		slog.Warn("audit webhook non-2xx", "status", resp.StatusCode)
+		slog.Warn("audit webhook non-2xx", "status", resp.StatusCode, "id", e.ID)
 		return false
 	}
 	webhookEvents.WithLabelValues("sent").Inc()
