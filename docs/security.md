@@ -816,7 +816,10 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   the connection, and a file request the API answers with 401 closes it at once.
   The API also re-checks every running SFTP upload or download against its
   session every 5 seconds, on SQLite as well as PostgreSQL, so a transfer stops
-  when its session is revoked or expires.
+  when its session is revoked or expires. Dashboard streams (console, logs, live
+  events, file transfers) are re-checked the same way: logout, session expiry, a
+  password reset, a changed role or a removed server grant closes them within
+  about 5 seconds.
 - **API hop.** The SFTP pod refuses an `http` API URL unless it is started with
   `--allow-insecure-api`. The chart sets that only in local mode, where the pod
   talks to the API Service over the cluster's pod network and its

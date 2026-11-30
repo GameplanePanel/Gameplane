@@ -340,6 +340,8 @@ func main() {
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Recoverer)
+	// First, so no later middleware hides the connection's read deadline from it.
+	r.Use(bodyReadDeadline(bodyReadTimeout, bodyIdleTimeout))
 	if store.Driver == "postgres" {
 		shared, err := auth.PostgresRuntime(ctx, store)
 		if err != nil {
@@ -438,14 +440,10 @@ func main() {
 		// bottleneck there is the dashboard's own polling).
 		p.Use(mutationRateLimit)
 		p.Use(rbac.MiddlewareWithFiles(reg, fileAccess))
-		// PostgreSQL panels re-check every long stream. On SQLite only SFTP session transfers are
-		// re-checked, so a revoked or expired SFTP session cannot keep an upload or download running
-		// after the SFTP endpoint has been told to drop it.
-		revalidate := auth.SFTPSessionStream(isStreamingRequest)
-		if store.Driver == "postgres" {
-			revalidate = isStreamingRequest
-		}
-		p.Use(sessions.RevalidateStreams(revalidate, 5*time.Second, rbac.StreamGrantValidator(reg)))
+		// Every long stream (WebSocket, SSE, file and log transfers) is re-checked on SQLite and
+		// PostgreSQL alike, so logout, expiry, a password reset or a removed permission or server
+		// grant closes a console, log or file stream that is already open.
+		p.Use(revalidateStreams(sessions, reg, streamRecheckInterval))
 
 		handlers.MountResources(p, reg, store, auditor)
 		handlers.MountFleet(p, reg, store)
@@ -582,6 +580,10 @@ func main() {
 		Addr:              cfg.addr,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
+		// No ReadTimeout: it would cut large uploads and, once it expired, cancel
+		// long downloads and streams. bodyReadDeadline bounds request bodies instead.
+		// IdleTimeout closes keep-alive connections that send no further request.
+		IdleTimeout: 2 * time.Minute,
 		// 64 KiB header ceiling blocks request-smuggling probes and
 		// cheap header-flood DoS. Legitimate clients never need more.
 		MaxHeaderBytes: 64 << 10,
@@ -1113,6 +1115,18 @@ func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 			timedNext.ServeHTTP(w, req)
 		})
 	}
+}
+
+// streamRecheckInterval is how long an open stream can outlive the session,
+// permissions or server grant it was opened with.
+const streamRecheckInterval = 5 * time.Second
+
+// revalidateStreams re-checks every streaming request (isStreamingRequest) each
+// interval, on every database driver: the session or SFTP session it was opened
+// with, the user's role and permissions, and the server grant the RBAC middleware
+// bound. A failed check cancels the request context, which closes the stream.
+func revalidateStreams(sessions *auth.SessionStore, fetch rbac.ServerFetcher, interval time.Duration) func(http.Handler) http.Handler {
+	return sessions.RevalidateStreams(isStreamingRequest, interval, rbac.StreamGrantValidator(fetch))
 }
 
 // isStreamingRequest reports whether req is a long-lived stream that must
