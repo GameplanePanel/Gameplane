@@ -42,8 +42,9 @@ For PostgreSQL, assign backup/PITR/failover to the database platform: schedule a
 test base backups plus WAL retention, protect credentials and select an explicit
 recovery timestamp/LSN. Restore into an isolated instance, validate schema and
 data, and prevent split-brain writes before switching the API's DSN. Stop all API
-writers for offline credential invalidation and keep one API process after
-recovery. The SQLite CI drill does not certify a PostgreSQL service's PITR/RTO.
+writers for offline credential invalidation and start one API process first
+after recovery. An install with `api.postgresHA.enabled` returns to its
+configured replica count once that process is verified. The SQLite CI drill does not certify a PostgreSQL service's PITR/RTO.
 
 ## Database outage
 
