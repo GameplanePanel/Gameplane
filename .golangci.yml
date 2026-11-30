@@ -85,6 +85,14 @@ linters:
       - path: (^|/)internal/handlers/capture\.go$
         linters: [gosec]
         text: "G704"
+      # The DNS hub's manager client (GameplanePanel/dns, spec 046) calls its own manager
+      # pods over mTLS. The base URL comes from hub configuration, never from a request,
+      # and every zone name is path-escaped before it joins the URL. gosec's taint analysis
+      # does not model that escaping as a sanitiser, so it reports the request regardless.
+      # G704 remains active everywhere else.
+      - path: (^|/)internal/managerapi/client\.go$
+        linters: [gosec]
+        text: "G704"
       # The CSRF cookie is deliberately not HttpOnly: the SPA must read it and echo it
       # back as the X-Gameplane-CSRF header, which is the double-submit pattern documented
       # in docs/security.md. Making it HttpOnly would hide the token from the browser and
