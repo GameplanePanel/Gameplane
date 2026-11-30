@@ -3,7 +3,7 @@
   "name": "Screen/Dialog/Upload Backup — Uploading (Light)",
   "type": "FRAME",
   "x": 15200,
-  "y": 40233,
+  "y": 44037,
   "width": 760,
   "height": 340,
   "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
