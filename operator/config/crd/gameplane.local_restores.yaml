@@ -110,6 +110,14 @@ spec:
                     format: int64
                     minimum: 1
                     type: integer
+                  dropTopFolder:
+                    description: |-
+                      DropTopFolder is the user's choice for a plain archive whose files all
+                      sit in one top folder (status.upload.topFolder): true copies the
+                      folder's contents to the top of the data volume, false or unset keeps
+                      the folder. It is set together with confirmed and ignored when the
+                      archive has no top folder.
+                    type: boolean
                   fileName:
                     description: FileName as uploaded, for audit and display only.
                     maxLength: 255
@@ -129,11 +137,16 @@ spec:
                 - message: confirmed cannot be cleared
                   rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.confirmed)
                     && self.confirmed)'
-                - message: upload fields other than confirmed are immutable
+                - message: upload fields other than confirmed and dropTopFolder are
+                    immutable
                   rule: self.fileName == oldSelf.fileName && self.format == oldSelf.format
                     && self.declaredBytes == oldSelf.declaredBytes && (has(self.confirmedTemplate)
                     == has(oldSelf.confirmedTemplate)) && (!has(self.confirmedTemplate)
                     || self.confirmedTemplate == oldSelf.confirmedTemplate)
+                - message: dropTopFolder cannot change after confirmation
+                  rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.dropTopFolder)
+                    == has(oldSelf.dropTopFolder) && (!has(self.dropTopFolder) ||
+                    self.dropTopFolder == oldSelf.dropTopFolder))'
             required:
             - serverRef
             type: object
@@ -407,6 +420,13 @@ spec:
                   stagingClaimName:
                     description: StagingClaimName is the temporary PVC (OD-7); deleted
                       when the restore ends.
+                    type: string
+                  topFolder:
+                    description: |-
+                      TopFolder is the single folder that holds every file of a plain
+                      archive, or empty when there is none. The user chooses before
+                      confirming whether to keep it (spec.upload.dropTopFolder).
+                    maxLength: 255
                     type: string
                   unpackedBytes:
                     format: int64

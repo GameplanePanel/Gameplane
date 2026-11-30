@@ -53,7 +53,8 @@ type RestoreSpec struct {
 
 // RestoreUpload describes an uploaded archive (spec 041 OD-3 to OD-5).
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.confirmed) && self.confirmed)",message="confirmed cannot be cleared"
-// +kubebuilder:validation:XValidation:rule="self.fileName == oldSelf.fileName && self.format == oldSelf.format && self.declaredBytes == oldSelf.declaredBytes && (has(self.confirmedTemplate) == has(oldSelf.confirmedTemplate)) && (!has(self.confirmedTemplate) || self.confirmedTemplate == oldSelf.confirmedTemplate)",message="upload fields other than confirmed are immutable"
+// +kubebuilder:validation:XValidation:rule="self.fileName == oldSelf.fileName && self.format == oldSelf.format && self.declaredBytes == oldSelf.declaredBytes && (has(self.confirmedTemplate) == has(oldSelf.confirmedTemplate)) && (!has(self.confirmedTemplate) || self.confirmedTemplate == oldSelf.confirmedTemplate)",message="upload fields other than confirmed and dropTopFolder are immutable"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.dropTopFolder) == has(oldSelf.dropTopFolder) && (!has(self.dropTopFolder) || self.dropTopFolder == oldSelf.dropTopFolder))",message="dropTopFolder cannot change after confirmation"
 type RestoreUpload struct {
 	// FileName as uploaded, for audit and display only.
 	// +kubebuilder:validation:MinLength=1
@@ -69,6 +70,13 @@ type RestoreUpload struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	ConfirmedTemplate string `json:"confirmedTemplate,omitempty"`
+	// DropTopFolder is the user's choice for a plain archive whose files all
+	// sit in one top folder (status.upload.topFolder): true copies the
+	// folder's contents to the top of the data volume, false or unset keeps
+	// the folder. It is set together with confirmed and ignored when the
+	// archive has no top folder.
+	// +optional
+	DropTopFolder *bool `json:"dropTopFolder,omitempty"`
 	// Confirmed is set by the user after reviewing status.upload. It can
 	// only change from false to true.
 	// +optional
@@ -111,6 +119,12 @@ type RestoreUploadStatus struct {
 	Manifest *ArchiveManifestSummary `json:"manifest,omitempty"`
 	// +optional
 	UnpackedBytes int64 `json:"unpackedBytes,omitempty"`
+	// TopFolder is the single folder that holds every file of a plain
+	// archive, or empty when there is none. The user chooses before
+	// confirming whether to keep it (spec.upload.dropTopFolder).
+	// +kubebuilder:validation:MaxLength=255
+	// +optional
+	TopFolder string `json:"topFolder,omitempty"`
 	// StagingClaimName is the temporary PVC (OD-7); deleted when the restore ends.
 	// +optional
 	StagingClaimName string `json:"stagingClaimName,omitempty"`
