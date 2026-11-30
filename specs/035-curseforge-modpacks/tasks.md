@@ -202,6 +202,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 ## Phase 11: Fixes from the quickstart walk of 2026-11-28
 
 - [X] T075 Filter Modrinth modpack versions by loader in the API (Modrinth ignores the `loaders` parameter for modpacks, so a Forge server was offered Fabric-only versions; scenario 11), in api/internal/registry/modrinth.go; correct quickstart scenarios 5, 10 and 11; add the changelog/unreleased entry
+- [X] T076 Evict an old pod that is not ready while a modpack change is Applying, so Remove or a version change on a server that hangs without crashing does not stay Applying (walk round 2, valgul's choice 2026-11-30: pack changes only), in operator/internal/controller/gameserver_rollout_recovery.go; contracts/operator-modpack.md rule 3
 
 ## Dependencies & execution order
 

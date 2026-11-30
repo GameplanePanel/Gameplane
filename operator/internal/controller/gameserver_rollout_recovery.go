@@ -53,12 +53,22 @@ func recoveryPowerAllows(gs *gp.GameServer) bool {
 		gs.Annotations[IdleAsleepSinceAnnotation] == "" && !pendingWipe(gs) && !tokenPending(gs, RestartRequestedAnnotation, RestartCompletedAnnotation)
 }
 
+// modpackChangeApplying reports that a modpack change waits for the pod to
+// roll onto the new template.
+func modpackChangeApplying(gs *gp.GameServer) bool {
+	return gs.Status.Modpack != nil && gs.Status.Modpack.Phase == gp.ModpackPhaseApplying
+}
+
 func (r *GameServerReconciler) failedOrdinal(ctx context.Context, gs *gp.GameServer, pod *corev1.Pod) (bool, error) {
 	rev := pod.Labels[appsv1.StatefulSetRevisionLabel]
 	if rev == "" || pod.UID == "" || pod.ResourceVersion == "" || !pod.DeletionTimestamp.IsZero() || podReady(pod) {
 		return false, nil
 	}
-	if _, _, failed := startupFailure(pod); !failed {
+	// A pod that is not ready and has not failed is normally left to finish
+	// starting. While a modpack change is Applying it is replaced as well: a
+	// pack server that hangs without crashing would otherwise hold the change
+	// (an install, a version change or a Remove) in Applying for good.
+	if _, _, failed := startupFailure(pod); !failed && !modpackChangeApplying(gs) {
 		return false, nil
 	}
 	var ss appsv1.StatefulSet
