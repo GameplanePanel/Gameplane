@@ -65,13 +65,12 @@ The chart refuses to render when a requirement is not met:
 |---|---|
 | `operator.enabled` is true | The hub is installed with the game cluster's operator, and the operator builds the records. |
 | At least one `dns.managers.<name>.enabled` is true | The hub has nothing to call otherwise. A manager cannot be enabled while `dns.enabled` is false. |
-| A dedicated control-plane namespace | Credential Secrets live there, and every manager can read the Secrets of that namespace. With the native in-cluster API the chart creates `<release namespace>-credentials` for this. Without it, set `operator.controlPlaneNamespace` to a namespace that holds nothing else. |
 | `argoCD.enabled` is false | The chart generates the mTLS CA and certificates at install time, and an offline render would regenerate them on every sync. |
 
 | Value | Default | Meaning |
 |---|---|---|
 | `dns.enabled` | `false` | Turns the layer on, and passes `--dns-enabled` to the operator. |
-| `dns.clusterID` | empty | Stable identity of this cluster, written into every ownership marker. Empty uses `gateway.clusterID`, then the UID of the `kube-system` namespace read from the live cluster. An offline render (`helm template`) with none of them fails, so set it there. Keep it unique among the clusters that share a zone. |
+| `dns.clusterID` | empty | Stable identity of this cluster, written into every ownership marker. Empty uses `gateway.clusterID`, then the UID of the `kube-system` namespace read from the live cluster. An offline render (`helm template`) with none of them fails, so set it there. Keep it unique among the clusters that share a zone. The chart stores the identity in the ConfigMap `gameplane-dns-identity` in the release namespace and keeps it on uninstall. A later change of `gateway.clusterID` is ignored, and a different explicit `dns.clusterID` is refused, because records carrying the old identity would no longer be managed. |
 | `dns.managers.cloudflare.enabled` | `false` | Cloudflare manager. |
 | `dns.managers.ovh.enabled` | `false` | OVH manager. |
 | `dns.managers.hetzner.enabled` | `false` | Hetzner manager. |
@@ -84,6 +83,12 @@ The chart refuses to render when a requirement is not met:
 | `dns.hub.image`, `dns.image` | empty | `{repository, tag}` of the hub and manager images. Empty means `dns-hub` and `dns-manager` from `image.registry` at the chart's image tag. |
 | `dns.hub.resources`, `dns.managers.<name>.resources` | none | Kubernetes resources blocks. |
 | `dns.nodeSelector`, `dns.tolerations`, `dns.affinity`, `dns.topologySpreadConstraints`, `dns.priorityClassName` | empty | Placement of the hub and every manager. |
+
+Credential and TSIG Secrets live in a namespace of their own, named after the
+control-plane namespace with `-dns` added (by default
+`<release namespace>-credentials-dns`). The chart creates it and keeps it on
+uninstall, and nothing else lives there. It needs no extra values. The Admin
+record set of hosted zones stays in the control-plane namespace.
 
 With `dns.enabled=false` the chart renders nothing for DNS, the operator builds
 no records, and the ExternalDNS hint behaves as before.
@@ -98,7 +103,7 @@ In **Admin Settings → DNS zones**, choose **Add zone**, enter the domain
 without a trailing dot, pick the provider, and enter its credentials. You can
 add the same zone to several clusters in one step. Gameplane stores the
 credentials as a Secret named `dns-<zone with dots as hyphens>` (for example
-`dns-example-com`) in the control-plane namespace, labelled
+`dns-example-com`) in the DNS namespace, labelled
 `gameplane.io/dns-credentials=<provider>`.
 
 When you save, the hub runs a write test: it creates and deletes a temporary
@@ -174,13 +179,14 @@ server listens on a port other than 53, list it in
 ### Declare a zone with kubectl
 
 The dashboard is the usual way. A zone is also an ordinary resource, so you can
-keep it in Git. Create the Secret in the control-plane namespace, label it, and
+keep it in Git. Create the Secret in the DNS namespace (`<dns-namespace>` below, by default
+`<release namespace>-credentials-dns`), label it, and
 reference it by name:
 
 ```sh
-kubectl -n <control-plane-namespace> create secret generic dns-example-com \
+kubectl -n <dns-namespace> create secret generic dns-example-com \
   --from-literal=apiToken="$CLOUDFLARE_API_TOKEN"
-kubectl -n <control-plane-namespace> label secret dns-example-com \
+kubectl -n <dns-namespace> label secret dns-example-com \
   gameplane.io/dns-credentials=cloudflare
 ```
 
@@ -226,14 +232,14 @@ flowchart LR
 
 Zone transfers and change notices are signed with a TSIG key per secondary. You
 create the Secret yourself. Gameplane never creates or returns a key. Put it in
-the control-plane namespace with the label `gameplane.io/dns-credentials=zone`:
+the DNS namespace with the label `gameplane.io/dns-credentials=zone`:
 
 ```sh
-kubectl -n <control-plane-namespace> create secret generic tsig-example \
+kubectl -n <dns-namespace> create secret generic tsig-example \
   --from-literal=name=gameplane-transfer \
   --from-literal=algorithm=hmac-sha256 \
   --from-literal=secret="$(openssl rand -base64 32)"
-kubectl -n <control-plane-namespace> label secret tsig-example \
+kubectl -n <dns-namespace> label secret tsig-example \
   gameplane.io/dns-credentials=zone
 ```
 
@@ -243,7 +249,7 @@ The keys are `name` (the TSIG key name), `algorithm` (only `hmac-sha256`) and
 Read the secret back once to give it to your secondary:
 
 ```sh
-kubectl -n <control-plane-namespace> get secret tsig-example \
+kubectl -n <dns-namespace> get secret tsig-example \
   -o jsonpath='{.data.secret}' | base64 -d
 ```
 
@@ -340,9 +346,10 @@ record can be built.
 
 ### The address record
 
-The address record is an A record, or an AAAA record for an IPv6 address, with
-a TTL of 300 seconds. Its value comes from the first advertised template port
-that resolves to an IP address.
+The address record is an A record, or an AAAA record for an IPv6 address. Its
+TTL is the zone's `defaultTTL`, 300 seconds by default, and so is the TTL of the
+SRV records. Its value comes from the first advertised template port that
+resolves to an IP address.
 
 For each advertised port, the first of these that applies wins:
 
@@ -407,7 +414,9 @@ _minecraft._tcp.play.example.com. 300 IN SRV 0 0 31234 play.example.com.
 ```
 
 The records follow the server's effective template revision. A server pinned to
-an older revision keeps that revision's declaration.
+an older revision keeps that revision's declaration. The official
+`minecraft-java` (2.14.0) and `minecraft-proxy` (1.1.0) modules declare
+`_minecraft._tcp` on their `game` port.
 
 An SRV entry is left out, with its reason in `status.dns.reason`, when:
 
@@ -476,7 +485,7 @@ The rules the API enforces:
 
 - The name is relative to the zone. Use `@` for the zone itself. It must be the
   zone or a name below it.
-- The TTL is 60 to 86400 seconds. A blank TTL uses the zone's default TTL.
+- The TTL is 60 to 86400 seconds. A blank TTL uses the zone's default TTL. Admin records keep the TTL you set.
 - A CNAME has exactly one value, cannot sit at the zone apex, and must be the
   only record on its name. A name with a CNAME cannot hold other records.
 - Apex NS records cannot be added by hand.
@@ -543,6 +552,8 @@ The dashboard shows these zone states in **Admin Settings → DNS zones**:
 | Zone not found | The provider account has no such zone. |
 | No write permission | The credentials can read the zone but cannot change it. |
 | Pending | Not checked yet, or the check failed for another reason. The message says why. |
+
+A zone whose check failed, for example with rejected credentials or a zone that is not found, is checked again about every minute. It connects by itself once the cause is fixed.
 | Paused | An admin paused changes. Gameplane makes none, and its records stay as they are. |
 
 Each zone also shows when it last synced and how many records Gameplane owns
@@ -606,7 +617,7 @@ never returned.
 | `GET /dns/zones` | List zones with state, last sync, owned records and whether credentials are set. |
 | `POST /dns/zones` | Add a zone to the listed clusters. All or nothing. Refused with 409 when the zone or its Secret name already exists. |
 | `GET`, `PATCH`, `DELETE /dns/zones/{name}` | Read, change (TTL, credentials, hosted settings, paused) or disconnect. `DELETE` takes `keep_records=true`. |
-| `POST /dns/zones/{name}/test` | Stamp a check request on the zone and return its current state at once. |
+| `POST /dns/zones/{name}/test` | Re-run the write test (the dashboard Test button). Returns the zone's current state at once. The check finishes shortly after. |
 | `GET`, `POST /dns/zones/{name}/records` | List records, or add one to a hosted zone. |
 | `PUT`, `DELETE /dns/zones/{name}/records/{id}` | Change or delete a hosted record. A server-owned record returns 403 `owned_by_gameplane`. |
 | `POST /dns/zones/{name}/import` | Import a zone file once into a hosted zone. |

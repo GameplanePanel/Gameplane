@@ -910,8 +910,8 @@ credentials for your DNS providers and can serve your zones, so it is built so
 that the part that talks to the network holds the secrets and the part that
 decides does not.
 
-- **Provider credentials.** Each provider zone has one Secret in the
-  control-plane namespace, labelled `gameplane.io/dns-credentials=<provider>`.
+- **Provider credentials.** Each provider zone has one Secret in the DNS
+  namespace, labelled `gameplane.io/dns-credentials=<provider>`.
   The API writes it when an admin adds a zone and replaces its whole data on a
   credential change. No route returns a value: the API and the dashboard only
   report whether the credentials are set, error messages name a key and never a
@@ -919,15 +919,18 @@ decides does not.
   zone keeps its Secret.
 - **Who can read them.** Only the managers. Each enabled manager is its own
   Deployment with its own ServiceAccount, with a Role that can `get` Secrets in
-  the control-plane namespace and nothing else cluster-wide except reading
-  `DNSZone` objects. The hub's ServiceAccount has no rule on Secrets. RBAC cannot
+  the DNS namespace and nothing else cluster-wide except reading `DNSZone`
+  objects. The hub's ServiceAccount has no rule on Secrets. RBAC cannot
   filter by label or by a name that is unknown at install time, so a manager
-  can read every Secret in that namespace, refuses one without its provider's
-  label, and reads only the Secret a zone names, through an uncached reader that
-  never lists or watches. That is why the chart refuses to enable DNS when the
-  control-plane namespace is shared with other Gameplane Secrets. The native API
-  can create, read, update and delete Secrets there by name, and never lists
-  them.
+  can read every Secret in the DNS namespace, refuses one without its
+  provider's label, and reads only the Secret a zone names, through an uncached
+  reader that never lists or watches. The DNS namespace is
+  `<control-plane namespace>-dns` (by default `<release namespace>-credentials-dns`).
+  The chart creates it, keeps it on uninstall and refuses to use a name Gameplane
+  uses for anything else, so it holds DNS Secrets only and a manager never
+  reaches the API's own credentials. The native API can create, read, update and
+  delete Secrets there by name, and never lists them. The Admin record set of
+  hosted zones stays in the control-plane namespace.
 - **Credentials stay in the manager.** A manager never sends a credential to the
   hub, and no response or log line it writes holds one. The hub learns only the
   outcome of each call.
@@ -950,11 +953,11 @@ decides does not.
   and the hub verifies each manager's certificate against its Service name. DNS
   pods mount only their own certificate, key and the CA certificate. The CA key
   stays in a Secret no DNS pod mounts.
-- **HTTPS on every internal link.** The hub's metrics are served over HTTPS
-  with its own certificate. The API never calls a manager. It only reads and
-  writes Kubernetes objects. The one plain-HTTP listener is the hub's health
-  probe on port 8081, which the kubelet calls and which carries no data. The
-  managers' probes only open a TCP connection to their mTLS port.
+- **HTTPS everywhere, no plain HTTP.** The hub's metrics are served over HTTPS
+  with its own certificate, and the hub's health endpoint is off. The API never
+  calls a manager. It only reads and writes Kubernetes objects. The kubelet
+  probes of the hub and of every manager are TCP checks of their HTTPS port
+  (8443), so nothing in the layer listens for plain HTTP.
 - **Network policies.** With `networkPolicies.enabled`, the hub reaches only
   the managers' port 8443, and a manager accepts connections on that port only
   from the hub and the kubelet. Besides cluster DNS and the Kubernetes API, the
@@ -1524,7 +1527,8 @@ Secrets Gameplane reads or creates, by convention:
 - DNS provider credentials and TSIG keys: Secrets labelled
   `gameplane.io/dns-credentials=<provider>` (`cloudflare`, `ovh`, `hetzner`,
   `rfc2136`) or `gameplane.io/dns-credentials=zone` (TSIG keys), in the
-  control-plane namespace. The API writes provider credentials when an admin
+  DNS namespace (`<control-plane namespace>-dns`). The API writes provider
+  credentials when an admin
   adds a zone; you create TSIG keys. Only the DNS managers read them. See
   [DNS layer](#dns-layer-spec-046-optional).
 - telemetry receiver credentials — `api.telemetry.receiver.dashboard.tokenSecretRef`
