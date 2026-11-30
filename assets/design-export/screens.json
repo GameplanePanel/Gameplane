@@ -1461,7 +1461,7 @@
     "name": "Screen/Server Detail — Settings · Minecraft JVM startup",
     "width": 1440,
     "height": 980,
-    "hash": "ea915b272dd32eff101e285ac2ee497fb0eeb3237aee4b4b4e91c645120f3022"
+    "hash": "a6519dbe0d0e3e7988d44d2fa5cc8b97d2f1641545c61421f0ba85fdf4fe86ca"
   },
   {
     "file": "ZUAq1",
@@ -1469,7 +1469,7 @@
     "name": "Screen/Server Detail — Settings · Minecraft JVM heap validation",
     "width": 1440,
     "height": 980,
-    "hash": "3c53ef6ed1752a227472a06b5aa41656cc8c3b0bc820bb3ed10825b6fd9d4064"
+    "hash": "8efd782af799dc028a244cd69729097d3ec911515738aee3d6258714520751d9"
   },
   {
     "file": "o1uEP",
@@ -2333,7 +2333,7 @@
     "name": "Screen/Dialog/Upload Backup — Restoring",
     "width": 760,
     "height": 200,
-    "hash": "c491270512551e3f5fc0e7df1377f12594954cf10db9afa166ec1ff4a9568776"
+    "hash": "1ad0da6720c7d75f8c27ce631f37a933631a638f05beacabdb14103b96f8e93d"
   },
   {
     "file": "1578494357-630",
@@ -2341,7 +2341,7 @@
     "name": "Screen/Dialog/Upload Backup — Restoring (Light)",
     "width": 760,
     "height": 200,
-    "hash": "f5e6763beb6af8402d31d566fa6d23916c5ff74ad631d0d9b2a01861001369bb"
+    "hash": "8185a84e7d0a6cb76dbd1c941f676ff67f8659ae0cd0bddc3bba7a1042051bf0"
   },
   {
     "file": "1578494357-641",
@@ -2349,7 +2349,7 @@
     "name": "Screen/Dialog/Upload Backup — Succeeded",
     "width": 760,
     "height": 260,
-    "hash": "e4eb94a82cadfe2967ba9b31a7ac266b764d373600ada663a8a702d26c2454ba"
+    "hash": "6b226ef5c45590959d2d486d34469df8ef83699ff03a6bbeaec8a14a8dba8329"
   },
   {
     "file": "1578494357-675",
@@ -2357,7 +2357,7 @@
     "name": "Screen/Dialog/Upload Backup — Succeeded (Light)",
     "width": 760,
     "height": 260,
-    "hash": "9a3ea3d2c4c6b852be6d53bbb5205f451424dffa88ad9325f9a6014a9a2e6c53"
+    "hash": "232ae442364c48df6b51fd44856eb4d1f2083f6dca5a557e3627e8306bfb6b59"
   },
   {
     "file": "1578494357-709",
@@ -2365,7 +2365,7 @@
     "name": "Screen/Dialog/Upload Backup — Refused",
     "width": 760,
     "height": 260,
-    "hash": "b18b92359bea8e1ceca8681f9f9745d231b77637211d9e48aa5f9e4795b1a2a3"
+    "hash": "3ee587d94cd01917221b07556686d0f1662a662dff03dbc381a0791f330881ae"
   },
   {
     "file": "1578494357-738",
@@ -2373,7 +2373,7 @@
     "name": "Screen/Dialog/Upload Backup — Refused (Light)",
     "width": 760,
     "height": 260,
-    "hash": "918ef97c68c98d1bb63ecd328184e37b0b99b72d5003f11e8daaebc02d51e040"
+    "hash": "6ca109801c5ba3cf1cb4649b67ec6a374c949c9f7acdb292d9919cafcf3dac8c"
   },
   {
     "file": "1578494357-767",
@@ -2381,7 +2381,7 @@
     "name": "Screen/Dialog/Upload Backup — No storage class",
     "width": 760,
     "height": 260,
-    "hash": "c0985223bfae060d784b10d55739d85423c93692cdd214289b904d8de64d7568"
+    "hash": "9872bddbb2a7ed022676a2fb6003a02d0d23990b3475b87c81ba9666c2b44275"
   },
   {
     "file": "1578494357-796",
@@ -2389,7 +2389,7 @@
     "name": "Screen/Dialog/Upload Backup — No storage class (Light)",
     "width": 760,
     "height": 260,
-    "hash": "022412af9cfa42587b9aa16439a2cd1dc8870818ac91d75d1a7951f8d3dd2a54"
+    "hash": "a4578308ba751ef0efcde6345980242a18a2cedd7103fa590ebd12696d7c1d79"
   },
   {
     "file": "1578494357-825",
@@ -2397,7 +2397,7 @@
     "name": "Screen/Dialog/Upload Backup — Too large",
     "width": 760,
     "height": 260,
-    "hash": "2307c97b1b8ae78a63ca8104bd209f75e49a27abb94133bd78647793c1dd6045"
+    "hash": "44152253b7100aee4c398836134ed78265acb0ac8a27846fe4cd0ac440c4169b"
   },
   {
     "file": "1578494357-854",
@@ -2405,7 +2405,7 @@
     "name": "Screen/Dialog/Upload Backup — Too large (Light)",
     "width": 760,
     "height": 260,
-    "hash": "c04f0cf9dc07171ff689081e16b1225eefd8e9f3ec50943c9fce0e38cf480503"
+    "hash": "9e8e39cddb1645028d40a7f9a319eb92cfad40a28387b7ede0904d0402d044ec"
   },
   {
     "file": "1578494357-883",
@@ -2413,7 +2413,7 @@
     "name": "Screen/Dialog/Upload Backup — Confirmation timed out",
     "width": 760,
     "height": 260,
-    "hash": "5dd53bcf3ce01f726034f38bddc5c825c4c28272c52725e5e2d0414a785292b2"
+    "hash": "316e38c468153c19587b7a7c934bab12fbd0475bb56905fbc0d5dfc2aac657eb"
   },
   {
     "file": "1578494357-911",
@@ -2421,7 +2421,7 @@
     "name": "Screen/Dialog/Upload Backup — Confirmation timed out (Light)",
     "width": 760,
     "height": 260,
-    "hash": "cca3e6b3ac85acc6ccec805cd6f494639cb320b7d26bf590323c6aa2b01bf75b"
+    "hash": "e10826ec82a951547a5e2a14259dec2d1b350101bc98bda4eff643ef8c6a6548"
   },
   {
     "file": "1153210908-1",
@@ -2429,7 +2429,7 @@
     "name": "Screen/Mobile — Backup Download",
     "width": 375,
     "height": 844,
-    "hash": "85cdbbe94bf59ed34d9aaa4e871aa1ca78df63a7f0878101588acaa1ed074e66"
+    "hash": "ec4e712a7c0d660c423681d0692670dd5fc026939f453acdcb2865d8bad6a470"
   },
   {
     "file": "1153210908-39",
@@ -2437,7 +2437,7 @@
     "name": "Screen/Mobile — Backup Download (Light)",
     "width": 375,
     "height": 844,
-    "hash": "07ee4542c8990e47ce264593d7e8a9c63373bcb296ef3ec7e50d04a851e1d322"
+    "hash": "acbe6ac6fc8a09dc949baf907f51a45f3cf9214076658c76cf88ece2ef0b2494"
   },
   {
     "file": "1153210908-77",
@@ -2445,7 +2445,7 @@
     "name": "Screen/Mobile — Upload backup review",
     "width": 375,
     "height": 844,
-    "hash": "d991f25d3c1b72b20496c2ef56747af4d350b553178639eaaa4c7f1a71ca7164"
+    "hash": "271d18cb7161853d9d84ec366fc2a95fbfb4fcc799ec3d0705805f545b5e837f"
   },
   {
     "file": "1153210908-115",
@@ -2453,7 +2453,7 @@
     "name": "Screen/Mobile — Upload backup review (Light)",
     "width": 375,
     "height": 844,
-    "hash": "3f9267eeae52419d5db1753bbe30c2bde0e3b36e21d3754eb6ae0eb4fde5ce0d"
+    "hash": "d5c0af842054b0af4ecec809b9875e6483681813d5796e9f9f0596cbcb12b39d"
   },
   {
     "file": "742824-1",
@@ -2510,5 +2510,21 @@
     "width": 1440,
     "height": 900,
     "hash": "770dd1d00dab693e430eb48a792a5cc93644a1c689dd9733eedb4aad9759ff95"
+  },
+  {
+    "file": "9779194-1",
+    "figId": "9779194:1",
+    "name": "Screen/Dialog/Upload Backup — Review (plain archive, top folder)",
+    "width": 760,
+    "height": 584,
+    "hash": "5f0a44c0c9898d534789b41f51d47eb01597eb0dc37d978f524570752bc41cd9"
+  },
+  {
+    "file": "9779194-62",
+    "figId": "9779194:62",
+    "name": "Screen/Dialog/Upload Backup — Review (plain archive, top folder) (Light)",
+    "width": 760,
+    "height": 584,
+    "hash": "4d32eaf5111f24e49dffe4e20bceb2e2be7fdd618c47db0418ccfdc15da8bafa"
   }
 ]
