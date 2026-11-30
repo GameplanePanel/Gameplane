@@ -4,7 +4,7 @@
   "name": "Screen/Dialog/Upload Backup — Too large (Light)",
   "type": "FRAME",
   "x": 32480,
-  "y": 40233,
+  "y": 44037,
   "width": 760,
   "height": 260,
   "fills": [{"type": "SOLID", "color": "#FFF7FB"}],

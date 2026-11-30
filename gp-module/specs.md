@@ -95,6 +95,7 @@ gp-module/
 ```
 
 - Check that `capabilities.players.query.port` is one of the template's declared UDP ports (`validatePlayerQuery`); the CRD bounds the port's range but can't see `spec.ports`, so a query aimed at a TCP port or an undeclared one is an `ERROR` (rule `template-schema-violation`) rather than a server that silently never reports a count.
+- Check `spec.srv` (`validateSRV`, spec 046): each entry needs an RFC 6335 service name, protocol `tcp` or `udp`, and a named `spec.ports` entry that is advertised and uses the same protocol (TCP when the port declares none); the `service` and `protocol` pair must be unique, at most 8 entries, priority and weight 0 to 65535. These are the checks the operator repeats before it publishes an SRV record, so a bad declaration is an `ERROR` (rule `template-schema-violation`) at authoring time instead of a record that is silently never published.
 
 ## Theme packages (`theme`)
 
