@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Modrinth searches the Modrinth v2 API (keyless). It suits Minecraft —
@@ -99,7 +101,10 @@ func (m *Modrinth) Search(ctx context.Context, q SearchQuery) ([]Project, error)
 }
 
 // Versions lists a project's versions, filtered to the active loader +
-// game version, newest first.
+// game version, newest first. Modrinth ignores the loaders parameter for
+// modpacks (it answers every version of the pack whatever loader is asked),
+// so for modpacks the loader is also checked here against each version's own
+// loaders list (spec 035 Q5).
 func (m *Modrinth) Versions(ctx context.Context, projectID string, f Filter) ([]Version, error) {
 	params := url.Values{}
 	if f.Loader != "" {
@@ -145,6 +150,11 @@ func (m *Modrinth) Versions(ctx context.Context, projectID string, f Filter) ([]
 
 	out := make([]Version, 0, len(raw))
 	for _, v := range raw {
+		if f.modpack() && f.Loader != "" && !slices.ContainsFunc(v.Loaders, func(l string) bool {
+			return strings.EqualFold(l, f.Loader)
+		}) {
+			continue
+		}
 		files := make([]File, 0, len(v.Files))
 		for _, fl := range v.Files {
 			files = append(files, File{
