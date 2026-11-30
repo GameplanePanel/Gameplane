@@ -13,7 +13,7 @@
 - [X] T001 valgul creates the repository `GameplanePanel/dns` (default branch `master`, rulesets copied from `GameplanePanel/tunnel`); sessions cannot create repositories. Blocks every `dns/` task.
 - [ ] T002 Scaffold `dns/`: `go.mod` (`module github.com/GameplanePanel/gameplane/dns`, go 1.27.0), `README.md`, `CLAUDE.md` and `AGENTS.md` modelled on `tunnel/CLAUDE.md`, `.github/workflows/ci.yaml` calling Gameplane's shared `go-component.yaml` pinned by SHA, `.testcoverage.yml` (threshold 80), `dependabot.yml`.
 - [X] T003 Add the submodule in Gameplane: `.gitmodules` entry `dns` with `component = true`, the path filters `hack/submodules.sh check` asks for, and `dns` in the split list of `hack/submodules.sh init`.
-- [ ] T004 [P] Add image targets `image-dns-hub` and `image-dns-manager` to `Makefile` (pattern of `image-tunnel-frp`, line 356), and both images to `.github/workflows/publish-edge.yaml` and `.github/workflows/release.yaml` with cosign signing like the tunnel images.
+- [X] T004 [P] Add image targets `image-dns-hub` and `image-dns-manager` to `Makefile` (pattern of `image-tunnel-frp`, line 356), and both images to `.github/workflows/publish-edge.yaml` and `.github/workflows/release.yaml` with cosign signing like the tunnel images.
 
 ## Phase 2: Foundational (blocks every story)
 

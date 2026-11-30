@@ -377,8 +377,8 @@ jobs:
           fi
           # One entry per leg of the images matrix above.
           count="$(grep -c '^    [a-z0-9-]*: sha256:' image-digests.yaml)"
-          if [ "$count" -ne 13 ]; then
-            echo "::error::image-digests.yaml lists ${count} images, expected 13"
+          if [ "$count" -ne 15 ]; then
+            echo "::error::image-digests.yaml lists ${count} images, expected 15"
             exit 1
           fi
           cat image-digests.yaml
