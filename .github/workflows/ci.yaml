@@ -218,6 +218,7 @@ jobs:
               - 'tunnel'
               - 'capture-sidecar'
               - 'sftp'
+              - 'dns'
               - 'hack/trivy-scan-images.sh'
               - 'hack/check-image-scan_test.sh'
             # Narrower than e2etree on purpose: this backs a job that only
@@ -252,6 +253,7 @@ jobs:
               - 'tunnel'
               - 'capture-sidecar'
               - 'sftp'
+              - 'dns'
               - '.gitmodules'
               - 'hack/submodules.sh'
               - 'hack/check-submodule-freshness.sh'
@@ -302,6 +304,7 @@ jobs:
               - 'tunnel'
               - 'capture-sidecar'
               - 'sftp'
+              - 'dns'
               - '.hadolint.yaml'
               - 'hack/check-hadolint_test.sh'
               - 'hack/testdata/hadolint/**'

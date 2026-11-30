@@ -333,17 +333,18 @@ lint-web: ## Run web linters
 IMAGES := operator api web agent telemetry-receiver sentinel mcp-server capture-sidecar sftp
 
 # The full set of image names `make images` builds, by their docker tag
-# names (not their Makefile target names — audit-syslog-bridge and the three
-# tunnel-* images use non-standard target names but standard tags). Kept in
+# names (not their Makefile target names — audit-syslog-bridge, the three
+# tunnel-* images and the two dns-* images use non-standard target names but
+# standard tags). Kept in
 # sync with `images`'s prerequisite list below; `dev-load` (F-255) loads
 # every name here so opt-in components (mcp-server, capture, quiesce/
 # sentinel, a tunnel relay, telemetry-receiver, the audit-syslog bridge)
 # work out of the box on a Kind dev cluster instead of silently failing to
 # pull their image.
-ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit
+ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit dns-hub dns-manager
 
 .PHONY: images
-images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit ## Build all container images
+images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit image-dns-hub image-dns-manager ## Build all container images
 
 # Pattern rule for standard-shaped images
 image-%: ## Build container image
@@ -371,6 +372,16 @@ image-tunnel-playit: ## Build tunnel-playit image
 	@hack/need.sh docker
 	@hack/submodules.sh ensure tunnel
 	docker build -t $(REGISTRY)/tunnel-playit:$(TAG) -f tunnel/Dockerfile.playit .
+
+image-dns-hub: ## Build dns-hub image
+	@hack/need.sh docker
+	@hack/submodules.sh ensure dns
+	docker build -t $(REGISTRY)/dns-hub:$(TAG) -f dns/Dockerfile.hub .
+
+image-dns-manager: ## Build dns-manager image
+	@hack/need.sh docker
+	@hack/submodules.sh ensure dns
+	docker build -t $(REGISTRY)/dns-manager:$(TAG) -f dns/Dockerfile.manager .
 
 # -------- codegen --------
 .PHONY: generate manifests module-schema module-pin
