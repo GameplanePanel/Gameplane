@@ -44,6 +44,17 @@ image:
   # Images selected by the source checkout's edge fallback always pull on start.
   pullPolicy: IfNotPresent
   pullSecrets: []
+  # Optional digest per first-party image, keyed by image name (operator, api,
+  # web, agent, sentinel, sftp, mcp-server, capture-sidecar, audit-syslog-bridge,
+  # telemetry-receiver, tunnel-frp, tunnel-tailscale, tunnel-playit). A listed
+  # image is referenced as {registry}/{name}@{digest} instead of by tag, so a
+  # moved or re-pushed tag cannot change what runs. Each release publishes a
+  # ready-made image-digests.yaml with every digest (pass it with -f). A full
+  # image override such as operator.agentImage wins over its entry here.
+  # Example:
+  #   digests:
+  #     operator: sha256:0123...   (64 hex characters)
+  digests: {}
 
 # CRD lifecycle. The chart installs and updates its CRDs with a hook Job that
 # runs `kubectl apply --server-side` over crd-manifests/ on pre-INSTALL and
@@ -1022,14 +1033,17 @@ defaultModuleSource:
     # Reference to a kubernetes.io/dockerconfigjson Secret in the operator
     # namespace for private registries. Leave empty for public registries.
     pullSecretName: ""
-    # Cosign signature verification (oci only). The official Gameplane
-    # module-signing public key (ECDSA P-256) ships below; set enabled: true
-    # (with type: oci) to refuse any official bundle not signed by the matching
-    # private key. Module-bundle verification is keyed and offline (no Rekor) by
-    # default. Keep this key byte-identical to signing/cosign.pub. See
-    # docs/module-authoring.md "Signing official bundles".
+    # Cosign signature verification (oci only). On by default: the operator
+    # refuses any official bundle that is not signed by the private key matching
+    # the official Gameplane module-signing public key (ECDSA P-256) below.
+    # Module-bundle verification is keyed and offline (no Rekor), so it works on
+    # air-gapped clusters. Set enabled: false only for a registry that holds
+    # unsigned bundles, such as a local development registry or a mirror copied
+    # without its signatures; a mirror that re-signs with its own key replaces
+    # cosignPublicKey instead. Keep this key byte-identical to signing/cosign.pub.
+    # See docs/module-authoring.md "Signing official bundles".
     verify:
-      enabled: false
+      enabled: true
       cosignPublicKey: |
         -----BEGIN PUBLIC KEY-----
         MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEptXw/hWES+fiWwez02SAqfPvvXzb
@@ -1093,9 +1107,11 @@ themes:
       - solarized
       - terminal-green
       - top-nav-blue
-    # Cosign signature verification (keyed, offline). Off by default, as for official modules.
+    # Cosign signature verification (keyed, offline). On by default, as for official modules:
+    # the API refuses any official theme that is not signed by the key below. Set enabled: false
+    # only for a mirror that holds unsigned copies.
     verify:
-      enabled: false
+      enabled: true
       # Keep this key byte-identical to signing/cosign.pub.
       cosignPublicKey: |
         -----BEGIN PUBLIC KEY-----
