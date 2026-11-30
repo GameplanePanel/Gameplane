@@ -1,0 +1,3 @@
+# Stricter checks on remote kubeconfigs, imported themes and module tooling
+
+Remote cluster kubeconfigs that set `proxy-url`, or point at a cloud metadata or link-local address, are now refused in every install, and remote-cluster connections refuse those addresses when they dial; private addresses and `insecure-skip-tls-verify` still work in the Helm install. Imported theme files go through the same custom CSS checks as the editor. `gp-module validate` refuses symbolic links and requires an https `homepage`, and `gp-module package --registry` refuses a module name or tag that is not a valid OCI reference part. Translations nested more than 32 levels deep are rejected. [PR #1199](https://github.com/GameplanePanel/Gameplane/pull/1199)
