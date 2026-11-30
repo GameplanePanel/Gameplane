@@ -17,9 +17,19 @@
 {{- $out | toJson -}}
 {{- end -}}
 
-{{- /* The namespace that holds credential Secrets and the Admin DNSRecordSet: the control-plane namespace the API and the operator already share. */ -}}
+{{- /* The namespace of the Admin DNSRecordSet: the control-plane namespace the API and the operator already share. */ -}}
 {{- define "gameplane.dnsNamespace" -}}
 {{- include "gameplane.operatorClusterCredentialsNamespace" . -}}
+{{- end -}}
+
+{{- /*
+The namespace of the DNS credential Secrets (provider credentials and TSIG keys): the control-plane
+namespace plus "-dns" (OD-10). The chart creates it and nothing else lives there, because a
+manager's Role can read every Secret of the namespace it is bound in. The name is a fixed
+convention, not a value: the API derives the same name for each cluster it writes zones to.
+*/ -}}
+{{- define "gameplane.dnsCredentialsNamespace" -}}
+{{- printf "%s-dns" (include "gameplane.dnsNamespace" .) -}}
 {{- end -}}
 
 {{- /*

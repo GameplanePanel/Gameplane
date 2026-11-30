@@ -72,14 +72,14 @@ Raised by planning (research.md R2). Each cluster runs its own operator today; a
 
 **Settled (valgul, decision card 2026-11-27):** A, "One hub per game cluster": each game cluster runs its own hub and managers from its chart; zones are set per cluster, and the dashboard can add one zone to several clusters at once.
 
-## OD-10: May DNS be enabled when the control-plane namespace holds other Secrets? (SETTLED: A, valgul 2026-12-01)
+## OD-10: Where do DNS credential Secrets live? (SETTLED: A, valgul 2026-12-01)
 
-Raised by the chart build (PR D). Each manager's Role can `get` every Secret in the control-plane namespace: Kubernetes RBAC cannot select Secrets by label, and the credential Secret names are chosen when an admin adds a zone. The manager itself only reads Secrets with the `gameplane.io/dns-credentials` label.
+Raised by the chart build (PR D). Each manager's Role can `get` every Secret in the namespace it is bound in: Kubernetes RBAC cannot select Secrets by label, and the credential Secret names are chosen when an admin adds a zone. The control-plane namespace is also the API's credential store (login providers, database key, remote cluster kubeconfigs), so DNS Secrets cannot share it.
 
-- A. The chart refuses `dns.enabled=true` unless the control-plane namespace is a dedicated one (not the release namespace, the agent CA namespace, the module namespace or a game namespace). An admin of a default install sets `operator.controlPlaneNamespace` first. (Recommended, and what the chart does today: a manager that is broken into reaches DNS credentials only.)
-- B. The chart allows any control-plane namespace. Simpler to turn on, but a manager's ServiceAccount can then read the other Gameplane Secrets in that namespace.
+- A. A namespace for DNS Secrets alone, created by the chart: the control-plane namespace plus `-dns`. The API stores provider credentials and TSIG keys there and the managers read them there; the Admin DNSRecordSet stays in the control-plane namespace. DNS turns on with default values. (Recommended: a manager that is broken into reaches DNS credentials only.)
+- B. DNS Secrets stay in the control-plane namespace, and every manager's ServiceAccount can read the other Secrets there.
 
-**Settled (valgul, decision card 2026-12-01):** A, "Yes, require a dedicated namespace": the chart refuses `dns.enabled=true` until the control-plane namespace is a dedicated one.
+**Settled (valgul, 2026-12-01):** A, "Yes, own DNS namespace". An earlier card the same day asked whether to require a dedicated control-plane namespace and was answered yes, but its premise was wrong (the namespace it called dedicated is the API's credential store); this entry replaces it. The name is a fixed convention, not a value, so the API can derive it for every cluster.
 
 ## Chart values that differ from contracts/helm-values.md as first written (PR D)
 

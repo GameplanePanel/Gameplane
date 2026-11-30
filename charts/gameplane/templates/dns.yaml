@@ -14,7 +14,8 @@
 {{- $dns := .Values.dns }}
 {{- $hub := $dns.hub | default dict }}
 {{- $ns := .Release.Namespace }}
-{{- $credNS := include "gameplane.dnsNamespace" . }}
+{{- $adminNS := include "gameplane.dnsNamespace" . }}
+{{- $credNS := include "gameplane.dnsCredentialsNamespace" . }}
 {{- $managers := include "gameplane.dnsManagers" . | fromJsonArray }}
 {{- $clusterID := include "gameplane.dnsClusterID" . }}
 {{- $networkPolicies := .Values.networkPolicies.enabled }}
@@ -22,6 +23,16 @@
 {{- $nativeAPI := and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.standalone) }}
 {{- $tlsChecksum := include (print .Template.BasePath "/dns-tls.yaml") . | sha256sum }}
 {{- $zoneDNSPort := 5353 }}
+# DNS Secrets only (OD-10): the provider credentials and TSIG keys the API writes and the
+# managers read. Kept on uninstall so a reinstall finds the zones' credentials again.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $credNS }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -94,7 +105,7 @@ spec:
           imagePullPolicy: {{ include "gameplane.dnsPullPolicy" (list . $hub.image) }}
           args:
             - --cluster-id={{ $clusterID }}
-            - --namespace={{ $credNS }}
+            - --namespace={{ $adminNS }}
             {{- range $provider := $managers }}
             - {{ printf "--manager-url=%s=https://gameplane-dns-%s.%s.svc:8443" $provider $provider $ns | quote }}
             {{- end }}
@@ -256,7 +267,8 @@ subjects:
     namespace: {{ $ns }}
 ---
 # Credential Secrets: get only (the manager reads the named Secret through an uncached
-# reader, so it never lists or watches), in the control-plane namespace and nowhere else.
+# reader, so it never lists or watches), in the DNS credentials namespace and nowhere else.
+# That namespace holds DNS Secrets only (OD-10), so this Role reaches nothing else.
 # RBAC cannot filter by label or by a name that is not known at install time, so the
 # label gameplane.io/dns-credentials={{ $provider }} is enforced in the manager when it reads.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -505,18 +517,39 @@ subjects:
     name: gameplane-api
     namespace: {{ $ns }}
 ---
-# Control-plane namespace: the Admin DNSRecordSet and the credential Secrets of provider zones.
-# Secrets are written (never listed) by name, so the verbs carry no list or watch.
+# Control-plane namespace: the Admin DNSRecordSet of each zone.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ .Release.Name }}-api-dns
-  namespace: {{ $credNS }}
+  namespace: {{ $adminNS }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["gameplane.local"]
     resources: [dnsrecordsets]
     verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-api-dns
+  namespace: {{ $adminNS }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns }
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-api
+    namespace: {{ $ns }}
+---
+# DNS credentials namespace: the provider credential and TSIG Secrets of the zones. They are
+# written (never listed) by name, so the verbs carry no list or watch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-api-dns-credentials
+  namespace: {{ $credNS }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, create, update, delete]
@@ -524,10 +557,10 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ .Release.Name }}-api-dns
+  name: {{ .Release.Name }}-api-dns-credentials
   namespace: {{ $credNS }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns-credentials }
 subjects:
   - kind: ServiceAccount
     name: gameplane-api

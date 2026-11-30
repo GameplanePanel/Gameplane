@@ -27,16 +27,15 @@
 {{- if not $enabled }}
 {{- fail "dns.enabled requires at least one manager: set dns.managers.<cloudflare|ovh|hetzner|rfc2136|zone>.enabled=true" }}
 {{- end }}
-{{- /* Credential Secrets sit in the control-plane namespace and each manager can read every Secret there. */}}
-{{- $credentials := include "gameplane.dnsNamespace" . }}
-{{- $protected := list .Release.Namespace (.Values.operator.agentCASecretNamespace | default .Release.Namespace) (.Values.operator.moduleNamespace | default .Release.Namespace) "default" "kube-system" "kube-public" "kube-node-lease" }}
-{{- if has $credentials $protected }}
-{{- fail (printf "dns.enabled needs a dedicated control-plane namespace for credential Secrets, and %q is shared with other Gameplane Secrets: set operator.controlPlaneNamespace (or api.credentialsNamespace) to a namespace that holds nothing else" $credentials) }}
+{{- /* The DNS credentials namespace is the control-plane namespace plus "-dns"; the chart creates it and it holds DNS Secrets only (OD-10). */}}
+{{- $credentials := include "gameplane.dnsCredentialsNamespace" . }}
+{{- if gt (len $credentials) 63 }}
+{{- fail (printf "dns.enabled: the DNS credentials namespace %q is longer than 63 characters; use a shorter control-plane namespace" $credentials) }}
 {{- end }}
-{{- range $game := include "gameplane.operatorGameNamespaces" . | fromJsonArray }}
-{{- if eq $game $credentials }}
-{{- fail (printf "dns.enabled: the control-plane namespace %q is also a game namespace" $credentials) }}
-{{- end }}
+{{- $taken := list .Release.Namespace (include "gameplane.dnsNamespace" .) (.Values.operator.agentCASecretNamespace | default .Release.Namespace) (.Values.operator.moduleNamespace | default .Release.Namespace) }}
+{{- $taken = concat $taken (include "gameplane.operatorGameNamespaces" . | fromJsonArray) }}
+{{- if has $credentials $taken }}
+{{- fail (printf "dns.enabled: the DNS credentials namespace %q is already used by Gameplane for something else; it must hold DNS Secrets only" $credentials) }}
 {{- end }}
 {{- range $image := list "image" "hub.image" }}
 {{- $cfg := $dns }}

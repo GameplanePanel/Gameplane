@@ -913,8 +913,9 @@ sftp:
 # DNSZone and DNSRecordSet objects and calls each enabled manager over HTTPS with mutual TLS
 # (TLS 1.3, port 8443); the chart generates the CA and the certificates. Each enabled manager is
 # its own Deployment with its own ServiceAccount, and only a manager can read credential Secrets
-# (the hub cannot read any). Credential Secrets live in the control-plane namespace, which must be
-# a dedicated one: the native API's generated <namespace>-credentials, or operator.controlPlaneNamespace.
+# (the hub cannot read any). Credential Secrets live in a namespace of their own that the chart
+# creates and keeps on uninstall: the control-plane namespace plus "-dns" (by default
+# <release namespace>-credentials-dns). Nothing else is stored there.
 dns:
   enabled: false
   # Stable identity of this cluster, written into the ownership marker of every record it
