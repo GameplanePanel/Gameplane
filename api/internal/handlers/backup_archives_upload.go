@@ -446,11 +446,16 @@ func (h *backupArchiveHandler) deleteRestore(ctx context.Context, k *kube.Client
 // confirmRestoreRequest is the body of POST /restores/{name}:confirm.
 type confirmRestoreRequest struct {
 	Generation int64 `json:"generation"`
+	// DropTopFolder is required when the archive has a top folder
+	// (status.upload.topFolder): true copies the folder's contents to the top
+	// of the data volume, false keeps the folder.
+	DropTopFolder *bool `json:"dropTopFolder,omitempty"`
 }
 
-// confirm handles POST /restores/{name}:confirm with {"generation": N}. It
-// succeeds only while the upload Restore waits in AwaitingConfirmation at
-// that generation.
+// confirm handles POST /restores/{name}:confirm with {"generation": N} and,
+// for an archive with a top folder, {"dropTopFolder": true|false}. It succeeds
+// only while the upload Restore waits in AwaitingConfirmation at that
+// generation.
 func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request) {
 	k, ok := resolveCluster(w, req, h.reg)
 	if !ok {
@@ -481,11 +486,25 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 		h.refuseMessage(w, req, auditPath, name, "not_ready", messages.New("server.restore.confirm.not_ready", nil))
 		return
 	}
+	// The choice belongs to an archive that has a top folder: it is required
+	// there and dropped anywhere else, so a stale client cannot set it.
+	dropTopFolder := body.DropTopFolder
+	if r.Status.Upload == nil || r.Status.Upload.TopFolder == "" {
+		dropTopFolder = nil
+	} else if dropTopFolder == nil {
+		h.refuseMessage(w, req, auditPath, name, "bad_request", messages.New("server.restore.confirm.top_folder_choice_required", nil))
+		return
+	}
 
 	if !h.auditOrFail(w, req, auditPath, name, "", http.StatusAccepted) {
 		return
 	}
-	if err := kube.ConfirmUploadRestore(req.Context(), k.Dynamic, ns, name, body.Generation); err != nil {
+	if dropTopFolder != nil {
+		err = kube.ConfirmUploadRestoreTopFolder(req.Context(), k.Dynamic, ns, name, body.Generation, *dropTopFolder)
+	} else {
+		err = kube.ConfirmUploadRestore(req.Context(), k.Dynamic, ns, name, body.Generation)
+	}
+	if err != nil {
 		if apierrors.IsConflict(err) {
 			h.correct(req, auditPath, name, "not_ready", http.StatusConflict)
 			httperr.WriteMessage(w, req, messages.New("server.restore.confirm.not_ready", nil))

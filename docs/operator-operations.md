@@ -384,7 +384,10 @@ file that looks complete.
 against the server: the game and template must match, and every volume the
 server uses must be present. A plain archive (for example a world copied from
 another host) needs you to confirm the game, and Gameplane then cannot check its
-contents beyond the safety checks. Warnings (an older game version, or zip file
+contents beyond the safety checks. When every file of a plain archive sits in
+one folder (a zipped `world` folder, for example), the review step names that
+folder and asks where the files go: keep the folder on the data volume, or use
+only its contents. Nothing is chosen for you. Warnings (an older game version, or zip file
 permissions reset to the server's defaults) appear before you confirm.
 
 The file is received onto a temporary staging volume and unpacked there. Nothing

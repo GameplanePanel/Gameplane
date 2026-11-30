@@ -9,7 +9,7 @@ Manual walk for valgul on a dev cluster (`make dev-up`) once the implementation 
 5. **CSI**: a volume-snapshot backup shows no Download action.
 6. **Upload restore (Gameplane archive)**: delete the world on `mc2`; `mc2` → Backups → Upload backup → pick the `.tar.gz` from step 2 → check summary shows `mc`, game version → Confirm → `mc2` restarts with `mc`'s world. No new entry in `mc2`'s backup list.
 7. **Wrong game**: upload the same file on `vh` → refused before `vh` stops, naming both games.
-8. **Plain archive**: zip a world folder by hand, upload on `mc2` with "not a Gameplane archive" and game Minecraft Java → warning shown → Confirm → world present; permissions reset note shown for zip.
+8. **Plain archive**: zip a world folder by hand, upload on `mc2` with "not a Gameplane archive" and game Minecraft Java → warning shown → the review step names the top folder (`world`) and asks where the files go → choose **Keep the folder** → Confirm → `/data/world` present; permissions reset note shown for zip. Repeat with **Use the folder's contents**: the world's files land directly in `/data`.
 9. **Unsafe archive**: upload a tar.gz with `../evil` → rejected, `mc2` untouched and still running.
 10. **Interrupted upload**: start a large upload, close the tab → Restore ends Failed, `mc2` unchanged and still running, staging PVC gone (`kubectl get pvc -n games`).
 11. **No storage class**: on a cluster without a default class and `backups.uploadStagingStorageClass` unset → upload refused before the server stops, naming the Helm value.

@@ -846,6 +846,8 @@ export interface RestoreUploadSpec {
   format: ArchiveFormat;
   declaredBytes: number;
   confirmedTemplate?: string;
+  // The user's choice for status.upload.topFolder: true uses the folder's contents.
+  dropTopFolder?: boolean;
   confirmed?: boolean;
 }
 
@@ -869,6 +871,8 @@ export interface RestoreUploadStatus {
   kind?: "gameplane" | "plain";
   manifest?: ArchiveManifestSummary;
   unpackedBytes?: number;
+  // The one folder that holds every file of a plain archive, when there is one.
+  topFolder?: string;
   warnings?: string[];
 }
 

@@ -58,6 +58,9 @@ type UnpackResult struct {
 	Volumes []string
 	// ZipPermissionsReset is true when zip entry permissions were replaced.
 	ZipPermissionsReset bool
+	// TopFolder is the single top-level folder every entry of a plain archive
+	// sits under, or "". It is kept in the unpacked tree.
+	TopFolder string
 }
 
 // entryKind classifies one archive entry.
@@ -95,7 +98,9 @@ type entryStream interface {
 //
 // A Gameplane archive (its first entry is the manifest) is laid out as
 // volumes/<name>/ per its manifest. Any other archive is placed under
-// volumes/data/, with one wrapping folder stripped when every entry shares it.
+// volumes/data/ exactly as archived. When every entry of such an archive sits
+// under one top folder, the result names it: the user chooses before the copy
+// whether that folder or its contents fill the data volume.
 func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) {
 	if opts.MaxBytes <= 0 {
 		return UnpackResult{}, errors.New("unpack size limit must be positive")
@@ -143,6 +148,7 @@ func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) 
 		UnpackedBytes:       x.written,
 		Volumes:             volumeDirs(root, sc, lay),
 		ZipPermissionsReset: opts.Format == "zip",
+		TopFolder:           sc.wrapper,
 	}
 	return res, nil
 }
@@ -222,12 +228,10 @@ type layout struct {
 	legacy    bool
 	// folders lists the capture format 2 volume folders ("volumes/<name>").
 	folders []string
-	// strip is the wrapping folder removed from plain archive names.
-	strip string
 }
 
 func newLayout(sc scanResult) layout {
-	l := layout{plain: sc.kind == kindPlain, strip: sc.wrapper}
+	l := layout{plain: sc.kind == kindPlain}
 	if sc.kind != kindGameplane {
 		return l
 	}
@@ -256,14 +260,7 @@ func (l layout) dest(name string, dir bool) (string, bool, error) {
 		}
 		dst = d
 	} else {
-		switch {
-		case l.strip != "" && name == l.strip:
-			return "", false, nil
-		case l.strip != "" && strings.HasPrefix(name, l.strip+"/"):
-			dst = path.Join("volumes", plainVolume, strings.TrimPrefix(name, l.strip+"/"))
-		default:
-			dst = path.Join("volumes", plainVolume, name)
-		}
+		dst = path.Join("volumes", plainVolume, name)
 	}
 	if !dir && (dst == "volumes" || path.Dir(dst) == "volumes") {
 		return "", false, fmt.Errorf("entry %q must be a directory", name)
