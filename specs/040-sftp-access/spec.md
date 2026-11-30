@@ -92,7 +92,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 
 **Why this priority**: Replacing a world or a broken config is safest while the game is not running, and today it needs the game running. P2 because P1 already covers running servers.
 
-**Independent Test**: Stop server A. Open its folder over SFTP: files list within the readiness bound, no player port opens and A stays stopped. Upload a file, wait past the idle time: the file-only pod is gone. Open A again, then start A from the dashboard: the SFTP session gets "server is starting", and A starts with the uploaded file in place.
+**Independent Test**: Stop server A. Open its folder over SFTP: files list within the readiness bound, no player port opens and A stays stopped. Upload a file, wait past the idle time: the file-only pod is gone. Open A again, then start A from the dashboard: the SFTP session gets "server not available, try again", and A starts with the uploaded file in place.
 
 **Acceptance Scenarios**:
 
@@ -152,7 +152,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 - **FR-013**: When a server is stopped or asleep, opening its folder (or logging in to it directly) MUST make its files available through a short-lived file-only pod that the operator runs with the server's volumes and the agent's file API only: no game process, no console, no game ports (OD-4).
 - **FR-013a**: File access MUST NOT wake or start the game server, and the file-only pod MUST NOT be reachable by players.
 - **FR-013b**: The file-only pod MUST be removed after a configurable idle time with no file operation (default proposed in planning), and at once when the server is deleted.
-- **FR-013c**: Starting or waking the server MUST end file-only access first: open transfers to that server fail with a clear "server is starting" error, and the game pod starts only after the file-only pod is gone, so the two never mount the volumes at the same time.
+- **FR-013c**: Starting or waking the server MUST end file-only access first: open transfers to that server fail with the retry error "server not available, try again", and the game pod starts only after the file-only pod is gone, so the two never mount the volumes at the same time.
 - **FR-013d**: The dashboard Files tab MUST use the same file-only access for a stopped or asleep server, so it behaves like SFTP.
 - **FR-013e**: Waiting for a file-only pod MUST NOT hang a client: if it is not ready within a bounded time, the operation fails with a clear "files are starting, try again" error.
 

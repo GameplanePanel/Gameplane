@@ -6,36 +6,37 @@ Manual validation on a dev cluster once every delivery PR in [plan.md](plan.md) 
 
 - `make dev-up` cluster with images from `make images` loaded (`make dev-load`), including `sftp` and the `sftp/` submodule initialised (`hack/submodules.sh init`).
 - An OpenSSH `sftp` client; optionally FileZilla or WinSCP for the GUI checks.
-- Three dashboard users: `admin`, `alice` (role with `servers:read` + `servers:write` on `gameplane-games`), `bob` (`servers:read` only). Two servers in `gameplane-games`: `survival` and `creative`, and one server `lobby` in a second games namespace `events` that only `alice` can read.
+- Three dashboard users: `admin`, `alice` (role with `servers:read` + `servers:write` on `gameplane-games`), `bob` (`servers:read` only). Two servers in `gameplane-games`: `survival` and `creative`, and one server `lobby` in a second games namespace `events` that only `alice` can read. Create `events` first and install with `operator.gameNamespaces={events}` and `nativeRBAC.additionalAPIGameNamespaces={events}`, so the operator manages it and the API may act in it.
+- The commands below assume the release `gameplane` in namespace `gameplane-system`.
 
 ## 1. Off by default (US4, SC-007)
 
 ```sh
-helm template charts/gameplane | grep -c 'gameplane-sftp'   # expect 0
+helm template gameplane charts/gameplane | grep -c 'name: gameplane-sftp'   # expect 0
 ```
 
-Expected: no SFTP Deployment, Service, Secret or NetworkPolicy; the profile page shows no SFTP section.
+Expected: no SFTP Deployment, Service, Secret or NetworkPolicy. The API's Role that may read the host key Secret (`gameplane-api-sftp-host-key`) is always rendered and is not counted. In the dashboard, Settings → SFTP still opens, with the note "SFTP is not enabled on this cluster" and no address, port or host key; keys and the password can be managed there.
 
 ## 2. Enable SFTP
 
 ```sh
-helm upgrade gameplane charts/gameplane --reuse-values \
-  --set sftp.enabled=true --set sftp.serviceType=NodePort --set sftp.port=2222
-kubectl -n gameplane get secret gameplane-sftp-host-key
+helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values \
+  --set sftp.enabled=true --set sftp.serviceType=NodePort --set sftp.nodePort=30222
+kubectl -n gameplane-system get secret gameplane-sftp-host-key
 ```
 
-Expected: the SFTP pod is Ready; restarting it (`kubectl rollout restart deploy/gameplane-sftp`) keeps the same host key fingerprint (US4 scenario 2).
+Expected: the SFTP pod is Ready; restarting it (`kubectl -n gameplane-system rollout restart deploy/gameplane-sftp`) keeps the same host key fingerprint (US4 scenario 2). Clients connect to the node port (`30222` below); `sftp.port` (default `2222`) is the port inside the cluster.
 
 ## 3. Credentials (US3)
 
-As `alice` in the dashboard: profile → SFTP. Check the address, port, both username forms and the host key fingerprint are shown. Add an SSH public key; generate a password with length 32 and copy it (shown once). As `bob`, generate a password only.
+As `alice` in the dashboard: Settings → SFTP. Check the address, port, both username forms and the host key fingerprint are shown. Add an SSH public key; generate a password with length 32 and copy it (shown once). As `bob`, generate a password only.
 
 Expected: the stored password is never shown again; regenerating makes the old one fail at the next login.
 
 ## 4. Browse, download, resume (US1)
 
 ```sh
-sftp -P 2222 alice@<node-ip>
+sftp -P 30222 alice@<node-ip>
 sftp> ls                      # survival  creative  _namespaces
 sftp> ls _namespaces/events   # lobby
 sftp> get survival/world.zip  # interrupt with Ctrl-C half way, then:
@@ -47,9 +48,9 @@ Expected: `bob` sees only `survival` and `creative`; dotfiles never appear; the 
 ## 5. Per-server login (OD-3)
 
 ```sh
-sftp -P 2222 'alice+survival@<node-ip>'      # lands in survival's files
-sftp -P 2222 'alice+events/lobby@<node-ip>'  # lands in lobby's files
-sftp -P 2222 'bob+events/lobby@<node-ip>'    # fails like a wrong password
+sftp -P 30222 'alice+survival@<node-ip>'      # lands in survival's files
+sftp -P 30222 'alice+events/lobby@<node-ip>'  # lands in lobby's files
+sftp -P 30222 'bob+events/lobby@<node-ip>'    # fails like a wrong password
 ```
 
 ## 6. Upload, rename, delete, permissions (US2)
@@ -70,9 +71,9 @@ Upload a 1 GiB file in the Files tab. Expected: per-file progress and a working 
 
 ## 8. Stopped and sleeping servers (US5)
 
-1. Stop `survival` in the dashboard. In `sftp`, `ls survival`: files appear within the readiness bound; `kubectl get pods -l app.kubernetes.io/name=gameplane-files` shows one pod; `survival` stays stopped and no player port opens.
+1. Stop `survival` in the dashboard. In `sftp`, `ls survival`: files appear within the readiness bound; `kubectl -n gameplane-games get pods -l app.kubernetes.io/name=gameplane-files` shows one pod; `survival` stays stopped and no player port opens.
 2. Leave it idle past `operator.filesIdleTimeout`: the file-only pod is gone.
-3. Open `survival` again, then start it from the dashboard: the SFTP session gets "server is starting"; the game pod starts only after the file-only pod is deleted.
+3. Open `survival` again, then start it from the dashboard: the next SFTP operation fails with "server not available, try again" until the game pod is up; the game pod starts only after the file-only pod is deleted.
 4. Let `creative` fall asleep, then `ls creative`: it is not woken.
 
 ## 9. Revocation (US3, SC-006)

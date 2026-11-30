@@ -215,8 +215,8 @@ is not woken up by browsing its files.
 
 - The first `ls` may take up to a minute while the pod starts. If the pod does
   not come up in time, the request fails and you can retry.
-- If you start the server while files are open, the SFTP session reports that
-  the server is starting. The game starts after the file-only pod is removed.
+- If you start the server while files are open, file operations fail with
+  "server not available, try again" until the game is up. The game starts after the file-only pod is removed.
 - The file-only pod is removed after `operator.filesIdleTimeout` (default
   `10m`) without file access.
 
