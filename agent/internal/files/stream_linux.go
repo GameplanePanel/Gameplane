@@ -84,10 +84,6 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 	}
 	defer closeFD(dirFD)
 
-	free, err := h.free(dirFD)
-	if err != nil {
-		return err
-	}
 	// A length of 0 is a known, empty body; only a negative length is unknown.
 	known := contentLength >= 0
 	// offset is non-negative (checked by stream).
@@ -99,12 +95,12 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 	if known {
 		// offset is non-negative and offset+contentLength at most maxUploadBytes
 		// (checked by stream), so the sum is non-negative.
-		res, err = h.reserve(offset+contentLength, free)
+		res, err = h.reserve(dirFD, offset+contentLength)
 		if err != nil {
 			return err
 		}
 		defer res.release()
-	} else if err := h.checkHeadroom(free, prefix); err != nil {
+	} else if err := h.checkHeadroom(dirFD, prefix); err != nil {
 		return err
 	}
 
@@ -135,10 +131,12 @@ type reservation struct {
 	left uint64
 }
 
-// reserve claims need bytes on a volume whose free space is free. It refuses
-// with errNoSpace when need does not fit beside the bytes other uploads have
-// reserved. The claim is held until the reservation is released.
-func (h *handler) reserve(need int64, free uint64) (*reservation, error) {
+// reserve claims need bytes on the volume of dirFD. It refuses with errNoSpace
+// when need does not fit beside the bytes other uploads have reserved. The free
+// space is read while reserveMu is held, so no other upload can consume its
+// claim between the reading and this claim. The claim is held until the
+// reservation is released.
+func (h *handler) reserve(dirFD int, need int64) (*reservation, error) {
 	// need is never negative; a zero claim always fits.
 	var n uint64
 	if need > 0 {
@@ -146,6 +144,10 @@ func (h *handler) reserve(need int64, free uint64) (*reservation, error) {
 	}
 	h.reserveMu.Lock()
 	defer h.reserveMu.Unlock()
+	free, err := h.free(dirFD)
+	if err != nil {
+		return nil, err
+	}
 	if n > availableBytes(free, h.reserved) {
 		return nil, errNoSpace
 	}
@@ -183,14 +185,19 @@ func (w *consumingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// checkHeadroom refuses an unknown-length upload while the free space beyond
-// the reservations of other uploads is below streamHeadroomBytes plus prefix.
-// prefix is the resume offset: its bytes are copied onto the volume before the
-// body, so they count on top of the floor. A caller whose prefix is already on
-// disk passes 0.
-func (h *handler) checkHeadroom(free, prefix uint64) error {
+// checkHeadroom refuses an unknown-length upload while the free space of the
+// volume of dirFD, beyond the reservations of other uploads, is below
+// streamHeadroomBytes plus prefix. prefix is the resume offset: its bytes are
+// copied onto the volume before the body, so they count on top of the floor. A
+// caller whose prefix is already on disk passes 0. The free space is read while
+// reserveMu is held, like reserve.
+func (h *handler) checkHeadroom(dirFD int, prefix uint64) error {
 	h.reserveMu.Lock()
 	defer h.reserveMu.Unlock()
+	free, err := h.free(dirFD)
+	if err != nil {
+		return err
+	}
 	if availableBytes(free, h.reserved) < streamHeadroomBytes+prefix {
 		return errNoSpace
 	}
@@ -218,11 +225,7 @@ type spaceGuard struct {
 
 func (g *spaceGuard) Read(p []byte) (int, error) {
 	if g.read >= g.next {
-		free, err := g.h.free(g.dirFD)
-		if err != nil {
-			return 0, err
-		}
-		if err := g.h.checkHeadroom(free, 0); err != nil {
+		if err := g.h.checkHeadroom(g.dirFD, 0); err != nil {
 			return 0, err
 		}
 		g.next = g.read + streamRecheckBytes

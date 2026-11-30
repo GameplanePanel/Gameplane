@@ -90,13 +90,13 @@ func TestStoreStream_KnownBodyLongerThanClaimDrainsReservation(t *testing.T) {
 // Consuming past a claim takes only what the claim holds, so another upload's
 // reservation is not touched. Covers: stream_linux.go 153-154 directly.
 func TestReservation_ConsumeBeyondClaimLeavesOthersAlone(t *testing.T) {
-	h := &handler{}
-	other, err := h.reserve(3, 100)
+	h := &handler{freeBytes: func(int) (uint64, error) { return 100, nil }}
+	other, err := h.reserve(-1, 3)
 	if err != nil {
 		t.Fatalf("reserve other: %v", err)
 	}
 	defer other.release()
-	res, err := h.reserve(5, 100)
+	res, err := h.reserve(-1, 5)
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
@@ -143,13 +143,13 @@ func TestAvailableBytes_ReservedAtOrAboveFreeIsZero(t *testing.T) {
 // with errNoSpace and leaves no file behind. Covers: stream_linux.go 194-195
 // through reserve.
 func TestReserve_RefusesWhenReservedFillsFree(t *testing.T) {
-	h := &handler{}
-	first, err := h.reserve(100, 100)
+	h := &handler{freeBytes: func(int) (uint64, error) { return 100, nil }}
+	first, err := h.reserve(-1, 100)
 	if err != nil {
 		t.Fatalf("reserve first: %v", err)
 	}
 	defer first.release()
-	if _, err := h.reserve(1, 100); !errors.Is(err, errNoSpace) {
+	if _, err := h.reserve(-1, 1); !errors.Is(err, errNoSpace) {
 		t.Fatalf("reserve error = %v, want errNoSpace", err)
 	}
 }
@@ -160,7 +160,7 @@ func TestReserve_RefusesWhenReservedFillsFree(t *testing.T) {
 func TestStoreStream_UnknownLengthRefusedWhenReservedFillsFree(t *testing.T) {
 	h, root, _ := raceHandler(t)
 	h.freeBytes = func(int) (uint64, error) { return 100, nil }
-	held, err := h.reserve(100, 100)
+	held, err := h.reserve(-1, 100)
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}

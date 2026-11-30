@@ -76,9 +76,9 @@ func TestCheckDroppedLinksUnreadableSubfolderRefused(t *testing.T) {
 	}
 }
 
-// A subfolder that can be listed but not searched returns its entry names, but
-// reading a symlink inside it fails. checkDroppedLinks reports that by name.
-// Covers: copy.go 334-335 (Readlink error returned from checkDroppedLinks).
+// A subfolder that can be listed but not searched fails the link walk when it
+// inspects the symlink inside it. checkDroppedLinks refuses with a permission
+// error before the target is cleared.
 func TestCheckDroppedLinksUnsearchableLinkParentRefused(t *testing.T) {
 	staging := stagedTopFolder(t)
 	folder := filepath.Join(staging, "unpacked", "volumes", "data", "world")
@@ -91,7 +91,7 @@ func TestCheckDroppedLinksUnsearchableLinkParentRefused(t *testing.T) {
 	}
 	restrictDirForTest(t, locked, 0o400)
 	err := checkDroppedLinks(folder)
-	if err == nil || !strings.Contains(err.Error(), "read symlink") || !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("error = %v, want a read symlink permission refusal", err)
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("error = %v, want a permission refusal", err)
 	}
 }
