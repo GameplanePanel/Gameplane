@@ -309,7 +309,7 @@ describe("ZoneList", () => {
     renderWithQuery(<ZoneList />);
     expect(await screen.findByRole("list", { name: "DNS zones" })).toBeInTheDocument();
     expect(screen.queryByRole("grid")).toBeNull();
-    expect(screen.getByText("Provider · Cloudflare · local")).toBeInTheDocument();
+    expect(screen.getAllByText("Provider · Cloudflare · local")).toHaveLength(2);
     expect(screen.getByText("12 records · synced 2m ago")).toBeInTheDocument();
     expect(screen.getByText("Hosted by Gameplane · local")).toBeInTheDocument();
     expect(screen.getByText("0 records · never synced")).toBeInTheDocument();
