@@ -72,6 +72,17 @@
 - [X] T037 User docs page for backup download and upload on the website (`GameplanePanel/website`, docs collection), then bump the `website` pointer; split from T033, which covered the in-repo docs (`docs/operator-operations.md`). Done: GameplanePanel/website#45 (page `backup-archives`), `website` pointer bumped in the same PR as this tick.
 - [ ] T036 valgul's quickstart walk (`quickstart.md`), then archive the folder to `specs/done_041-downloadable-backup-archives` (core rule 16).
 
+## Phase 6: Walk fixes (added 2026-11-30)
+
+The quickstart walk (T036, round 2) found that a zipped `world/` folder landed directly in `/data`. The maintainer chose to let the user decide at the review step (FR-010a). This replaces the "strip one wrapping folder" part of T022.
+
+- [X] T038 [US2] `agent/internal/archive`: keep the top folder when unpacking a plain archive, report it as `topFolder` in the receive summary, and accept `ARCHIVE_COPY_DROP_TOP_FOLDER` in copy mode; tests.
+- [X] T039 [US2] `Restore` fields `status.upload.topFolder` and `spec.upload.dropTopFolder` (CEL: fixed once confirmed), codegen; operator sets the status field and passes the choice to the copy Pod; tests.
+- [X] T040 [US2] API confirm route takes `dropTopFolder`, required when the archive has a top folder; message `server.restore.confirm.top_folder_choice_required`; tests.
+- [X] T041 [US2] Design the review step variant in `design.fig` (two choices, none preselected, Confirm disabled until one is chosen) and export.
+- [X] T042 [US2] Dashboard review step shows the folder and the two choices; `confirmRestore` sends the choice; tests.
+- [X] T043 [P] Docs (`docs/operator-operations.md`, module `specs.md` files) and changelog entry.
+
 ## Dependencies
 
 - T004 blocks T008, T013, T024. T005 blocks T020, T031. T006 and T007 block T011, T012, T022, T023.

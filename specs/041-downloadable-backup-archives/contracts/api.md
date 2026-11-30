@@ -28,7 +28,7 @@ Permission: `backups:restore` (OD-6). Query: `server` (required), `format=tar.gz
 
 ## `POST /restores/{name}:confirm`
 
-Permission: `backups:restore`. Body `{"generation": <observed generation>}`. 409 unless phase `AwaitingConfirmation` and generation matches. Sets `spec.upload.confirmed=true`.
+Permission: `backups:restore`. Body `{"generation": <observed generation>}`, plus `"dropTopFolder": true|false` when `status.upload.topFolder` is set (400 `server.restore.confirm.top_folder_choice_required` without it; ignored otherwise). 409 unless phase `AwaitingConfirmation` and generation matches. Sets `spec.upload.confirmed=true` and the choice in one patch.
 
 ## `GET /restores/{name}`
 
@@ -38,7 +38,7 @@ Existing generic route; now includes `status.upload` (kind, manifest summary, un
 
 - `backupDownloadURL(cluster, ns, name, format)`: link target for a plain browser download (cookie auth, `credentials: "include"` as today).
 - `uploadRestore(cluster, ns, server, file, {format, template?}, onProgress)`: XHR with upload progress (fetch has none).
-- `confirmRestore(cluster, ns, name, generation)`.
+- `confirmRestore(cluster, ns, name, generation, dropTopFolder?)`.
 
 ## Worker endpoints (in-cluster only, mTLS with the agent CA)
 
