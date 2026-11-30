@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 12ca46b050300f314891fb1e2bcdd06d44a8a9c140e31d52e0c5f16495f79590
+    gameplane.local/crd-bundle-sha256: 5417c371cbe797ff9e41b50e395d411af90c66308ef6f33773738b9a1d044370
     controller-gen.kubebuilder.io/version: v0.22.0
   name: modules.gameplane.local
 spec:

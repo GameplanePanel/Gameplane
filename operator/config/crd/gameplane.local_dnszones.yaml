@@ -1,0 +1,410 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: dnszones.gameplane.local
+spec:
+  group: gameplane.local
+  names:
+    kind: DNSZone
+    listKind: DNSZoneList
+    plural: dnszones
+    shortNames:
+    - dnsz
+    singular: dnszone
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.zone
+      name: Zone
+      type: string
+    - jsonPath: .spec.kind
+      name: Kind
+      type: string
+    - jsonPath: .spec.provider
+      name: Provider
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          DNSZone is a cluster-scoped zone Gameplane may publish DNS records into.
+          The DNS hub reconciles it; the API creates it on behalf of an administrator.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              Spec is required, so the immutable zone and kind always have an old
+              value to be compared with.
+            properties:
+              credentialsSecretRef:
+                description: |-
+                  CredentialsSecretRef names a Secret in the release namespace labelled
+                  gameplane.io/dns-credentials=<provider>. Used when Kind=Provider.
+                maxLength: 253
+                type: string
+              defaultTTL:
+                default: 300
+                description: DefaultTTL is the TTL in seconds for records that do
+                  not set one.
+                format: int32
+                maximum: 86400
+                minimum: 60
+                type: integer
+              hosted:
+                description: Hosted holds the settings of a Hosted zone.
+                properties:
+                  nameservers:
+                    description: Nameservers are the secondaries' host names, published
+                      as NS records.
+                    items:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                  secondaries:
+                    description: Secondaries are the transfer clients allowed to pull
+                      the zone.
+                    items:
+                      description: DNSZoneSecondary is a secondary name server allowed
+                        to transfer a hosted zone.
+                      properties:
+                        address:
+                          description: Address is the source CIDR the secondary transfers
+                            from.
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                        tsigSecretRef:
+                          description: 'TSIGSecretRef names a Secret holding the TSIG
+                            key (keys: name, algorithm, secret).'
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                      required:
+                      - address
+                      - tsigSecretRef
+                      type: object
+                    maxItems: 16
+                    type: array
+                  soa:
+                    description: SOA is the start-of-authority record of the zone.
+                    properties:
+                      expire:
+                        description: Expire is the SOA expire interval in seconds.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      minimum:
+                        description: Minimum is the SOA negative-caching TTL in seconds.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      mname:
+                        description: MName is the primary name server host name in
+                          the SOA record.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      refresh:
+                        description: Refresh is the SOA refresh interval in seconds.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      retry:
+                        description: Retry is the SOA retry interval in seconds.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      rname:
+                        description: RName is the responsible mailbox in DNS form
+                          (dots instead of @).
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - expire
+                    - minimum
+                    - mname
+                    - refresh
+                    - retry
+                    - rname
+                    type: object
+                required:
+                - nameservers
+                - soa
+                type: object
+              kind:
+                description: |-
+                  Kind is Provider (an external provider hosts the zone) or Hosted
+                  (Gameplane serves it from a hidden primary). Immutable.
+                enum:
+                - Provider
+                - Hosted
+                type: string
+              paused:
+                description: Paused stops every change to the zone while leaving its
+                  records in place.
+                type: boolean
+              provider:
+                description: Provider is the adapter used when Kind=Provider.
+                enum:
+                - cloudflare
+                - ovh
+                - hetzner
+                - rfc2136
+                type: string
+              zone:
+                description: Zone is the zone apex as an FQDN without a trailing dot.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                type: string
+            required:
+            - kind
+            - zone
+            type: object
+            x-kubernetes-validations:
+            - message: zone is immutable
+              rule: self.zone == oldSelf.zone
+            - message: kind is immutable
+              rule: self.kind == oldSelf.kind
+            - message: hosted is required when kind is Hosted and forbidden otherwise
+              rule: (self.kind == 'Hosted') == has(self.hosted)
+            - message: provider and credentialsSecretRef are required when kind is
+                Provider
+              rule: self.kind != 'Provider' || (has(self.provider) && has(self.credentialsSecretRef)
+                && size(self.credentialsSecretRef) > 0)
+            - message: provider and credentialsSecretRef are forbidden when kind is
+                Hosted
+              rule: self.kind != 'Hosted' || (!has(self.provider) && !has(self.credentialsSecretRef))
+          status:
+            description: DNSZoneStatus is the observed state of a DNSZone.
+            properties:
+              conditions:
+                description: Conditions carry structured state transitions.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              journal:
+                description: Journal holds the last 20 serial changes for IXFR (Hosted
+                  zones only).
+                items:
+                  description: DNSZoneJournalEntry records the record changes applied
+                    at one serial.
+                  properties:
+                    added:
+                      description: Added lists the records added at this serial.
+                      items:
+                        description: 'DNSRecord is one resource record set: a name,
+                          a type, a TTL and its values.'
+                        properties:
+                          name:
+                            description: |-
+                              Name is the owner name as an FQDN without a trailing dot. A leading
+                              underscore label (for example _minecraft._tcp.play.example.com) is allowed.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^(_?[a-z0-9]([-a-z0-9_]{0,61}[a-z0-9])?)(\.[a-z0-9_]([-a-z0-9_]{0,61}[a-z0-9])?)*$
+                            type: string
+                          ttl:
+                            description: TTL is the time to live in seconds.
+                            format: int32
+                            maximum: 86400
+                            minimum: 60
+                            type: integer
+                          type:
+                            description: Type is the record type.
+                            enum:
+                            - A
+                            - AAAA
+                            - CNAME
+                            - MX
+                            - TXT
+                            - SRV
+                            - CAA
+                            - NS
+                            type: string
+                          values:
+                            description: Values are the record data. SRV values are
+                              "priority weight port target".
+                            items:
+                              maxLength: 1024
+                              type: string
+                            maxItems: 32
+                            minItems: 1
+                            type: array
+                        required:
+                        - name
+                        - ttl
+                        - type
+                        - values
+                        type: object
+                      type: array
+                    removed:
+                      description: Removed lists the records removed at this serial.
+                      items:
+                        description: 'DNSRecord is one resource record set: a name,
+                          a type, a TTL and its values.'
+                        properties:
+                          name:
+                            description: |-
+                              Name is the owner name as an FQDN without a trailing dot. A leading
+                              underscore label (for example _minecraft._tcp.play.example.com) is allowed.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^(_?[a-z0-9]([-a-z0-9_]{0,61}[a-z0-9])?)(\.[a-z0-9_]([-a-z0-9_]{0,61}[a-z0-9])?)*$
+                            type: string
+                          ttl:
+                            description: TTL is the time to live in seconds.
+                            format: int32
+                            maximum: 86400
+                            minimum: 60
+                            type: integer
+                          type:
+                            description: Type is the record type.
+                            enum:
+                            - A
+                            - AAAA
+                            - CNAME
+                            - MX
+                            - TXT
+                            - SRV
+                            - CAA
+                            - NS
+                            type: string
+                          values:
+                            description: Values are the record data. SRV values are
+                              "priority weight port target".
+                            items:
+                              maxLength: 1024
+                              type: string
+                            maxItems: 32
+                            minItems: 1
+                            type: array
+                        required:
+                        - name
+                        - ttl
+                        - type
+                        - values
+                        type: object
+                      type: array
+                    serial:
+                      description: Serial is the zone serial this change produced.
+                      format: int64
+                      type: integer
+                  required:
+                  - serial
+                  type: object
+                maxItems: 20
+                type: array
+              lastSyncTime:
+                description: LastSyncTime is when the hub last reconciled the zone
+                  with its manager.
+                format: date-time
+                type: string
+              message:
+                description: Message is a human-readable detail for State.
+                maxLength: 512
+                type: string
+              ownedRecords:
+                description: OwnedRecords is the number of records Gameplane currently
+                  owns in the zone.
+                format: int32
+                type: integer
+              serial:
+                description: Serial is the current zone serial (Hosted zones only).
+                format: int64
+                type: integer
+              state:
+                description: State is the connection state of the zone.
+                enum:
+                - Connected
+                - ManagerUnreachable
+                - CredentialsRejected
+                - ZoneNotFound
+                - NoWritePermission
+                - Pending
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -128,6 +128,10 @@ var rows = []row{
 	{types: []string{"Healthy"}, reason: "Failed", english: "The server failed.", description: "Healthy condition when the server has failed."},
 	{types: []string{"Healthy"}, reason: "Unknown", english: "The state of the server is not known yet.", description: "Healthy condition before the operator has observed the server."},
 
+	// GameServer: DNSPublished (DNS record managers, spec 046)
+	{types: []string{"DNSPublished"}, reason: "Published", english: "All DNS records for this server are published.", description: "DNSPublished condition once every DNS record of the server is published or already present."},
+	{types: []string{"DNSPublished"}, reason: "Pending", english: "DNS records for this server are waiting to be published.", description: "DNSPublished condition while the DNS layer has not applied every record yet."},
+	{types: []string{"DNSPublished"}, reason: "NotPublished", english: "A DNS record for this server could not be published.", description: "DNSPublished condition when the DNS layer refused a record, for example because the name is already used by a record Gameplane does not own."},
 	// GameServer: PortAllocation (port pools, spec 036)
 	{types: []string{"PortAllocation"}, reason: "Allocated", english: "Ports {ports} assigned from port pool ''{pool}''.", description: "PortAllocation condition once a server has Service ports from its port pool. ports lists them as port/protocol."},
 	{types: []string{"PortAllocation"}, reason: "PoolExhausted", english: "Port pool ''{pool}'' has no free block of {count} ports for this server, so it has no Service until a block frees up.", description: "PortAllocation condition when the server's port pool is full. count is how many ports the server needs."},
