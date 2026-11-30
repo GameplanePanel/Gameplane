@@ -1013,7 +1013,12 @@ stdout (cluster log aggregation), the audit webhook, and the S3 batch sink
 (see [Secrets](#secrets) below for how their credentials are contained).
 Because delivery is push-based and decoupled from the request path, an
 attacker who compromises the database after the fact cannot retroactively
-alter what was already shipped to those destinations. Treat the hash chain
+alter what was already shipped to those destinations. The audit webhook
+delivers from a saved position in the audit table and retries until the
+receiver accepts each event, so a receiver outage or an API restart delays
+events instead of dropping them. An event can be delivered twice; drop
+repeats on the receiver with the `id` and `hash` fields. The S3 sink and
+stdout stay best-effort. Treat the hash chain
 as tamper-*evidence* for common-case tampering and corruption, and the
 external sinks as the actual tamper-*proof* trail.
 

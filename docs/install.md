@@ -590,12 +590,17 @@ a slow or down sink never blocks or fails a request.
   forever, the default).
 - `api.audit.stdout` — also emit each event as a structured JSON log line, for a
   cluster log aggregator (Loki/ELK/CloudWatch) scraping the pod's stdout.
-- `api.audit.webhook.url` — POST each event as JSON to an HTTP receiver (a log
-  aggregator's push endpoint, a SIEM, or your own collector). Delivery is
-  best-effort from a bounded in-memory buffer; if the endpoint stalls, events
-  are dropped rather than queued unboundedly. Watch
+- `api.audit.webhook.url` — POST each event as JSON to an HTTPS receiver (a log
+  aggregator's push endpoint, a SIEM, or your own collector). Events are
+  delivered in order from the audit table and retried until the receiver
+  accepts them, so an outage or an API restart delays events instead of
+  losing them. An event can arrive twice after a restart: each carries its
+  row `id` and `hash` (also sent as the `Idempotency-Key` header) so the
+  receiver can drop repeats. Watch
   `gameplane_audit_webhook_events_total{result="sent|failed|dropped"}` on
-  `/metrics` to confirm the mirror is healthy.
+  `/metrics`: a growing `failed` count means the receiver is refusing or
+  unreachable and events are waiting, and `dropped` counts events that
+  `api.audit.retentionDays` removed before the receiver took them.
 - `api.audit.webhook.authSecretRef` — optional `Authorization` header for the
   webhook, sourced from a Secret (never a flag — see [security](security.md)).
 - `api.audit.webhook.syslogBridge.enabled` — deploy the bundled

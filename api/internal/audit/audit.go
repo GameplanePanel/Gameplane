@@ -95,17 +95,29 @@ func WithS3Sink(s *S3Sink) Option {
 const webhookBuffer = 1024
 
 // WebhookSink mirrors each audit event to an external HTTP endpoint by POSTing
-// it as JSON. Delivery is best-effort and fully decoupled from the request
-// path: events are handed to a bounded buffer and shipped by a single
-// background worker, so a slow or unreachable endpoint never blocks — or fails
-// — an audited request. The database stays the source of truth; this is the
-// same "mirror, don't gate" contract as the stdout sink, just pushed rather
-// than scraped.
+// it as JSON. Delivery is fully decoupled from the request path, so a slow or
+// unreachable endpoint never blocks — or fails — an audited request. The
+// database stays the source of truth.
+//
+// A sink built with NewDurableWebhookSink (what the API runs) reads committed
+// audit rows from a saved position and retries until the endpoint accepts
+// them; see webhook_delivery.go. A sink built with NewWebhookSink alone has no
+// store: it ships events from a bounded in-memory buffer, once, best-effort.
+// The durable sink keeps that buffer only for an event whose database write
+// failed, which has no row to deliver from.
 type WebhookSink struct {
 	url    string
 	auth   string // optional Authorization header value; "" omits the header
 	client *http.Client
 	ch     chan Event
+
+	// Set by NewDurableWebhookSink (see webhook_delivery.go). With a store
+	// the sink delivers committed audit rows from a saved position, and ch
+	// only carries the rare event whose database write failed.
+	store  *db.Store
+	holder string
+	wake   chan struct{}
+	tuning webhookTuning
 }
 
 // NewWebhookSink returns a sink that POSTs audit events as JSON to url.
@@ -135,6 +147,11 @@ func (s *WebhookSink) Enqueue(e Event) {
 // drains whatever is already buffered within a short deadline. It blocks; run
 // it in a goroutine.
 func (s *WebhookSink) Start(ctx context.Context) {
+	if s.durable() {
+		s.runDurable(ctx)
+		s.drain(ctx)
+		return
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -175,28 +192,43 @@ func (s *WebhookSink) drain(ctx context.Context) {
 // context so drain's bound still holds; the normal Start path has no
 // deadline on ctx, so this is a no-op there.
 func (s *WebhookSink) post(ctx context.Context, e Event) {
+	s.deliver(ctx, e, "")
+}
+
+// deliver makes one delivery attempt and reports whether the endpoint
+// accepted the event. hash is the stored row's chain hash; with a non-empty
+// hash the payload carries the row id and hash so a receiver can drop a
+// repeated delivery.
+func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
 	reqCtx := context.WithoutCancel(ctx)
 	if dl, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
 		reqCtx, cancel = context.WithTimeout(reqCtx, time.Until(dl))
 		defer cancel()
 	}
-	body, err := json.Marshal(webhookPayload{
+	payload := webhookPayload{
 		TS: e.TS, Actor: e.Actor, Method: e.Method, Path: e.Path,
 		Target: e.Target, Status: e.Status, IP: e.IP, Reason: e.Reason, Source: e.Source,
-	})
+	}
+	if hash != "" {
+		payload.ID, payload.Hash = e.ID, hash
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook marshal failed", "err", err)
-		return
+		return false
 	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook build request failed", "err", err)
-		return
+		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if hash != "" {
+		req.Header.Set("Idempotency-Key", hash)
+	}
 	if s.auth != "" {
 		req.Header.Set("Authorization", s.auth)
 	}
@@ -204,16 +236,17 @@ func (s *WebhookSink) post(ctx context.Context, e Event) {
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook post failed", "err", redactURLErr(err))
-		return
+		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode >= 300 {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook non-2xx", "status", resp.StatusCode)
-		return
+		return false
 	}
 	webhookEvents.WithLabelValues("sent").Inc()
+	return true
 }
 
 // redactURLErr drops the request URL from an HTTP client error so a token in
@@ -226,10 +259,13 @@ func redactURLErr(err error) error {
 	return err
 }
 
-// webhookPayload is the JSON shipped to the webhook: the audit event minus the
-// database row id, which isn't known at emit time and is meaningless to an
-// external sink (which keys on ts/actor/path).
+// webhookPayload is the JSON shipped to the webhook. ID and Hash are the
+// stored row's id and chain hash, set on durable deliveries so a receiver can
+// recognise a repeated delivery; an event sent without a stored row has
+// neither.
 type webhookPayload struct {
+	ID     int64  `json:"id,omitempty"`
+	Hash   string `json:"hash,omitempty"`
 	TS     string `json:"ts"`
 	Actor  string `json:"actor"`
 	Method string `json:"method"`
@@ -431,8 +467,28 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 	if err := writeConfigTx(ctx, tx, headConfigKey, string(head)); err != nil {
 		return fmt.Errorf("write audit head: %w", err)
 	}
+	if a.webhook.durable() {
+		if err := ensureWebhookCursorTx(ctx, tx, newID); err != nil {
+			return err
+		}
+	}
 
 	return nil
+}
+
+// notifyWebhook hands a recorded event to the webhook sink. A durable sink
+// delivers the committed row itself and only needs waking; an event whose
+// row could not be written goes through the in-memory buffer instead, as does
+// every event of a sink without a store.
+func (a *Auditor) notifyWebhook(e Event, stored bool) {
+	if a.webhook == nil {
+		return
+	}
+	if stored && a.webhook.durable() {
+		a.webhook.Wake()
+		return
+	}
+	a.webhook.Enqueue(e)
 }
 
 // previousHash returns the hash to chain the next insert from: the current
@@ -787,10 +843,11 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 				TS: ts, Actor: actor, Method: req.Method, Path: path,
 				Target: target, Status: rw.status, IP: clientIP, Source: source,
 			}
+			var insertErr error
 			if source == "" {
-				_ = a.insertChained(writeCtx, ts, actor, req.Method, path, target, "", rw.status, clientIP)
+				insertErr = a.insertChained(writeCtx, ts, actor, req.Method, path, target, "", rw.status, clientIP)
 			} else {
-				_ = a.insertChainedEvent(writeCtx, ev)
+				insertErr = a.insertChainedEvent(writeCtx, ev)
 			}
 			if a.sink != nil {
 				attrs := []any{
@@ -801,9 +858,7 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 				}
 				a.sink.Info("audit", attrs...)
 			}
-			if a.webhook != nil {
-				a.webhook.Enqueue(ev)
-			}
+			a.notifyWebhook(ev, insertErr == nil)
 			if a.s3 != nil {
 				a.s3.Enqueue(ev)
 			}
@@ -878,9 +933,7 @@ func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, re
 		}
 		a.sink.Info("audit", attrs...)
 	}
-	if a.webhook != nil {
-		a.webhook.Enqueue(ev)
-	}
+	a.notifyWebhook(ev, true)
 	if a.s3 != nil {
 		a.s3.Enqueue(ev)
 	}
@@ -1077,14 +1130,28 @@ func (a *Auditor) Stream(ctx context.Context, f StreamFilter, fn func(Event) err
 // chainCheckpoint) so Verify can still validate the hash-chain link into the
 // first surviving row after the boundary row itself is gone.
 func (a *Auditor) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	var deleted int64
+	var deleted, undelivered int64
 	err := a.chainTransaction(ctx, "prune", 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+		cutoffStr := cutoff.UTC().Format(time.RFC3339)
+		if a.webhook.durable() {
+			n, err := countUndeliveredBefore(ctx, tx, cutoffStr)
+			if err != nil {
+				return err
+			}
+			undelivered = n
+		}
 		var err error
-		deleted, err = pruneBefore(ctx, tx, cutoff.UTC().Format(time.RFC3339))
+		deleted, err = pruneBefore(ctx, tx, cutoffStr)
 		return err
 	})
 	if err != nil {
 		return 0, err
+	}
+	if undelivered > 0 {
+		// Retention outran an endpoint that stayed down for the whole
+		// window: these rows are gone before the webhook took them.
+		webhookEvents.WithLabelValues("dropped").Add(float64(undelivered))
+		slog.Warn("audit retention removed events the webhook had not delivered", "events", undelivered)
 	}
 	return deleted, nil
 }

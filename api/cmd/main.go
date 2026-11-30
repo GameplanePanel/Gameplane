@@ -260,7 +260,7 @@ func main() {
 		auditOpts = append(auditOpts, audit.WithStdoutSink(logger))
 	}
 	if cfg.auditWebhookURL != "" {
-		webhook := audit.NewWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth)
+		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
 		done := make(chan struct{})
 		go func() { webhook.Start(ctx); close(done) }()
 		webhookDone = done
