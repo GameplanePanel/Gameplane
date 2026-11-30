@@ -72,12 +72,14 @@ Raised by planning (research.md R2). Each cluster runs its own operator today; a
 
 **Settled (valgul, decision card 2026-11-27):** A, "One hub per game cluster": each game cluster runs its own hub and managers from its chart; zones are set per cluster, and the dashboard can add one zone to several clusters at once.
 
-## OD-10: May DNS be enabled when the control-plane namespace holds other Secrets? (OPEN)
+## OD-10: May DNS be enabled when the control-plane namespace holds other Secrets? (SETTLED: A, valgul 2026-12-01)
 
 Raised by the chart build (PR D). Each manager's Role can `get` every Secret in the control-plane namespace: Kubernetes RBAC cannot select Secrets by label, and the credential Secret names are chosen when an admin adds a zone. The manager itself only reads Secrets with the `gameplane.io/dns-credentials` label.
 
 - A. The chart refuses `dns.enabled=true` unless the control-plane namespace is a dedicated one (not the release namespace, the agent CA namespace, the module namespace or a game namespace). An admin of a default install sets `operator.controlPlaneNamespace` first. (Recommended, and what the chart does today: a manager that is broken into reaches DNS credentials only.)
 - B. The chart allows any control-plane namespace. Simpler to turn on, but a manager's ServiceAccount can then read the other Gameplane Secrets in that namespace.
+
+**Settled (valgul, decision card 2026-12-01):** A, "Yes, require a dedicated namespace": the chart refuses `dns.enabled=true` until the control-plane namespace is a dedicated one.
 
 ## Chart values that differ from contracts/helm-values.md as first written (PR D)
 
