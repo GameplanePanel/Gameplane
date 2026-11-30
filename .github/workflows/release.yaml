@@ -90,6 +90,13 @@ jobs:
           platforms: linux/amd64,linux/arm64
           outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
+          # Attach a build provenance statement and an SPDX SBOM to the image
+          # index. They are stored under the same digest the signature below
+          # covers, so the keyed signature also vouches for them. Read them
+          # back with `docker buildx imagetools inspect <image>@<digest>
+          # --format '{{ json .SBOM }}'` (or `.Provenance`); see docs/security.md.
+          provenance: mode=max
+          sbom: true
           build-args: |
             VERSION=${{ github.ref_name }}
       # Spec 013 G2: never sign an image that has a fixed HIGH/CRITICAL
@@ -186,6 +193,20 @@ jobs:
               exit 1
             fi
           done
+      # One line per component for the image-digests.yaml release asset: the
+      # digest that was signed and that every release tag above resolves to.
+      - name: record the signed digest
+        env:
+          COMPONENT: ${{ matrix.component }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          printf '    %s: %s\n' "$COMPONENT" "$DIGEST" > "$RUNNER_TEMP/$COMPONENT.digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest-${{ matrix.component }}
+          path: ${{ runner.temp }}/${{ matrix.component }}.digest
+          if-no-files-found: error
+          retention-days: 7
 
   chart:
     name: package Helm chart
@@ -325,6 +346,38 @@ jobs:
             echo "::warning::no CHANGELOG section for ${GITHUB_REF_NAME#v} — falling back to generated notes"
             rm notes.md
           fi
+      # image-digests.yaml is a Helm values file that pins every released
+      # image by digest (image.digests in the chart). Pass it with -f to make
+      # an install immune to a moved or re-pushed tag.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-digest-*
+          path: digests
+          merge-multiple: true
+      - name: assemble image-digests.yaml
+        run: |
+          {
+            echo "# Gameplane ${GITHUB_REF_NAME}: every released image pinned by its signed digest."
+            echo "# helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane --version ${GITHUB_REF_NAME#v} -f image-digests.yaml"
+            echo "image:"
+            echo "  digests:"
+            cat digests/*.digest | sort
+          } > image-digests.yaml
+          if ! grep -Eq '^    [a-z0-9-]+: sha256:[0-9a-f]{64}$' image-digests.yaml; then
+            echo "::error::image-digests.yaml holds no digest line"
+            exit 1
+          fi
+          if grep -Ev '^(#.*|image:|  digests:|    [a-z0-9-]+: sha256:[0-9a-f]{64})$' image-digests.yaml; then
+            echo "::error::image-digests.yaml holds an unexpected line (printed above)"
+            exit 1
+          fi
+          # One entry per leg of the images matrix above.
+          count="$(grep -c '^    [a-z0-9-]*: sha256:' image-digests.yaml)"
+          if [ "$count" -ne 13 ]; then
+            echo "::error::image-digests.yaml lists ${count} images, expected 13"
+            exit 1
+          fi
+          cat image-digests.yaml
       - name: create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -348,6 +401,7 @@ jobs:
           # committed in the repo.
           assets=()
           if [ -f signing/cosign.pub ]; then assets=(signing/cosign.pub); fi
+          assets+=(image-digests.yaml)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             "${args[@]}" "${assets[@]}"
 

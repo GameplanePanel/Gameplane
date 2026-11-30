@@ -1,0 +1,46 @@
+# The `go` job in ci.yaml leaves -race off to keep pull requests fast, so a data
+# race could reach master unseen. This runs every go.work module's unit tests
+# with the race detector on master once a week, and on demand before a release
+# (Actions > race weekly > Run workflow).
+name: race weekly
+
+on:
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: race-weekly
+  cancel-in-progress: false
+
+env:
+  GOPROXY: https://proxy.golang.org,https://goproxy.io,direct
+
+jobs:
+  race:
+    name: race (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The modules of the `go` job in ci.yaml.
+        module: [netguard, gameaction, gameproto, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          persist-credentials: false
+      - name: initialize validator module fixtures
+        if: matrix.module == 'gp-module'
+        # The real-module test reads modules/cs2 from disk.
+        run: git submodule update --init modules
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: race-${{ matrix.module }}
+      - name: unit tests with the race detector
+        working-directory: ${{ matrix.module }}
+        run: go test -race -count=1 ./...
