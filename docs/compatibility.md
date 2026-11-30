@@ -50,7 +50,7 @@ schema carry the same version, and the chart's `appVersion` pins the images.
 | A GameTemplate that pins an older agent image | Works for existing features. Newer features that need agent support (for example per-server disk usage) stay unavailable until the pin is updated. |
 | Central panel and remote operators, gateways and agents | Keep them on the same release: upgrade the remote operators, gateways and agents to the version of the panel. See [standalone upgrades](standalone-panel.md#upgrading). |
 | CRDs older than the operator | Not supported. The chart's pre-upgrade hook applies the CRDs. If you manage CRDs yourself, apply them before the operator starts. See [Helm CRD caveat](install.md#helm-crd-caveat). |
-| Database schema newer than the API (a downgrade) | Not supported. Migrations only move forward. Restore a database backup taken before the upgrade. |
+| Database schema newer than the API (a downgrade) | Not supported. Migrations only move forward. The API refuses to start when `schema_migrations` records a migration its binary does not ship (binaries from this release on). Restore a database backup taken before the upgrade. `--allow-newer-schema` (`GAMEPLANE_ALLOW_NEWER_SCHEMA=true`) starts the API anyway for an emergency rollback; the older API then runs against a schema it does not understand. See [API database migrations](../api/internal/db/migrations/README.md#newer-schemas-downgrades). |
 | Official modules and the chart | The default OCI module source serves the module versions published for this release line. A module can set `gameplaneMinVersion`, and an older operator refuses to install it. |
 
 CRDs are served as `gameplane.local/v1alpha1`. A field can still change
@@ -64,7 +64,7 @@ between releases while the project is before v1. Breaking changes are marked
 | From the previous published release to the current one | Tested end to end on amd64 and arm64, with a populated SQLite database and a running server |
 | Skipping one or more releases | Not tested. Upgrade one release at a time. |
 | A PostgreSQL install from a previous release | Not tested as an upgrade. The PostgreSQL buckets run on the current chart only. |
-| Downgrade or `helm rollback` across a schema change | Not supported |
+| Downgrade or `helm rollback` across a schema change | Not supported. The API refuses a newer schema unless `--allow-newer-schema` is set (see the row above). |
 
 Details: [what upgrades are tested](install.md#what-upgrades-are-tested).
 
