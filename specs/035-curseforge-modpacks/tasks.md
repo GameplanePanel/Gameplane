@@ -199,6 +199,10 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T073 Document `installMarkers` in docs/module-authoring.md and data-model.md; add the changelog/unreleased entry
 - [ ] T074 Declare `installMarkers: [.ftb-installed]` on the ftb provider of the minecraft-java module (GameplanePanel/module) and bump the `modules` pointer
 
+## Phase 11: Fixes from the quickstart walk of 2026-11-28
+
+- [X] T075 Filter Modrinth modpack versions by loader in the API (Modrinth ignores the `loaders` parameter for modpacks, so a Forge server was offered Fabric-only versions; scenario 11), in api/internal/registry/modrinth.go; correct quickstart scenarios 5, 10 and 11; add the changelog/unreleased entry
+
 ## Dependencies & execution order
 
 - Phase 1 → Phase 2. T003–T004 → T005 → T006 → T007 → T008. T009 needs T005 (CRD enum). T010 needs T005.
