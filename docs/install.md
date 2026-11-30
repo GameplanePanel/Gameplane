@@ -258,7 +258,12 @@ These additional namespaces receive operator workload RBAC. Provision their
 Restricted admission labels and any required API/gateway access before use.
 The [tenant network profile](security.md#tenant-network-profile) installs the
 chart's baseline NetworkPolicies in every managed namespace. With the compatibility
-defaults, provision additional namespaces' NetworkPolicies separately. Registering a
+defaults, the chart installs only the control-plane access rules there
+(`allow-api-to-agent`, `allow-api-to-files`, `allow-api-to-archive-workers`, and the
+capture and Prometheus rules when those are enabled), so the dashboard, SFTP and backups
+reach the servers; provision any default-deny or egress policy for those namespaces
+separately. For dashboard and SFTP access to an additional namespace, also list it in
+`nativeRBAC.additionalAPIGameNamespaces` (see [Native Kubernetes permissions](native-rbac.md)). Registering a
 remote cluster does not add local namespaces or extend Secret authority: remote
 health checks use discovery only, while each remote operator has its own scope.
 

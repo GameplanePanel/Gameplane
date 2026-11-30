@@ -434,6 +434,14 @@ spec:
             - name: GAMEPLANE_CREDENTIALS_NAMESPACE
               value: {{ include "gameplane.credentialsNamespace" . | quote }}
             {{- end }}
+            {{- /* The API acts only in its allow-list: the primary games namespace plus this list
+                   (api/internal/scope). Without it the Roles above are granted but every request
+                   that names an additional namespace is refused. */}}
+            {{- $extraAPINamespaces := without (uniq $rbac.additionalAPIGameNamespaces) .Values.gamesNamespace }}
+            {{- if and (not .Values.api.standalone) $extraAPINamespaces }}
+            - name: GAMEPLANE_EXTRA_NAMESPACES
+              value: {{ join "," $extraAPINamespaces | quote }}
+            {{- end }}
             # Mirror --db-driver/--db-dsn for subcommands run with
             # `kubectl exec deploy/gameplane-api -- /api bootstrap-admin`:
             # they don't see the container args, so without these they fall
