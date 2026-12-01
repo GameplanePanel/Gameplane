@@ -77,8 +77,12 @@ func TestHTTPSOnlyTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp, err := tr.RoundTrip(req); !errors.Is(err, ErrNotHTTPS) || resp != nil {
-		t.Fatalf("http request: resp=%v err=%v, want ErrNotHTTPS", resp, err)
+	refused, err := tr.RoundTrip(req)
+	if refused != nil {
+		_ = refused.Body.Close()
+	}
+	if !errors.Is(err, ErrNotHTTPS) || refused != nil {
+		t.Fatalf("http request: resp=%v err=%v, want ErrNotHTTPS", refused, err)
 	}
 	if inner.calls != 0 {
 		t.Fatal("refused request reached the inner transport")
@@ -92,8 +96,12 @@ func TestHTTPSOnlyTransport(t *testing.T) {
 		t.Fatalf("https request: resp=%v err=%v calls=%d", resp, err, inner.calls)
 	}
 	_ = resp.Body.Close()
-	if resp, err := (httpsOnly{next: inner}).RoundTrip(&http.Request{}); !errors.Is(err, ErrNotHTTPS) || resp != nil {
-		t.Fatalf("request without URL: resp=%v err=%v", resp, err)
+	noURL, err := (httpsOnly{next: inner}).RoundTrip(&http.Request{})
+	if noURL != nil {
+		_ = noURL.Body.Close()
+	}
+	if !errors.Is(err, ErrNotHTTPS) || noURL != nil {
+		t.Fatalf("request without URL: resp=%v err=%v", noURL, err)
 	}
 	if HTTPSOnly(nil).(httpsOnly).next != http.DefaultTransport {
 		t.Fatal("HTTPSOnly(nil) must wrap http.DefaultTransport")
