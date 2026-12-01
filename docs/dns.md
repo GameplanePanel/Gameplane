@@ -346,7 +346,9 @@ record can be built.
 
 ### The address record
 
-The address record is an A record, or an AAAA record for an IPv6 address. Its
+The address record is an A record for an IPv4 address and an AAAA record for
+an IPv6 address. A server on a dual-stack node gets both: one A and one AAAA
+record, from the node's IPv4 and IPv6 external addresses. Its
 TTL is the zone's `defaultTTL`, 300 seconds by default, and so is the TTL of the
 SRV records. Its value comes from the first advertised template port that
 resolves to an IP address.
@@ -600,7 +602,12 @@ records Gameplane owns there:
 - **Keep records** pauses the zone first. The records stay at the provider as
   they are, and Gameplane stops updating them.
 
-The credential Secret is kept. Servers with a hostname in the zone then show
+For a zone you connected in the dashboard or through the API, Gameplane
+deletes its credential Secret once the zone is gone (after the records are
+removed, or right away with **Keep records**), so you can connect the same zone
+again later without any cleanup. A zone you created yourself with a
+`credentialsSecretRef` to your own Secret keeps that Secret. Servers with a
+hostname in the zone then show
 **Not published: no connected zone**.
 
 You can also pause a zone without disconnecting it. A paused zone gets no
