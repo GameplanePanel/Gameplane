@@ -10,6 +10,7 @@ import { defineMessages } from "react-intl";
 import { APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { Users, type UserPreferencesUpdate } from "@/lib/endpoints";
+import { sanitizeCustomCss } from "@/lib/theme-sanitize";
 import {
   CUSTOM_THEME_TOKEN_NAMES,
   customThemeTokensToCss,
@@ -617,10 +618,16 @@ export function useThemePreferences(
           patch.customColors !== undefined ? patch.customColors : current.customColors,
         customCss: patch.customCss !== undefined ? patch.customCss : current.customCss,
       };
-      // Optimistic: DOM + cache first…
-      setPreferences(next);
-      writeThemePreferences(next);
-      applySavedThemeOrPreview(next);
+      // Optimistic: DOM + cache first… unless the custom CSS fails the client
+      // sanitizer (a hand-edited theme import). That CSS is never mounted or
+      // cached before the server has judged it: the PUT goes out alone, and
+      // the server's 400 names the rule (contracts/theme-export.md §4.4).
+      const cssRefused = next.customCss != null && next.customCss !== "" && !sanitizeCustomCss(next.customCss).ok;
+      if (!cssRefused) {
+        setPreferences(next);
+        writeThemePreferences(next);
+        applySavedThemeOrPreview(next);
+      }
       // …then the authoritative PUT.
       mutation.mutate({ body: toUpdateBody(next), previous: current });
     },

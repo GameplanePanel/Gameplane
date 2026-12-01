@@ -196,6 +196,12 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
     gs?.status?.conditions?.find((c) => c.type === "Ready"),
     gs?.status?.conditionArgs,
   );
+  // A removed Backup can leave the game with autosave off. The operator keeps
+  // retrying save-on and holds RecoveryIntervention=True until it is
+  // confirmed, so tell the owner on every tab while it lasts.
+  const autosaveRecovery = gs?.status?.conditions?.find(
+    (c) => c.type === "RecoveryIntervention" && c.status === "True" && c.reason === "OrphanBackupRecoveryPending",
+  );
   // An idle server must wake through :wake to clear its sleep marker.
   const canStart = (phase === "Stopped" || phase === "Suspended" || phase === "Failed") && !asleep;
   const version = gs?.status?.agent?.gameVersion;
@@ -335,6 +341,16 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
             )}
           </div>
         </div>
+
+        {autosaveRecovery && (
+          <div role="status" className="-mx-6 mb-4 flex items-start gap-3 border-y border-warning/40 bg-warning/10 px-6 py-3">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-warning">{intl.formatMessage({ id: "web.routes.server_detail.autosave_recovery_title", defaultMessage: "Autosave may be paused", description: "Server detail: title of the warning banner shown while a removed backup may have left the game with autosave turned off" })}</p>
+              <p className="text-xs text-foreground">{intl.formatMessage({ id: "web.routes.server_detail.autosave_recovery_body", defaultMessage: "A backup was removed before saving was turned back on. Gameplane keeps retrying. Restart the server to restore saving right away.", description: "Server detail: body of the autosave warning banner; explains that a backup was removed while game saving was paused, that Gameplane keeps retrying, and that a restart restores saving" })}</p>
+            </div>
+          </div>
+        )}
 
         {act.error && (
           <div className="pb-4">

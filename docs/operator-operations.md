@@ -403,16 +403,59 @@ Operator notes:
   server stops, and the message names this value.
 - `backups.maxUploadSize` (default `20Gi`) caps an upload. Larger files are
   refused as soon as the upload starts, and nothing is stored.
+- Gameplane takes a recovery point of the server's current data before the
+  copy starts: into the server's own backup repository (its backup policy's
+  `repoRef`) when that Secret holds `repo` and `password`, else into the
+  namespace's backup destination (see
+  [restore one server](disaster-recovery.md#restore-one-server)). With neither
+  the upload restore runs without one, and the Restore's `RecoveryPoint`
+  condition says so.
 - A failure during the final copy can leave the server's data partly replaced.
   The restore then ends Failed, the server stays stopped, and the message says
-  so. Check the data before starting the server again.
+  so and names the recovery point, if one was taken. Check the data before
+  starting the server again.
 - Unsafe archives are rejected with a plain reason, and nothing is written to a
   server. The checks refuse absolute paths, `..` names, links that point outside
   the data folder, device files, truncated or oversized content, and archives
   whose manifest format is newer than this Gameplane.
 
 Helm values: `backups.maxUploadSize`, `backups.uploadStagingStorageClass`,
-`backups.maxConcurrentExports`, `backups.exportTTL`. Operator flags:
-`--backup-upload-staging-storage-class`, `--backup-export-ttl`. The BackupExport
+`backups.maxConcurrentExports`, `backups.exportTTL`,
+`backups.preRestoreRecoveryPoint.enabled` (default `true`),
+`backups.preRestoreRecoveryPoint.keepDays` (default `7`, `0` keeps them).
+Operator flags: `--backup-upload-staging-storage-class`, `--backup-export-ttl`,
+`--backup-pre-restore-recovery-point`,
+`--backup-pre-restore-recovery-point-keep-days`. The BackupExport
 CRD is `backupexports.gameplane.local` (short name `bkx`); see
 `operator/specs.md` and `api/specs.md` for the contracts.
+
+## Re-attach retained data
+
+A GameServer controls its `<server>-data` claim, and deleting the server lets
+Kubernetes garbage-collect that claim. A claim that survives (the server was
+deleted with `--cascade=orphan`, the claim was created by hand, or a tool
+restored it) has no controller. The operator does not adopt it silently,
+because adoption would make the claim disappear with the server.
+
+When you create a GameServer named `smp` and an unowned `smp-data` already
+exists, the server stays `Pending`. Its `Ready` condition is `False` with
+reason `DataClaimNotOwned`, a Warning event of the same reason names the
+claim, and the operator leaves the claim unchanged. Choose one:
+
+- Reuse the data. Annotate the claim with the exact server name, then wait up
+  to 15 seconds:
+
+  ```sh
+  kubectl annotate pvc smp-data gameplane.local/reattach-to=smp
+  ```
+
+  The operator makes the server the claim's controller and emits a
+  `DataClaimReattached` event. From then on the claim is deleted with the
+  server again. A value that names another server is refused; so is a claim
+  controlled by another owner or already being deleted.
+- Start empty. Delete or rename the old claim.
+
+The claim keeps its original size and storage class; the server's
+`spec.storage` is not applied to an existing claim. Servers created by a
+volume-snapshot Restore are unaffected: they follow the Restore's own claim
+checks.

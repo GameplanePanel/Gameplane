@@ -901,7 +901,16 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   `serviceMonitors.scrapeNamespaceSelector`. The public `gameplane-sftp`
   Service carries only SSH.
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
-  free space. Idle sessions close after `sftp.idleTimeout`.
+  free space. Every upload must leave a 64 MiB headroom floor
+  (`streamHeadroomBytes`) free beyond what other in-flight uploads have
+  reserved. A known-length upload reserves its whole size (plus the resume
+  offset) before it writes. An upload of unknown length (chunked, which includes
+  every SFTP write) reserves the resume offset plus one 8 MiB chunk, then claims
+  each further chunk before copying it, and is aborted when a chunk does not fit
+  above the floor. Files therefore cannot be written to a volume with less than
+  that floor free. The floor is a best-effort safeguard, not reserved capacity:
+  the game and other writers on the volume are not counted, and storage quotas
+  are not visible to the agent. Idle sessions close after `sftp.idleTimeout`.
 
 ## Runtime mod installs (agent)
 
@@ -1013,7 +1022,12 @@ stdout (cluster log aggregation), the audit webhook, and the S3 batch sink
 (see [Secrets](#secrets) below for how their credentials are contained).
 Because delivery is push-based and decoupled from the request path, an
 attacker who compromises the database after the fact cannot retroactively
-alter what was already shipped to those destinations. Treat the hash chain
+alter what was already shipped to those destinations. The audit webhook
+delivers from a saved position in the audit table and retries until the
+receiver accepts each event, so a receiver outage or an API restart delays
+events instead of dropping them. An event can be delivered twice; drop
+repeats on the receiver with the `id` and `hash` fields. The S3 sink and
+stdout stay best-effort. Treat the hash chain
 as tamper-*evidence* for common-case tampering and corruption, and the
 external sinks as the actual tamper-*proof* trail.
 
@@ -1474,6 +1488,15 @@ Access to cluster credentials is protected by several layers:
   entry, including unused contexts. Remote kubeconfigs must carry tokens
   or certificate/key/CA data directly; they cannot read control-plane files
   or run local authentication commands.
+- **Destination baseline, every install.** The API and operator refuse a
+  kubeconfig that sets its own `proxy-url` or whose server is a cloud
+  metadata endpoint or a link-local address, and every remote-cluster
+  connection checks the resolved address when it dials, so a hostname that
+  resolves to one of those addresses is refused too. Proxy settings from the
+  process environment (`HTTPS_PROXY` and friends) are ignored for remote
+  clusters, so the guard always sees the real server address. Private and loopback
+  addresses stay reachable and `insecure-skip-tls-verify` is still accepted
+  in the Helm install; the standalone policy below is stricter.
 - **Standalone destination policy.** Standalone clients require verified HTTPS,
   reject redirects and forward proxies, and validate all DNS answers before
   dialing a pinned address. Loopback, metadata, link-local and other unsafe

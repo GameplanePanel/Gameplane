@@ -785,7 +785,10 @@ func (r *BackupReconciler) setUnquiescedCondition(
 // target is still around but the agent stays unreachable, the retry is
 // bounded by maxUnquiesceFinalizeRetry so a persistently broken agent can't
 // block deletion forever either; past that window a Warning event is
-// recorded and the finalizer releases anyway.
+// recorded and the finalizer releases anyway. The save-on debt is not dropped
+// with it: the owner stays on the GameServer, whose reconciler keeps retrying
+// without a time limit (recoverOrphanBackupOwner in backup_stop.go) and
+// reports the wait in its RecoveryIntervention condition.
 func (r *BackupReconciler) finalizeUnquiesce(ctx context.Context, b *gameplanev1alpha1.Backup) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(b, gameplanev1alpha1.BackupFinalizer) {
 		return ctrl.Result{}, nil
@@ -819,8 +822,9 @@ func (r *BackupReconciler) finalizeUnquiesce(ctx context.Context, b *gameplanev1
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
 			r.recordEvent(b, corev1.EventTypeWarning, "UnquiesceAbandoned", fmt.Sprintf(
-				"giving up on unquiesce after %s of retries; the world may still have "+
-					"auto-save off if its pod is still running: %s", maxUnquiesceFinalizeRetry, unquiesceErr))
+				"releasing the backup after %s of failed save-on retries; the world may still have "+
+					"auto-save off while its pod runs. The GameServer keeps retrying and reports it in "+
+					"its RecoveryIntervention condition: %s", maxUnquiesceFinalizeRetry, unquiesceErr))
 		}
 
 		reason := "unquiesce target no longer exists"

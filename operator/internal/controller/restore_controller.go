@@ -47,6 +47,15 @@ type RestoreReconciler struct {
 	// DefaultBackupJobBackoffLimit / DefaultBackupJobActiveDeadlineSeconds.
 	JobBackoffLimit          *int32
 	JobActiveDeadlineSeconds int64
+	// PreRestoreRecoveryPoint makes a restore take a restic snapshot of the
+	// target's current data, and wait for it to succeed, before it writes to
+	// the target's volumes: restic restores, and upload restores when the
+	// server or its namespace has a usable repository
+	// (restore_recovery_point.go). Set
+	// from --backup-pre-restore-recovery-point (Helm
+	// backups.preRestoreRecoveryPoint.enabled, default true); false keeps the
+	// earlier flow.
+	PreRestoreRecoveryPoint bool
 	// OperationQuiescer completes an orphaned backup's cleanup before this
 	// restore can acquire the same target. It never quiesces a restore.
 	OperationQuiescer AgentQuiescer
@@ -146,6 +155,8 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			return ctrl.Result{}, err
 		}
 		rs.Status.SnapshotID = src.Status.SnapshotID
+		// From here the restore needs only this copy, not the Backup object.
+		rs.Status.Source = restoreSourceOf(&src)
 		if !all {
 			markPrimaryRestoreRuntimeUnknown(&rs)
 		}
@@ -168,8 +179,16 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// (the pin block above only runs once). Volume-snapshot restores never
 	// touch an existing server — they provision a new one seeded from the
 	// CSI snapshot — so they branch off here, before the suspend/Job flow.
+	//
+	// A restic restore that pinned its snapshot reads only its own copy of
+	// the source (status.source) from then on, so deleting, or deleting and
+	// recreating, the Backup can neither cancel nor redirect it. Restores
+	// pinned before status.source existed, and CSI restores, still read the
+	// Backup and fail when it disappears.
 	var src gameplanev1alpha1.Backup
-	if err := r.apiReader().Get(ctx, types.NamespacedName{Name: rs.Spec.BackupRef.Name, Namespace: rs.Namespace}, &src); err != nil {
+	if pinned := restoreSourceFromStatus(&rs); pinned != nil {
+		src = *pinned
+	} else if err := r.apiReader().Get(ctx, types.NamespacedName{Name: rs.Spec.BackupRef.Name, Namespace: rs.Namespace}, &src); err != nil {
 		if apierrors.IsNotFound(err) {
 			return r.fail(ctx, &rs, fmt.Sprintf("source backup %q disappeared", rs.Spec.BackupRef.Name))
 		}
@@ -257,6 +276,15 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		if rs.Status.RecoveryPlan == nil && gs.Status.Phase != gameplanev1alpha1.GameServerPhaseSuspended &&
 			gs.Status.Phase != gameplanev1alpha1.GameServerPhaseStopped {
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		}
+		// Recovery point of the data about to be replaced. It runs before the
+		// stopped check below because its own Job mounts the volume read-only
+		// until it finishes, and a Restore already Running never gets here.
+		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
+			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, &tmpl, resticRecoveryPointSource(&rs, &src))
+			if err != nil || !proceed {
+				return res, err
+			}
 		}
 		stopped, progressed, err := r.restoreTargetStopped(ctx, &gs)
 		if err != nil {
@@ -446,6 +474,7 @@ func (r *RestoreReconciler) restoreJobFailure(ctx context.Context, job *batchv1.
 }
 
 func (r *RestoreReconciler) fail(ctx context.Context, rs *gameplanev1alpha1.Restore, msg string) (ctrl.Result, error) {
+	msg = withRecoveryPointNote(rs, msg)
 	now := metav1.Now()
 	rs.Status.Phase = gameplanev1alpha1.RestorePhaseFailed
 	rs.Status.Message = msg

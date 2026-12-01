@@ -285,7 +285,7 @@ func identitySecret() *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Name: "alpha-tunnel-auth", Namespace: scope.DefaultNamespace,
 		UID: "credential", ResourceVersion: "20",
-		OwnerReferences: []metav1.OwnerReference{{Kind: "GameServer", Name: "alpha", UID: "authorized"}},
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "alpha", UID: "authorized"}},
 	}, Data: map[string][]byte{"token": []byte("old")}}
 }
 

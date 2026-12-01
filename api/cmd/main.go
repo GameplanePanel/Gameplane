@@ -111,6 +111,9 @@ func main() {
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
+	// Split the parsed --trusted-proxies value (flag or env default) before
+	// the CIDR validation below reads cfg.trustedProxies.
+	cfg.resolveTrustedProxies()
 	logger = newLogger(cfg.logLevel)
 	slog.SetDefault(logger)
 	if err := cfg.validatePostgresHA(); err != nil {
@@ -193,6 +196,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = store.Close() }()
+	store.AllowNewerSchema = cfg.allowNewerSchema
+	if cfg.allowNewerSchema {
+		logger.Warn("--allow-newer-schema is set: starting on a database schema newer than this binary; use only for an emergency rollback")
+	}
 	if err := store.Migrate(ctx); err != nil {
 		logger.Error("migrate", "err", err)
 		os.Exit(1)
@@ -260,7 +267,7 @@ func main() {
 		auditOpts = append(auditOpts, audit.WithStdoutSink(logger))
 	}
 	if cfg.auditWebhookURL != "" {
-		webhook := audit.NewWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth)
+		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
 		done := make(chan struct{})
 		go func() { webhook.Start(ctx); close(done) }()
 		webhookDone = done
@@ -725,8 +732,15 @@ type config struct {
 
 	gameDataStorageClass string
 
-	namespace      string
-	trustedProxies []string
+	namespace string
+
+	// trustedProxiesRaw is the comma-separated --trusted-proxies value as
+	// flag-parsed. trustedProxies is derived from it after fs.Parse in serve.
+	trustedProxiesRaw string
+	trustedProxies    []string
+	// allowNewerSchema lets serve start on a database that a newer API has
+	// migrated (--allow-newer-schema). Emergency rollbacks only.
+	allowNewerSchema bool
 }
 
 // managementNamespaces keeps native module ConfigMaps with API-managed Secrets.
@@ -860,16 +874,15 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	// in-cluster ingress. X-Forwarded-For is read only when the TCP peer is
 	// inside one of these ranges; any other peer is itself the client (see
 	// auth.ClientIPFromTrustedProxies and docs/security.md).
-	trustedProxiesStr := envOr("GAMEPLANE_TRUSTED_PROXIES",
-		"127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,::1/128,fc00::/7,fe80::/10")
-	fs.StringVar(&trustedProxiesStr, "trusted-proxies", trustedProxiesStr,
+	fs.StringVar(&c.trustedProxiesRaw, "trusted-proxies", envOr("GAMEPLANE_TRUSTED_PROXIES",
+		"127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,::1/128,fc00::/7,fe80::/10"),
 		"comma-separated list of CIDR blocks for trusted reverse proxies; X-Forwarded-For is read only when the TCP peer is in one of these ranges")
-
-	// Parse and validate the trusted proxies list after flags are parsed.
-	// This must happen in main() after flag parsing, not here, so we can
-	// apply error handling.
-	c.trustedProxies = strings.Split(trustedProxiesStr, ",")
+	fs.BoolVar(&c.allowNewerSchema, "allow-newer-schema", envOr("GAMEPLANE_ALLOW_NEWER_SCHEMA", "") == "true",
+		"start even when the database schema was migrated by a newer API (emergency rollbacks only; see docs/compatibility.md)")
 }
+
+// resolveTrustedProxies derives trustedProxies from the parsed --trusted-proxies value. serve calls it right after fs.Parse.
+func (c *config) resolveTrustedProxies() { c.trustedProxies = strings.Split(c.trustedProxiesRaw, ",") }
 
 // splitCommaList splits a comma-separated env value into trimmed, non-empty items.
 func splitCommaList(v string) []string {

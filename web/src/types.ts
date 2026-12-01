@@ -919,6 +919,20 @@ export interface Restore {
     upload?: RestoreUploadStatus;
     phase?: RestorePhase;
     snapshotID?: string;
+    // What a restic restore keeps from its source Backup once the snapshot is pinned.
+    source?: {
+      backupUID?: string;
+      repoSecretName: string;
+      volumePolicy?: string;
+      captureFormat?: string;
+      captureManifest?: BackupCaptureManifest;
+    };
+    // Recovery point taken of the target's data before the restore wrote to it.
+    preRestoreSnapshot?: {
+      snapshotID: string;
+      repoSecretName: string;
+      takenAt?: string;
+    };
     startTime?: string;
     completionTime?: string;
     message?: string;

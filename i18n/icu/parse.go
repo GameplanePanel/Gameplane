@@ -59,9 +59,26 @@ type ctx struct {
 	tag    string // inside a tag body; a closing tag ends it
 }
 
+// MaxNestingDepth bounds how deeply tags and plural or select options may
+// nest in one message. The parser is recursive and reads untrusted locale
+// files, so an unbounded depth would let one message exhaust the stack.
+const MaxNestingDepth = 32
+
 type parser struct {
-	s   string
-	pos int
+	s     string
+	pos   int
+	depth int
+}
+
+// nested parses the body of a tag or of a plural or select option, one level
+// deeper. open is the offset reported when the message nests too deeply.
+func (p *parser) nested(c ctx, open int) (Message, error) {
+	if p.depth >= MaxNestingDepth {
+		return nil, p.errAt(open, fmt.Sprintf("nested more than %d levels deep", MaxNestingDepth))
+	}
+	p.depth++
+	defer func() { p.depth-- }()
+	return p.parseSeq(c)
 }
 
 // Parse parses an ICU message. Errors are *SyntaxError values carrying the
@@ -266,12 +283,13 @@ func (p *parser) parseChoice(c ctx, name, typ string, open int) (Node, error) {
 		if p.s[p.pos] != '{' {
 			return Node{}, p.errAt(p.pos, fmt.Sprintf("expected '{' after %q", key))
 		}
+		optOpen := p.pos
 		p.pos++
 		optCtx := ctx{plural: c.plural, option: true}
 		if typ == "plural" {
 			optCtx.plural = true
 		}
-		value, err := p.parseSeq(optCtx)
+		value, err := p.nested(optCtx, optOpen)
 		if err != nil {
 			return Node{}, err
 		}
@@ -336,7 +354,7 @@ func (p *parser) parseTag(c ctx) (Node, error) {
 		return Node{}, p.errAt(p.pos, fmt.Sprintf("tag <%s> must not have attributes", name))
 	}
 	p.pos++ // '>'
-	body, err := p.parseSeq(ctx{plural: c.plural, tag: name})
+	body, err := p.nested(ctx{plural: c.plural, tag: name}, open)
 	if err != nil {
 		return Node{}, err
 	}
