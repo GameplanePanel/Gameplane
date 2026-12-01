@@ -349,6 +349,9 @@ func TestDNSZonePlanZoneObject(t *testing.T) {
 	if got := zoneSpecString(obj, "provider"); got != "hetzner" {
 		t.Fatalf("spec.provider = %q, want hetzner", got)
 	}
+	if got := obj.GetAnnotations()[dnsDeleteCredentialsAnnotation]; got != "true" {
+		t.Fatalf("annotation %s = %q, want true on a zone whose Secret the API creates", dnsDeleteCredentialsAnnotation, got)
+	}
 }
 
 func TestZoneSpecAccessors(t *testing.T) {
