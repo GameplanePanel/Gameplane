@@ -930,14 +930,18 @@ decides does not.
   Deployment with its own ServiceAccount, with a Role that can `get` Secrets in
   the DNS namespace and nothing else cluster-wide except reading `DNSZone`
   objects. The hub's ServiceAccount has no rule on Secrets. RBAC cannot
-  filter by label or by a name that is unknown at install time, so a manager
-  can read every Secret in the DNS namespace, refuses one without its
-  provider's label, and reads only the Secret a zone names, through an uncached
-  reader that never lists or watches. The DNS namespace is
-  `<control-plane namespace>-dns` (by default `<release namespace>-credentials-dns`).
-  The chart creates it, keeps it on uninstall and refuses to use a name Gameplane
-  uses for anything else, so it holds DNS Secrets only and a manager never
-  reaches the API's own credentials. The native API can create, read, update and
+  filter by label or by a name that is unknown at install time, so each manager
+  gets a namespace of its own: a provider manager reads (and, on disconnect,
+  deletes) Secrets in `<control-plane namespace>-dns-<provider>` only, and the
+  zone manager reads TSIG keys in `<control-plane namespace>-dns` only (by
+  default `<release namespace>-credentials-dns-cloudflare`, …,
+  `<release namespace>-credentials-dns`). A broken-into provider manager
+  therefore reaches no other provider's credentials. Inside its namespace a
+  manager still refuses a Secret without its provider's label, and reads only
+  the Secret a zone names, through an uncached reader that never lists or
+  watches. The chart creates these namespaces, keeps them on uninstall and
+  refuses names Gameplane uses for anything else, so they hold DNS Secrets only
+  and a manager never reaches the API's own credentials. The native API can create, read, update and
   delete Secrets there by name, and never lists them. The Admin record set of
   hosted zones stays in the control-plane namespace.
 - **Credentials stay in the manager.** A manager never sends a credential to the
@@ -1541,7 +1545,8 @@ Secrets Gameplane reads or creates, by convention:
 - DNS provider credentials and TSIG keys: Secrets labelled
   `gameplane.io/dns-credentials=<provider>` (`cloudflare`, `ovh`, `hetzner`,
   `rfc2136`) or `gameplane.io/dns-credentials=zone` (TSIG keys), in the
-  DNS namespace (`<control-plane namespace>-dns`). The API writes provider
+  DNS namespaces (`<control-plane namespace>-dns-<provider>` for provider
+  credentials, `<control-plane namespace>-dns` for TSIG keys). The API writes provider
   credentials when an admin
   adds a zone; you create TSIG keys. Only the DNS managers read them. See
   [DNS layer](#dns-layer-spec-046-optional).

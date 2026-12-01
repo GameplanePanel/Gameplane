@@ -23,13 +23,41 @@
 {{- end -}}
 
 {{- /*
-The namespace of the DNS credential Secrets (provider credentials and TSIG keys): the control-plane
-namespace plus "-dns" (OD-10). The chart creates it and nothing else lives there, because a
-manager's Role can read every Secret of the namespace it is bound in. The name is a fixed
-convention, not a value: the API derives the same name for each cluster it writes zones to.
+The namespace of the hosted zones' TSIG Secrets, which only the zone manager reads: the
+control-plane namespace plus "-dns" (OD-10). The chart creates it and nothing else lives there,
+because a manager's Role can read every Secret of the namespace it is bound in. The name is a
+fixed convention, not a value: the API derives the same name for each cluster it writes zones to.
 */ -}}
 {{- define "gameplane.dnsCredentialsNamespace" -}}
 {{- printf "%s-dns" (include "gameplane.dnsNamespace" .) -}}
+{{- end -}}
+
+{{- /*
+The namespace whose Secrets one manager reads (review 3, F14): "<control-plane ns>-dns-<provider>"
+for a provider manager, so a provider manager reaches only its own provider's credentials, and the
+TSIG namespace above for the zone manager. Called with (list $ "<provider>"). The API derives the
+same names (dnsProviderSecretNamespace).
+*/ -}}
+{{- define "gameplane.dnsManagerNamespace" -}}
+{{- $ctx := index . 0 -}}
+{{- $provider := index . 1 -}}
+{{- if eq $provider "zone" -}}
+{{- include "gameplane.dnsCredentialsNamespace" $ctx -}}
+{{- else -}}
+{{- printf "%s-%s" (include "gameplane.dnsCredentialsNamespace" $ctx) $provider -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+Every DNS Secret namespace the chart creates, as a JSON list: the TSIG namespace, then one
+namespace per enabled provider manager.
+*/ -}}
+{{- define "gameplane.dnsSecretNamespaces" -}}
+{{- $out := list (include "gameplane.dnsCredentialsNamespace" .) -}}
+{{- range $provider := include "gameplane.dnsManagers" . | fromJsonArray -}}
+{{- $out = append $out (include "gameplane.dnsManagerNamespace" (list $ $provider)) -}}
+{{- end -}}
+{{- $out | uniq | toJson -}}
 {{- end -}}
 
 {{- /*

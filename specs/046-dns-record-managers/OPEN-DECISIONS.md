@@ -103,6 +103,16 @@ Raised by the chart build (PR D). Each manager's Role can `get` every Secret in 
 
 **Settled (valgul, 2026-12-01):** A, "Yes, own DNS namespace". An earlier card the same day asked whether to require a dedicated control-plane namespace and was answered yes, but its premise was wrong (the namespace it called dedicated is the API's credential store); this entry replaces it. The name is a fixed convention, not a value, so the API can derive it for every cluster.
 
+## OD-11: One DNS Secret namespace per provider? (OPEN: built on A, awaiting valgul)
+
+Raised by the third external security review (2026-12-01, finding F14): under OD-10 every provider manager's Role reaches every Secret of the shared DNS namespace, including `delete`, so a broken-into manager could read or remove another provider's credentials. The label checks inside the manager are not a Kubernetes-enforced boundary.
+
+- A. One namespace per provider, created by the chart only for enabled provider managers: `<control-plane ns>-dns-<provider>`. The API writes a provider zone's Secret there and that provider's manager alone can read or delete it. TSIG keys of hosted zones stay in `<control-plane ns>-dns`, read by the zone manager only. No Secret migration: DNS is not in a release yet. (Recommended.)
+- B. Keep the shared namespace and record it as an accepted trade-off.
+- C. Defer to after v1.
+
+Built on A while the card is open (review 3 PR). Not settled until valgul answers.
+
 ## Chart values that differ from contracts/helm-values.md as first written (PR D)
 
 Recorded here so the contract is not read as settled where the chart went further. None changes a decision above.
