@@ -198,6 +198,10 @@ func copyVolume(src, dst string) error {
 		case rel == ".":
 			dirs = append(dirs, dirTime{path: ".", info: info})
 			return nil
+		case rel == lostAndFound && info.IsDir():
+			// The target keeps its own lost+found (clearDir); a staged one from
+			// another filesystem is not game data.
+			return fs.SkipDir
 		case info.IsDir():
 			if err := dstRoot.Mkdir(rel, 0o700); err != nil {
 				return fmt.Errorf("create directory %q: %w", rel, err)
@@ -272,6 +276,9 @@ func measureStaged(src *os.Root, bsize int64) (blocks, entries uint64, err error
 		}
 		if rel == "." {
 			return nil
+		}
+		if rel == lostAndFound && d.IsDir() {
+			return fs.SkipDir // never copied, see copyVolume
 		}
 		entries++
 		info, err := d.Info()
@@ -349,14 +356,23 @@ func mountPointRefused(path string, err error) bool {
 	return path == "." && errors.Is(err, fs.ErrPermission)
 }
 
-// clearDir removes every entry inside dir but keeps dir itself, the mount point.
-// Entries are removed through dir, so a symlink is removed rather than followed.
+// lostAndFound is the directory ext4 creates at the root of a volume. It is
+// owned by root, so a worker running as the game UID cannot remove it, and it
+// belongs to the filesystem rather than to the game data.
+const lostAndFound = "lost+found"
+
+// clearDir removes every entry inside dir but keeps dir itself, the mount point,
+// and the filesystem's lost+found. Entries are removed through dir, so a
+// symlink is removed rather than followed.
 func clearDir(dir *os.Root) error {
 	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return fmt.Errorf("read target mount: %w", err)
 	}
 	for _, e := range entries {
+		if e.Name() == lostAndFound && e.IsDir() {
+			continue
+		}
 		if err := dir.RemoveAll(e.Name()); err != nil {
 			return fmt.Errorf("clear target mount: %w", err)
 		}
