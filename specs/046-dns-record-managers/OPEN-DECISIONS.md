@@ -82,7 +82,7 @@ Raised while building the API (tasks T041, T051). Each row is what the code does
 | 2 | Route prefix | `/dns/...`, no `/api/v1` prefix |
 | 3 | Zone create on several clusters when one fails | All or nothing: every cluster is checked first, then created, and everything is undone if one fails |
 | 4 | Namespace of credentials Secrets and of the Admin record set | Admin record set: the control-plane (release) namespace. Credentials Secrets: superseded by OD-10, their own namespace `<control-plane ns>-dns` |
-| 5 | Credentials Secret when a zone is deleted | Superseded (valgul, decision card 2026-12-01, "Yes, delete it on disconnect"): the API marks the zones whose Secret it creates with `gameplane.local/dns-delete-credentials: "true"`, and the DNS hub deletes that Secret once the zone's records are withdrawn, so reconnecting works without manual cleanup. Zones without the annotation keep their Secret. Creating a zone whose Secret already exists is still refused with 409 |
+| 5 | Credentials Secret when a zone is deleted | Superseded (valgul, decision card 2026-12-01, "Yes, delete it on disconnect"): the API marks the zones whose Secret it creates with `gameplane.local/dns-delete-credentials: "true"`, and once the zone's records are withdrawn the DNS hub asks that zone's provider manager to delete the Secret (valgul, decision card 2026-12-01, "The provider manager": the hub never touches Secrets, FR-012), so reconnecting works without manual cleanup. Zones without the annotation keep their Secret. Creating a zone whose Secret already exists is still refused with 409 |
 | 6 | TSIG keys of hosted zones | The admin creates the Secrets; the API never creates or returns a key |
 | 7 | Limits | The CRD limits apply: 64 records per record set, TTL 60 to 86400. An import with more than 64 record sets is refused as a whole |
 | 8 | Import line that collides with a server-owned record | The whole import is refused with 409 |
@@ -94,3 +94,25 @@ Raised while building the API (tasks T041, T051). Each row is what the code does
 
 **Settled (valgul, decision card 2026-11-30):** "Accept all 13".
 
+## OD-10: Where do DNS credential Secrets live? (SETTLED: A, valgul 2026-12-01)
+
+Raised by the chart build (PR D). Each manager's Role can `get` every Secret in the namespace it is bound in: Kubernetes RBAC cannot select Secrets by label, and the credential Secret names are chosen when an admin adds a zone. The control-plane namespace is also the API's credential store (login providers, database key, remote cluster kubeconfigs), so DNS Secrets cannot share it.
+
+- A. A namespace for DNS Secrets alone, created by the chart: the control-plane namespace plus `-dns`. The API stores provider credentials and TSIG keys there and the managers read them there; the Admin DNSRecordSet stays in the control-plane namespace. DNS turns on with default values. (Recommended: a manager that is broken into reaches DNS credentials only.)
+- B. DNS Secrets stay in the control-plane namespace, and every manager's ServiceAccount can read the other Secrets there.
+
+**Settled (valgul, 2026-12-01):** A, "Yes, own DNS namespace". An earlier card the same day asked whether to require a dedicated control-plane namespace and was answered yes, but its premise was wrong (the namespace it called dedicated is the API's credential store); this entry replaces it. The name is a fixed convention, not a value, so the API can derive it for every cluster.
+
+## Chart values that differ from contracts/helm-values.md as first written (PR D)
+
+Recorded here so the contract is not read as settled where the chart went further. None changes a decision above.
+
+- Image references default to `{image.registry}/dns-hub` and `{image.registry}/dns-manager` with the release image tag (and `image.digests`), like every other chart image, instead of a fixed `ghcr.io/gameplanepanel/...` repository.
+- `dns.clusterID` is new: the cluster identity written into ownership markers (default `gateway.clusterID`, then the UID of `kube-system`).
+- `dns.managers.rfc2136.ports` is new: egress ports of the dynamic-update server for the NetworkPolicy (default 53).
+- `dns.enabled` is refused with `argoCD.enabled`: the DNS CA and certificates are generated at install time.
+- The zone manager listens on 5353 in the pod (non-root) and its Service exposes 53.
+- The hub runs as a single replica.
+- `dns.panelSubjects` is new: on a remote operator-only install it grants the central panel's kubeconfig identity the DNS access the native API gets (DNSZone objects, Admin record sets, credential Secrets), like `operator.securitySettingsSubjects`. Empty grants nothing.
+- The DNS layer has its own CA and certificates (`dns-tls.yaml`) instead of the `mtls.yaml` helpers.
+- Placement values `dns.nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`, `priorityClassName` are new.

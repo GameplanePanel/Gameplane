@@ -42,6 +42,10 @@ jobs:
             dockerfile: tunnel/Dockerfile.tailscale
           - component: tunnel-playit
             dockerfile: tunnel/Dockerfile.playit
+          - component: dns-hub
+            dockerfile: dns/Dockerfile.hub
+          - component: dns-manager
+            dockerfile: dns/Dockerfile.manager
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: init component submodules
@@ -373,8 +377,8 @@ jobs:
           fi
           # One entry per leg of the images matrix above.
           count="$(grep -c '^    [a-z0-9-]*: sha256:' image-digests.yaml)"
-          if [ "$count" -ne 13 ]; then
-            echo "::error::image-digests.yaml lists ${count} images, expected 13"
+          if [ "$count" -ne 15 ]; then
+            echo "::error::image-digests.yaml lists ${count} images, expected 15"
             exit 1
           fi
           cat image-digests.yaml

@@ -207,8 +207,8 @@ func planDNSZone(body dnsZoneCreateBody) (dnsZonePlan, error) {
 
 // zoneObject builds the unstructured DNSZone for a plan. A Provider zone gets
 // dnsDeleteCredentialsAnnotation, because the API creates its credentials
-// Secret for that zone alone: the DNS hub deletes the Secret once the zone is
-// removed, so reconnecting the same zone later starts clean.
+// Secret for that zone alone: once the zone is removed, the provider manager
+// deletes the Secret at the DNS hub's request, so reconnecting starts clean.
 func (p dnsZonePlan) zoneObject() *unstructured.Unstructured {
 	meta := map[string]any{"name": p.objName}
 	if p.secretName != "" {
