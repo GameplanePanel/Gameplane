@@ -400,16 +400,16 @@ func (v *preparedVolume) wrap(err error) error {
 // blocks or inodes than the worker can use there after clearing the targets.
 func checkUsable(use *filesystemUse) error {
 	st := use.st
-	what := "restored volume"
+	what, need, have := "restored volume", "needs", "has"
 	if len(use.names) > 0 && use.names[0] != "" {
-		what = fmt.Sprintf("restored volumes %q", use.names)
+		what, need, have = fmt.Sprintf("restored volumes %q", use.names), "need", "have"
 	}
 	if avail := uint64(st.Bavail) + use.freedBlocks; use.need > avail {
-		return fmt.Errorf("%s need %d blocks of %d bytes; the target has %d usable after clearing", what, use.need, st.Bsize, avail)
+		return fmt.Errorf("%s %s %d blocks of %d bytes; the target has %d usable after clearing", what, need, use.need, st.Bsize, avail)
 	}
 	if st.Files > 0 {
 		if avail := uint64(st.Ffree) + use.freedIn; use.entries > avail {
-			return fmt.Errorf("%s have %d entries; the target has %d free inodes after clearing", what, use.entries, avail)
+			return fmt.Errorf("%s %s %d entries; the target has %d free inodes after clearing", what, have, use.entries, avail)
 		}
 	}
 	return nil
