@@ -244,6 +244,46 @@ describe("useThemePreferences — updatePreferences success", () => {
   });
 });
 
+describe("useThemePreferences — custom CSS the sanitizer refuses", () => {
+  // A hand-edited theme import reaches updatePreferences with CSS the editor
+  // would refuse. It must never be mounted or cached before the server has
+  // judged it; the PUT still goes out so the server's 400 names the rule.
+  const POISON = '@import url("https://evil.example/x.css");';
+
+  it("sends the PUT without mounting or caching the CSS, and keeps the old state on a 400", async () => {
+    updatePreferencesMock.mockRejectedValueOnce(new APIError(400, "customCss rejected: @import rules are not allowed"));
+    const { result } = renderThemeHook(() => useThemePreferences());
+
+    act(() => {
+      result.current.updatePreferences({ presetId: "legacy", customCssEnabled: true, customCss: POISON });
+    });
+    // Nothing optimistic: no overlay, no cache entry, the preset is unchanged.
+    expect(document.getElementById(CUSTOM_CSS_ELEMENT_ID)).toBeNull();
+    expect(window.localStorage.getItem(THEME_PREFS_STORAGE_KEY)).toBeNull();
+    expect(document.documentElement.dataset.themePreset).not.toBe("legacy");
+
+    // The PUT still goes out (react-query starts it asynchronously).
+    await waitFor(() => expect(result.current.error).toBe("customCss rejected: @import rules are not allowed"));
+    expect(updatePreferencesMock).toHaveBeenCalledTimes(1);
+    expect(updatePreferencesMock.mock.calls[0]?.[0].customCss).toBe(POISON);
+    expect(document.getElementById(CUSTOM_CSS_ELEMENT_ID)).toBeNull();
+    expect(window.localStorage.getItem(THEME_PREFS_STORAGE_KEY) ?? "").not.toContain("evil.example");
+    expect(result.current.preferences?.customCss ?? null).toBeNull();
+    expect(document.documentElement.dataset.themePreset).toBe("pink");
+  });
+
+  it("still applies CSS the sanitizer allows optimistically", () => {
+    updatePreferencesMock.mockReturnValueOnce(new Promise(() => {}));
+    const { result } = renderThemeHook(() => useThemePreferences());
+
+    act(() => {
+      result.current.updatePreferences({ customCssEnabled: true, customCss: ".card { border-radius: 8px; }" });
+    });
+    expect(document.getElementById(CUSTOM_CSS_ELEMENT_ID)?.textContent).toContain("border-radius: 8px");
+    expect(readThemePreferences()?.customCss).toBe(".card { border-radius: 8px; }");
+  });
+});
+
 describe("useThemePreferences — updatePreferences failure paths", () => {
   it("reverts to the previous state and reports the APIError body via onError + THEME_ERROR_EVENT", async () => {
     updatePreferencesMock.mockRejectedValueOnce(new APIError(403, "forbidden"));

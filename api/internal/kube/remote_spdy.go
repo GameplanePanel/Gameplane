@@ -19,9 +19,10 @@ import (
 )
 
 // NewSPDYExecutor preserves the configured dial guard for pod streams. The
-// client-go default SPDY factory ignores rest.Config.Dial, so standalone clients
-// need an explicit upgrade transport. Unrestricted combined clients keep their
-// existing transport construction.
+// client-go default SPDY factory ignores rest.Config.Dial, so remote-cluster
+// clients (standalone policy, or the kubeconfig loader's netguard dial) need an
+// explicit upgrade transport. The home cluster client has no dial hook and
+// keeps the default transport construction.
 func (c *Client) NewSPDYExecutor(method string, target *url.URL) (remotecommand.Executor, error) {
 	if c.Config.Dial == nil {
 		return remotecommand.NewSPDYExecutor(c.Config, method, target)

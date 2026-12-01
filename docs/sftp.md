@@ -48,7 +48,8 @@ Other values:
   send, through SFTP and the dashboard. It accepts Kubernetes quantities
   (`Ki`, `Mi`, `Gi`, `Ti`, `K`, `M`, `G`, `T`) or a plain byte count. Uploads
   stream to the game's storage, and the agent refuses a file that would not fit
-  in the free space.
+  in the free space while leaving 64 MiB free (a best-effort safeguard; see
+  [security](security.md)).
 
 The chart also creates a Secret named `gameplane-sftp-host-key` with the SSH
 host key. It is created once and kept when you uninstall, so clients do not

@@ -363,6 +363,28 @@ has no controls of its own: OIDC providers are already managed under Admin
 Settings → Authentication (see [OIDC provider setup](oidc.md)), or through
 the `api.oidc.*` Helm values. The tab's own UI is tracked for v1.1.
 
+### Security hardening after v1 (planned)
+
+Two known limits are documented today and stay as they are for v1. Both come
+from the 2026-11-30 external review and are tracked here for the releases
+after v1.
+
+- **Separate the game process from the agent.** A game container and its
+  agent run in one Pod with a shared process namespace, which the agent's
+  metrics collection relies on. Only the agent holds a Kubernetes token, but
+  a compromised game process can still reach the agent through `/proc`,
+  matching user IDs and shared files, so the Pod is one trust boundary (see
+  [Pod security](security.md#pod-security)). The work is a metrics design
+  that does not need the shared process namespace, so the two containers can
+  be separated, and an optional sandboxed runtime or dedicated nodes for
+  servers that do not trust each other. It needs its own spec.
+- **Keyed audit chain.** The audit hash chain is unkeyed, so an attacker who
+  can write to the database can rebuild it. Chaining with an HMAC key held
+  outside the database, in a Secret the API reads and never writes, would
+  close that gap (see [Audit log integrity](security.md#audit-log-integrity)).
+  Until then the external sinks (stdout, webhook, S3) are the tamper-proof
+  record.
+
 ### Game module template specifications (planned)
 
 Constitution IV requires a `specs.md` file per game module documenting the

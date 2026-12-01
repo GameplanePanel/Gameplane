@@ -13,7 +13,7 @@ The feature's design is in [`../specs/done_019-localization-language-packs/spec.
 ## Responsibilities
 
 1. Hold the English reference catalog `locales/en/app.json` and the translated packs `locales/<tag>/app.json` with their `meta.json`, embedded at build time.
-2. Parse and format the ICU MessageFormat subset (`icu`): arguments, number, date and time, plural, select, tags and apostrophe quoting.
+2. Parse and format the ICU MessageFormat subset (`icu`): arguments, number, date and time, plural, select, tags and apostrophe quoting. Plural/select options and tag bodies may nest at most `icu.MaxNestingDepth` (32) levels; deeper messages fail to parse.
 3. Parse, marshal and hash pack files, and define the pack metadata (`pack`).
 4. Validate the reference, metadata and translations, and compute completeness and listing status (`pack`).
 5. Load the embedded packs and look messages up with a regional, base-language and reference fallback (`catalog`).
@@ -59,7 +59,7 @@ i18n/
 
 1. The reference `locales/en/app.json` is generated and never hand-edited. Changes come from the extraction or server-sync step of `i18n-check`.
 2. `ListingThreshold` is 80: a language is listed only at 80% completeness or more, is left-to-right, and is not the `en-XA` pseudo-locale. The reference is always listed.
-3. Invalid translations are never shown. A translation that fails to parse, changes placeholders or uses disallowed markup is dropped before `catalog` sees it, and lookup falls back to the next pack or to English.
+3. Invalid translations are never shown. A translation that fails to parse, changes placeholders or uses disallowed markup (checked on the raw string and on each run of apostrophe-decoded literal text, `icu.Literals`) is dropped before `catalog` sees it, and lookup falls back to the next pack or to English.
 4. A translation whose English source changed since it was translated is still shown, but reported as `needs-review`.
 
 ## Pack format and check tool
