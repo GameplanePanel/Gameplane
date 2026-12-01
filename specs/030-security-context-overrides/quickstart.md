@@ -76,7 +76,7 @@ cd web && npx tsc --noEmit && cd ..
 3. As that user, `PUT` without the `security` member on a server that has one.
    - **Expect** 200 and the stored override is still there.
 4. As that user, clone a server that has an override.
-   - **Expect** 403 `server.security.forbidden`; as admin, 201.
+   - **Expect** 403 `server.security.forbidden`; as admin, 200 (clone answers 200 with the new server, as `api/docs/openapi.yaml` documents; only create answers 201).
 5. Add `servers:security` to a custom role for the namespace and repeat step 1.
    - **Expect** 201.
 6. Open the server's Advanced section as the `operator`-role user.
