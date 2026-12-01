@@ -2395,6 +2395,18 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		// Same unconditional-assign reasoning: removing template.spec.security
 		// must clear a previously-set pod-level FSGroup, not leave it pinned.
 		ss.Spec.Template.Spec.SecurityContext = gamePodSecurityContextResolved(securityFSGroup, securityPolicy)
+		// Kubernetes adds <SERVICE>_PORT=tcp://… style variables for every
+		// Service in the namespace. A server named "mc" then gets MC_PORT, which
+		// the Minecraft image reads as its own setting, so the game never
+		// starts. Game pods do not use these variables (KUBERNETES_SERVICE_*
+		// stays). Like the security parts above, the setting is written only
+		// when the workload is new or starts from zero replicas, so an upgrade
+		// never restarts a running game.
+		if securityRefresh {
+			ss.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
+		} else {
+			ss.Spec.Template.Spec.EnableServiceLinks = priorTemplate.EnableServiceLinks
+		}
 		if r.RestrictedWorkloads && ss.Spec.Template.Spec.SecurityContext == nil {
 			// Restricted mode requires a pod security context (applyWorkloadSecurity
 			// sets its restricted fields on it). Validation refuses a restricted
