@@ -261,10 +261,11 @@ describe("useThemePreferences — custom CSS the sanitizer refuses", () => {
     expect(document.getElementById(CUSTOM_CSS_ELEMENT_ID)).toBeNull();
     expect(window.localStorage.getItem(THEME_PREFS_STORAGE_KEY)).toBeNull();
     expect(document.documentElement.dataset.themePreset).not.toBe("legacy");
+
+    // The PUT still goes out (react-query starts it asynchronously).
+    await waitFor(() => expect(result.current.error).toBe("customCss rejected: @import rules are not allowed"));
     expect(updatePreferencesMock).toHaveBeenCalledTimes(1);
     expect(updatePreferencesMock.mock.calls[0]?.[0].customCss).toBe(POISON);
-
-    await waitFor(() => expect(result.current.error).toBe("customCss rejected: @import rules are not allowed"));
     expect(document.getElementById(CUSTOM_CSS_ELEMENT_ID)).toBeNull();
     expect(window.localStorage.getItem(THEME_PREFS_STORAGE_KEY) ?? "").not.toContain("evil.example");
     expect(result.current.preferences?.customCss ?? null).toBeNull();
