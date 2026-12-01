@@ -8,6 +8,7 @@ import { routeTree } from "@/router/tree";
 import { createAriaNavigate, createAriaUseHref } from "@/lib/ariaRouter";
 import { AppI18nProvider } from "@/lib/i18n/I18nProvider";
 import { DemoBanner } from "@/components/demo/DemoBanner";
+import { restoreRoute } from "@/demo/route";
 // Fonts are bundled, not loaded from Google Fonts: a third-party stylesheet
 // would run in the dashboard origin on every page, the login page included,
 // and the CSP would have to allow it (see cspHeader in vite.config.ts).
@@ -20,6 +21,10 @@ import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "@/styles/globals.css";
+
+// Website demo only (VITE_DEMO, see bootstrap below): a deep link arrives as
+// ?route=…; restore it before the router reads the address bar.
+if (import.meta.env.VITE_DEMO === "true") restoreRoute(import.meta.env.BASE_URL);
 
 // basepath is "/" for installs; the website demo build serves the dashboard
 // from a sub-path (vite --mode demo, see vite.config.ts).

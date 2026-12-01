@@ -3,7 +3,7 @@ import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -131,26 +131,6 @@ function htmlBypass(req: { headers: Record<string, string | string[] | undefined
   return undefined;
 }
 
-// demoPages writes 404.html for the website demo build (--mode demo). GitHub
-// Pages serves 404.html for any path it has no file for, so a reload or a
-// shared link on a dashboard route (/demo/servers) still loads the SPA.
-function demoPages(): Plugin {
-  let outDir = "";
-  let mode = "";
-  return {
-    name: "gameplane-demo-pages",
-    apply: "build",
-    configResolved(config) {
-      outDir = path.resolve(config.root, config.build.outDir);
-      mode = config.mode;
-    },
-    closeBundle() {
-      if (mode !== "demo") return;
-      copyFileSync(path.join(outDir, "index.html"), path.join(outDir, "404.html"));
-    },
-  };
-}
-
 // The website demo is served from a sub-path of the project website
 // (GAMEPLANE_DEMO_BASE, default /demo/); every other build from the root.
 export default defineConfig(({ mode }) => ({
@@ -158,7 +138,7 @@ export default defineConfig(({ mode }) => ({
   // The TS client and its worker load on the first script edit. Prebundle their
   // dependencies so Vite does not reload the dashboard and close that file.
   optimizeDeps: { include: ["vscode-languageserver-protocol/browser", "@bjorn3/browser_wasi_shim"] },
-  plugins: [react(), i18nFixtures(), i18nPseudo(), cspHeader(), dropMockWorker(), demoPages()],
+  plugins: [react(), i18nFixtures(), i18nPseudo(), cspHeader(), dropMockWorker()],
   preview: { headers: isolationHeaders },
   worker: { format: "es" },
   resolve: {
