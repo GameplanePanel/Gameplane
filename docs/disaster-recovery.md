@@ -282,7 +282,12 @@ kubectl apply -f gameplane-objects.json
 The default module source is recreated by the chart. Wait until every Module
 is ready and its GameTemplate exists (`kubectl get modules,gametemplates`)
 before you rely on the servers. A recreated GameServer gets a new empty volume
-and a new UID. Keep the servers stopped
+and a new UID, unless a claim named `<server>-data` still exists. The operator
+never adopts such a claim on its own: the server stays `Pending` with
+`Ready=False` (reason `DataClaimNotOwned`) and the claim is left untouched. To
+reuse the retained data, annotate the claim with the server's name (see
+[Re-attach retained data](operator-operations.md#re-attach-retained-data));
+to start empty, delete or rename the old claim. Keep the servers stopped
 (`spec.suspend: true`) until their worlds are back, so players do not join an
 empty world.
 

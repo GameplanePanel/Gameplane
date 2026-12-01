@@ -559,6 +559,10 @@
     "defaultMessage": "The game container keeps crashing during startup ({restartCount} restarts so far). Check the logs.",
     "description": "Ready condition when the game container crash-loops. restartCount is the number of restarts."
   },
+  "condition.ready.dataclaimnotowned": {
+    "defaultMessage": "{detail}",
+    "description": "Ready condition while a volume claim named <server>-data already exists, is not controlled by this server and is not marked for re-attachment to it. detail is the English message from the operator; it names the claim and the gameplane.local/reattach-to annotation to add."
+  },
   "condition.ready.digestmismatch": {
     "defaultMessage": "The module content does not match its pinned digest.",
     "description": "Module condition when the digest differs from the pin."
