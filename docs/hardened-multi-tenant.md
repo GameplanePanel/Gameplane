@@ -57,8 +57,8 @@ These are properties of the current design. No setting removes them.
 | `operator.tenantQuotas` | none | one entry per tenant namespace |
 | `operator.gameWorkloadPolicy` | none | dedicated, tainted game workers with request and limit bounds |
 | `operator.allowedImageRegistries` | empty (no restriction) | the registries you approve |
-| `defaultModuleSource.oci.verify.enabled` | `false` | `true` |
-| `themes.officialSource.verify.enabled` | `false` | `true` |
+| `defaultModuleSource.oci.verify.enabled` | `true` | keep `true` |
+| `themes.officialSource.verify.enabled` | `true` | keep `true` |
 | `api.trustedProxies` | loopback and all private ranges | the ranges your ingress proxies run in |
 | `api.audit.stdout` / `api.audit.webhook.url` | off / empty | at least one external sink |
 | Root overrides (`allowRootOverrides`, per cluster) | off | keep off |
@@ -152,18 +152,9 @@ worker pool per tenant, or a separate cluster registered with the panel (see
   prefixes you approve. It limits the per-server image override. Images named
   by a module's template are not checked by this list, so the module source is
   the control that matters.
-- Turn on signature checks for the official catalogs:
-
-  ```yaml
-  defaultModuleSource:
-    type: oci
-    oci:
-      verify: { enabled: true }
-  themes:
-    officialSource:
-      verify: { enabled: true }
-  ```
-
+- Keep signature checks on for the official catalogs. They are on by default
+  (`defaultModuleSource.oci.verify.enabled` and
+  `themes.officialSource.verify.enabled`); do not set them to `false`.
   Verification is keyed and offline, with the project's public key shipped in
   the chart. Add `spec.verify` to every other OCI ModuleSource you do not fully
   control, and pin `Module.spec.digest` for third-party games. See

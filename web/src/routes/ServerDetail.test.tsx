@@ -298,6 +298,60 @@ describe("ServerDetailPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("warns that autosave may be paused while backup recovery is pending", async () => {
+    server.use(
+      http.get("/servers/alpha", () =>
+        HttpResponse.json(
+          makeServer({
+            status: {
+              phase: "Running",
+              conditions: [
+                {
+                  type: "RecoveryIntervention",
+                  status: "True",
+                  reason: "OrphanBackupRecoveryPending",
+                  message: "Backup alpha-1: waiting to confirm autosave recovery",
+                },
+              ],
+            },
+          }),
+        ),
+      ),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    const title = await screen.findByText("Autosave may be paused");
+    const banner = title.closest("[role=status]");
+    if (!(banner instanceof HTMLElement)) throw new Error("autosave warning is not in a status region");
+    expect(
+      within(banner).getByText(
+        "A backup was removed before saving was turned back on. Gameplane keeps retrying. Restart the server to restore saving right away.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no autosave warning for other or resolved recovery conditions", async () => {
+    server.use(
+      http.get("/servers/alpha", () =>
+        HttpResponse.json(
+          makeServer({
+            status: {
+              phase: "Running",
+              conditions: [
+                { type: "RecoveryIntervention", status: "True", reason: "ProvenanceUnavailable", message: "x" },
+                { type: "Progressing", status: "True", reason: "OrphanBackupRecoveryPending", message: "x" },
+                { type: "RecoveryIntervention", status: "False", reason: "OrphanBackupRecoveryPending", message: "x" },
+                { type: "Ready", status: "True", reason: "Running", message: "" },
+              ],
+            },
+          }),
+        ),
+      ),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    expect(await screen.findByText("overview-tab")).toBeInTheDocument();
+    expect(screen.queryByText("Autosave may be paused")).not.toBeInTheDocument();
+  });
+
   it("switches to Logs tab on click", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
