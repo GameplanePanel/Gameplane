@@ -75,7 +75,9 @@ type dnsRecordRow struct {
 	TTL    int64    `json:"ttl"`
 	Values []string `json:"values"`
 	Owner  string   `json:"owner"`
-	State  string   `json:"state"`
+	// Server is the owning GameServer's name on a gameplane row, empty otherwise.
+	Server string `json:"server,omitempty"`
+	State  string `json:"state"`
 }
 
 // adminSetName is the Admin DNSRecordSet name of a zone object (open question 11).
@@ -419,12 +421,15 @@ func (t dnsTarget) gameServerRows(ctx context.Context, zone string) ([]dnsRecord
 			return nil, err
 		}
 		states := statusStates(set, zone)
+		server, _, _ := unstructured.NestedString(set.Object, "spec", "owner", "name")
 		for _, rec := range recs {
 			state, ok := states[recordKey(rec.Name, rec.Type)]
 			if !ok {
 				continue
 			}
-			rows = append(rows, rowFor(rec, dnsOwnerGameplane, state))
+			row := rowFor(rec, dnsOwnerGameplane, state)
+			row.Server = server
+			rows = append(rows, row)
 		}
 	}
 	return rows, nil
