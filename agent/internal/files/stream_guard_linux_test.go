@@ -74,7 +74,7 @@ func TestSpaceGuard_RecheckPassesAndBodyCommits(t *testing.T) {
 // Covers: stream_linux.go 153-154 (consume clamps n to r.left).
 func TestStoreStream_KnownBodyLongerThanClaimDrainsReservation(t *testing.T) {
 	h, root, _ := raceHandler(t)
-	h.freeBytes = func(int) (uint64, error) { return 1 << 20, nil }
+	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes + 1<<20, nil }
 	if err := h.storeStream([]string{"a.txt"}, 0, 4, strings.NewReader("0123456789")); err != nil {
 		t.Fatalf("storeStream: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestStoreStream_KnownBodyLongerThanClaimDrainsReservation(t *testing.T) {
 // Consuming past a claim takes only what the claim holds, so another upload's
 // reservation is not touched. Covers: stream_linux.go 153-154 directly.
 func TestReservation_ConsumeBeyondClaimLeavesOthersAlone(t *testing.T) {
-	h := &handler{freeBytes: func(int) (uint64, error) { return 100, nil }}
+	h := &handler{freeBytes: func(int) (uint64, error) { return streamHeadroomBytes + 100, nil }}
 	other, err := h.reserve(-1, 3)
 	if err != nil {
 		t.Fatalf("reserve other: %v", err)
@@ -139,11 +139,11 @@ func TestAvailableBytes_ReservedAtOrAboveFreeIsZero(t *testing.T) {
 	}
 }
 
-// When reservations already fill the volume, a known-length claim is refused
-// with errNoSpace and leaves no file behind. Covers: stream_linux.go 194-195
-// through reserve.
+// When reservations already fill the volume above the headroom floor, a
+// known-length claim is refused with errNoSpace and leaves no file behind.
+// Covers: stream_linux.go availableBytes through reserve.
 func TestReserve_RefusesWhenReservedFillsFree(t *testing.T) {
-	h := &handler{freeBytes: func(int) (uint64, error) { return 100, nil }}
+	h := &handler{freeBytes: func(int) (uint64, error) { return streamHeadroomBytes + 100, nil }}
 	first, err := h.reserve(-1, 100)
 	if err != nil {
 		t.Fatalf("reserve first: %v", err)
@@ -154,12 +154,12 @@ func TestReserve_RefusesWhenReservedFillsFree(t *testing.T) {
 	}
 }
 
-// When reservations already fill the volume, an unknown-length upload is refused
-// by the headroom check before any byte is written. Covers: stream_linux.go
-// 194-195 through checkHeadroom.
+// When reservations already fill the volume above the headroom floor, an
+// unknown-length upload is refused before any byte is written. Covers:
+// stream_linux.go availableBytes through reserve.
 func TestStoreStream_UnknownLengthRefusedWhenReservedFillsFree(t *testing.T) {
 	h, root, _ := raceHandler(t)
-	h.freeBytes = func(int) (uint64, error) { return 100, nil }
+	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes + 100, nil }
 	held, err := h.reserve(-1, 100)
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
