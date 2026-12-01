@@ -121,6 +121,7 @@ export function buildDemoHandlers(base: string): Handler[] {
       if (action === "clone") {
         const input = await body<{ newName: string }>(request);
         const name = input.newName || `${server.metadata.name}-copy`;
+        if (findServer(name)) return new HttpResponse(`gameserver "${name}" already exists\n`, { status: 409 });
         const copy: GameServer = {
           ...structuredClone(server),
           metadata: { ...structuredClone(server.metadata), name, uid: uid(), creationTimestamp: new Date().toISOString() },
