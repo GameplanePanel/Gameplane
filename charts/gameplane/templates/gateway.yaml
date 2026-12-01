@@ -45,7 +45,7 @@ metadata:
   labels: {{- include "gameplane.labels" $ | nindent 4 }}
 rules:
   - apiGroups: ["gameplane.local"]
-    resources: [gameservers, networkcaptures, backups, backupexports]
+    resources: [gameservers, networkcaptures, backups, backupexports, restores]
     verbs: [get]
   - apiGroups: [""]
     resources: [services]
