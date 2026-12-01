@@ -1317,7 +1317,7 @@
     "name": "Screen/Standalone — Dashboard (No workload clusters)",
     "width": 1440,
     "height": 1150,
-    "hash": "6d4e46f48574a4a8512db4bcf024ff2b832c9e3add77f7d9a903de15413de881"
+    "hash": "608ce31745262b4c322834ea74c80670329f12a9267bc08876f85cd3be35adee"
   },
   {
     "file": "U9xSg",
@@ -2758,5 +2758,21 @@
     "width": 1440,
     "height": 1554,
     "hash": "4161b2b66ce39eb6db041c1db2b5409c68c943878cff34f0a600921d4bc4abea"
+  },
+  {
+    "file": "996271189-1",
+    "figId": "996271189:1",
+    "name": "Screen/Login — Demo",
+    "width": 1440,
+    "height": 900,
+    "hash": "13e031d6bda532fb864a99e0b13a19dbf4578f3f873a80c36cd97a9f8de24e63"
+  },
+  {
+    "file": "996271189-104",
+    "figId": "996271189:104",
+    "name": "Screen/Dashboard Home — Demo",
+    "width": 1440,
+    "height": 1194,
+    "hash": "74309fc972bf692294e0c87ddbc8aeb4189e1100fe3874206ba7ad6986e64426"
   }
 ]
