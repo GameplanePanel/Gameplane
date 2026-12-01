@@ -63,6 +63,8 @@ type bucket struct {
 const defaultMaxBuckets = 100_000
 
 var (
+	// Instances that share a budget name (one fleet-read limiter per router)
+	// add to the same series, so the gauge moves by deltas, never by Set.
 	bucketPopulation = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "gameplane_api_ratelimit_buckets",
 		Help: "In-memory rate-limiter buckets currently held, by budget.",
@@ -126,6 +128,7 @@ func (t *TokenBucket) pushNewest(b *bucket) {
 func (t *TokenBucket) remove(b *bucket) {
 	t.unlink(b)
 	delete(t.buckets, b.key)
+	t.population.Dec()
 }
 
 // Allow returns true if the key has tokens available and reserves one, false otherwise.
@@ -155,9 +158,9 @@ func (t *TokenBucket) Allow(key string) bool {
 		}
 		b = &bucket{tokens: t.burst, lastUpdate: now, key: key}
 		t.buckets[key] = b
+		t.population.Inc()
 	}
 	t.pushNewest(b)
-	t.population.Set(float64(len(t.buckets)))
 	elapsed := now.Sub(b.lastUpdate).Seconds()
 	b.tokens += elapsed * t.rate
 	if b.tokens > t.burst {
