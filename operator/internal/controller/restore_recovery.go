@@ -261,7 +261,13 @@ func (r *RestoreReconciler) authorizeRecoveryRestore(ctx context.Context, rs *v1
 	}
 	// Re-read the selected destination and snapshot at the point of the grant.
 	// The pinned plan includes both object UIDs and the capture manifest digest.
-	if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(src), src); err != nil {
+	// A restore with a pinned source (status.source) never re-reads the
+	// Backup: src is reset to that copy, so a deleted, deleting or recreated
+	// Backup does not stop it (its snapshot is not forgotten while a restore
+	// pins it, and the copy carries no deletion timestamp).
+	if pinned := restoreSourceFromStatus(rs); pinned != nil {
+		*src = *pinned
+	} else if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(src), src); err != nil {
 		return false, err
 	}
 	if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(gs), gs); err != nil {

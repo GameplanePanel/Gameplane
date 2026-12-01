@@ -324,6 +324,9 @@ var rules = []rule{
 	// config rules: reads need config:read, the flip needs config:manage.
 	{method: "GET", segment: "security-settings", perm: "config:read"},
 	{segment: "security-settings", perm: "config:manage"},
+	// DNS record managers (spec 046 OD-3): admins only, no new permission.
+	// Covers reads and writes under /dns/... (firstSegment matches "dns").
+	{segment: "dns", perm: "*"},
 	{segment: "admin", perm: "*"},
 
 	// Network capture (feature 003-network-capture-sidecar): admin-only via

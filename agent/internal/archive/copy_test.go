@@ -107,10 +107,16 @@ func TestCopyVolumeMissingStagedVolume(t *testing.T) {
 	}
 }
 
+// A volume that cannot be restored stops the copy before any target is
+// touched: "world" comes first and is valid, but "gone" has no staged tree, so
+// nothing is copied and world keeps its data (F10).
 func TestCopyVolumesStopsAtFirstFailure(t *testing.T) {
 	root := stagedVolume(t, "world")
 	targets := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(targets, "world"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targets, "world", "old.txt"), []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(targets, "missing"), 0o755); err != nil {
@@ -120,8 +126,11 @@ func TestCopyVolumesStopsAtFirstFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `"gone"`) {
 		t.Fatalf("error = %v, want the failure for gone", err)
 	}
-	if len(copied) != 1 || copied[0] != "world" {
-		t.Errorf("copied = %v, want [world]", copied)
+	if len(copied) != 0 {
+		t.Errorf("copied = %v, want none", copied)
+	}
+	if _, err := os.Stat(filepath.Join(targets, "world", "old.txt")); err != nil {
+		t.Errorf("world cleared although gone was refused: %v", err)
 	}
 }
 

@@ -162,6 +162,52 @@ type RestoreRecoveryPlan struct {
 	Volumes          []BackupVolumeCoverage `json:"volumes"`
 }
 
+// RestorePreRestoreSnapshot is the recovery point the operator takes of a
+// target's current data before a restore writes to it: restic restores, and
+// upload restores when the server or its namespace has a usable repository.
+type RestorePreRestoreSnapshot struct {
+	// SnapshotID is the restic snapshot of the target's data from before this
+	// restore. It carries the tags gameplane, gameplane-pre-restore and
+	// restore-uid-<restore UID>.
+	// +kubebuilder:validation:MinLength=1
+	SnapshotID string `json:"snapshotID"`
+	// RepoSecretName names the Secret, in the Restore's namespace, that holds
+	// the repository the snapshot is stored in: the source Backup's
+	// repository, or for an upload restore the server's own backup repository
+	// (spec.backupPolicy.repoRef) or else the namespace's backup destination.
+	// +kubebuilder:validation:MinLength=1
+	RepoSecretName string `json:"repoSecretName"`
+	// TakenAt is when the recovery point finished. The operator forgets the
+	// snapshot after the configured number of days from then
+	// (backups.preRestoreRecoveryPoint.keepDays).
+	// +optional
+	TakenAt *metav1.Time `json:"takenAt,omitempty"`
+}
+
+// RestoreSource is what a restic Restore keeps from its source Backup when it
+// pins status.snapshotID. From then on the restore reads these instead of the
+// Backup, so deleting the Backup (and the 45-minute cap of its snapshot forget) no
+// longer cancels it. CSI restores do not use it: their VolumeSnapshot is
+// garbage-collected with the Backup.
+type RestoreSource struct {
+	// BackupUID is the UID of the source Backup when the snapshot was pinned.
+	// +optional
+	BackupUID string `json:"backupUID,omitempty"`
+	// RepoSecretName names the Secret that holds the restic repository
+	// (the Backup's spec.repoRef.name).
+	// +kubebuilder:validation:MinLength=1
+	RepoSecretName string `json:"repoSecretName"`
+	// VolumePolicy is the Backup's spec.volumePolicy.
+	// +optional
+	VolumePolicy string `json:"volumePolicy,omitempty"`
+	// CaptureFormat is the Backup's capture-format annotation, if any.
+	// +optional
+	CaptureFormat string `json:"captureFormat,omitempty"`
+	// CaptureManifest is the Backup's status.captureManifest, if any.
+	// +optional
+	CaptureManifest *BackupCaptureManifest `json:"captureManifest,omitempty"`
+}
+
 // RestoreStatus is the observed state of a Restore.
 type RestoreStatus struct {
 	// +optional
@@ -182,6 +228,20 @@ type RestoreStatus struct {
 	// here so retention can't surprise us mid-run.
 	// +optional
 	SnapshotID string `json:"snapshotID,omitempty"`
+
+	// Source is the copy of what a restic restore needs from its source
+	// Backup, recorded together with snapshotID. Absent for CSI and upload
+	// restores and for restores pinned before this field existed; those still
+	// need the Backup (upload restores have none).
+	// +optional
+	Source *RestoreSource `json:"source,omitempty"`
+
+	// PreRestoreSnapshot is the recovery point taken of the target's current
+	// data before the restore wrote to it. Set once the recovery point
+	// succeeded; the restore Job (or upload copy Pod) is created only after
+	// that. The RecoveryPoint condition says when none was taken.
+	// +optional
+	PreRestoreSnapshot *RestorePreRestoreSnapshot `json:"preRestoreSnapshot,omitempty"`
 
 	// StartTime / CompletionTime bracket the actual restore Job.
 	// +optional

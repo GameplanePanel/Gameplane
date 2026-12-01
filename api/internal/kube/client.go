@@ -54,6 +54,10 @@ var (
 	GVRModule         = schema.GroupVersionResource{Group: "gameplane.local", Version: "v1alpha1", Resource: "modules"}
 	GVRModuleSource   = schema.GroupVersionResource{Group: "gameplane.local", Version: "v1alpha1", Resource: "modulesources"}
 	GVRNetworkCapture = schema.GroupVersionResource{Group: "gameplane.local", Version: "v1alpha1", Resource: "networkcaptures"}
+
+	// DNS (spec 046): zones are cluster-scoped, record sets namespaced.
+	GVRDNSZone      = schema.GroupVersionResource{Group: "gameplane.local", Version: "v1alpha1", Resource: "dnszones"}
+	GVRDNSRecordSet = schema.GroupVersionResource{Group: "gameplane.local", Version: "v1alpha1", Resource: "dnsrecordsets"}
 )
 
 // New creates a Kubernetes client from the given rest.Config.
