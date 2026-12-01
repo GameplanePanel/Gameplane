@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -35,6 +36,10 @@ const (
 
 // errSizeLimit reports that the unpacked content exceeds the configured cap.
 var errSizeLimit = errors.New("unpacked size limit exceeded")
+
+// errEntryLimit reports that the archive has more entries than the staging
+// volume has inodes for.
+var errEntryLimit = errors.New("archive entry limit exceeded")
 
 // UnpackOptions configures one Unpack run.
 type UnpackOptions struct {
@@ -120,12 +125,24 @@ func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) 
 	}
 	defer func() { _ = unix.Close(rootFD) }()
 
+	// The staging volume holds at most as many entries as it has inodes. A
+	// filesystem that reports none gets no cap.
+	var st unix.Statfs_t
+	if err := unix.Fstatfs(rootFD, &st); err != nil {
+		return UnpackResult{}, fmt.Errorf("statfs unpack root: %w", err)
+	}
+	// A count beyond int64 cannot be reached by an archive; treat it as no cap.
+	var maxEntries int64
+	if st.Files <= math.MaxInt64 {
+		maxEntries = int64(st.Files)
+	}
 	x := &extractor{
-		rootFD: rootFD,
-		max:    opts.MaxBytes,
-		zip:    opts.Format == "zip",
-		files:  map[string]int64{},
-		dirs:   map[string]fs.FileMode{},
+		rootFD:     rootFD,
+		max:        opts.MaxBytes,
+		maxEntries: maxEntries,
+		zip:        opts.Format == "zip",
+		files:      map[string]int64{},
+		dirs:       map[string]fs.FileMode{},
 	}
 	if lay.plain {
 		// A plain archive always has its volume, even when it is empty.
@@ -297,6 +314,10 @@ type extractor struct {
 	max     int64
 	zip     bool
 	written int64
+	// maxEntries caps the entries written (files, directories, links); zero
+	// means no cap. entries counts the entries written so far.
+	maxEntries int64
+	entries    int64
 	// files maps the destination of every regular file written to its size,
 	// which is what a later hard link may refer to.
 	files map[string]int64
@@ -336,6 +357,10 @@ func (x *extractor) extractAll(archivePath, format string, lay layout) error {
 		}
 		if !keep {
 			continue
+		}
+		x.entries++
+		if x.maxEntries > 0 && x.entries > x.maxEntries {
+			return fmt.Errorf("%w (%d entries)", errEntryLimit, x.maxEntries)
 		}
 		if err := x.entry(s, e, dst, lay); err != nil {
 			return fmt.Errorf("entry %q: %w", e.name, err)
@@ -522,6 +547,33 @@ func (x *extractor) file(dst string, mode fs.FileMode, body io.Reader) error {
 // cannot be replaced by a later entry, so a validated ".." chain stays inside
 // the root.
 func (x *extractor) checkLinkTarget(dst, target string) error {
+	// pos holds the directories from the root to the current position. The
+	// link's own directory exists (parentFD created it) and is a real directory.
+	pos := dirPos(dst)
+	// floor keeps a link inside its own volume: under volumes/<name>/ a ".."
+	// may not climb above that folder, because each volume is copied to its
+	// own target claim and a link into a sibling volume would point outside it.
+	floor := 0
+	if len(pos) >= 2 && pos[0] == "volumes" {
+		floor = 2
+	}
+	return x.checkTargetFrom(pos, floor, target)
+}
+
+// dirPos returns the directories of the slash-separated path p, from the root
+// down to its parent. A name at the top level has none.
+func dirPos(p string) []string {
+	if d := path.Dir(p); d != "." {
+		return strings.Split(d, "/")
+	}
+	return nil
+}
+
+// checkTargetFrom checks the symlink target from the directory pos, which is
+// below the root descriptor x.rootFD. A ".." may not climb to floor or above.
+// checkLinkTarget applies it to a link being extracted; the copy of a dropped
+// top folder applies it with floor 0 to the links already in the staged tree.
+func (x *extractor) checkTargetFrom(pos []string, floor int, target string) error {
 	if target == "" {
 		return errors.New("symlink with an empty target")
 	}
@@ -530,19 +582,6 @@ func (x *extractor) checkLinkTarget(dst, target string) error {
 	}
 	if strings.HasPrefix(target, "/") {
 		return fmt.Errorf("absolute symlink target %q", target)
-	}
-	// pos holds the directories from the root to the current position. The
-	// link's own directory exists (parentFD created it) and is a real directory.
-	var pos []string
-	if d := path.Dir(dst); d != "." {
-		pos = strings.Split(d, "/")
-	}
-	// floor keeps a link inside its own volume: under volumes/<name>/ a ".."
-	// may not climb above that folder, because each volume is copied to its
-	// own target claim and a link into a sibling volume would point outside it.
-	floor := 0
-	if len(pos) >= 2 && pos[0] == "volumes" {
-		floor = 2
 	}
 	// stable is true while every component of pos is an existing directory.
 	stable := true

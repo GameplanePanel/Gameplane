@@ -40,7 +40,15 @@ var migrations embed.FS
 type Store struct {
 	DB     *sql.DB
 	Driver string
+	// AllowNewerSchema lets Migrate proceed when schema_migrations records a
+	// version this binary does not ship (see ErrNewerSchema). Set only from
+	// the --allow-newer-schema flag, for emergency rollbacks.
+	AllowNewerSchema bool
 }
+
+// ErrNewerSchema reports a database whose schema_migrations holds a migration
+// this binary does not ship, meaning a newer API has already migrated it.
+var ErrNewerSchema = errors.New("database schema is newer than this API binary")
 
 // Open connects to a database using the specified driver and DSN.
 // Supported drivers are "sqlite" and "postgres".
@@ -164,6 +172,14 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("migration %s: %w", f.name, err)
 		}
 	}
+	// Refuse to run on a schema this binary does not understand (a rollback
+	// across a schema change). Returning the error rolls back the transaction,
+	// so this run leaves the database unchanged.
+	if !s.AllowNewerSchema {
+		if err := checkNoNewerSchema(ctx, tx, files); err != nil {
+			return err
+		}
+	}
 	if err := seedTelemetryState(ctx, tx, fresh); err != nil {
 		return err
 	}
@@ -257,6 +273,39 @@ func migrationApplied(ctx context.Context, q Reader, name string) (bool, error) 
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// checkNoNewerSchema returns an error wrapping ErrNewerSchema, naming each
+// recorded version that is absent from files (the migrations this binary
+// ships for its driver). It runs inside the migration transaction.
+func checkNoNewerSchema(ctx context.Context, q Reader, files []migrationFile) error {
+	known := make(map[string]struct{}, len(files))
+	for _, f := range files {
+		known[f.name] = struct{}{}
+	}
+	rows, err := q.QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return fmt.Errorf("list schema_migrations: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var unknown []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return fmt.Errorf("scan schema_migrations: %w", err)
+		}
+		if _, ok := known[v]; !ok {
+			unknown = append(unknown, v)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read schema_migrations: %w", err)
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: unknown recorded migration(s) %s; start a newer API binary, restore a database backup taken before the upgrade, or use --allow-newer-schema only for an emergency rollback",
+		ErrNewerSchema, strings.Join(unknown, ", "))
 }
 
 // sqliteTimestampLayout is the text format SQLite's datetime('now')

@@ -153,7 +153,12 @@ class Cluster:
         return json.loads(command([*self.k, "get", resource, name, "-o", "json"]))
 
     def patch(self, gs, fields):
-        ops = [{"op": "test", "path": "/metadata/resourceVersion", "value": gs["metadata"]["resourceVersion"]}]
+        # Guard the object and its spec, not resourceVersion: the operator writes
+        # status all the time, and status goes through the status subresource, so
+        # it moves resourceVersion but never generation.
+        meta = gs["metadata"]
+        ops = [{"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
+               {"op": "test", "path": "/metadata/generation", "value": meta["generation"]}]
         ops += [{"op": "add", "path": path, "value": value} for path, value in fields.items()]
         command([*self.k, "patch", "gameservers.gameplane.local", gs["metadata"]["name"], "--type=json",
                  "-p", json.dumps(ops)])
