@@ -1920,8 +1920,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp and themes buckets, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes and dns buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -2001,6 +2001,10 @@ jobs:
             parallel: 1
             test_timeout: 20m # theme pushes and cosign signing, source verify, install, update, disable and delete (spec 043)
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+          - bucket: dns
+            parallel: 4 # the record-manager drill, the Minecraft SRV join and up to three provider tests share one fixture
+            test_timeout: 30m # helm enable, BIND fixture, a 2-minute manager outage, a zone manager restart and a Minecraft boot (spec 046)
+            job_timeout: 75 # Boots a kind cluster, installs the chart, runs the bucket's suite.
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -2072,6 +2076,19 @@ jobs:
         env:
           GAMEPLANE_RECOVERY_REPORT_DIR: ${{ github.workspace }}/recovery-reports
           E2E_BUCKET: ${{ matrix.bucket }}
+          # dns bucket (spec 046): the Minecraft SRV join boots a real server, and the
+          # cloud provider tests run only when their secrets reach this job.
+          GAMEPLANE_E2E_GAME_BOT: ${{ matrix.bucket == 'dns' && '1' || '' }}
+          GAMEPLANE_E2E_GAMES: ${{ matrix.bucket == 'dns' && 'minecraft-java' || '' }}
+          DNS_E2E_CLOUDFLARE_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_CLOUDFLARE_ZONE || '' }}
+          DNS_E2E_CLOUDFLARE_API_TOKEN: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_CLOUDFLARE_API_TOKEN || '' }}
+          DNS_E2E_OVH_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_ZONE || '' }}
+          DNS_E2E_OVH_ENDPOINT: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_ENDPOINT || '' }}
+          DNS_E2E_OVH_APPLICATION_KEY: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_APPLICATION_KEY || '' }}
+          DNS_E2E_OVH_APPLICATION_SECRET: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_APPLICATION_SECRET || '' }}
+          DNS_E2E_OVH_CONSUMER_KEY: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_CONSUMER_KEY || '' }}
+          DNS_E2E_HETZNER_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_HETZNER_ZONE || '' }}
+          DNS_E2E_HETZNER_API_TOKEN: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_HETZNER_API_TOKEN || '' }}
         run: |
           prefix=()
           if [[ "$E2E_BUCKET" == network-isolation ]]; then
@@ -2105,7 +2122,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'standalone' && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'standalone' && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:
