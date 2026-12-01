@@ -20,6 +20,7 @@ const routeLabelMessages = defineMessages({
   users: { id: "web.components.ui.breadcrumbs.users_rbac", defaultMessage: "Users & RBAC", description: "Breadcrumb: label for the users and roles crumb" },
   admin: { id: "web.components.ui.breadcrumbs.settings", defaultMessage: "Settings", description: "Breadcrumb: label for the settings crumb (also used for the theme settings page)" },
   audit: { id: "web.components.ui.breadcrumbs.audit_log", defaultMessage: "Audit log", description: "Breadcrumb: label for the audit log crumb" },
+  "dns-zones": { id: "web.components.ui.breadcrumbs.dns_zones", defaultMessage: "DNS zones", description: "Breadcrumb: label for the DNS zones crumb above a zone's detail page" },
   logs: { id: "web.components.ui.breadcrumbs.system_logs", defaultMessage: "System logs", description: "Breadcrumb: label for the system logs crumb" },
   backups: { id: "web.components.ui.breadcrumbs.backups", defaultMessage: "Backups", description: "Breadcrumb: label for the backups crumb" },
   new: { id: "web.components.ui.breadcrumbs.new", defaultMessage: "New", description: "Breadcrumb: label for the create-new crumb" },
@@ -46,9 +47,15 @@ function routeLabel(intl: IntlShape, part: string): string {
  * Maps route parts to human-readable labels per the label map,
  * with "gameplane" as the home link and "Dashboard" as the leaf
  * when on the root path. Pass the app's intl to translate the labels;
- * without it the English labels are returned.
+ * without it the English labels are returned. `labels` maps a path to the
+ * label its page supplies (a DNS zone's domain instead of its object name).
  */
-export function buildCrumbs(pathname: string, intl: IntlShape = englishIntl, clusterTab?: string): Crumb[] {
+export function buildCrumbs(
+  pathname: string,
+  intl: IntlShape = englishIntl,
+  clusterTab?: string,
+  labels?: Readonly<Record<string, string>>,
+): Crumb[] {
   const crumbs: Crumb[] = [{ label: "gameplane", to: "/" }];
   const parts = pathname.split("/").filter(Boolean);
   let acc = "";
@@ -60,7 +67,7 @@ export function buildCrumbs(pathname: string, intl: IntlShape = englishIntl, clu
     // /settings/theme renders as the same single "Settings" crumb as /admin.
     if (p === "settings" && parts[parts.length - 1] === "theme") continue;
     const label = p === "theme" && parts[0] === "settings" ? routeLabel(intl, "admin") : routeLabel(intl, p);
-    crumbs.push({ label, to: acc });
+    crumbs.push({ label: labels?.[acc] ?? label, to: acc });
   }
   if (parts.length === 0) crumbs.push({ label: intl.formatMessage(dashboardLeafMessage) });
   if (parts[0] === "clusters" && parts.length === 2) {
