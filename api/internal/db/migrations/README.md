@@ -37,3 +37,23 @@ number used in both the legacy set and `common/` is an error.
 4. Statements are split on `;` followed by a newline. Don't end a comment line
    with `;`, and don't use dollar-quoted function bodies.
 5. Migrations are append-only: never edit or renumber one that has shipped.
+
+## Newer schemas (downgrades)
+
+After applying pending migrations, `Migrate` compares `schema_migrations` with
+the filenames this binary ships for its driver. If the database records a
+migration this binary does not ship, `Migrate` returns an error wrapping
+`db.ErrNewerSchema` that names the unknown version(s), and the run is rolled
+back: nothing is applied and the API does not start. This guard only exists in
+binaries that include it, so it protects rollbacks to such releases, not to
+older ones.
+
+`--allow-newer-schema` (env `GAMEPLANE_ALLOW_NEWER_SCHEMA=true`) on `serve`
+sets `Store.AllowNewerSchema` and skips the check. Use it only for an emergency
+rollback, and remove it once a binary that knows the schema runs again. The
+Helm chart has no value for it; on the Deployment, `kubectl set env
+deploy/gameplane-api GAMEPLANE_ALLOW_NEWER_SCHEMA=true` sets it and
+`GAMEPLANE_ALLOW_NEWER_SCHEMA-` removes it. The override does not undo the
+migrations, so the older binary runs against columns and tables it does not
+know. Restoring a pre-upgrade backup is the safe path. `bootstrap-admin` and
+`rotate-panel-key` do not take the override and refuse a newer schema too.
