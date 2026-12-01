@@ -46,7 +46,7 @@ A user with write access to a server uploads a mod jar, edits a config file in p
 **Acceptance Scenarios**:
 
 1. **Given** write access to A, **When** the user uploads a 2 GiB file, **Then** it lands in A complete, and a client that uploads to a temporary name and renames it at the end (WinSCP default) also succeeds.
-2. **Given** write access to A, **When** an upload is interrupted, **Then** no partial file is left (an existing file keeps its old content), and when the client sends the file again the finished file matches the source. Uploads are atomic (amended 2026-11-23, valgul).
+2. **Given** write access to A, **When** an upload is interrupted (the connection is lost before the client closes the file), **Then** no partial file is left (an existing file keeps its old content), and when the client sends the file again the finished file matches the source. Uploads are atomic (amended 2026-11-23, valgul). A client that stops sending and closes the file normally (OpenSSH `sftp` on Ctrl-C) ends a complete upload as far as the protocol shows, so what it sent is kept (clarified 2026-12-01, valgul).
 3. **Given** read-only access to B, **When** the user tries to upload, rename, delete or make a folder in B, **Then** the client gets "permission denied" and B is unchanged.
 4. **Given** any user, **When** they try to create, rename or delete a top-level server folder, or reach a path outside the server's data root (`..`, symlinks, dotfiles), **Then** the request is refused.
 5. **Given** any write through SFTP, **When** an admin opens the audit log, **Then** the entry names the user, the server, the operation, the path and that it came from SFTP.
@@ -191,7 +191,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 
 - **SC-001**: A user can go from "SFTP enabled" to browsing a server's files in a desktop SFTP client in under 3 minutes, following only the dashboard profile page.
 - **SC-002**: Listing the root for a user with 200 servers answers in under 2 seconds; listing a folder of 1,000 files answers in under 2 seconds.
-- **SC-003**: A 2 GiB upload and download each complete with matching checksums. A download resumes correctly after a forced disconnect at 50%; an upload cut at 50% leaves no partial file (an existing file keeps its old content), and sending it again completes with a matching checksum (amended 2026-11-23, valgul: uploads stay atomic).
+- **SC-003**: A 2 GiB upload and download each complete with matching checksums. A download resumes correctly after a forced disconnect at 50%; an upload whose connection is cut at 50% leaves no partial file (an existing file keeps its old content), and sending it again completes with a matching checksum (amended 2026-11-23, valgul: uploads stay atomic).
 - **SC-004**: In a permission test matrix (read-only, write, owner, collaborator, no access, remote cluster), 100% of operations are allowed or refused exactly as the dashboard Files tab allows or refuses them, and a code search finds no permission key tested outside the file-access check.
 - **SC-005**: 100% of SFTP changes in the test run appear in the audit log with source `sftp`.
 - **SC-006**: A revoked credential or disabled user loses an open session within 60 seconds.

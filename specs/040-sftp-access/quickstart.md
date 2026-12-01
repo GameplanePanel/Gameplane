@@ -21,11 +21,12 @@ Expected: no SFTP Deployment, Service, Secret or NetworkPolicy. The API's Role t
 
 ```sh
 helm upgrade gameplane charts/gameplane -n gameplane-system --reuse-values \
-  --set sftp.enabled=true --set sftp.serviceType=NodePort --set sftp.nodePort=30222
+  --set sftp.enabled=true --set sftp.serviceType=NodePort --set sftp.nodePort=30222 \
+  --set sftp.publicAddress=<node-ip>:30222
 kubectl -n gameplane-system get secret gameplane-sftp-host-key
 ```
 
-Expected: the SFTP pod is Ready; restarting it (`kubectl -n gameplane-system rollout restart deploy/gameplane-sftp`) keeps the same host key fingerprint (US4 scenario 2). Clients connect to the node port (`30222` below); `sftp.port` (default `2222`) is the port inside the cluster.
+Expected: the SFTP pod is Ready; restarting it (`kubectl -n gameplane-system rollout restart deploy/gameplane-sftp`) keeps the same host key fingerprint (US4 scenario 2). Clients connect to the node port (`30222` below); `sftp.port` (default `2222`) is the port inside the cluster. `sftp.publicAddress` is what Settings → SFTP shows; without it the page shows no address, port or host key.
 
 ## 3. Credentials (US3)
 
@@ -56,12 +57,14 @@ sftp -P 30222 'bob+events/lobby@<node-ip>'    # fails like a wrong password
 ## 6. Upload, rename, delete, permissions (US2)
 
 ```sh
-sftp> put big-world.zip survival/      # 2 GiB; interrupt: no partial file remains, then put again
+sftp> put big-world.zip survival/      # 2 GiB; cut the connection half way (see below), then put again
 sftp> rename survival/a.txt survival/b.txt
 sftp> mkdir survival/new && rmdir survival/new
 sftp> rm creative/x.txt                # as bob: Permission denied
 sftp> rename survival creative2        # refused: server folders are read-only
 ```
+
+To cut the upload, kill the client from another terminal (`pkill -9 -x sftp`) or drop the network: no partial `big-world.zip` remains, and an existing file keeps its old content. Do not use Ctrl-C: OpenSSH `sftp` then stops sending and closes the file normally, which the server cannot tell apart from a finished upload, so the part already sent is kept (docs/sftp.md).
 
 Then in the dashboard: Files tab shows the uploaded file; Audit log shows each change with source `sftp` (SC-005). A WinSCP upload with its default `*.filepart` temp-and-rename succeeds.
 
