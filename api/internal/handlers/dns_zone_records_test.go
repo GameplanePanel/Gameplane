@@ -487,6 +487,22 @@ func TestServerOwns(t *testing.T) {
 	}
 }
 
+func TestGameServerRowsNameTheServer(t *testing.T) {
+	// A GameServer row carries the owning server's name from spec.owner.name,
+	// which the zone detail shows under the Gameplane chip.
+	server := dnsFxServerSet("mc-a", "example.com",
+		[]any{dnsFxRec("mc.example.com", "A", 60, "192.0.2.10")},
+		[]any{dnsFxStatus("example.com", "mc.example.com", "A", "Published")})
+	if err := unstructured.SetNestedField(server.Object, "mc-survival", "spec", "owner", "name"); err != nil {
+		t.Fatalf("set owner name: %v", err)
+	}
+	f := newDNSFx(t, server)
+	rows, err := f.target().gameServerRows(t.Context(), "example.com")
+	if err != nil || len(rows) != 1 || rows[0].Server != "mc-survival" {
+		t.Fatalf("rows = %+v, %v, want one row with server mc-survival", rows, err)
+	}
+}
+
 func TestGameServerRowsSkipAdminSets(t *testing.T) {
 	// An Admin set routed to the zone must never be listed as a GameServer record.
 	admin := dnsFxAdminSet("example.com", []any{dnsFxRec("www.example.com", "A", 300, "192.0.2.1")},
