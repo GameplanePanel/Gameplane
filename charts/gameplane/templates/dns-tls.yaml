@@ -1,0 +1,78 @@
+{{- if eq (include "gameplane.dnsEnabled" .) "true" }}
+{{- /*
+  DNS hub <-> manager mTLS material (spec 046, TLS 1.3 on both sides).
+
+  Generated at install time with Helm's crypto, like mtls.yaml: the CA Secret is
+  reused from the live cluster on upgrade, and a component certificate is reused
+  while its `gameplane.local/ca-fingerprint` annotation matches the active CA, so
+  nothing rolls on an ordinary upgrade. The hub certificate has the common name
+  `gameplane-dns-hub`; every manager is started with that name as its only
+  allowed client (--hub-cn). Each certificate carries its Service names as SANs,
+  which is what the hub verifies against the manager URL's host. The hub's
+  certificate also serves its HTTPS metrics endpoint.
+
+  Pods mount only <name>/tls.crt, tls.key and ca.crt; the CA key stays in the
+  gameplane-dns-ca Secret, which no DNS pod mounts.
+*/}}
+{{- $ns := .Release.Namespace }}
+{{- $caName := "gameplane-dns-ca" }}
+{{- $caSecret := lookup "v1" "Secret" $ns $caName }}
+{{- $haveCA := and $caSecret (hasKey ($caSecret.data | default dict) "ca.crt") (hasKey ($caSecret.data | default dict) "ca.key") }}
+{{- $caCrt := "" }}
+{{- $caKey := "" }}
+{{- if $haveCA }}
+{{- $caCrt = (index $caSecret.data "ca.crt" | b64dec) }}
+{{- $caKey = (index $caSecret.data "ca.key" | b64dec) }}
+{{- else }}
+{{- $generated := genCA "gameplane-dns-ca" 3650 }}
+{{- $caCrt = $generated.Cert }}
+{{- $caKey = $generated.Key }}
+{{- end }}
+{{- $fingerprint := $caCrt | sha256sum }}
+{{- $signer := buildCustomCert (b64enc $caCrt) (b64enc $caKey) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $caName }}
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    gameplane.local/managed-by: helm
+type: Opaque
+data:
+  ca.crt: {{ $caCrt | b64enc }}
+  ca.key: {{ $caKey | b64enc }}
+{{- range $component := prepend (include "gameplane.dnsManagers" . | fromJsonArray) "hub" }}
+{{- $name := printf "gameplane-dns-%s" $component }}
+{{- $secretName := printf "%s-tls" $name }}
+{{- $existing := lookup "v1" "Secret" $ns $secretName }}
+{{- $existingData := ($existing).data | default dict }}
+{{- $existingAnnotations := (($existing).metadata).annotations | default dict }}
+{{- $crt := "" }}
+{{- $key := "" }}
+{{- if and (hasKey $existingData "tls.crt") (hasKey $existingData "tls.key") (eq (index $existingAnnotations "gameplane.local/ca-fingerprint" | default "") $fingerprint) }}
+{{- $crt = index $existingData "tls.crt" | b64dec }}
+{{- $key = index $existingData "tls.key" | b64dec }}
+{{- else }}
+{{- $sans := list $name (printf "%s.%s" $name $ns) (printf "%s.%s.svc" $name $ns) (printf "%s.%s.svc.cluster.local" $name $ns) }}
+{{- $signed := genSignedCert $name nil $sans 3650 $signer }}
+{{- $crt = $signed.Cert }}
+{{- $key = $signed.Key }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  annotations:
+    gameplane.local/managed-by: helm
+    gameplane.local/ca-fingerprint: {{ $fingerprint }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $crt | b64enc }}
+  tls.key: {{ $key | b64enc }}
+  ca.crt: {{ $caCrt | b64enc }}
+{{- end }}
+{{- end }}

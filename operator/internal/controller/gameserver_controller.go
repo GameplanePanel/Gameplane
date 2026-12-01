@@ -143,7 +143,8 @@ type GameServerReconciler struct {
 	// anyway. Both are canonical CIDRs and unused with RestrictTunnelEgress.
 	TunnelEgressExceptCIDRs []string
 	TunnelEgressAllowCIDRs  []string
-	// AllowedImageRegistries limits GameServer spec.image overrides to
+	// AllowedImageRegistries limits the images a GameServer runs (spec.image
+	// override, template and version images, template agent image) to
 	// these registry hosts or host/path prefixes. Empty leaves them open.
 	AllowedImageRegistries []string
 
@@ -427,6 +428,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return r.reconcileRejectedGameWorkload(ctx, &gs, &tmpl, err)
 	}
 	if err := r.validateImageOverride(&gs); err != nil {
+		return r.reconcileRejectedGameWorkload(ctx, &gs, &tmpl, err)
+	}
+	if err := r.validateTemplateImages(&gs, &tmpl); err != nil {
 		return r.reconcileRejectedGameWorkload(ctx, &gs, &tmpl, err)
 	}
 	if err := r.validateServiceAccountOverride(ctx, &gs); err != nil {

@@ -491,6 +491,9 @@ spec:
             - {{ printf "--wake-start-limit=%v" . | quote }}
             {{- end }}
             - --control-plane-namespace={{ include "gameplane.operatorClusterCredentialsNamespace" . }}
+            {{- if eq (include "gameplane.dnsEnabled" .) "true" }}
+            - --dns-enabled
+            {{- end }}
             {{- if not $rbac.remoteClusters }}
             - --remote-clusters=false
             {{- end }}

@@ -2967,6 +2967,18 @@
     "defaultMessage": "View all clusters",
     "description": "Cluster selector: typeahead text of the view-all-clusters item"
   },
+  "web.components.demo.demo_banner.install": {
+    "defaultMessage": "Install Gameplane",
+    "description": "Website demo banner: button that opens the install guide on the project website"
+  },
+  "web.components.demo.demo_banner.notice": {
+    "defaultMessage": "Demo with sample data. Changes stay in this tab and reset when you reload.",
+    "description": "Website demo banner: text at the top of every page of the public demo, which runs on sample data in the browser"
+  },
+  "web.components.demo.demo_banner.reset": {
+    "defaultMessage": "Reset demo",
+    "description": "Website demo banner: button that reloads the demo and restores the sample data"
+  },
   "web.components.dns.common.cancel": {
     "defaultMessage": "Cancel",
     "description": "DNS dialogs: button that closes the dialog without saving; keep it short"
