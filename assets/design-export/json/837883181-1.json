@@ -1,0 +1,296 @@
+{
+  "file": "837883181-1",
+  "name": "Screen/Login — Demo",
+  "type": "FRAME",
+  "x": 8200,
+  "y": 17962,
+  "width": 1440,
+  "height": 900,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Demo Banner",
+      "type": "FRAME",
+      "x": 0,
+      "y": 0,
+      "width": 1440,
+      "height": 44,
+      "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+      "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [6, 24, 6, 24],
+        "primary": "SPACE_BETWEEN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "accent/accent"},
+      "children": [
+        {
+          "name": "tbLeft",
+          "type": "FRAME",
+          "x": 24,
+          "y": 13.5,
+          "width": 486,
+          "height": 17,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "icon",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 0.5,
+              "width": 16,
+              "height": 16,
+              "component": "lucide/info/16x16"
+            },
+            {
+              "name": "dbText",
+              "type": "TEXT",
+              "x": 24,
+              "y": 0,
+              "width": 462,
+              "height": 17,
+              "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+              "text": "Demo with sample data. Changes stay in this tab and reset when you reload.",
+              "font": ["Geist", 500, 13],
+              "variables": {"fills/0/color": "accent/accent"}
+            }
+          ]
+        },
+        {
+          "name": "tbRight",
+          "type": "FRAME",
+          "x": 1181,
+          "y": 6,
+          "width": 235,
+          "height": 32,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 8,
+            "padding": [0, 0, 0, 0],
+            "primary": "MIN",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "children": [
+            {
+              "name": "btnInstall",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 130,
+              "height": 32,
+              "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+              "cornerRadius": 24,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 5,
+                "padding": [8, 10, 8, 10],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {"cornerRadius": "radius/3xl", "fills/0/color": "accent/accent"},
+              "children": [
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 10,
+                  "y": 7.5,
+                  "width": 110,
+                  "height": 17,
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "text": "Install Gameplane",
+                  "font": ["Geist", 500, 13],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "accent/foreground"}
+                }
+              ]
+            },
+            {
+              "name": "btnReset",
+              "type": "FRAME",
+              "x": 138,
+              "y": 0,
+              "width": 97,
+              "height": 32,
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 24,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 5,
+                "padding": [8, 12, 8, 12],
+                "primary": "CENTER",
+                "counter": "CENTER",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "variables": {
+                "cornerRadius": "radius/3xl",
+                "paddingRight": "spacing/3",
+                "paddingLeft": "spacing/3",
+                "strokes/0/color": "border/border"
+              },
+              "children": [
+                {
+                  "name": "i4",
+                  "type": "FRAME",
+                  "x": 12,
+                  "y": 9,
+                  "width": 14,
+                  "height": 14,
+                  "visible": false,
+                  "variables": {"fills/0/color": "foreground/foreground"},
+                  "children": [
+                    {
+                      "name": "path",
+                      "type": "VECTOR",
+                      "x": 2.92,
+                      "y": 2.92,
+                      "width": 8.17,
+                      "height": 8.17,
+                      "strokes": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "strokeWeight": 1.17,
+                      "variables": {"strokes/0/color": "foreground/foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Label",
+                  "type": "TEXT",
+                  "x": 12,
+                  "y": 7.5,
+                  "width": 73,
+                  "height": 17,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "Reset demo",
+                  "font": ["Geist", 500, 13],
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "App",
+      "type": "FRAME",
+      "x": 0,
+      "y": 44,
+      "width": 1440,
+      "height": 856,
+      "fills": [{"type": "SOLID", "color": "#121114"}],
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "clips": true,
+      "variables": {"fills/0/color": "background/background"},
+      "children": [
+        {
+          "name": "loginL",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 720,
+          "height": 856,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 0,
+            "padding": [80, 80, 80, 80],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "loginCard",
+              "type": "INSTANCE",
+              "x": 150,
+              "y": 114,
+              "width": 420,
+              "height": 628,
+              "component": "Gameplane/Login Card With Language",
+              "componentId": "1:6",
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "texts": [
+                "gameplane",
+                "game server control panel",
+                "Sign in",
+                "Welcome to Gameplane.",
+                "Email or username",
+                "valgul",
+                "Password",
+                "Forgot?",
+                "••••••••••••",
+                "Sign in →",
+                "or",
+                "Continue with Keycloak",
+                "Sign in with safe mode (custom styling disabled)",
+                "AGPL-3.0 licensed",
+                "English"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "loginR",
+          "type": "INSTANCE",
+          "x": 720,
+          "y": 0,
+          "width": 720,
+          "height": 856,
+          "component": "Gameplane/Login Hero Panel",
+          "componentId": "1:53",
+          "fills": [{"type": "SOLID", "color": "#17151A"}],
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 16,
+            "padding": [48, 224, 48, 48],
+            "primary": "CENTER",
+            "counter": "MIN",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "surface/secondary"},
+          "texts": [
+            "AGPL-3.0",
+            "Kubernetes-native\ngame server\nhosting.",
+            "An open-source alternative to proprietary game panels — CRDs, Operators, and StatefulSets all the way down.",
+            "Deploy any game. Minecraft, Valheim, Factorio, Palworld, ARK, CS2, Terraria, and more.",
+            "Scale from single-node k3s to multi-node bare metal or cloud.",
+            "Backups, auto-restart, rolling upgrades, RBAC. Production-grade defaults.",
+            "GitOps-friendly. kubectl get gameservers just works."
+          ]
+        }
+      ]
+    }
+  ]
+}

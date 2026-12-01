@@ -11,7 +11,7 @@ const tsSyntax = ["typescript", "decorators", "decoratorAutoAccessors", "deferre
 
 export default [
   {
-    ignores: ["dist/**", "node_modules/**", "coverage/**"],
+    ignores: ["dist/**", "dist-demo/**", "node_modules/**", "coverage/**"],
   },
   js.configs.recommended,
   {
