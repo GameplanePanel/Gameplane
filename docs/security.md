@@ -901,14 +901,16 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   `serviceMonitors.scrapeNamespaceSelector`. The public `gameplane-sftp`
   Service carries only SSH.
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
-  free space. A known-length upload is refused before it writes when it does
-  not fit beside the bytes other in-flight uploads have reserved. An upload of
-  unknown length (chunked, which includes every SFTP write) is refused unless
-  the free space beyond those reservations covers a 64 MiB headroom floor
-  (`streamHeadroomBytes`) plus the resume offset, and it is aborted mid-copy
-  once that free space falls below the floor. Small files therefore cannot be
-  written to a volume with less than that floor free. Idle sessions close after
-  `sftp.idleTimeout`.
+  free space. Every upload must leave a 64 MiB headroom floor
+  (`streamHeadroomBytes`) free beyond what other in-flight uploads have
+  reserved. A known-length upload reserves its whole size (plus the resume
+  offset) before it writes. An upload of unknown length (chunked, which includes
+  every SFTP write) reserves the resume offset plus one 8 MiB chunk, then claims
+  each further chunk before copying it, and is aborted when a chunk does not fit
+  above the floor. Files therefore cannot be written to a volume with less than
+  that floor free. The floor is a best-effort safeguard, not reserved capacity:
+  the game and other writers on the volume are not counted, and storage quotas
+  are not visible to the agent. Idle sessions close after `sftp.idleTimeout`.
 
 ## Runtime mod installs (agent)
 
