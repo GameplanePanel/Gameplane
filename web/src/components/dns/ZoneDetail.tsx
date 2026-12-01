@@ -232,7 +232,8 @@ export function ZoneDetail({ name, cluster }: { name: string; cluster: string })
         </Card.Content>
       </Card>
 
-      <HostedRecordsTable zone={zone} />
+      {/* Keyed by zone, so an open record editor never carries over to another zone. */}
+      <HostedRecordsTable key={`${cluster}/${name}`} zone={zone} />
 
       <EditZoneDialog
         zone={editing}

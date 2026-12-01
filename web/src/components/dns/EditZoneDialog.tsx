@@ -87,7 +87,13 @@ function EditZoneForm({ zone, onOpenChange, busy, error, onSubmit }: Omit<EditZo
   const submit = () => {
     setTouched(true);
     if (!result.ok || busy) return;
-    onSubmit(zone, result.patch);
+    // A save that left the hosted settings as loaded does not send them, so a
+    // TTL-only edit cannot overwrite hosted settings another admin changed
+    // since this dialog opened.
+    const { hosted: hostedPatch, ...rest } = result.patch;
+    const unchanged = hostedPatch !== undefined && zone.hosted !== undefined &&
+      JSON.stringify(hostedFromForm(initialHostedForm(zone.hosted))) === JSON.stringify(hostedPatch);
+    onSubmit(zone, unchanged ? rest : result.patch);
   };
 
   return (

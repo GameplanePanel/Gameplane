@@ -111,6 +111,7 @@ export function SettingsNav({
   onSelect,
   showAdminSections,
   showThemeSources = false,
+  showDnsZones = true,
 }: {
   active?: SettingsNavKey;
   onSelect: (key: SettingsSectionKey) => void;
@@ -118,12 +119,16 @@ export function SettingsNav({
   showAdminSections: boolean;
   /** true (themes:manage) lists the Theme sources entry in the Server group, with or without showAdminSections. */
   showThemeSources?: boolean;
+  /** false hides DNS zones, which needs the admin wildcard ("*") on a cluster, not config:manage alone. */
+  showDnsZones?: boolean;
 }) {
   const intl = useOptionalIntl();
   // Theme sources follows themes:manage only; the other Server entries follow config:manage.
-  const visibleServerItems = serverItems.filter((item) =>
-    item.key === "themeSources" ? showThemeSources : showAdminSections,
-  );
+  const visibleServerItems = serverItems.filter((item) => {
+    if (item.key === "themeSources") return showThemeSources;
+    if (item.key === "dnsZones") return showAdminSections && showDnsZones;
+    return showAdminSections;
+  });
   const renderItem = ({ key, label, icon: Icon }: NavItem) =>
     isRouted(key) ? (
       <Link key={key} to={routeByKey[key]} className={itemClass(active === key)} aria-current={active === key ? "page" : undefined}>

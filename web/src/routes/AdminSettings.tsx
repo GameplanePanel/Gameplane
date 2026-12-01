@@ -143,6 +143,7 @@ export function AdminSettingsPage() {
           onSelect={selectSection}
           showAdminSections
           showThemeSources={can(me, THEMES_MANAGE_PERM)}
+          showDnsZones={can(me, "*")}
         />
 
         <div className="space-y-6">

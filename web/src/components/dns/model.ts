@@ -196,7 +196,9 @@ export function useDnsZones(clusters: readonly DnsCluster[], enabled: boolean) {
     if (r.data) {
       // The cluster of a row is the one that was asked, whatever the body says.
       zones.push(...r.data.items.map((z) => ({ ...z, cluster: cluster.name })));
-    } else if (r.error) {
+    }
+    // A failed refresh keeps the cached rows above and still reports the failure.
+    if (r.error) {
       if (isDnsDisabled(r.error)) disabled += 1;
       else failures.push({ cluster, error: r.error });
     }

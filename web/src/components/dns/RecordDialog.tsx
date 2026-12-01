@@ -78,7 +78,9 @@ function RecordForm({ onOpenChange, zone, record, busy, error, onSubmit }: Omit<
   const submit = () => {
     setTouched(true);
     if (!input || busy) return;
-    onSubmit(input, record);
+    // On an edit the API reads ttl 0 as "keep the record's TTL"; a blank TTL
+    // means the zone default, as the hint says, so send that value.
+    onSubmit(editing && input.ttl === 0 ? { ...input, ttl: zone.defaultTTL } : input, record);
   };
 
   return (

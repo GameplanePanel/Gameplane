@@ -50,16 +50,22 @@ function ImportForm({ onOpenChange, zone, busy, error, onSubmit }: Omit<ImportZo
   const [text, setText] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Counts file selections; a read that finishes after a newer selection is dropped.
+  const selection = useRef(0);
 
   const readFile = async (file: File) => {
+    const current = ++selection.current;
     if (file.size > DNS_IMPORT_MAX_BYTES) {
       setLocalError(intl.formatMessage(M.tooLarge));
       return;
     }
     try {
-      setText(await file.text());
+      const content = await file.text();
+      if (current !== selection.current) return;
+      setText(content);
       setLocalError(null);
     } catch {
+      if (current !== selection.current) return;
       setLocalError(intl.formatMessage(M.unreadable));
     }
   };
