@@ -149,9 +149,12 @@ worker pool per tenant, or a separate cluster registered with the panel (see
 ## 4. Images and modules
 
 - Set `operator.allowedImageRegistries` to the registry hosts or `host/path`
-  prefixes you approve. It limits the per-server image override. Images named
-  by a module's template are not checked by this list, so the module source is
-  the control that matters.
+  prefixes you approve. It limits the per-server image override and the images
+  named by the GameTemplate a server runs (template, selected version and
+  agent override), so a template written by an operator-role user cannot run
+  an image from an unapproved registry. Add the registries your modules use
+  (for example `ghcr.io/gameplanepanel` and `docker.io/itzg`) or those
+  servers are refused.
 - Turn on signature checks for the official catalogs:
 
   ```yaml

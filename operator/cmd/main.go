@@ -244,7 +244,7 @@ func main() {
 	flag.Var(&tunnelEgressAllowCIDR, "tunnel-egress-allow-cidr",
 		"Private range a tunnel relay may dial on its provider ports anyway (a LAN frp server reached by hostname). Repeatable.")
 	flag.Var(&allowedImageRegistries, "allowed-image-registry",
-		"Registry host or host/path prefix a GameServer spec.image override may use. Repeatable. Unset leaves overrides unrestricted.")
+		"Registry host or host/path prefix the game and agent images of a GameServer may use (spec.image override, template and version images, template agent image). Repeatable. Unset leaves images unrestricted.")
 	flag.StringVar(&tunnelPlayitImage, "tunnel-playit-image", controller.DefaultTunnelPlayitImage,
 		"Image for the Playit tunnel relay pod that routes players through a Playit tunnel. "+
 			"Point at a private registry mirror for air-gapped installs.")

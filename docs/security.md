@@ -396,7 +396,7 @@ placeholder address, and pass it with `-f`.
 | `networkPolicies.gameEgress.enabled` | `true` | `false` | Game pods get no general egress; approved destinations are opened explicitly. |
 | `operator.gameNamespaces` | `[]` | one namespace per tenant | Separate quotas, Secrets and policies per tenant. |
 | `api.trustedProxies` | every private range | the ingress controller's range | See [Client IP extraction](#client-ip-extraction-from-forwarded-headers). |
-| `operator.allowedImageRegistries` | `[]` (any registry) | an approved list | Limits where an admin's image override may pull from. |
+| `operator.allowedImageRegistries` | `[]` (any registry) | an approved list | Limits where a server's game and agent images may pull from: an admin's image override and the images of the GameTemplate it runs (template, selected version, agent override). Include the registries of the modules you use. |
 | `image.digests` | `{}` (tags) | the release's `image-digests.yaml` | See [Released images](#released-images-digests-sbom-and-provenance). |
 | `api.telemetry.enabled` | `true` | `false` | Hard off for privacy-sensitive hosting. |
 
