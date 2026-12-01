@@ -124,14 +124,33 @@ func reportCopy(opts Options, res copyResult, stderr io.Writer) int {
 }
 
 // copyVolumes copies <stagingUnpacked>/volumes/<name> over <targets>/<name> for
-// each name, in order. It returns the names copied before any failure.
+// each name, in order. Every volume is opened and preflighted before any target
+// is emptied, so a volume that cannot be restored leaves every target as it
+// was. It returns the names copied before any failure.
 func copyVolumes(stagingUnpacked, targets string, names []string) ([]string, error) {
 	copied := []string{}
+	vols := make([]*preparedVolume, 0, len(names))
+	defer func() {
+		for _, v := range vols {
+			v.close()
+		}
+	}()
 	for _, name := range names {
-		if err := copyVolume(filepath.Join(stagingUnpacked, "volumes", name), filepath.Join(targets, name)); err != nil {
+		v, err := openVolume(filepath.Join(stagingUnpacked, "volumes", name), filepath.Join(targets, name))
+		if err != nil {
 			return copied, fmt.Errorf("volume %q: %w", name, err)
 		}
-		copied = append(copied, name)
+		v.name = name
+		vols = append(vols, v)
+	}
+	if err := preflightVolumes(vols); err != nil {
+		return copied, err
+	}
+	for _, v := range vols {
+		if err := v.replace(); err != nil {
+			return copied, fmt.Errorf("volume %q: %w", v.name, err)
+		}
+		copied = append(copied, v.name)
 	}
 	return copied, nil
 }
@@ -143,50 +162,84 @@ type dirTime struct {
 	info fs.FileInfo
 }
 
+// preparedVolume is one staged volume and its target mount, both opened through
+// root-scoped handles and checked to be directories.
+type preparedVolume struct {
+	name             string
+	dst              string
+	srcRoot, dstRoot *os.Root
+}
+
+func (v *preparedVolume) close() {
+	_ = v.srcRoot.Close()
+	_ = v.dstRoot.Close()
+}
+
 // copyVolume empties dst, which must be an existing mount, and copies the tree
 // at src into it. Modes, symlinks and modification times are preserved; owner
 // is left to the pod's fsGroup. The walk never follows symlinks. Every
 // filesystem operation on either side goes through a root-scoped handle, so no
 // name can resolve outside src or dst.
 func copyVolume(src, dst string) error {
+	v, err := openVolume(src, dst)
+	if err != nil {
+		return err
+	}
+	defer v.close()
+	if err := preflightVolumes([]*preparedVolume{v}); err != nil {
+		return err
+	}
+	return v.replace()
+}
+
+// openVolume opens the staged volume src and the target mount dst and checks
+// both are directories. It changes nothing.
+func openVolume(src, dst string) (*preparedVolume, error) {
 	// os.OpenRoot follows a symlink at the top level; refuse one explicitly so a
 	// staged volume folder can never be redirected elsewhere.
 	if li, err := os.Lstat(src); err == nil && li.Mode()&fs.ModeSymlink != 0 {
-		return errors.New("staged volume is a symlink")
+		return nil, errors.New("staged volume is a symlink")
 	}
 	srcRoot, err := os.OpenRoot(src)
 	if err != nil {
-		return fmt.Errorf("staged volume: %w", err)
+		return nil, fmt.Errorf("staged volume: %w", err)
 	}
-	defer func() { _ = srcRoot.Close() }()
 	si, err := srcRoot.Stat(".")
 	if err != nil {
-		return fmt.Errorf("staged volume: %w", err)
+		_ = srcRoot.Close()
+		return nil, fmt.Errorf("staged volume: %w", err)
 	}
 	if !si.IsDir() {
-		return errors.New("staged volume is not a directory")
+		_ = srcRoot.Close()
+		return nil, errors.New("staged volume is not a directory")
 	}
 	dstRoot, err := os.OpenRoot(dst)
 	if err != nil {
-		return fmt.Errorf("target mount: %w", err)
+		_ = srcRoot.Close()
+		return nil, fmt.Errorf("target mount: %w", err)
 	}
-	defer func() { _ = dstRoot.Close() }()
+	v := &preparedVolume{dst: dst, srcRoot: srcRoot, dstRoot: dstRoot}
 	di, err := dstRoot.Stat(".")
 	if err != nil {
-		return fmt.Errorf("target mount: %w", err)
+		v.close()
+		return nil, fmt.Errorf("target mount: %w", err)
 	}
 	if !di.IsDir() {
-		return errors.New("target mount is not a directory")
+		v.close()
+		return nil, errors.New("target mount is not a directory")
 	}
-	if err := preflightVolume(srcRoot, dst); err != nil {
-		return err
-	}
+	return v, nil
+}
+
+// replace empties the target mount and copies the staged tree into it.
+func (v *preparedVolume) replace() error {
+	srcRoot, dstRoot := v.srcRoot, v.dstRoot
 	if err := clearDir(dstRoot); err != nil {
 		return err
 	}
 
 	var dirs []dirTime
-	err = fs.WalkDir(srcRoot.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(srcRoot.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -244,23 +297,166 @@ func copyVolume(src, dst string) error {
 // as it was. The staged tree is measured in blocks of the target's filesystem:
 // a regular file takes its size rounded up to whole blocks, and a directory or
 // symlink takes one block of metadata. Every entry takes one inode. The tree is
-// compared with the mount's total blocks and inodes, not its free ones: how much
-// clearDir frees is not known in advance, and a tree larger than the whole
-// filesystem cannot fit whatever is removed. A filesystem reporting no inodes
-// gets no inode check.
+// compared with the mount's total blocks and inodes: a tree larger than the
+// whole filesystem cannot fit whatever is removed. A filesystem reporting no
+// inodes gets no inode check. preflightVolumes adds the check against the space
+// the worker can actually use.
 func preflightVolume(src *os.Root, dst string) error {
+	_, err := measureVolume(src, dst)
+	return err
+}
+
+// volumeNeed is what one staged volume needs on its target's filesystem.
+type volumeNeed struct {
+	st              unix.Statfs_t
+	blocks, entries uint64
+}
+
+// measureVolume reads the target's filesystem, measures the staged tree in its
+// blocks and applies checkFit.
+func measureVolume(src *os.Root, dst string) (volumeNeed, error) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(dst, &st); err != nil {
-		return fmt.Errorf("target mount: %w", err)
+		return volumeNeed{}, fmt.Errorf("target mount: %w", err)
 	}
 	if st.Bsize <= 0 {
-		return errors.New("target mount reports no block size")
+		return volumeNeed{}, errors.New("target mount reports no block size")
 	}
 	blocks, entries, err := measureStaged(src, int64(st.Bsize))
 	if err != nil {
+		return volumeNeed{}, err
+	}
+	if err := checkFit(blocks, entries, st); err != nil {
+		return volumeNeed{}, err
+	}
+	return volumeNeed{st: st, blocks: blocks, entries: entries}, nil
+}
+
+// filesystemUse sums, for one filesystem, what the restored volumes on it need
+// and what clearing their targets frees.
+type filesystemUse struct {
+	st                   unix.Statfs_t
+	names                []string
+	need, entries        uint64
+	freedBlocks, freedIn uint64
+}
+
+// preflightVolumes checks every volume before any target is emptied, so one
+// volume that cannot be restored leaves all of them as they were. Each staged
+// tree must pass preflightVolume's total-size check. Then, per filesystem (two
+// targets on one filesystem share its space), the staged trees must fit in the
+// blocks and inodes available to the worker (statfs f_bavail and f_ffree, which
+// leave out root-reserved blocks) plus what clearing the targets frees, measured
+// from the allocated blocks of their current entries. Quotas and space taken by
+// other writers during the copy are not visible here, so the copy can still run
+// out of space; this check refuses every restore that cannot fit.
+func preflightVolumes(vols []*preparedVolume) error {
+	byFS := map[string]*filesystemUse{}
+	var order []*filesystemUse
+	for _, v := range vols {
+		need, err := measureVolume(v.srcRoot, v.dst)
+		if err != nil {
+			return v.wrap(err)
+		}
+		freedBlocks, freedIn, err := measureTarget(v.dstRoot, int64(need.st.Bsize))
+		if err != nil {
+			return v.wrap(err)
+		}
+		key := fmt.Sprint(need.st.Fsid)
+		if need.st.Fsid == (unix.Fsid{}) {
+			// No filesystem ID: never merge with another target.
+			key = "path:" + v.dst
+		}
+		use, ok := byFS[key]
+		if !ok {
+			use = &filesystemUse{st: need.st}
+			byFS[key] = use
+			order = append(order, use)
+		}
+		use.names = append(use.names, v.name)
+		use.need += need.blocks
+		use.entries += need.entries
+		use.freedBlocks += freedBlocks
+		use.freedIn += freedIn
+	}
+	for _, use := range order {
+		if err := checkUsable(use); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// wrap names the volume in err when it has a name (copyVolumes), and returns
+// err unchanged otherwise (copyVolume).
+func (v *preparedVolume) wrap(err error) error {
+	if v.name == "" {
 		return err
 	}
-	return checkFit(blocks, entries, st)
+	return fmt.Errorf("volume %q: %w", v.name, err)
+}
+
+// checkUsable refuses the restored volumes of one filesystem when they need more
+// blocks or inodes than the worker can use there after clearing the targets.
+func checkUsable(use *filesystemUse) error {
+	st := use.st
+	what := "restored volume"
+	if len(use.names) > 0 && use.names[0] != "" {
+		what = fmt.Sprintf("restored volumes %q", use.names)
+	}
+	if avail := uint64(st.Bavail) + use.freedBlocks; use.need > avail {
+		return fmt.Errorf("%s need %d blocks of %d bytes; the target has %d usable after clearing", what, use.need, st.Bsize, avail)
+	}
+	if st.Files > 0 {
+		if avail := uint64(st.Ffree) + use.freedIn; use.entries > avail {
+			return fmt.Errorf("%s have %d entries; the target has %d free inodes after clearing", what, use.entries, avail)
+		}
+	}
+	return nil
+}
+
+// measureTarget returns what clearDir frees on the target mount: its entries'
+// allocated blocks, in blocks of bsize bytes rounded down, and their inodes. A
+// hard-linked inode counts once. The filesystem's own lost+found at the root is
+// not counted, since it is not game data and is left in place.
+func measureTarget(dst *os.Root, bsize int64) (blocks, inodes uint64, err error) {
+	if bsize <= 0 {
+		return 0, 0, errors.New("target mount reports no block size")
+	}
+	seen := map[uint64]bool{}
+	var allocated uint64
+	err = fs.WalkDir(dst.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if rel == "." {
+			return nil
+		}
+		if rel == "lost+found" && d.IsDir() {
+			return fs.SkipDir
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		sys, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return nil
+		}
+		if seen[sys.Ino] {
+			return nil
+		}
+		seen[sys.Ino] = true
+		inodes++
+		if sys.Blocks > 0 {
+			allocated += uint64(sys.Blocks) * 512
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("measure target mount: %w", err)
+	}
+	return allocated / uint64(bsize), inodes, nil
 }
 
 // measureStaged returns the blocks of bsize bytes and the entries (below the
