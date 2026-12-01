@@ -19,6 +19,9 @@ EDGE_IMAGES = [
 ] + [
     {"component": f"tunnel-{name}", "dockerfile": f"tunnel/Dockerfile.{name}"}
     for name in ("frp", "tailscale", "playit")
+] + [
+    {"component": f"dns-{name}", "dockerfile": f"dns/Dockerfile.{name}"}
+    for name in ("hub", "manager")
 ]
 # Mirrors the paths-filter `ci` filter in .github/workflows/ci.yaml; keep both in sync.
 FORCE_ALL_FILES = {

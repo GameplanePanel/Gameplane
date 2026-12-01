@@ -12,8 +12,8 @@
 
 - [X] T001 valgul creates the repository `GameplanePanel/dns` (default branch `master`, rulesets copied from `GameplanePanel/tunnel`); sessions cannot create repositories. Blocks every `dns/` task.
 - [ ] T002 Scaffold `dns/`: `go.mod` (`module github.com/GameplanePanel/gameplane/dns`, go 1.27.0), `README.md`, `CLAUDE.md` and `AGENTS.md` modelled on `tunnel/CLAUDE.md`, `.github/workflows/ci.yaml` calling Gameplane's shared `go-component.yaml` pinned by SHA, `.testcoverage.yml` (threshold 80), `dependabot.yml`.
-- [ ] T003 Add the submodule in Gameplane: `.gitmodules` entry `dns` with `component = true`, the path filters `hack/submodules.sh check` asks for, and `dns` in the split list of `hack/submodules.sh init`.
-- [ ] T004 [P] Add image targets `image-dns-hub` and `image-dns-manager` to `Makefile` (pattern of `image-tunnel-frp`, line 356), and both images to `.github/workflows/publish-edge.yaml` and `.github/workflows/release.yaml` with cosign signing like the tunnel images.
+- [X] T003 Add the submodule in Gameplane: `.gitmodules` entry `dns` with `component = true`, the path filters `hack/submodules.sh check` asks for, and `dns` in the split list of `hack/submodules.sh init`.
+- [X] T004 [P] Add image targets `image-dns-hub` and `image-dns-manager` to `Makefile` (pattern of `image-tunnel-frp`, line 356), and both images to `.github/workflows/publish-edge.yaml` and `.github/workflows/release.yaml` with cosign signing like the tunnel images.
 
 ## Phase 2: Foundational (blocks every story)
 
@@ -75,10 +75,10 @@
 - [ ] T034 [P] [US2] `dns/internal/providers/ovh/` libdns adapter + recorded-fixture tests.
 - [ ] T035 [P] [US2] `dns/internal/providers/hetzner/` adapter: confirm `libdns/hetzner` targets Hetzner's current Cloud DNS API (research R3), else write it against that API; recorded-fixture tests.
 - [ ] T036 [P] [US2] `dns/specs.md`: how the hub and managers work, the protocol, ownership marker, adding a provider (SC-006).
-- [ ] T037 [US2] Chart `charts/gameplane/templates/dns.yaml` per contracts/helm-values.md: hub Deployment/ServiceAccount (no Secret access) + ClusterRole; one Deployment, ServiceAccount, Role and Service per enabled manager (OD-7); NetworkPolicies; mTLS certs via `mtls.yaml` helpers; `--dns-enabled` passed to the operator.
-- [ ] T038 [P] [US2] `charts/gameplane/values.yaml` + `values.schema.json` for `dns.*`, defaults off.
-- [ ] T039 [P] [US2] Chart render checks in the existing chart validation (`charts/gameplane/templates/validate.yaml` pattern): manager enabled without hub enabled fails; zone serviceType values.
-- [ ] T040 [US2] Submodule pointer bump `dns` in Gameplane after the B and C PRs merge (`submodule-bump` skill).
+- [X] T037 [US2] Chart `charts/gameplane/templates/dns.yaml` per contracts/helm-values.md: hub Deployment/ServiceAccount (no Secret access) + ClusterRole; one Deployment, ServiceAccount, Role and Service per enabled manager (OD-7); NetworkPolicies; mTLS certs via `mtls.yaml` helpers; `--dns-enabled` passed to the operator.
+- [X] T038 [P] [US2] `charts/gameplane/values.yaml` + `values.schema.json` for `dns.*`, defaults off.
+- [X] T039 [P] [US2] Chart render checks in the existing chart validation (`charts/gameplane/templates/validate.yaml` pattern): manager enabled without hub enabled fails; zone serviceType values.
+- [X] T040 [US2] Submodule pointer bump `dns` in Gameplane after the B and C PRs merge (`submodule-bump` skill).
 - [ ] T041 [US2] API `api/internal/handlers/dns_zones.go`: `GET/POST/PATCH/DELETE /api/v1/dns/zones`, `POST .../test` per contracts/rest-api.md; Secret created with the provider label; multi-cluster create (`clusters[]`); hosted zone single-cluster check; admin-only; audit events (FR-022, FR-025).
 - [ ] T042 [US2] Mount the routes in `api/cmd/main.go` with the admin RBAC middleware.
 - [ ] T043 [US2] Envtest `api/internal/handlers/dns_zones_envtest_test.go`: create, credentialsSet never leaks values, non-admin 403, delete with keep_records.
@@ -95,7 +95,7 @@
 - [ ] T047 [US3] `dns/internal/zone/notify.go`: NOTIFY every secondary on serial increase (FR-017).
 - [ ] T048 [US3] Hub side: for Hosted zones, send `PUT /v1/hosted/{zone}` after each batch and persist serial + journal in `DNSZone.status` (FR-018).
 - [ ] T049 [P] [US3] Zone manager tests in `dns/internal/zone/*_test.go`: AXFR with and without key, IXFR from journal, serial monotonic across restart, REFUSED for normal queries.
-- [ ] T050 [US3] Chart: zone manager Service on 53 (serviceType, loadBalancerIP, nodePort) in `charts/gameplane/templates/dns.yaml`.
+- [X] T050 [US3] Chart: zone manager Service on 53 (serviceType, loadBalancerIP, nodePort) in `charts/gameplane/templates/dns.yaml`.
 - [ ] T051 [US3] API hosted records `GET/POST/PUT/DELETE /api/v1/dns/zones/{name}/records` and `POST .../import` (1 MiB, once, SOA/apex NS ignored, server-owned records 403) writing the zone's Admin `DNSRecordSet` in `api/internal/handlers/dns_zones.go` (FR-019a).
 - [ ] T052 [US3] Envtest for hosted records and import in `api/internal/handlers/dns_zones_envtest_test.go`.
 

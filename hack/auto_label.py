@@ -59,6 +59,7 @@ AREA_BY_DIR = {
     "capture-sidecar": "area: optional-components",
     "mcp-server": "area: optional-components",
     "sftp": "area: optional-components",
+    "dns": "area: optional-components",
     "tunnel": "area: optional-components",
     "audit-syslog-bridge": "area: optional-components",
     "telemetry-receiver": "area: optional-components",

@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Gameplane chart values (dns only)",
+  "description": "Only the dns block (spec 046) is described here; every other value is unchecked by this schema.",
+  "type": "object",
+  "properties": {
+    "dns": {
+      "type": "object",
+      "description": "DNS record managers. Off by default.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "clusterID": {
+          "type": "string",
+          "description": "Stable identity of this cluster in ownership markers. Empty derives it from gateway.clusterID or the kube-system UID.",
+          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
+          "maxLength": 63
+        },
+        "hub": {
+          "type": "object",
+          "properties": {
+            "image": { "$ref": "#/definitions/image" },
+            "resources": { "type": "object" }
+          },
+          "additionalProperties": false
+        },
+        "managers": {
+          "type": "object",
+          "properties": {
+            "cloudflare": { "$ref": "#/definitions/manager" },
+            "ovh": { "$ref": "#/definitions/manager" },
+            "hetzner": { "$ref": "#/definitions/manager" },
+            "rfc2136": {
+              "type": "object",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "resources": { "type": "object" },
+                "ports": {
+                  "type": "array",
+                  "items": { "type": "integer", "minimum": 1, "maximum": 65535 }
+                }
+              },
+              "additionalProperties": false
+            },
+            "zone": {
+              "type": "object",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "resources": { "type": "object" },
+                "serviceType": { "type": "string", "enum": ["LoadBalancer", "NodePort"] },
+                "loadBalancerIP": { "type": "string" },
+                "nodePort": { "type": ["integer", "null"], "minimum": 30000, "maximum": 32767 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "image": { "$ref": "#/definitions/image" },
+        "nodeSelector": { "type": "object" },
+        "tolerations": { "type": "array" },
+        "affinity": { "type": "object" },
+        "topologySpreadConstraints": { "type": "array" },
+        "priorityClassName": { "type": "string" },
+        "panelSubjects": {
+          "type": "array",
+          "description": "Remote operator-only installs: subjects of the central panel's kubeconfig that may manage DNS zones on this cluster.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["ServiceAccount", "User", "Group"] },
+              "name": { "type": "string", "minLength": 1 },
+              "namespace": { "type": "string" },
+              "apiGroup": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "definitions": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": { "type": "string" },
+        "tag": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "manager": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "resources": { "type": "object" }
+      },
+      "additionalProperties": false
+    }
+  }
+}
