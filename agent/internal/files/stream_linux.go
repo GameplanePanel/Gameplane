@@ -222,7 +222,8 @@ func availableBytes(free, reserved uint64) uint64 {
 
 // spaceGuard reads an unknown-length body one streamRecheckBytes chunk at a
 // time. The upload's reservation holds the current chunk; before passing on
-// bytes past it, the guard renews the reservation for the next chunk. A refusal
+// bytes past it, the guard reads one byte ahead and, only when the body goes
+// on, renews the reservation for the next chunk. A refusal
 // returns errNoSpace, which aborts the copy; storeFile then removes the temp
 // file.
 type spaceGuard struct {
@@ -234,11 +235,24 @@ type spaceGuard struct {
 }
 
 func (g *spaceGuard) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	if g.read >= g.next {
+		// Look one byte ahead: a body that ends exactly at the chunk boundary
+		// needs no further chunk, so its end must not be refused.
+		var b [1]byte
+		n, err := g.r.Read(b[:])
+		if n == 0 {
+			return 0, err
+		}
 		if err := g.res.renew(g.dirFD, streamRecheckBytes); err != nil {
 			return 0, err
 		}
 		g.next = g.read + streamRecheckBytes
+		g.read++
+		p[0] = b[0]
+		return 1, err
 	}
 	// Never read past the chunk the reservation covers.
 	if rest := g.next - g.read; int64(len(p)) > rest {

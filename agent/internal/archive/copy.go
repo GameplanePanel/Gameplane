@@ -314,27 +314,47 @@ func measureVolume(src *os.Root, dst string) (volumeNeed, error) {
 	return volumeNeed{st: st, blocks: blocks, entries: entries}, nil
 }
 
-// filesystemUse sums, for one filesystem, what the restored volumes on it need
-// and what clearing their targets frees.
-type filesystemUse struct {
-	st                   unix.Statfs_t
-	names                []string
-	need, entries        uint64
-	freedBlocks, freedIn uint64
+// filesystemPool is the space one filesystem has left for the restored volumes
+// on it, while they are replaced in order.
+type filesystemPool struct {
+	st             unix.Statfs_t
+	blocks, inodes uint64
+}
+
+func newFilesystemPool(st unix.Statfs_t) *filesystemPool {
+	return &filesystemPool{st: st, blocks: st.Bavail, inodes: st.Ffree}
+}
+
+// take replays one volume's replacement: its target is cleared, which adds what
+// it frees to the pool, then its staged tree must fit in the pool, which then
+// holds that much less for the volumes after it. A filesystem reporting no
+// inodes gets no inode check.
+func (p *filesystemPool) take(need volumeNeed, freed targetUse) error {
+	p.blocks += freed.blocks
+	p.inodes += freed.inodes
+	if need.blocks > p.blocks {
+		return fmt.Errorf("restored volume needs %d blocks of %d bytes; the target has %d usable after clearing", need.blocks, p.st.Bsize, p.blocks)
+	}
+	if p.st.Files > 0 && need.entries > p.inodes {
+		return fmt.Errorf("restored volume has %d entries; the target has %d free inodes after clearing", need.entries, p.inodes)
+	}
+	p.blocks -= need.blocks
+	p.inodes -= min(need.entries, p.inodes)
+	return nil
 }
 
 // preflightVolumes checks every volume before any target is emptied, so one
 // volume that cannot be restored leaves all of them as they were. Each staged
-// tree must pass preflightVolume's total-size check. Then, per filesystem (two
-// targets on one filesystem share its space), the staged trees must fit in the
-// blocks and inodes available to the worker (statfs f_bavail and f_ffree, which
-// leave out root-reserved blocks) plus what clearing the targets frees, measured
-// from the allocated blocks of their current entries. Quotas and space taken by
-// other writers during the copy are not visible here, so the copy can still run
-// out of space; this check refuses every restore that cannot fit.
+// tree must pass preflightVolume's total-size check. Then the replacement is
+// replayed in order, per filesystem (targets on one device share its space):
+// starting from the blocks and inodes available to the worker (statfs f_bavail
+// and f_ffree, which leave out root-reserved blocks), each target adds what
+// clearing it frees, measured from the allocated blocks of its current entries,
+// and its staged tree must fit in what is left at that point. Quotas and space
+// taken by other writers during the copy are not visible here, so the copy can
+// still run out of space; this check refuses every restore that cannot fit.
 func preflightVolumes(vols []*preparedVolume) error {
-	byFS := map[uint64]*filesystemUse{}
-	var order []*filesystemUse
+	pools := map[uint64]*filesystemPool{}
 	for _, v := range vols {
 		need, err := measureVolume(v.srcRoot, v.dst)
 		if err != nil {
@@ -344,23 +364,16 @@ func preflightVolumes(vols []*preparedVolume) error {
 		if err != nil {
 			return v.wrap(err)
 		}
-		use, ok := byFS[freed.dev]
+		pool, ok := pools[freed.dev]
 		if !ok {
-			use = &filesystemUse{st: need.st}
-			byFS[freed.dev] = use
-			order = append(order, use)
+			pool = newFilesystemPool(need.st)
+			pools[freed.dev] = pool
 		}
-		use.names = append(use.names, v.name)
-		use.need += need.blocks
-		use.entries += need.entries
-		use.freedBlocks += freed.blocks
-		use.freedIn += freed.inodes
+		if err := pool.take(need, freed); err != nil {
+			return v.wrap(err)
+		}
 	}
-	errs := make([]error, 0, len(order))
-	for _, use := range order {
-		errs = append(errs, checkUsable(use))
-	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // wrap names the volume in err when it has a name (copyVolumes), and returns
@@ -370,25 +383,6 @@ func (v *preparedVolume) wrap(err error) error {
 		return err
 	}
 	return fmt.Errorf("volume %q: %w", v.name, err)
-}
-
-// checkUsable refuses the restored volumes of one filesystem when they need more
-// blocks or inodes than the worker can use there after clearing the targets.
-func checkUsable(use *filesystemUse) error {
-	st := use.st
-	what, need, have := "restored volume", "needs", "has"
-	if len(use.names) > 0 && use.names[0] != "" {
-		what, need, have = fmt.Sprintf("restored volumes %q", use.names), "need", "have"
-	}
-	if avail := uint64(st.Bavail) + use.freedBlocks; use.need > avail {
-		return fmt.Errorf("%s %s %d blocks of %d bytes; the target has %d usable after clearing", what, need, use.need, st.Bsize, avail)
-	}
-	if st.Files > 0 {
-		if avail := uint64(st.Ffree) + use.freedIn; use.entries > avail {
-			return fmt.Errorf("%s %s %d entries; the target has %d free inodes after clearing", what, have, use.entries, avail)
-		}
-	}
-	return nil
 }
 
 // targetUse is what clearing a target mount frees, and the device of the
