@@ -570,8 +570,25 @@ TestAPI_ThemeMarketplaceLifecycle
 EOF
 }
 
+# dns (spec 046): DNS record managers. Owns its cluster like sftp: the first
+# TestDNS_* test runs `helm upgrade --reuse-values` to enable the DNS layer
+# (hub, rfc2136 and zone managers) and brings up the BIND fixture from
+# testdata/dns/. The cloud provider tests skip unless their DNS_E2E_* secrets
+# are set. TestDNS_MinecraftJavaSRVJoin_Joined needs GAMEPLANE_E2E_GAME_BOT=1
+# (the CI leg sets it). Login tally: one e2e-admin login for the shared
+# fixture plus one per provider test that runs, at most 4 of the ~7 ceiling.
+# amd64 only, like sftp.
+bucket_dns() { cat <<'EOF'
+TestDNS_RecordManagers
+TestDNS_MinecraftJavaSRVJoin_Joined
+TestDNS_ProviderCloudflare
+TestDNS_ProviderOVH
+TestDNS_ProviderHetzner
+EOF
+}
+
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns
 }
 
 list_bucket() {
@@ -603,6 +620,7 @@ list_bucket() {
 	standalone) bucket_standalone ;;
 	sftp) bucket_sftp ;;
 	themes) bucket_themes ;;
+	dns) bucket_dns ;;
 	monitoring) bucket_monitoring ;;
 	*)
 		echo "unknown bucket: $1 (known: $(bucket_names | tr '\n' ' '))" >&2

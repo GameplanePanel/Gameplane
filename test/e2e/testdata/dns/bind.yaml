@@ -1,0 +1,108 @@
+# Spec 046 e2e fixture (TestDNS_*): one BIND 9 server and two dig clients in
+# their own namespace. The dns bucket owns its kind cluster, so these names are
+# fixed. named.conf and the test.lan zone file come from the Secret
+# e2e-dns-bind-conf, which dns_e2e_test.go creates after rendering
+# named.conf.tmpl (it holds the TSIG keys, so it is a Secret, not a ConfigMap).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-dns
+---
+# BIND: RFC 2136 primary of test.lan and secondary of the hosted zone hosted.lan.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-dns-bind
+  namespace: e2e-dns
+  labels: {app.kubernetes.io/name: e2e-dns-bind}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: e2e-dns-bind}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: e2e-dns-bind}
+    spec:
+      initContainers:
+        # named runs as the unprivileged bind user and writes the zone journal
+        # (test.lan.zone.jnl) next to the zone file, so the file is copied to a
+        # writable emptyDir.
+        - name: zone-file
+          image: internetsystemsconsortium/bind9:9.20
+          command:
+            - /bin/sh
+            - -ec
+            - cp /etc/bind-e2e/test.lan.zone /var/lib/bind-e2e/test.lan.zone && chmod 0777 /var/lib/bind-e2e && chmod 0666 /var/lib/bind-e2e/test.lan.zone
+          volumeMounts:
+            - {name: conf, mountPath: /etc/bind-e2e, readOnly: true}
+            - {name: zones, mountPath: /var/lib/bind-e2e}
+      containers:
+        - name: named
+          image: internetsystemsconsortium/bind9:9.20
+          # -g: foreground, log to stderr (kubectl logs shows transfers and NOTIFYs).
+          command: [/usr/sbin/named, -g, -u, bind, -c, /etc/bind-e2e/named.conf]
+          ports:
+            - {name: dns-udp, containerPort: 53, protocol: UDP}
+            - {name: dns-tcp, containerPort: 53, protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: 53}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: conf, mountPath: /etc/bind-e2e, readOnly: true}
+            - {name: zones, mountPath: /var/lib/bind-e2e}
+      volumes:
+        - name: conf
+          secret: {secretName: e2e-dns-bind-conf}
+        - name: zones
+          emptyDir: {}
+---
+# The RFC 2136 manager sends updates to this Service; the test resolves through
+# it (dig from the probe pods, and a port-forward for the Minecraft join).
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-dns-bind
+  namespace: e2e-dns
+spec:
+  selector: {app.kubernetes.io/name: e2e-dns-bind}
+  ports:
+    - {name: dns-udp, port: 53, targetPort: dns-udp, protocol: UDP}
+    - {name: dns-tcp, port: 53, targetPort: dns-tcp, protocol: TCP}
+---
+# dig client whose address is an allowed secondary of hosted.lan (positive
+# control for the zone manager's transfer and SOA checks).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-dns-probe
+  namespace: e2e-dns
+  labels: {app.kubernetes.io/name: e2e-dns-probe}
+spec:
+  containers:
+    - name: dig
+      image: registry.k8s.io/e2e-test-images/jessie-dnsutils:1.7
+      command: [sleep, "86400"]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}
+---
+# dig client from an address that is NOT on the allowed list: its transfers
+# must be REFUSED even with the right TSIG key.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-dns-stranger
+  namespace: e2e-dns
+  labels: {app.kubernetes.io/name: e2e-dns-stranger}
+spec:
+  containers:
+    - name: dig
+      image: registry.k8s.io/e2e-test-images/jessie-dnsutils:1.7
+      command: [sleep, "86400"]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}

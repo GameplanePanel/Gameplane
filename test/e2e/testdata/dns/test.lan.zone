@@ -1,0 +1,14 @@
+; test.lan: the RFC 2136 zone of the spec 046 e2e fixture (BIND primary).
+; taken.test.lan is a hand-made record that Gameplane did not create: it has
+; no _gameplane-owner marker, so the hub must refuse to publish over it and
+; must never change or remove it (FR-007, TestDNS_RecordManagers).
+$TTL 300
+@       IN SOA  ns1.test.lan. hostmaster.test.lan. (
+                1       ; serial
+                60      ; refresh
+                60      ; retry
+                86400   ; expire
+                60 )    ; minimum
+@       IN NS   ns1.test.lan.
+ns1     IN A    127.0.0.1
+taken   IN A    198.51.100.99
