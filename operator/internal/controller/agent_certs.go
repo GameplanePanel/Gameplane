@@ -2,10 +2,12 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -89,13 +91,17 @@ func (r *GameServerReconciler) reconcileAgentTLS(
 			r.recordAgentTLSSecretForeign(gs, name)
 			return fmt.Errorf("agent TLS Secret %s/%s: %w", gs.Namespace, name, errAgentTLSSecretNotOwned)
 		}
-		// Check cert freshness, SANs, the CA fingerprint annotation, AND that the
-		// cert chains to the current CA. The annotation alone is not trusted:
-		// if the CA changed or the cert was not signed by it, reissue.
+		// Check cert freshness, SANs, the CA fingerprint annotation, that the
+		// cert chains to the current CA, that tls.key is the cert's own private
+		// key, and that ca.crt is the current CA. The annotation alone is not
+		// trusted: if the CA changed, the cert was not signed by it, or the
+		// Secret holds a key or CA bundle the agent could not use, reissue.
 		existingCAFingerprint := existing.Annotations["gameplane.local/ca-fingerprint"]
-		if certValidFor(existing.Data["tls.crt"], agentCertRenewalThreshold, agentDNSNames(gs)) &&
+		if certValidFor(existing.Data[corev1.TLSCertKey], agentCertRenewalThreshold, agentDNSNames(gs)) &&
 			existingCAFingerprint == caFingerprint &&
-			certChainsToCA(existing.Data["tls.crt"], caCert) {
+			certChainsToCA(existing.Data[corev1.TLSCertKey], caCert) &&
+			keyPairMatches(existing.Data[corev1.TLSCertKey], existing.Data[corev1.TLSPrivateKeyKey]) &&
+			bytes.Equal(existing.Data["ca.crt"], caCertPEM) {
 			return nil
 		}
 	} else if !apierrors.IsNotFound(getErr) {
@@ -166,6 +172,14 @@ func certChainsToCA(certPEM []byte, caCert *x509.Certificate) bool {
 		return false
 	}
 	return cert.CheckSignatureFrom(caCert) == nil
+}
+
+// keyPairMatches reports whether keyPEM is the private key of the leaf
+// certificate in certPEM, the same check the agent's tls.X509KeyPair makes
+// when it loads the Secret. A corrupted key or a key from another pair fails it.
+func keyPairMatches(certPEM, keyPEM []byte) bool {
+	_, err := tls.X509KeyPair(certPEM, keyPEM)
+	return err == nil
 }
 
 // certValidFor reports whether the PEM cert still has at least d of
