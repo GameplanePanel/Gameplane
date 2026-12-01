@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -49,6 +48,13 @@ type webhookCursor struct {
 	LeaseUntil string `json:"leaseUntil,omitempty"`
 }
 
+// encode returns the stored JSON form. It cannot fail: the cursor holds only
+// an integer and strings.
+func (c webhookCursor) encode() string {
+	raw, _ := json.Marshal(c)
+	return string(raw)
+}
+
 // webhookTuning holds the timings a durable sink runs with.
 type webhookTuning struct {
 	lease, poll, backoffMin, backoffMax time.Duration
@@ -69,13 +75,9 @@ func NewDurableWebhookSink(url, authHeader string, store *db.Store) *WebhookSink
 	return s
 }
 
-func newWebhookHolder() string {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("api-%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(b[:])
-}
+// newWebhookHolder names this replica in the delivery lease. crypto/rand
+// cannot fail since Go 1.24, so there is no fallback.
+func newWebhookHolder() string { return rand.Text() }
 
 // durable reports whether the sink delivers from the audit table.
 func (s *WebhookSink) durable() bool { return s != nil && s.store != nil }
@@ -100,11 +102,7 @@ func ensureWebhookCursorTx(ctx context.Context, tx *sql.Tx, newID int64) error {
 	if ok {
 		return nil
 	}
-	raw, err := json.Marshal(webhookCursor{LastID: newID - 1})
-	if err != nil {
-		return fmt.Errorf("encode audit webhook position: %w", err)
-	}
-	if err := writeConfigTx(ctx, tx, webhookCursorKey, string(raw)); err != nil {
+	if err := writeConfigTx(ctx, tx, webhookCursorKey, webhookCursor{LastID: newID - 1}.encode()); err != nil {
 		return fmt.Errorf("write audit webhook position: %w", err)
 	}
 	return nil
@@ -232,25 +230,22 @@ func (s *WebhookSink) saveCursor(ctx context.Context, prev string, lastID int64)
 }
 
 func (s *WebhookSink) writeCursor(ctx context.Context, prev string, next webhookCursor) (string, bool, error) {
-	raw, err := json.Marshal(next)
-	if err != nil {
-		return "", false, fmt.Errorf("encode audit webhook position: %w", err)
-	}
+	raw := next.encode()
 	// The position must survive a cancelled worker context: a delivered row
 	// whose position is not saved is sent again after restart.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	var n int64
 	res, err := s.store.DB.ExecContext(writeCtx,
 		`UPDATE config SET value = ?, updated_at = ? WHERE key = ? AND value = ?`,
-		string(raw), db.NowTimestamp(), webhookCursorKey, prev)
+		raw, db.NowTimestamp(), webhookCursorKey, prev)
+	if err == nil {
+		n, err = res.RowsAffected()
+	}
 	if err != nil {
 		return "", false, fmt.Errorf("write audit webhook position: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return "", false, fmt.Errorf("write audit webhook position: %w", err)
-	}
-	return string(raw), n == 1, nil
+	return raw, n == 1, nil
 }
 
 // releaseLease gives up delivery on shutdown so the next process does not
