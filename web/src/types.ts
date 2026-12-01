@@ -1315,6 +1315,8 @@ export interface DNSRecordRow {
   ttl: number;
   values: string[];
   owner: "admin" | "gameplane";
+  /** The owning GameServer's name, on gameplane rows only. */
+  server?: string;
   state: DNSRecordState;
 }
 

@@ -177,6 +177,7 @@ export function HostedRecordsTable({ zone }: { zone: DNSZoneView }) {
                       <Chip color={row.owner === "admin" ? "default" : "accent"} size="sm" variant="soft">
                         {intl.formatMessage(row.owner === "admin" ? M.ownerAdmin : M.ownerGameplane)}
                       </Chip>
+                      {row.server && <div className="mt-0.5 text-xs text-muted">{row.server}</div>}
                     </Table.Cell>
                     <Table.Cell className="px-3 py-3">
                       <Chip color={badge.color} size="sm" variant="soft">{intl.formatMessage(badge.label)}</Chip>
