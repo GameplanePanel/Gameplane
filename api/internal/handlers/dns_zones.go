@@ -656,7 +656,7 @@ func (h dnsZonesHandler) undoZoneUpdate(w http.ResponseWriter, req *http.Request
 	slog.Error("dns zone update could not be undone after a credentials failure", "cluster", t.id, "zone", zone, "err", rerr)
 	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
 		"zone", zone, "cluster", t.id, "fields", strings.Join(savedFields, ","), "credentials", "not_saved"))
-	httperr.Write(w, req, messages.New("server.dns.zone_saved_credentials_not_saved",
+	httperr.Write(w, req, messages.New(httperr.IDDNSZoneSavedCredentialsNotSaved,
 		map[string]any{"fields": strings.Join(savedFields, ", ")}))
 }
 
