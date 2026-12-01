@@ -96,7 +96,6 @@ func runDNSProviderCase(t *testing.T, c dnsProviderCase) {
 
 	layer := enableDNSManager(t, c.provider)
 	ctx := t.Context()
-	zoneObj := dnsZoneObjectName(zone)
 	suffix := time.Now().UnixNano() % 1_000_000_000
 	tmpl := fmt.Sprintf("e2e-dns-%s-tmpl-%d", c.provider, suffix)
 	gs := fmt.Sprintf("e2e-dns-%s-gs-%d", c.provider, suffix)
@@ -109,6 +108,7 @@ func runDNSProviderCase(t *testing.T, c dnsProviderCase) {
 	t.Cleanup(admin.Close)
 
 	dnsCreateZone(t, admin, map[string]any{"zone": zone, "kind": "Provider", "provider": c.provider, "credentials": creds})
+	zoneObj := dnsZoneObjectFor(t, zone)
 	// Registered after admin.Close, so it runs first (cleanups are LIFO).
 	t.Cleanup(func() {
 		resp, body, err := admin.DoContext(context.Background(), http.MethodDelete,

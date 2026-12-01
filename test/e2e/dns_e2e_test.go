@@ -354,7 +354,7 @@ func dnsHostedCases(t *testing.T, fx dnsFixture) {
 
 	if !t.Run("restart-keeps-serial", func(t *testing.T) {
 		serial := dnsZoneSerial(t, zone)
-		if out, err := envInstance.Kubectl(ctx, "-n", dnsSystemNS, "rollout", "restart", "deployment/"+dnsZoneDeploy); err != nil {
+		if out, err := envInstance.Kubectl(t.Context(), "-n", dnsSystemNS, "rollout", "restart", "deployment/"+dnsZoneDeploy); err != nil {
 			t.Fatalf("restart the zone manager: %v\n%s", err, out)
 		}
 		dnsRollout(t, dnsZoneDeploy)
@@ -759,6 +759,25 @@ func dnsDeploymentArg(t *testing.T, deployment, prefix string) string {
 
 func dnsZoneObjectName(zone string) string {
 	return strings.ReplaceAll(zone, ".", "-")
+}
+
+// dnsZoneObjectFor returns the name of the DNSZone object the API created for
+// zone, read back from the cluster. Tests use it for zones named by the
+// environment, so the API paths they call are built from what the cluster
+// holds rather than from an environment value.
+func dnsZoneObjectFor(t *testing.T, zone string) string {
+	t.Helper()
+	list, err := envInstance.Dyn.Resource(dnsZoneGVR).List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list DNSZones: %v", err)
+	}
+	for _, item := range list.Items {
+		if got, _, _ := unstructured.NestedString(item.Object, "spec", "zone"); strings.TrimSuffix(got, ".") == zone {
+			return item.GetName()
+		}
+	}
+	t.Fatalf("no DNSZone object for zone %s", zone)
+	return ""
 }
 
 // dnsCreateZone posts a zone to the panel API and requires 201.
