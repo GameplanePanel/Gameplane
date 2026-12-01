@@ -606,7 +606,9 @@ a slow or down sink never blocks or fails a request.
 - `api.audit.stdout` — also emit each event as a structured JSON log line, for a
   cluster log aggregator (Loki/ELK/CloudWatch) scraping the pod's stdout.
 - `api.audit.webhook.url` — POST each event as JSON to an HTTPS receiver (a log
-  aggregator's push endpoint, a SIEM, or your own collector). Events are
+  aggregator's push endpoint, a SIEM, or your own collector). The URL must be
+  `https://`: an `http://` URL fails the chart render (for a private CA, set
+  `api.trustedCA.configMapName`). Events are
   delivered in order from the audit table and retried until the receiver
   accepts them, so an outage or an API restart delays events instead of
   losing them. An event can arrive twice after a restart: each carries its
@@ -771,8 +773,8 @@ expire after 90 days without a report) is at
   project's default receiver, `https://telemetry.gameplane.net/ingest`. Set a
   URL to send them to your own receiver instead (e.g.
   `https://telemetry.example.com/ingest`); it replaces the default and never
-  also sends to it. An install whose endpoint was already
-  set keeps working unchanged.
+  also sends to it. The URL must be `https://`: an `http://` endpoint fails
+  the chart render (the bundled receiver below needs no endpoint).
 - `api.telemetry.receiver.enabled` — deploy the bundled
   [telemetry-receiver](../telemetry-receiver/README.md) [optional] next to
   the API and point the API at it automatically (when `endpoint` is

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/GameplanePanel/gameplane/netguard"
 )
 
 // DefaultEndpoint is the project default telemetry destination, ruled in
@@ -36,9 +38,9 @@ type Destination struct {
 // ResolveDestination picks the one destination for this process from the
 // operator's settings, first match wins: disabled, then bundled (an endpoint
 // plus the chart's bundled marker), then custom (any endpoint), then the
-// project default when DefaultEndpoint is set, otherwise none. The default
-// must use https; any other scheme is an error so a typo can't send reports
-// in clear text.
+// project default when DefaultEndpoint is set, otherwise none. Custom and
+// default endpoints must use https; any other scheme is an error so a typo
+// can't send reports (and an ingest token) in clear text.
 func ResolveDestination(disabled bool, endpoint string, bundled bool) (Destination, error) {
 	return resolveDestination(disabled, endpoint, bundled, DefaultEndpoint)
 }
@@ -53,6 +55,13 @@ func resolveDestination(disabled bool, endpoint string, bundled bool, defaultEnd
 	case endpoint != "" && bundled:
 		return Destination{Kind: KindBundled, URL: endpoint, Host: hostOf(endpoint)}, nil
 	case endpoint != "":
+		// A custom endpoint may carry an ingest token, so it must be https
+		// (docs/security.md "URLs that carry credentials"). Only the chart's
+		// bundled in-cluster receiver above is exempt until the internal
+		// links get TLS.
+		if err := netguard.RequireHTTPS(endpoint); err != nil {
+			return Destination{}, fmt.Errorf("telemetry endpoint %q must be an https URL: %w", endpoint, err)
+		}
 		return Destination{Kind: KindCustom, URL: endpoint, Host: hostOf(endpoint)}, nil
 	case defaultEndpoint != "":
 		u, err := url.Parse(defaultEndpoint)
@@ -68,9 +77,9 @@ func resolveDestination(disabled bool, endpoint string, bundled bool, defaultEnd
 	}
 }
 
-// hostOf returns the host of rawURL, or "" when it doesn't parse. Custom and
-// bundled endpoints keep today's behaviour of accepting any value, so a bad
-// one is not an error here.
+// hostOf returns the host of rawURL, or "" when it doesn't parse. The bundled
+// endpoint is set by the chart and not checked, so a bad one is not an error
+// here.
 func hostOf(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {

@@ -524,6 +524,10 @@ spec:
                   name: {{ .Values.api.audit.s3.credentialsSecretRef.name }}
                   key:  {{ .Values.api.audit.s3.credentialsSecretRef.secretKeyKey }}
             {{- end }}
+            {{- if and (not .Values.api.audit.webhook.url) .Values.api.audit.webhook.syslogBridge.enabled }}
+            - name: GAMEPLANE_AUDIT_WEBHOOK_BUNDLED
+              value: "true"
+            {{- end }}
             {{- if and (not .Values.api.telemetry.endpoint) .Values.api.telemetry.receiver.enabled }}
             - name: GAMEPLANE_TELEMETRY_BUNDLED
               value: "true"

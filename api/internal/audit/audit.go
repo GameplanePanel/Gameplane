@@ -31,6 +31,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/netguard"
 )
 
 const (
@@ -130,6 +131,20 @@ func NewWebhookSink(url, authHeader string) *WebhookSink {
 		client: &http.Client{Timeout: 5 * time.Second},
 		ch:     make(chan Event, webhookBuffer),
 	}
+}
+
+// RequireHTTPS refuses a webhook URL that is not https and makes every
+// delivery, redirect hops included, https only (docs/security.md "URLs that
+// carry credentials"): the URL may come with an Authorization header and
+// every event is sent to it. The chart's bundled syslog bridge is the only
+// sink that skips this call, an in-cluster link until the internal links get
+// TLS.
+func (s *WebhookSink) RequireHTTPS() error {
+	if err := netguard.RequireHTTPS(s.url); err != nil {
+		return fmt.Errorf("audit webhook url must be https: %w", err)
+	}
+	s.client.Transport = netguard.HTTPSOnly(s.client.Transport)
+	return nil
 }
 
 // Enqueue hands an event to the worker without ever blocking. When the buffer

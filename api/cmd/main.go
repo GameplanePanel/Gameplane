@@ -271,11 +271,21 @@ func main() {
 	}
 	if cfg.auditWebhookURL != "" {
 		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
-		done := make(chan struct{})
-		go func() { webhook.Start(ctx); close(done) }()
-		webhookDone = done
-		auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
-		logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
+		var err error
+		if !cfg.auditWebhookBundled {
+			err = webhook.RequireHTTPS()
+		}
+		if err != nil {
+			// A plain-http URL: like the S3 sink, the webhook stays off and
+			// audit events still land in the database.
+			logger.Error("audit webhook sink disabled", "err", err)
+		} else {
+			done := make(chan struct{})
+			go func() { webhook.Start(ctx); close(done) }()
+			webhookDone = done
+			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
+			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
+		}
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
 		s3Sink, err := audit.NewS3Sink(audit.S3Config{
@@ -706,6 +716,7 @@ type config struct {
 	auditStdout            bool
 	auditWebhookURL        string
 	auditWebhookAuth       string
+	auditWebhookBundled    bool
 	steamAPIKey            string
 	steamCacheMaxEntries   int
 	steamCacheTTL          time.Duration
@@ -831,6 +842,10 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.
 	c.auditWebhookAuth = envOr("GAMEPLANE_AUDIT_WEBHOOK_AUTH", "")
+	// Set only by the chart when it auto-wires the bundled syslog bridge (an
+	// in-cluster http link), so it is read from the environment and has no
+	// flag. Any other webhook URL must be https.
+	c.auditWebhookBundled = envOr("GAMEPLANE_AUDIT_WEBHOOK_BUNDLED", "") == "true"
 	// The Steam Web API key is a credential (a mounted Secret), so like the
 	// tokens above it comes from the environment only, never a flag.
 	c.steamAPIKey = envOr("GAMEPLANE_STEAM_API_KEY", "")

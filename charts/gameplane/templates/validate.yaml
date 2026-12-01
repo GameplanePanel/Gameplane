@@ -143,6 +143,14 @@
 {{- if and .Values.api.oidc.enabled $oidcIssuer (not (hasPrefix "https://" (lower $oidcIssuer))) }}
 {{- fail "api.oidc.issuer must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName)" }}
 {{- end }}
+{{- $auditWebhookURL := (((.Values.api.audit | default dict).webhook | default dict).url) | default "" | toString }}
+{{- if and $auditWebhookURL (not (hasPrefix "https://" (lower $auditWebhookURL))) }}
+{{- fail "api.audit.webhook.url must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the bundled syslogBridge needs no url)" }}
+{{- end }}
+{{- $telemetryEndpoint := (((.Values.api.telemetry | default dict).endpoint)) | default "" | toString }}
+{{- if and $telemetryEndpoint (not (hasPrefix "https://" (lower $telemetryEndpoint))) }}
+{{- fail "api.telemetry.endpoint must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the bundled receiver needs no endpoint)" }}
+{{- end }}
 {{- if (((.Values.api.audit | default dict).s3 | default dict).insecure) }}
 {{- fail "api.audit.s3.insecure was removed: the S3 audit endpoint must use https (for a private CA, set api.trustedCA.configMapName); remove the value" }}
 {{- end }}
