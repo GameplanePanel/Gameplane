@@ -78,8 +78,9 @@ func (r *GameServerReconciler) validateServiceAccountOverride(ctx context.Contex
 }
 
 // validateImageOverride refuses a spec.image outside AllowedImageRegistries.
-// An empty list (the default) leaves the override unrestricted. Template and
-// version images are module-controlled and not checked here.
+// An empty list (the default) leaves the override unrestricted. The images a
+// GameTemplate supplies (template, selected version and agent override) are
+// checked against the same list by validateTemplateImages.
 func (r *GameServerReconciler) validateImageOverride(gs *gameplanev1alpha1.GameServer) error {
 	if gs.Spec.Image == "" || len(r.AllowedImageRegistries) == 0 {
 		return nil
@@ -90,6 +91,39 @@ func (r *GameServerReconciler) validateImageOverride(gs *gameplanev1alpha1.GameS
 	return workloadPolicyRejection{fmt.Errorf(
 		"spec.image %q is outside the operator's allowed image registries (%s)",
 		gs.Spec.Image, strings.Join(r.AllowedImageRegistries, ", "))}
+}
+
+// validateTemplateImages refuses a server whose effective template data names
+// an image outside AllowedImageRegistries: the game image taken from the
+// selected version or the template (only when spec.image does not override it,
+// which validateImageOverride covers) and the template's agent image override.
+// Anyone who can write a GameTemplate controls these, so they follow the same
+// allowlist as spec.image. An empty list leaves them unrestricted. Images from
+// the operator's own settings (default agent, config-init, sentinel, tunnel,
+// capture) are not template data and are not checked. An unknown spec.version
+// is left to resolveVersion's own error later in the reconcile.
+func (r *GameServerReconciler) validateTemplateImages(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) error {
+	if len(r.AllowedImageRegistries) == 0 || tmpl == nil {
+		return nil
+	}
+	allowed := strings.Join(r.AllowedImageRegistries, ", ")
+	if gs.Spec.Image == "" {
+		source, image := "template spec.image", tmpl.Spec.Image
+		if ver, err := resolveVersion(gs, tmpl); err == nil && ver != nil && ver.Image != "" {
+			source, image = fmt.Sprintf("template version %q image", ver.ID), ver.Image
+		}
+		if image != "" && !imageAllowed(image, r.AllowedImageRegistries) {
+			return workloadPolicyRejection{fmt.Errorf(
+				"%s %q is outside the operator's allowed image registries (%s)", source, image, allowed)}
+		}
+	}
+	if tmpl.Spec.Agent != nil && tmpl.Spec.Agent.Image != "" &&
+		!imageAllowed(tmpl.Spec.Agent.Image, r.AllowedImageRegistries) {
+		return workloadPolicyRejection{fmt.Errorf(
+			"template spec.agent.image %q is outside the operator's allowed image registries (%s)",
+			tmpl.Spec.Agent.Image, allowed)}
+	}
+	return nil
 }
 
 // imageAllowed reports whether image sits under one of the prefixes. A

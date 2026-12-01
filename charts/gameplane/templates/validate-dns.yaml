@@ -1,0 +1,73 @@
+{{- /* Render checks for the DNS record managers (spec 046). */ -}}
+{{- $dns := .Values.dns | default dict }}
+{{- $managers := $dns.managers | default dict }}
+{{- $known := list "cloudflare" "ovh" "hetzner" "rfc2136" "zone" }}
+{{- range $key, $value := $managers }}
+{{- if not (has $key $known) }}
+{{- fail (printf "dns.managers.%s is not a known manager (cloudflare, ovh, hetzner, rfc2136, zone)" $key) }}
+{{- end }}
+{{- if not (kindIs "map" $value) }}
+{{- fail (printf "dns.managers.%s must be an object such as {enabled: true}" $key) }}
+{{- end }}
+{{- if and (hasKey $value "enabled") (not (kindIs "bool" $value.enabled)) }}
+{{- fail (printf "dns.managers.%s.enabled must be a boolean" $key) }}
+{{- end }}
+{{- end }}
+{{- $enabled := include "gameplane.dnsManagers" . | fromJsonArray }}
+{{- if and $enabled (not $dns.enabled) }}
+{{- fail (printf "dns.managers.%s.enabled requires dns.enabled=true: the hub is what calls a manager" (first $enabled)) }}
+{{- end }}
+{{- if $dns.enabled }}
+{{- if ne (include "gameplane.operatorEnabled" .) "true" }}
+{{- fail "dns.enabled requires the operator (operator.enabled=true): the hub is installed with the game cluster's operator" }}
+{{- end }}
+{{- if (.Values.argoCD | default dict).enabled }}
+{{- fail "dns.enabled is not supported with argoCD.enabled: the DNS CA and certificates are generated at install time and an offline render would regenerate them on every sync" }}
+{{- end }}
+{{- if not $enabled }}
+{{- fail "dns.enabled requires at least one manager: set dns.managers.<cloudflare|ovh|hetzner|rfc2136|zone>.enabled=true" }}
+{{- end }}
+{{- /* The DNS credentials namespace is the control-plane namespace plus "-dns"; the chart creates it and it holds DNS Secrets only (OD-10). */}}
+{{- $credentials := include "gameplane.dnsCredentialsNamespace" . }}
+{{- if gt (len $credentials) 63 }}
+{{- fail (printf "dns.enabled: the DNS credentials namespace %q is longer than 63 characters; use a shorter control-plane namespace" $credentials) }}
+{{- end }}
+{{- $taken := list .Release.Namespace (include "gameplane.dnsNamespace" .) (.Values.operator.agentCASecretNamespace | default .Release.Namespace) (.Values.operator.moduleNamespace | default .Release.Namespace) }}
+{{- $taken = concat $taken (include "gameplane.operatorGameNamespaces" . | fromJsonArray) }}
+{{- if has $credentials $taken }}
+{{- fail (printf "dns.enabled: the DNS credentials namespace %q is already used by Gameplane for something else; it must hold DNS Secrets only" $credentials) }}
+{{- end }}
+{{- range $image := list "image" "hub.image" }}
+{{- $cfg := $dns }}
+{{- range $part := splitList "." $image }}
+{{- $cfg = index ($cfg | default dict) $part }}
+{{- end }}
+{{- if and $cfg (not (kindIs "map" $cfg)) }}
+{{- fail (printf "dns.%s must be an object with repository and tag" $image) }}
+{{- end }}
+{{- end }}
+{{- with $managers.zone }}
+{{- if .enabled }}
+{{- $type := .serviceType | default "LoadBalancer" }}
+{{- if not (has $type (list "LoadBalancer" "NodePort")) }}
+{{- fail (printf "dns.managers.zone.serviceType must be LoadBalancer or NodePort (got %q): the secondaries are outside the cluster" $type) }}
+{{- end }}
+{{- if and .nodePort (ne $type "NodePort") }}
+{{- fail "dns.managers.zone.nodePort applies only to serviceType NodePort" }}
+{{- end }}
+{{- if and .nodePort (or (lt (int .nodePort) 30000) (gt (int .nodePort) 32767)) }}
+{{- fail "dns.managers.zone.nodePort must be 30000-32767" }}
+{{- end }}
+{{- if and .loadBalancerIP (ne $type "LoadBalancer") }}
+{{- fail "dns.managers.zone.loadBalancerIP applies only to serviceType LoadBalancer" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with $managers.rfc2136 }}
+{{- range (.ports | default list) }}
+{{- if or (not (regexMatch "^[0-9]+$" (printf "%.0f" (float64 .)))) (lt (int .) 1) (gt (int .) 65535) }}
+{{- fail "dns.managers.rfc2136.ports entries must be integers from 1 to 65535" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -267,7 +267,7 @@ func main() {
 		auditOpts = append(auditOpts, audit.WithStdoutSink(logger))
 	}
 	if cfg.auditWebhookURL != "" {
-		webhook := audit.NewWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth)
+		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
 		done := make(chan struct{})
 		go func() { webhook.Start(ctx); close(done) }()
 		webhookDone = done
@@ -470,6 +470,7 @@ func main() {
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)
 		handlers.MountTelemetry(p, store, telemetrySettings)
 		handlers.MountSecuritySettings(p, reg, auditor)
+		handlers.MountDNS(p, reg)
 		handlers.MountNotifications(p, notifier, k8s, credentialsNS)
 		handlers.MountAuthProviderSecrets(p, k8s, credentialsNS)
 		handlers.MountCluster(p, reg, store, Version, cfg.clusterOps, cfg.updateChannel)

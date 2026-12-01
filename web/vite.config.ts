@@ -94,7 +94,8 @@ function cspHeader(): Plugin {
 
 // dropMockWorker removes public/mockServiceWorker.js from production builds.
 // Only the E2E mock mode (`vite --mode mock`, served by the dev server, which
-// reads public/ directly) registers it; a production image that still served
+// reads public/ directly) and the website demo build (`--mode demo`, a static
+// site with no API behind it) register it; a production image that still served
 // it would hand any script on the dashboard origin a ready-made service
 // worker that answers the dashboard's own requests and outlives the page.
 function dropMockWorker(): Plugin {
@@ -108,7 +109,7 @@ function dropMockWorker(): Plugin {
       mode = config.mode;
     },
     closeBundle() {
-      if (mode === "mock") return;
+      if (mode === "mock" || mode === "demo") return;
       rmSync(path.join(outDir, "mockServiceWorker.js"), { force: true });
     },
   };
@@ -130,7 +131,10 @@ function htmlBypass(req: { headers: Record<string, string | string[] | undefined
   return undefined;
 }
 
-export default defineConfig({
+// The website demo is served from a sub-path of the project website
+// (GAMEPLANE_DEMO_BASE, default /demo/); every other build from the root.
+export default defineConfig(({ mode }) => ({
+  base: mode === "demo" ? (process.env.GAMEPLANE_DEMO_BASE ?? "/demo/") : "/",
   // The TS client and its worker load on the first script edit. Prebundle their
   // dependencies so Vite does not reload the dashboard and close that file.
   optimizeDeps: { include: ["vscode-languageserver-protocol/browser", "@bjorn3/browser_wasi_shim"] },
@@ -191,4 +195,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

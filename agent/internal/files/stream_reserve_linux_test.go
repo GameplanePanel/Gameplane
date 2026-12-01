@@ -69,12 +69,13 @@ func TestStream_ChunkedAbortsWhenFloorBreached(t *testing.T) {
 }
 
 // Two known-length uploads that each fit the free space alone but not together:
-// the first holds its 6 bytes of a 10-byte volume while its body is open, so the
-// second (also 6 bytes) is refused. Once the first finishes, its file is intact.
+// the first holds its 6 bytes of the 10 bytes above the headroom floor while its
+// body is open, so the second (also 6 bytes) is refused. Once the first
+// finishes, its file is intact.
 func TestStream_ConcurrentKnownLengthReservesSpace(t *testing.T) {
 	h, root, _ := raceHandler(t)
 	h.maxUploadBytes = DefaultMaxUploadBytes
-	h.freeBytes = func(int) (uint64, error) { return 10, nil }
+	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes + 10, nil }
 
 	pr, pw := io.Pipe()
 	started := make(chan struct{})
@@ -114,12 +115,13 @@ func TestStream_ConcurrentKnownLengthReservesSpace(t *testing.T) {
 
 // A chunked resume must count its offset: the first 10 bytes are copied onto the
 // volume before the body, so the floor applies on top of them. Free space is the
-// floor plus 4 bytes, which is short by the 10-byte offset.
+// floor plus the first 8 MiB chunk plus 4 bytes, which is short by the 10-byte
+// offset.
 func TestStream_ChunkedResumeCountsOffset(t *testing.T) {
 	h, root, _ := raceHandler(t)
 	h.maxUploadBytes = DefaultMaxUploadBytes
 	put(t, filepath.Join(root, "f.txt"), "0123456789")
-	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes + 4, nil }
+	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes + streamRecheckBytes + 4, nil }
 	resp := streamTo(t, h, "/files/stream?path=/f.txt&offset=10", io.MultiReader(strings.NewReader("x")))
 	if resp.Code != http.StatusInsufficientStorage {
 		t.Fatalf("status=%d, want 507", resp.Code)
@@ -150,12 +152,12 @@ func waitReserved(t *testing.T, h *handler, want uint64) {
 
 // A known-length upload gives up its reservation as its bytes reach the temp
 // file: free already counts them, so they must not also hold space against a
-// second upload. On a 10-byte volume the first upload has written 6 of its 8
-// bytes, so 2 stay reserved and an 8-byte upload fits beside it.
+// second upload. With 10 bytes above the headroom floor, the first upload has
+// written 6 of its 8 bytes, so 2 stay reserved and an 8-byte upload fits beside it.
 func TestStream_KnownLengthConsumesReservationAsWritten(t *testing.T) {
 	h, root, _ := raceHandler(t)
 	h.maxUploadBytes = DefaultMaxUploadBytes
-	h.freeBytes = func(int) (uint64, error) { return 10, nil }
+	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes + 10, nil }
 
 	pr, pw := io.Pipe()
 	started := make(chan struct{})

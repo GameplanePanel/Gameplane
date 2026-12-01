@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
@@ -19,6 +21,13 @@ import (
 // Allow drains one token; denied calls return false without touching
 // the bucket.
 //
+// The in-memory map holds at most maxBuckets keys. A new key arriving at the
+// cap evicts the least recently used bucket, so a flood of distinct keys (a
+// botnet, or many usernames) costs bounded memory. An evicted key starts with a
+// full bucket when it returns, so the cap is set far above what a real install
+// uses: eviction only happens under a flood, and then hits the keys that have
+// been quiet the longest.
+//
 // Sized for the login path, where legitimate traffic is tiny but
 // attackers will fire as fast as the argon2 cost allows. Keeping this
 // in-process handles SQLite. PostgreSQL requests use the same budget names,
@@ -28,29 +37,98 @@ type TokenBucket struct {
 	rate  float64 // tokens per second
 	burst float64
 
-	mu      sync.Mutex
-	buckets map[string]*bucket
-	lastGC  time.Time
+	mu         sync.Mutex
+	buckets    map[string]*bucket
+	maxBuckets int
+	// newest and oldest are the ends of the recency list over buckets: Allow
+	// moves a key it touches to newest, and eviction takes oldest.
+	newest, oldest *bucket
+	lastGC         time.Time
+
+	population prometheus.Gauge
+	evictions  prometheus.Counter
 }
 
 type bucket struct {
 	tokens     float64
 	lastUpdate time.Time
+
+	key          string
+	newer, older *bucket
 }
 
+// defaultMaxBuckets is the per-budget cap on in-memory buckets. A bucket costs
+// roughly 250 bytes (a 64-character key digest, the bucket and the map entry),
+// so a full budget holds about 25 MB.
+const defaultMaxBuckets = 100_000
+
+var (
+	// Instances that share a budget name (one fleet-read limiter per router)
+	// add to the same series, so the gauge moves by deltas, never by Set.
+	bucketPopulation = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "gameplane_api_ratelimit_buckets",
+		Help: "In-memory rate-limiter buckets currently held, by budget.",
+	}, []string{"budget"})
+	bucketEvictions = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "gameplane_api_ratelimit_bucket_evictions_total",
+		Help: "Rate-limiter buckets evicted because the budget reached its bucket cap, by budget.",
+	}, []string{"budget"})
+)
+
 func newTokenBucket(rate, burst float64) *TokenBucket {
-	return &TokenBucket{
-		rate:    rate,
-		burst:   burst,
-		buckets: map[string]*bucket{},
-		lastGC:  time.Now(),
-	}
+	return namedBucket("", rate, burst)
 }
 
 func namedBucket(name string, rate, burst float64) *TokenBucket {
-	b := newTokenBucket(rate, burst)
-	b.name = name
-	return b
+	label := name
+	if label == "" {
+		label = "unnamed"
+	}
+	return &TokenBucket{
+		name:       name,
+		rate:       rate,
+		burst:      burst,
+		buckets:    map[string]*bucket{},
+		maxBuckets: defaultMaxBuckets,
+		lastGC:     time.Now(),
+		population: bucketPopulation.WithLabelValues(label),
+		evictions:  bucketEvictions.WithLabelValues(label),
+	}
+}
+
+// unlink removes b from the recency list. The caller holds t.mu.
+func (t *TokenBucket) unlink(b *bucket) {
+	if b.newer != nil {
+		b.newer.older = b.older
+	} else {
+		t.newest = b.older
+	}
+	if b.older != nil {
+		b.older.newer = b.newer
+	} else {
+		t.oldest = b.newer
+	}
+	b.newer, b.older = nil, nil
+}
+
+// pushNewest puts b at the newest end of the recency list. The caller holds t.mu.
+func (t *TokenBucket) pushNewest(b *bucket) {
+	b.older = t.newest
+	b.newer = nil
+	if t.newest != nil {
+		t.newest.newer = b
+	}
+	t.newest = b
+	if t.oldest == nil {
+		t.oldest = b
+	}
+}
+
+// remove drops b from the map and the recency list. The caller holds t.mu.
+func (t *TokenBucket) remove(b *bucket) {
+	t.unlink(b)
+	delete(t.buckets, b.key)
+	t.population.Dec()
 }
 
 // Allow returns true if the key has tokens available and reserves one, false otherwise.
@@ -61,19 +139,28 @@ func (t *TokenBucket) Allow(key string) bool {
 
 	// Opportunistic GC — buckets untouched for >5 min are dropped.
 	if now.Sub(t.lastGC) > 5*time.Minute {
-		for k, b := range t.buckets {
+		for _, b := range t.buckets {
 			if now.Sub(b.lastUpdate) > 5*time.Minute {
-				delete(t.buckets, k)
+				t.remove(b)
 			}
 		}
 		t.lastGC = now
 	}
 
 	b, ok := t.buckets[key]
-	if !ok {
-		b = &bucket{tokens: t.burst, lastUpdate: now}
+	if ok {
+		t.unlink(b)
+	} else {
+		// At the cap, the least recently used buckets make room for the new key.
+		for len(t.buckets) >= t.maxBuckets && t.oldest != nil {
+			t.remove(t.oldest)
+			t.evictions.Inc()
+		}
+		b = &bucket{tokens: t.burst, lastUpdate: now, key: key}
 		t.buckets[key] = b
+		t.population.Inc()
 	}
+	t.pushNewest(b)
 	elapsed := now.Sub(b.lastUpdate).Seconds()
 	b.tokens += elapsed * t.rate
 	if b.tokens > t.burst {

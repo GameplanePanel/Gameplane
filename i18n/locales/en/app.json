@@ -559,6 +559,10 @@
     "defaultMessage": "The game container keeps crashing during startup ({restartCount} restarts so far). Check the logs.",
     "description": "Ready condition when the game container crash-loops. restartCount is the number of restarts."
   },
+  "condition.ready.dataclaimnotowned": {
+    "defaultMessage": "{detail}",
+    "description": "Ready condition while a volume claim named <server>-data already exists, is not controlled by this server and is not marked for re-attachment to it. detail is the English message from the operator; it names the claim and the gameplane.local/reattach-to annotation to add."
+  },
   "condition.ready.digestmismatch": {
     "defaultMessage": "The module content does not match its pinned digest.",
     "description": "Module condition when the digest differs from the pin."
@@ -686,6 +690,18 @@
   "condition.recoveryintervention.provenanceunavailable": {
     "defaultMessage": "Recovery cannot continue safely because the original operation metadata is unavailable. An administrator must inspect the server and its active workers.",
     "description": "Recovery requires intervention when the original operation provenance cannot be established."
+  },
+  "condition.recoverypoint.nobackupdestination": {
+    "defaultMessage": "No safety backup was taken because the server has no complete backup repository and the namespace has no complete backup destination.",
+    "description": "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on an uploaded-archive Restore with no usable repository. The message names any incomplete Secret."
+  },
+  "condition.recoverypoint.norepository": {
+    "defaultMessage": "No safety backup was taken because the restore has no backup repository.",
+    "description": "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on a Restore that had no repository for a safety backup."
+  },
+  "condition.recoverypoint.taken": {
+    "defaultMessage": "A safety backup of the server was taken before the restore changed any data.",
+    "description": "RecoveryPoint condition on a Restore whose pre-restore safety backup succeeded. The message names the snapshot and repository."
   },
   "condition.retentionstopfailed.sidecar_stop_failed": {
     "defaultMessage": "Stopping the capture sidecar at the end of retention failed.",
@@ -978,6 +994,54 @@
   "server.conflict_retry": {
     "defaultMessage": "conflict, retry",
     "description": "API error when a concurrent write changed the resource; the caller should re-read and retry."
+  },
+  "server.dns.credentials_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): the credentials do not match the provider's keys; detail names the missing or unknown key, never a value."
+  },
+  "server.dns.credentials_secret_exists": {
+    "defaultMessage": "the credentials Secret {secret} already exists in namespace {namespace}; delete it before adding this zone",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone's credentials Secret name is taken (for example by a Secret kept from an earlier zone of the same name), while no DNS zone of that name exists. secret and namespace name the Secret."
+  },
+  "server.dns.hosted_single_cluster": {
+    "defaultMessage": "a zone hosted by Gameplane can exist in one cluster only",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because a Hosted zone targeted more than one cluster."
+  },
+  "server.dns.import_not_empty": {
+    "defaultMessage": "this zone already has records; a zone file can be imported only while the zone has no records",
+    "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): import refused because the admin record set already holds records."
+  },
+  "server.dns.import_too_large": {
+    "defaultMessage": "the zone file is larger than 1 MiB",
+    "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): the zone file body exceeds the 1 MiB limit."
+  },
+  "server.dns.owned_by_gameplane": {
+    "defaultMessage": "this record is managed by Gameplane and cannot be changed by hand",
+    "description": "API error from the DNS records API (handlers/dns_zone_records.go): a change targeted a record that a GameServer owns."
+  },
+  "server.dns.record_exists": {
+    "defaultMessage": "a record with this name and type already exists",
+    "description": "API error from the DNS records API (handlers/dns_zone_records.go): create or rename refused because the name and type are taken in the zone."
+  },
+  "server.dns.record_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record failed validation; detail names the field."
+  },
+  "server.dns.secret_not_managed": {
+    "defaultMessage": "a secret with that name exists but is not managed by Gameplane",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): a credentials Secret with the derived name exists without Gameplane's labels."
+  },
+  "server.dns.zone_exists": {
+    "defaultMessage": "a DNS zone with this name already exists",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because a DNSZone object of that name exists in a target cluster."
+  },
+  "server.dns.zone_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): the zone request failed validation; detail names the field."
+  },
+  "server.dns.zone_not_hosted": {
+    "defaultMessage": "records can only be edited in a zone hosted by Gameplane",
+    "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record write or import targeted a Provider zone."
   },
   "server.empty_body": {
     "defaultMessage": "empty body",
@@ -2902,6 +2966,18 @@
   "web.components.cluster_selector.view_all_clusters_text": {
     "defaultMessage": "View all clusters",
     "description": "Cluster selector: typeahead text of the view-all-clusters item"
+  },
+  "web.components.demo.demo_banner.install": {
+    "defaultMessage": "Install Gameplane",
+    "description": "Website demo banner: button that opens the install guide on the project website"
+  },
+  "web.components.demo.demo_banner.notice": {
+    "defaultMessage": "Demo with sample data. Changes stay in this tab and reset when you reload.",
+    "description": "Website demo banner: text at the top of every page of the public demo, which runs on sample data in the browser"
+  },
+  "web.components.demo.demo_banner.reset": {
+    "defaultMessage": "Reset demo",
+    "description": "Website demo banner: button that reloads the demo and restores the sample data"
   },
   "web.components.fleet_scope.all_locations": {
     "defaultMessage": "All clusters",
@@ -9558,6 +9634,14 @@
   "web.routes.profile_sftp.username_server_form": {
     "defaultMessage": "{username}+'<'server'>'",
     "description": "SFTP page: the user+server username form; <server> is a placeholder the user replaces with a server name"
+  },
+  "web.routes.server_detail.autosave_recovery_body": {
+    "defaultMessage": "A backup was removed before saving was turned back on. Gameplane keeps retrying. Restart the server to restore saving right away.",
+    "description": "Server detail: body of the autosave warning banner; explains that a backup was removed while game saving was paused, that Gameplane keeps retrying, and that a restart restores saving"
+  },
+  "web.routes.server_detail.autosave_recovery_title": {
+    "defaultMessage": "Autosave may be paused",
+    "description": "Server detail: title of the warning banner shown while a removed backup may have left the game with autosave turned off"
   },
   "web.routes.server_detail.loading": {
     "defaultMessage": "Loading…",

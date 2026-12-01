@@ -83,7 +83,7 @@ are feature-complete for the v1 scope and stabilized for external testing.
 
 ## Features
 
-Gameplane runs game servers as Kubernetes resources and manages them from one dashboard. Operators can create, start, stop, restart, clone, and delete servers, use a live console, edit files in the browser, and view players with kicks and bans where the game supports them. Mods install from 10 registries, restic backups go to S3-compatible storage with one-click restore, and the catalog ships 29 OCI game modules. Networking covers optional relay tunnels (frp, Tailscale, playit.gg) and idle auto-sleep with wake-on-connect, while multi-cluster registration, OIDC SSO, role-based access (admin, operator, viewer), and audit logging round out the platform. Notifications are available, and usage telemetry (daily counts; extended reports add a random install ID and its public key) is on by default for new installs and can be turned off in the Telemetry settings.
+Gameplane runs game servers as Kubernetes resources and manages them from one dashboard. Operators can create, start, stop, restart, clone, and delete servers, use a live console, edit files in the browser, and view players with kicks and bans where the game supports them. Mods install from 10 registries, restic backups go to S3-compatible storage with one-click restore, and the catalog ships 29 OCI game modules. Networking covers optional relay tunnels (frp, Tailscale, playit.gg), optional [DNS publishing](docs/dns.md) of a server's address and SRV records to Cloudflare, OVH, Hetzner, an RFC 2136 server or a zone Gameplane hosts, and idle auto-sleep with wake-on-connect, while multi-cluster registration, OIDC SSO, role-based access (admin, operator, viewer), and audit logging round out the platform. Notifications are available, and usage telemetry (daily counts; extended reports add a random install ID and its public key) is on by default for new installs and can be turned off in the Telemetry settings.
 
 See [FEATURES.md](FEATURES.md) for the full catalog with maturity and defaults.
 
@@ -173,6 +173,7 @@ legacy default for custom deployments. See [storage and recovery](docs/standalon
 | `telemetry-receiver/` | Go | Collector [optional] for anonymous daily usage reports. |
 | `mcp-server/` | Go | Submodule (`GameplanePanel/mcp`): strictly read-only Model Context Protocol server [optional] for AI tools. |
 | `sftp/` | Go | Submodule (`GameplanePanel/sftp`): optional SFTP endpoint for game server files; every login and file operation goes through the Gameplane API. |
+| `dns/` | Go | Submodule (`GameplanePanel/dns`): optional DNS hub and per-provider DNS record managers that publish server hostnames (spec 046). |
 
 ### Custom Resource Definitions (CRDs)
 
@@ -188,6 +189,8 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 - **`ModuleSource`**: A registered game template repository (OCI registry, Git repository, HTTP server, or local upload).
 - **`Cluster`**: A registered remote Kubernetes cluster target for multi-cluster control plane management.
 - **`NetworkCapture`**: An admin-only packet capture on one game server, run by the capture sidecar.
+- **`DNSZone`**: A cluster-scoped zone Gameplane may publish DNS records into, at a provider or hosted by Gameplane [optional].
+- **`DNSRecordSet`**: The desired DNS records of one owner (a game server, or admin records in a hosted zone) and the state of each [optional].
 
 ## Repository Layout
 
@@ -217,6 +220,7 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 ├── telemetry-receiver/   # Optional anonymous usage telemetry receiver
 ├── mcp-server/           # Submodule: optional read-only MCP server (GameplanePanel/mcp)
 ├── sftp/                 # Submodule: optional SFTP endpoint for game server files (GameplanePanel/sftp)
+├── dns/                  # Submodule: optional DNS hub and record managers (GameplanePanel/dns)
 ├── charts/gameplane/     # Helm deployment chart
 ├── deploy/kind/          # Local dev environment bootstrap scripts
 ├── deploy/standalone/    # API + dashboard Docker Compose deployment
@@ -293,7 +297,7 @@ Ed25519 key and do not have transparency log entries — verify them with
 Requires: Go 1.27+, Node 20+, Docker, kind, kubectl, helm,
 [oras](https://oras.land/docs/installation) (>= 1.2.0).
 
-The game modules and the split components live in separate `GameplanePanel/*` repos, wired in here as submodules: `modules/` (`GameplanePanel/module`) and the component submodules `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/` and `sftp/` (`GameplanePanel/mcp`, `/audit-syslog-bridge`, `/tunnel`, `/capture-sidecar`, `/sftp`). Clone with submodules (or initialize them after):
+The game modules and the split components live in separate `GameplanePanel/*` repos, wired in here as submodules: `modules/` (`GameplanePanel/module`) and the component submodules `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`, `sftp/` and `dns/` (`GameplanePanel/mcp`, `/audit-syslog-bridge`, `/tunnel`, `/capture-sidecar`, `/sftp`, `/dns`). Clone with submodules (or initialize them after):
 
 ```sh
 git clone --recurse-submodules <repo-url>

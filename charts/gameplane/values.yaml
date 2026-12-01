@@ -46,7 +46,7 @@ image:
   pullSecrets: []
   # Optional digest per first-party image, keyed by image name (operator, api,
   # web, agent, sentinel, sftp, mcp-server, capture-sidecar, audit-syslog-bridge,
-  # telemetry-receiver, tunnel-frp, tunnel-tailscale, tunnel-playit). A listed
+  # telemetry-receiver, tunnel-frp, tunnel-tailscale, tunnel-playit, dns-hub, dns-manager). A listed
   # image is referenced as {registry}/{name}@{digest} instead of by tag, so a
   # moved or re-pushed tag cannot change what runs. Each release publishes a
   # ready-made image-digests.yaml with every digest (pass it with -f). A full
@@ -209,10 +209,12 @@ operator:
     frp: ""   # defaults to {image.registry}/tunnel-frp:{image.tag}
     tailscale: ""   # defaults to {image.registry}/tunnel-tailscale:{image.tag}
     playit: ""   # defaults to {image.registry}/tunnel-playit:{image.tag}
-  # Registry hosts or host/path prefixes (e.g. ghcr.io, docker.io/itzg) a
-  # GameServer spec.image override may pull from. Empty (default) leaves the
-  # admin-only override unrestricted; template and version images are
-  # module-controlled and never checked.
+  # Registry hosts or host/path prefixes (e.g. ghcr.io, docker.io/itzg) the
+  # game and agent images of a GameServer may pull from: the spec.image
+  # override, the GameTemplate image, the selected version image and a
+  # template agent image. List the registries your modules use as well. Empty
+  # (default) leaves them unrestricted. Operator-configured images (default
+  # agent, config-init, sentinel, tunnel) are never checked.
   allowedImageRegistries: []
   # Images the operator injects into game/backup pods. Retag these to a
   # private registry mirror for air-gapped installs (Docker Hub blocked).
@@ -343,8 +345,13 @@ api:
     # database regardless; this just mirrors them to the log pipeline.
     stdout: false
     # Outbound webhook push sink. When url is set, the API POSTs each audit
-    # event as JSON to it (best-effort, non-blocking — events always land in
-    # the database regardless). Point it at any HTTP/JSON receiver: a log
+    # event as JSON to it, in order, and retries until the receiver accepts
+    # it: an outage or an API restart delays events, it does not lose them.
+    # Delivery never blocks a request. An event can arrive twice after a
+    # restart, so each one carries its row "id" and "hash" (also sent as the
+    # Idempotency-Key header) for the receiver to drop repeats. Events removed
+    # by api.audit.retentionDays before the receiver came back are counted as
+    # dropped. Point it at any HTTPS/JSON receiver: a log
     # aggregator (Loki push, Splunk HEC, Vector), a SIEM, or the bundled
     # audit-syslog bridge (see syslogBridge below).
     webhook:
@@ -866,6 +873,20 @@ backups:
   maxConcurrentExports: 3
   # How long one download worker may live (Go duration, 1m to 24h).
   exportTTL: 1h
+  # Safety backup before a restore overwrites a server (spec 049). Gameplane
+  # takes a restic snapshot of the server's current data (tag
+  # gameplane-pre-restore) and starts the restore only once it succeeded.
+  # Restic restores store it in the backup's repository; upload restores in
+  # the server's own backup repository (backupPolicy.repoRef), else in the
+  # namespace's backup destination, and run without one when there is
+  # neither. The repository credentials must allow writing. false restores
+  # straight over the data, as before.
+  preRestoreRecoveryPoint:
+    enabled: true
+    # Days a recovery point is kept before Gameplane forgets it from the
+    # repository, 0 to 3650. 0 keeps every recovery point until you remove
+    # it yourself.
+    keepDays: 7
 
 # SFTP endpoint for game server files (spec 040). Off by default. Every login and
 # file operation is authorised by the Gameplane API as the signed-in user.
@@ -907,6 +928,61 @@ sftp:
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits:   { cpu: 500m, memory: 256Mi }
+
+# DNS record managers (spec 046). Off by default: with dns.enabled=false the chart renders
+# nothing for DNS and the operator builds no DNSRecordSets. One hub per game cluster reconciles
+# DNSZone and DNSRecordSet objects and calls each enabled manager over HTTPS with mutual TLS
+# (TLS 1.3, port 8443); the chart generates the CA and the certificates. Each enabled manager is
+# its own Deployment with its own ServiceAccount, and only a manager can read credential Secrets
+# (the hub cannot read any). Credential Secrets live in a namespace of their own that the chart
+# creates and keeps on uninstall: the control-plane namespace plus "-dns" (by default
+# <release namespace>-credentials-dns). Nothing else is stored there.
+dns:
+  enabled: false
+  # Stable identity of this cluster, written into the ownership marker of every record it
+  # publishes so two clusters that share a zone never touch each other's records. Empty uses
+  # gateway.clusterID, then the UID of kube-system (read from the live cluster at install or
+  # upgrade). An offline render (helm template, Argo CD) with none of them fails: set it.
+  # The identity in use is stored in the ConfigMap gameplane-dns-identity and never changes on its
+  # own afterwards; a different explicit value here is refused.
+  clusterID: ""
+  hub:
+    # Empty repository and tag => {image.registry}/dns-hub:{image tag} (image.digests applies).
+    # Set either to replace that part of the reference.
+    image: {repository: "", tag: ""}
+    resources: {}
+  # One Deployment per enabled manager (each needs dns.enabled=true). Every manager also accepts
+  # `resources` (a Kubernetes resources block; default none).
+  managers:
+    cloudflare: {enabled: false}
+    ovh: {enabled: false}
+    hetzner: {enabled: false}
+    # ports: egress ports of the dynamic-update server named in each zone's credentials Secret
+    # (TCP and UDP), when networkPolicies are on.
+    rfc2136: {enabled: false, ports: [53]}
+    zone:
+      enabled: false
+      # The hidden primary serves zone transfers and change notices to the allowed secondaries
+      # on port 53 (TCP and UDP). LoadBalancer or NodePort: the secondaries are outside the cluster.
+      serviceType: LoadBalancer
+      # LoadBalancer only: requested external IP, when the cloud supports it. Empty = provider default.
+      loadBalancerIP: ""
+      # NodePort only: fixed node port (30000-32767), used for both TCP and UDP. null = Kubernetes chooses.
+      nodePort: null
+  # Image of every manager. Empty repository and tag => {image.registry}/dns-manager:{image tag}.
+  image: {repository: "", tag: ""}
+  # Remote operator-only installs (api.enabled=false): the identity the central panel uses on
+  # this cluster, as subjects of its registered kubeconfig. They get what the API needs to manage
+  # zones here: DNSZone objects, the Admin record sets in the control-plane namespace and the
+  # credential Secrets in the DNS namespace. Empty creates no grant, and zones on this cluster
+  # cannot be managed from the panel. Same shape as operator.securitySettingsSubjects.
+  panelSubjects: []
+  # Placement of the hub and every manager.
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
 
 # Informational release-channel label shown read-only in the dashboard's
 # Admin Settings → Updates section. Nothing consumes it — Gameplane is

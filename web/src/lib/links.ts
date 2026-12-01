@@ -7,3 +7,6 @@
  * docs/telemetry-provider.md and CHANGELOG.md.
  */
 export const TELEMETRY_STATEMENT_URL = "https://gameplane.net/telemetry/";
+
+/** Install guide on the project website, linked from the website demo's banner. */
+export const INSTALL_GUIDE_URL = "https://gameplane.net/docs/getting-started/";

@@ -152,7 +152,8 @@ Open the backup in the dashboard, or
 | `permission denied` on a file | The backup worker cannot read a file that only the game's user may read. Check the ownership of the server's files. |
 | Job Pod Pending | No capacity or no quota for the worker. See [backup resources](production-placement.md#overrides-and-upgrades). |
 | Backup succeeded but `Consistency` is False | The copy was taken while the game wrote to several volumes. See [backup consistency](operator-operations.md#backup-consistency-and-volume-coverage). |
-| Restore failed and the server stays stopped | The data may be partly replaced. Check it, or run the restore again, before you start the server. |
+| Restore failed and the server stays stopped | The data may be partly replaced. The message names the recovery point Gameplane took before the restore (`status.preRestoreSnapshot`): restore that snapshot, or check the data and run the restore again, before you start the server. If the recovery point itself failed, nothing was changed. |
+| Restore failed at the recovery point | Gameplane could not write the safety snapshot to the repository. Check that the repository credentials allow writing and that the repository is reachable, or set `backups.preRestoreRecoveryPoint.enabled` to `false` to restore without one. Nothing was changed. |
 | Upload refused | The file is larger than `backups.maxUploadSize`, there is no StorageClass for the staging volume, or the archive failed a safety check. The message names which. |
 
 Who may run which operation at the same time is described in

@@ -143,7 +143,8 @@ type GameServerReconciler struct {
 	// anyway. Both are canonical CIDRs and unused with RestrictTunnelEgress.
 	TunnelEgressExceptCIDRs []string
 	TunnelEgressAllowCIDRs  []string
-	// AllowedImageRegistries limits GameServer spec.image overrides to
+	// AllowedImageRegistries limits the images a GameServer runs (spec.image
+	// override, template and version images, template agent image) to
 	// these registry hosts or host/path prefixes. Empty leaves them open.
 	AllowedImageRegistries []string
 
@@ -429,6 +430,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.validateImageOverride(&gs); err != nil {
 		return r.reconcileRejectedGameWorkload(ctx, &gs, &tmpl, err)
 	}
+	if err := r.validateTemplateImages(&gs, &tmpl); err != nil {
+		return r.reconcileRejectedGameWorkload(ctx, &gs, &tmpl, err)
+	}
 	if err := r.validateServiceAccountOverride(ctx, &gs); err != nil {
 		var rejected workloadPolicyRejection
 		if errors.As(err, &rejected) {
@@ -470,6 +474,11 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	if err := r.reconcilePVC(ctx, &gs, &tmpl); err != nil {
+		if errors.Is(err, errDataClaimNotOwned) {
+			// Refused, not failed: nothing else is created until the claim is
+			// removed, renamed or explicitly re-attached.
+			return ctrl.Result{RequeueAfter: dataClaimBlockedRetry}, r.setDataClaimBlocked(ctx, &gs, err)
+		}
 		if errors.Is(err, errSnapshotClaimConflict) && gs.Spec.Suspend && gs.Annotations[restoreGuardAnnotation] != "" {
 			// Cleanup needs an observed, stopped StatefulSet. Only reconcile
 			// that fence; no game, file-only pod or maintenance worker may run.
@@ -898,6 +907,9 @@ func (r *GameServerReconciler) reconcilePVC(
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace},
 	}
+	// reattached is set when this pass adopts an existing, unowned claim that
+	// carries the explicit re-attach annotation for this GameServer.
+	reattached := false
 	mutate := func() error {
 		if pvc.CreationTimestamp.IsZero() {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
@@ -931,6 +943,15 @@ func (r *GameServerReconciler) reconcilePVC(
 				}
 			}
 		}
+		// Never adopt a claim this GameServer does not control: an unowned
+		// <server>-data would otherwise be garbage-collected with the
+		// GameServer. Retained data is handed over only through the
+		// gameplane.local/reattach-to annotation.
+		adopt, err := dataClaimAdoption(gs, pvc)
+		if err != nil {
+			return err
+		}
+		reattached = adopt
 		return controllerutil.SetControllerReference(gs, pvc, r.Scheme)
 	}
 	if gs.Annotations[annoRestoreCreatedBy] != "" {
@@ -946,6 +967,10 @@ func (r *GameServerReconciler) reconcilePVC(
 		return r.Create(ctx, pvc)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, mutate)
+	if err == nil && reattached {
+		r.recordDataClaimEvent(gs, corev1.EventTypeNormal, "DataClaimReattached",
+			fmt.Sprintf("Existing claim %q was re-attached to this GameServer because of %s=%s", pvc.Name, dataClaimReattachAnnotation, gs.Name))
+	}
 	return err
 }
 
@@ -2799,7 +2824,10 @@ func buildConfigInitContainer(image string, tmpl *gameplanev1alpha1.GameTemplate
 func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.GameTemplate, fsGroup *int64, defaults ...*corev1.ResourceRequirements) corev1.Container {
 	image = configInitImageOrDefault(image)
 	mountPath := effectiveMountPath(tmpl)
-	cpCmd := "cp -RL " + configFilesStagingPath + "/* '" + mountPath + "/'"
+	// The mount path comes from the template, so it is quoted for the shell:
+	// a path holding a single quote must stay one word, never end the quoting.
+	dest := shellSingleQuote(mountPath + "/")
+	cpCmd := "cp -RL " + configFilesStagingPath + "/* " + dest
 	var security *corev1.SecurityContext
 
 	// Newly created files must inherit the declared shared group even on
@@ -2812,7 +2840,7 @@ func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.Game
 		// root-owned, shared-group-writable file, but cannot chmod that file.
 		// Inspect the current group/mode before mutating so repeat starts and
 		// profile upgrades do not require ownership of already-correct files.
-		cpCmd += fmt.Sprintf(" && cd %s && find ./* -follow \\( -type f -o -type d \\) | while IFS= read -r p; do dest='%s/'\"$p\"; group=$(stat -c %%g \"$dest\") || exit 1; [ \"$group\" = %d ] || chgrp %d \"$dest\" || exit 1; mode=$(stat -c %%a \"$dest\") || exit 1; [ $((0$mode & 0020)) -ne 0 ] || chmod g+w \"$dest\" || exit 1; done", configFilesStagingPath, mountPath, group, group)
+		cpCmd += fmt.Sprintf(" && cd %s && find ./* -follow \\( -type f -o -type d \\) | while IFS= read -r p; do dest=%s\"$p\"; group=$(stat -c %%g \"$dest\") || exit 1; [ \"$group\" = %d ] || chgrp %d \"$dest\" || exit 1; mode=$(stat -c %%a \"$dest\") || exit 1; [ $((0$mode & 0020)) -ne 0 ] || chmod g+w \"$dest\" || exit 1; done", configFilesStagingPath, dest, group, group)
 	}
 
 	return corev1.Container{
@@ -2829,6 +2857,12 @@ func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.Game
 			{Name: "data", MountPath: mountPath},
 		},
 	}
+}
+
+// shellSingleQuote returns s as one single-quoted POSIX shell word. A single
+// quote inside s closes the quoting, adds an escaped quote and reopens it.
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Each explicit request or limit overrides that resource's template value.

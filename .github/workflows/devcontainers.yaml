@@ -26,6 +26,7 @@ on:
       - 'tunnel'
       - 'capture-sidecar'
       - 'sftp'
+      - 'dns'
       - 'web/package*.json'
       - '.github/workflows/devcontainers.yaml'
   push:
@@ -46,6 +47,7 @@ on:
       - 'tunnel'
       - 'capture-sidecar'
       - 'sftp'
+      - 'dns'
       - 'web/package*.json'
       - '.github/workflows/devcontainers.yaml'
 

@@ -326,6 +326,13 @@ func mayHaveWrittenSnapshot(b *gameplanev1alpha1.Backup) bool {
 
 // pinnedByRestore reports whether a non-terminal Restore in b's namespace uses
 // b as its source, either by reference or by the snapshot id it pinned.
+//
+// The pin only holds the forget back, and only for maxSnapshotForgetWait; when
+// that cap expires the Backup is released and the snapshot stays in the
+// repository. A restic Restore that pinned its snapshot keeps its own copy of
+// what it needs (status.source) and is not cancelled when the Backup goes away.
+// Pre-restore recovery points are not Backups: their suspended forget Jobs
+// (restore_recovery_point_cleanup.go) remove them.
 func (r *BackupReconciler) pinnedByRestore(ctx context.Context, b *gameplanev1alpha1.Backup) (bool, error) {
 	var restores gameplanev1alpha1.RestoreList
 	if err := r.List(ctx, &restores, client.InNamespace(b.Namespace)); err != nil {
