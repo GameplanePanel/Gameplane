@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -47,7 +48,7 @@ const (
 // promhttp).
 var webhookEvents = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "gameplane_audit_webhook_events_total",
-	Help: "Audit-event webhook deliveries by result (sent, failed, dropped).",
+	Help: "Audit-event webhook deliveries by result (sent, failed, dropped, retained).",
 }, []string{"result"})
 
 // Auditor records every API call into a tamper-evident log chain.
@@ -56,6 +57,10 @@ type Auditor struct {
 	sink    *slog.Logger // structured stdout sink; nil disables it
 	webhook *WebhookSink // outbound HTTP push sink; nil disables it
 	s3      *S3Sink      // S3 batch sink; nil disables it
+
+	// keepUndelivered stops retention from pruning rows the durable webhook
+	// has not delivered yet (see WithRetentionKeepUndelivered).
+	keepUndelivered bool
 
 	// admitted bounds all chain writers, including the one holding chain.
 	admitted chan struct{}
@@ -72,6 +77,14 @@ type Option func(*Auditor)
 // the database).
 func WithStdoutSink(logger *slog.Logger) Option {
 	return func(a *Auditor) { a.sink = logger }
+}
+
+// WithRetentionKeepUndelivered makes retention keep every row the durable
+// webhook has not delivered, however old: a long receiver outage then grows
+// the audit table instead of losing events. It has no effect without a
+// durable webhook sink. Off by default.
+func WithRetentionKeepUndelivered(keep bool) Option {
+	return func(a *Auditor) { a.keepUndelivered = keep }
 }
 
 // WithWebhookSink pushes each audited event to an external HTTP endpoint. A nil
@@ -1131,23 +1144,37 @@ func (a *Auditor) Stream(ctx context.Context, f StreamFilter, fn func(Event) err
 // first surviving row after the boundary row itself is gone.
 func (a *Auditor) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	var deleted, undelivered int64
+	keep := a.keepUndelivered && a.webhook.durable()
 	err := a.chainTransaction(ctx, "prune", 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		cutoffStr := cutoff.UTC().Format(time.RFC3339)
+		maxID := int64(math.MaxInt64)
 		if a.webhook.durable() {
 			n, err := countUndeliveredBefore(ctx, tx, cutoffStr)
 			if err != nil {
 				return err
 			}
 			undelivered = n
+			if keep && n > 0 {
+				lastID, err := webhookDeliveredID(ctx, tx)
+				if err != nil {
+					return err
+				}
+				maxID = lastID
+			}
 		}
 		var err error
-		deleted, err = pruneBefore(ctx, tx, cutoffStr)
+		deleted, err = pruneBefore(ctx, tx, cutoffStr, maxID)
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
-	if undelivered > 0 {
+	switch {
+	case undelivered > 0 && keep:
+		// The policy holds these rows until the webhook takes them.
+		webhookEvents.WithLabelValues("retained").Add(float64(undelivered))
+		slog.Warn("audit retention kept events the webhook has not delivered", "events", undelivered)
+	case undelivered > 0:
 		// Retention outran an endpoint that stayed down for the whole
 		// window: these rows are gone before the webhook took them.
 		webhookEvents.WithLabelValues("dropped").Add(float64(undelivered))
@@ -1156,12 +1183,14 @@ func (a *Auditor) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	return deleted, nil
 }
 
-func pruneBefore(ctx context.Context, tx *sql.Tx, cutoffStr string) (int64, error) {
+// pruneBefore deletes the rows older than cutoffStr whose id is at most maxID
+// (math.MaxInt64 when no row must be kept for the webhook).
+func pruneBefore(ctx context.Context, tx *sql.Tx, cutoffStr string, maxID int64) (int64, error) {
 	var boundaryID int64
 	var boundaryHash sql.NullString
 	err := tx.QueryRowContext(ctx,
-		`SELECT id, hash FROM audit_events WHERE ts < ? ORDER BY id DESC LIMIT 1`,
-		cutoffStr,
+		`SELECT id, hash FROM audit_events WHERE ts < ? AND id <= ? ORDER BY id DESC LIMIT 1`,
+		cutoffStr, maxID,
 	).Scan(&boundaryID, &boundaryHash)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -1192,7 +1221,7 @@ func pruneBefore(ctx context.Context, tx *sql.Tx, cutoffStr string) (int64, erro
 		}
 	}
 
-	res, err := tx.ExecContext(ctx, `DELETE FROM audit_events WHERE ts < ?`, cutoffStr)
+	res, err := tx.ExecContext(ctx, `DELETE FROM audit_events WHERE ts < ? AND id <= ?`, cutoffStr, maxID)
 	if err != nil {
 		return 0, fmt.Errorf("prune audit events: %w", err)
 	}
