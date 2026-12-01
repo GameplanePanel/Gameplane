@@ -96,7 +96,8 @@ func validateDNSHosted(h dnsHostedBody) error {
 		return fmt.Errorf("nameservers must hold between 1 and %d entries", dnsMaxNameservers)
 	}
 	for _, ns := range h.Nameservers {
-		if ns == "" || len(ns) > 253 {
+		// The hub publishes these as the apex NS records: each must be a host name.
+		if ns == "" || len(ns) > 253 || !validDNSHostName(ns) {
 			return errors.New("each nameserver must be a non-empty host name of at most 253 characters")
 		}
 	}
@@ -342,7 +343,7 @@ func putDNSCredentials(ctx context.Context, t dnsTarget, name, provider string, 
 	if err != nil {
 		return false, err
 	}
-	if existing.Labels[ManagedByLabel] != managedByValue || existing.Labels[dnsProviderLabel] == "" {
+	if !managedDNSSecret(existing) {
 		return false, messages.New("server.dns.secret_not_managed", nil)
 	}
 	existing.Labels[dnsProviderLabel] = provider
@@ -351,6 +352,29 @@ func putDNSCredentials(ctx context.Context, t dnsTarget, name, provider string, 
 	existing.StringData = nil
 	_, err = secrets.Update(ctx, existing, metav1.UpdateOptions{})
 	return false, err
+}
+
+// managedDNSSecret reports whether Gameplane made a credentials Secret
+// (managed-by plus the credentials label), so a PATCH may replace it.
+func managedDNSSecret(sec *corev1.Secret) bool {
+	return sec.Labels[ManagedByLabel] == managedByValue && sec.Labels[dnsProviderLabel] != ""
+}
+
+// checkDNSCredentialsWritable refuses, before any write, a credentials change
+// whose Secret exists but is not managed by Gameplane. A missing Secret is
+// writable: putDNSCredentials creates it.
+func checkDNSCredentialsWritable(ctx context.Context, t dnsTarget, name string) error {
+	sec, err := t.client.Secrets(t.secretNS).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read credentials secret %s: %w", name, err)
+	}
+	if !managedDNSSecret(sec) {
+		return messages.New("server.dns.secret_not_managed", nil)
+	}
+	return nil
 }
 
 // createDNSCredentials creates a labelled credentials Secret for a zone create. It
@@ -373,14 +397,20 @@ func createDNSCredentials(ctx context.Context, t dnsTarget, name, provider strin
 }
 
 // preflightDNSSecret refuses a zone create whose credentials Secret name is already
-// taken, whether or not Gameplane made it: a create never overwrites a Secret.
+// taken, whether or not Gameplane made it: a create never overwrites a Secret
+// (OD-9 row 5). The 409 names the Secret, because no zone of that name exists.
 func preflightDNSSecret(ctx context.Context, t dnsTarget, name string) error {
 	_, err := t.client.Secrets(t.secretNS).Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
-		return messages.New("server.dns.zone_exists", nil)
+		return credentialsSecretExists(t, name)
 	}
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	return err
+}
+
+// credentialsSecretExists is the 409 for a credentials Secret name that is already taken.
+func credentialsSecretExists(t dnsTarget, name string) error {
+	return messages.New("server.dns.credentials_secret_exists", map[string]any{"secret": name, "namespace": t.secretNS})
 }

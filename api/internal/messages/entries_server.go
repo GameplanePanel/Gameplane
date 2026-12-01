@@ -565,14 +565,20 @@ var serverEntries = []Entry{
 	},
 	{
 		ID:          "server.dns.import_not_empty",
-		English:     "this zone already has records; a zone file can be imported only once",
+		English:     "this zone already has records; a zone file can be imported only while the zone has no records",
 		Description: "API error from the DNS zone import API (handlers/dns_zone_import.go): import refused because the admin record set already holds records.",
 		Status:      http.StatusConflict,
 	},
 	{
 		ID:          "server.dns.zone_exists",
 		English:     "a DNS zone with this name already exists",
-		Description: "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone object or its name is taken in a target cluster.",
+		Description: "API error from the DNS zones API (handlers/dns_zones.go): create refused because a DNSZone object of that name exists in a target cluster.",
+		Status:      http.StatusConflict,
+	},
+	{
+		ID:          "server.dns.credentials_secret_exists",
+		English:     "the credentials Secret {secret} already exists in namespace {namespace}; delete it before adding this zone",
+		Description: "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone's credentials Secret name is taken (for example by a Secret kept from an earlier zone of the same name), while no DNS zone of that name exists. secret and namespace name the Secret.",
 		Status:      http.StatusConflict,
 	},
 	{

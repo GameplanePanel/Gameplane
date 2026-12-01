@@ -983,12 +983,16 @@
     "defaultMessage": "{detail}",
     "description": "API error from the DNS zones API (handlers/dns_zones.go): the credentials do not match the provider's keys; detail names the missing or unknown key, never a value."
   },
+  "server.dns.credentials_secret_exists": {
+    "defaultMessage": "the credentials Secret {secret} already exists in namespace {namespace}; delete it before adding this zone",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone's credentials Secret name is taken (for example by a Secret kept from an earlier zone of the same name), while no DNS zone of that name exists. secret and namespace name the Secret."
+  },
   "server.dns.hosted_single_cluster": {
     "defaultMessage": "a zone hosted by Gameplane can exist in one cluster only",
     "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because a Hosted zone targeted more than one cluster."
   },
   "server.dns.import_not_empty": {
-    "defaultMessage": "this zone already has records; a zone file can be imported only once",
+    "defaultMessage": "this zone already has records; a zone file can be imported only while the zone has no records",
     "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): import refused because the admin record set already holds records."
   },
   "server.dns.import_too_large": {
@@ -1013,7 +1017,7 @@
   },
   "server.dns.zone_exists": {
     "defaultMessage": "a DNS zone with this name already exists",
-    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone object or its name is taken in a target cluster."
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because a DNSZone object of that name exists in a target cluster."
   },
   "server.dns.zone_invalid": {
     "defaultMessage": "{detail}",
