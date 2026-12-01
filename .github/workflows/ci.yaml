@@ -2891,18 +2891,32 @@ jobs:
         run: |
           # Default page size on purpose: larger pages of this endpoint answer
           # 502 on runs with many jobs.
+          list_jobs() {
+            local attempt
+            for attempt in 1 2 3; do
+              if gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv'; then
+                return 0
+              fi
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          # The job list can lag a few seconds behind a needed job that just
+          # finished, so a job shown as still running is listed again before
+          # it fails the gate. A job truly missing from needs stays running.
           jobs=""
-          for attempt in 1 2 3; do
-            if jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv')"; then
-              break
+          for round in 1 2 3 4; do
+            if ! fresh="$(list_jobs)" || [ -z "$fresh" ]; then
+              # Keep checking the last listing that worked, if there is one.
+              [ -n "$jobs" ] && break
+              echo "::warning::could not list the jobs of this run; the needs results above stand"
+              exit 0
             fi
-            jobs=""
-            sleep $((attempt * 10))
+            jobs="$fresh"
+            running="$(awk -F'\t' '$2 != "completed" && $1 != "ci gate" && $1 != "ci report" && $1 != "e2e capture overhead (kind)"' <<<"$jobs")"
+            [ -z "$running" ] && break
+            [ "$round" -lt 4 ] && sleep 15
           done
-          if [ -z "$jobs" ]; then
-            echo "::warning::could not list the jobs of this run; the needs results above stand"
-            exit 0
-          fi
           bad=0
           while IFS=$'\t' read -r name status conclusion; do
             case "$name" in "ci gate" | "ci report" | "e2e capture overhead (kind)") continue ;; esac

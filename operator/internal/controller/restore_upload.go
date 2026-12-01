@@ -615,6 +615,20 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		if gs.Status.Phase != gameplanev1alpha1.GameServerPhaseSuspended && gs.Status.Phase != gameplanev1alpha1.GameServerPhaseStopped {
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
+		// Recovery point first, into the server's own backup repository or else
+		// the namespace's backup destination (restore_recovery_point.go);
+		// without either the copy runs as before and the RecoveryPoint
+		// condition says so.
+		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
+			want, err := r.uploadRecoveryPointSource(ctx, rs.Namespace, gs, target.volumes)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			proceed, res, err := r.reconcileRecoveryPoint(ctx, rs, gs, target.tmpl, want)
+			if err != nil || !proceed {
+				return res, err
+			}
+		}
 		stopped, progressed, err := r.restoreTargetStopped(ctx, gs)
 		if err != nil {
 			return ctrl.Result{}, err

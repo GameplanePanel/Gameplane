@@ -51,7 +51,7 @@ func ownedTunnelAuthSecret(ns, serverName, uid string, data map[string]string) *
 			Name:      serverName + "-tunnel-auth",
 			Namespace: ns,
 			OwnerReferences: []metav1.OwnerReference{
-				{Kind: "GameServer", Name: serverName, UID: types.UID(uid)},
+				{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: serverName, UID: types.UID(uid)},
 			},
 		},
 		Data: byteData,

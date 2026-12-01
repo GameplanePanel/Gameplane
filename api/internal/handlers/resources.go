@@ -852,6 +852,11 @@ func validateAndProtectGameServer(
 	return nil
 }
 
+// gameServerAPIVersion is the apiVersion an owner reference must carry to
+// count as a Gameplane GameServer: a same-named kind of another API group
+// does not make an object server-owned.
+const gameServerAPIVersion = "gameplane.local/v1alpha1"
+
 // isServerOwnedSecret reports whether the given Secret belongs to the named GameServer
 // in the specified namespace by inspecting the Secret's OwnerReferences.
 // An OwnerReference specifying a non-empty UID must match the live GameServer UID;
@@ -866,7 +871,7 @@ func isServerOwnedSecret(ctx context.Context, k *kube.Client, ns, serverName str
 		sec, err := k.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, secretName, metav1.GetOptions{})
 		if err == nil && sec != nil {
 			for _, ref := range sec.GetOwnerReferences() {
-				if ref.Kind == "GameServer" && ref.Name == serverName {
+				if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
 					// A create or clone has no live UID yet. An owner reference that
 					// names a specific GameServer UID must not be accepted on a name match alone.
 					if ref.UID != "" && ref.UID != gsUID {
@@ -895,7 +900,7 @@ func isServerOwnedConfigMap(ctx context.Context, k *kube.Client, ns, serverName 
 		cm, err := k.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, cmName, metav1.GetOptions{})
 		if err == nil && cm != nil {
 			for _, ref := range cm.GetOwnerReferences() {
-				if ref.Kind == "GameServer" && ref.Name == serverName {
+				if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
 					// A create or clone has no live UID yet. An owner reference that
 					// names a specific GameServer UID must not be accepted on a name match alone.
 					if ref.UID != "" && ref.UID != gsUID {

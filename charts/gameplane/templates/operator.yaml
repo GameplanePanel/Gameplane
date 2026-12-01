@@ -399,6 +399,18 @@ spec:
             - {{ printf "--agent-max-upload-bytes=%s" (include "gameplane.quantityBytes" ((.Values.files | default dict).maxUploadSize | default "20Gi")) | quote }}
             - {{ printf "--backup-upload-staging-storage-class=%s" ((.Values.backups | default dict).uploadStagingStorageClass | default "") | quote }}
             - {{ printf "--backup-export-ttl=%s" ((.Values.backups | default dict).exportTTL | default "1h") | quote }}
+            {{- /* Absent after --reuse-values from a release that predates spec 049: on, 7 days.
+                   Not `| default`: false and 0 are real choices. */}}
+            {{- $recoveryPoint := (.Values.backups | default dict).preRestoreRecoveryPoint | default dict }}
+            {{- $recoveryPointKeepDays := 7 }}
+            {{- if and (hasKey $recoveryPoint "keepDays") (ne $recoveryPoint.keepDays nil) }}
+            {{- $recoveryPointKeepDays = $recoveryPoint.keepDays | int }}
+            {{- end }}
+            {{- if or (lt $recoveryPointKeepDays 0) (gt $recoveryPointKeepDays 3650) }}
+            {{- fail (printf "backups.preRestoreRecoveryPoint.keepDays must be between 0 and 3650 (0 keeps recovery points), got %d" $recoveryPointKeepDays) }}
+            {{- end }}
+            - --backup-pre-restore-recovery-point={{ if and (hasKey $recoveryPoint "enabled") (ne $recoveryPoint.enabled nil) }}{{ $recoveryPoint.enabled }}{{ else }}true{{ end }}
+            - --backup-pre-restore-recovery-point-keep-days={{ $recoveryPointKeepDays }}
             {{- with .Values.operator.filesIdleTimeout }}
             - --files-idle-timeout={{ . }}
             {{- end }}

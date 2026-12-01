@@ -884,7 +884,7 @@ func TestDecodeDNSBodyRefusesTrailingData(t *testing.T) {
 		{`{"paused":true} x`, false},
 	}
 	for _, tc := range tests {
-		req := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(tc.body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/", strings.NewReader(tc.body))
 		rr := httptest.NewRecorder()
 		var v dnsZonePatchBody
 		if got := decodeDNSBody(rr, req, &v); got != tc.ok {

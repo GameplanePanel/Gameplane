@@ -186,7 +186,9 @@ func validateModuleSchema(node *yaml.Node) []Finding {
 	homeNode := common.FindNode(node, "homepage")
 	if homeNode != nil && homeNode.Value != "" {
 		u, err := url.ParseRequestURI(homeNode.Value)
-		if err != nil || u.Scheme == "" || u.Host == "" {
+		// The dashboard shows the homepage as a link: only an https address
+		// without credentials is accepted, never javascript:, file: or http:.
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 			findings = append(findings, Finding{
 				Level:       SeverityError,
 				RuleID:      RuleMetadataSchemaViolation,
@@ -194,7 +196,7 @@ func validateModuleSchema(node *yaml.Node) []Finding {
 				Line:        homeNode.Line,
 				Column:      homeNode.Column,
 				Field:       "homepage",
-				Message:     fmt.Sprintf("homepage %q is not a valid absolute URI", homeNode.Value),
+				Message:     fmt.Sprintf("homepage %q is not an https URL without credentials", homeNode.Value),
 				Remediation: "Review error line and correct invalid field format according to module.schema.json.",
 			})
 		}

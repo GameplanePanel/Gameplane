@@ -93,6 +93,11 @@ type handler struct {
 	// freeBytes is a test seam for the free-space check of /files/stream;
 	// nil uses statfs on the target directory.
 	freeBytes func(dirFD int) (uint64, error)
+
+	// reserveMu guards reserved, the bytes that in-flight /files/stream uploads
+	// with a known length have claimed on the volume but not yet written.
+	reserveMu sync.Mutex
+	reserved  uint64
 }
 
 // DefaultMaxUploadBytes is the /files/stream limit when no option sets one

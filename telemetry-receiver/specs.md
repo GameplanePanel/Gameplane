@@ -78,7 +78,7 @@ The full contract is `specs/done_022-default-telemetry-dashboard/contracts/recei
 
 | Route | Method | Auth | Result |
 |-------|--------|------|--------|
-| `/login` | GET, POST | none; POST takes form field `token`, same-origin `Origin` required | form; on success `303` to `/` and a session cookie; "Invalid credentials" otherwise; `429` after 5 attempts per minute per source |
+| `/login` | GET, POST | none; POST takes form field `token`, same-origin `Origin` required (checked before the rate limiter, so a cross-origin POST is refused without spending an attempt) | form; on success `303` to `/` and a session cookie; "Invalid credentials" otherwise; `429` after 5 attempts per minute per source |
 | `/logout` | POST | session, same-origin | `303` to `/login`, clears the cookie |
 | `/` | GET | session | overview for `?range=7\|30\|90\|365` (default 30); unauthenticated gets `303` to `/login` |
 | `/api/v1/views` | GET | session cookie or `Authorization: Bearer <DASHBOARD_TOKEN>` | `200` JSON view model; otherwise `401 {"error":"unauthorized"}` |
