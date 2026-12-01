@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -42,6 +43,7 @@ const (
 	dnsOwnerAdmin        = "admin"
 	dnsOwnerGameplane    = "gameplane"
 	dnsOwnerKindServer   = "GameServer"
+	dnsStatePublished    = "Published"
 )
 
 // dnsRecordTypes is the record types an admin may write (CRD enum minus SOA).
@@ -187,8 +189,16 @@ func checkDNSValue(typ, value string) error {
 		if len(fields) != 2 {
 			return errors.New(`must be "<priority> <host>" for an MX record`)
 		}
-		if _, err := strconv.ParseUint(fields[0], 10, 16); err != nil {
+		pref, err := strconv.ParseUint(fields[0], 10, 16)
+		if err != nil {
 			return errors.New("MX priority must be a number from 0 to 65535")
+		}
+		if fields[1] == "." {
+			// Null MX (RFC 7505): the domain accepts no mail; its preference is 0.
+			if pref != 0 {
+				return errors.New("a null MX (exchange \".\") must have priority 0")
+			}
+			return nil
 		}
 		if !validDNSHostName(fields[1]) {
 			return errors.New("MX exchange must be a host name")
@@ -203,8 +213,9 @@ func checkDNSValue(typ, value string) error {
 				return errors.New("SRV priority, weight and port must be numbers from 0 to 65535")
 			}
 		}
-		if !validDNSHostName(fields[3]) {
-			return errors.New("SRV target must be a host name")
+		// The target "." says the service is decidedly not available (RFC 2782).
+		if fields[3] != "." && !validDNSHostName(fields[3]) {
+			return errors.New("SRV target must be a host name or \".\"")
 		}
 	}
 	return nil
@@ -318,20 +329,73 @@ func saveAdminSet(ctx context.Context, t dnsTarget, objName, zone string, existi
 	return sets.Update(ctx, updated, metav1.UpdateOptions{})
 }
 
+// statusApplied maps the records of a set that are routed to zone to the values
+// the hub last applied. Entries without appliedValues are absent from the map.
+func statusApplied(set *unstructured.Unstructured, zone string) map[string][]string {
+	out := map[string][]string{}
+	statuses, _, _ := unstructured.NestedSlice(set.Object, "status", "records")
+	for _, item := range statuses {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if z, _ := m["zone"].(string); z != zone {
+			continue
+		}
+		raw, ok := m["appliedValues"].([]any)
+		if !ok {
+			continue
+		}
+		values := make([]string, 0, len(raw))
+		for _, v := range raw {
+			s, _ := v.(string)
+			values = append(values, s)
+		}
+		name, _ := m["name"].(string)
+		typ, _ := m["type"].(string)
+		out[recordKey(name, typ)] = values
+	}
+	return out
+}
+
+// adminStates returns the state of each Admin record in recs. The hub's status
+// describes the revision of the set it last observed, so Published is shown
+// only while that status still matches the record: the set's
+// status.observedGeneration has caught up with its generation, and the values
+// the hub applied (when it reports them) are the record's values. Anything
+// else is Pending until the hub publishes the current revision.
+func adminStates(set *unstructured.Unstructured, zone string, recs []dnsRecord) map[string]string {
+	states := statusStates(set, zone)
+	applied := statusApplied(set, zone)
+	observed, _, _ := unstructured.NestedInt64(set.Object, "status", "observedGeneration")
+	stale := observed < set.GetGeneration()
+	out := make(map[string]string, len(recs))
+	for _, rec := range recs {
+		key := recordKey(rec.Name, rec.Type)
+		state, ok := states[key]
+		if !ok {
+			state = dnsStatePending
+		}
+		if state == dnsStatePublished {
+			if values, has := applied[key]; stale || (has && !slices.Equal(values, rec.Values)) {
+				state = dnsStatePending
+			}
+		}
+		out[key] = state
+	}
+	return out
+}
+
 // adminRows lists the Admin set's records with their states.
 func adminRows(set *unstructured.Unstructured, zone string) ([]dnsRecordRow, error) {
 	recs, err := specRecords(set)
 	if err != nil {
 		return nil, err
 	}
-	states := statusStates(set, zone)
+	states := adminStates(set, zone, recs)
 	rows := make([]dnsRecordRow, 0, len(recs))
 	for _, rec := range recs {
-		state, ok := states[recordKey(rec.Name, rec.Type)]
-		if !ok {
-			state = dnsStatePending
-		}
-		rows = append(rows, rowFor(rec, dnsOwnerAdmin, state))
+		rows = append(rows, rowFor(rec, dnsOwnerAdmin, states[recordKey(rec.Name, rec.Type)]))
 	}
 	return rows, nil
 }
@@ -367,19 +431,33 @@ func (t dnsTarget) gameServerRows(ctx context.Context, zone string) ([]dnsRecord
 }
 
 // serverOwns reports whether a GameServer record routed to zone already holds the
-// name and type of rec. An Admin record must never shadow a server-owned one.
+// name and type of rec, or holds its name while one of the two is a CNAME. An
+// Admin record must never shadow a server-owned one.
 func (t dnsTarget) serverOwns(ctx context.Context, zone string, rec dnsRecord) (bool, error) {
 	rows, err := t.gameServerRows(ctx, zone)
 	if err != nil {
 		return false, err
 	}
+	return serverConflict(rows, rec), nil
+}
+
+// serverConflict reports whether rec cannot sit next to the GameServer rows: a
+// row has the same name and type, or a row has the same name and either of
+// the two is a CNAME (a CNAME must be the only record for its name, whoever
+// owns the other one). A and AAAA records still share a name with server records.
+func serverConflict(rows []dnsRecordRow, rec dnsRecord) bool {
 	id := dnsRecordID(rec.Name, rec.Type)
+	name := strings.TrimSuffix(strings.ToLower(rec.Name), ".")
+	cname := strings.EqualFold(rec.Type, "CNAME")
 	for _, r := range rows {
 		if r.ID == id {
-			return true, nil
+			return true
+		}
+		if strings.TrimSuffix(strings.ToLower(r.Name), ".") == name && (cname || strings.EqualFold(r.Type, "CNAME")) {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // indexOfRecord returns the position of the record with id, or -1.
@@ -477,16 +555,23 @@ func (h dnsZonesHandler) listRecords(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, map[string]any{"items": rows})
 }
 
-// hostedZoneWithAdminSet loads the zone's Admin records for a write, refusing Provider zones.
+// hostedZoneWithAdminSet loads the zone's Admin records for a write. With
+// requireHosted a Provider zone is refused; without it a Provider zone gets no records.
 func (h dnsZonesHandler) hostedZoneWithAdminSet(w http.ResponseWriter, req *http.Request, requireHosted bool) (dnsTarget, *unstructured.Unstructured, *unstructured.Unstructured, []dnsRecord, bool) {
 	t, obj, ok := h.zoneRequest(w, req)
 	if !ok {
 		return dnsTarget{}, nil, nil, nil, false
 	}
 	_, kind := zoneKind(obj)
-	if requireHosted && kind != dnsKindHosted {
-		httperr.WriteMessage(w, req, messages.New("server.dns.zone_not_hosted", nil))
-		return dnsTarget{}, nil, nil, nil, false
+	if kind != dnsKindHosted {
+		if requireHosted {
+			httperr.WriteMessage(w, req, messages.New("server.dns.zone_not_hosted", nil))
+			return dnsTarget{}, nil, nil, nil, false
+		}
+		// A Provider zone holds no Admin records. An Admin set kept from an
+		// earlier hosted zone of the same name (keep_records=true) is not
+		// loaded, so PUT and DELETE never change it: ids answer 403 or 404.
+		return t, obj, nil, nil, true
 	}
 	set, err := getAdminSet(req.Context(), t, obj.GetName())
 	if err != nil {
@@ -607,8 +692,9 @@ func (h dnsZonesHandler) updateRecord(w http.ResponseWriter, req *http.Request) 
 		httperr.WriteMessage(w, req, messages.New("server.dns.record_exists", nil))
 		return
 	}
-	// The status describes what the hub last published. It still holds for
-	// this record only when the edit left name, type, TTL and values alone.
+	// The status describes what the hub last published. It can still hold for
+	// this record only when the edit left name, type, TTL and values alone, and
+	// then only if the hub observed the saved revision (adminStates, as in GET).
 	unchanged := reflect.DeepEqual(recs[idx], rec)
 	recs[idx] = rec
 	saved, err := saveAdminSet(ctx, t, obj.GetName(), zone, set, recs)
@@ -619,8 +705,8 @@ func (h dnsZonesHandler) updateRecord(w http.ResponseWriter, req *http.Request) 
 	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSRecordUpdate,
 		"zone", zone, "cluster", t.id, "type", rec.Type, "name", rec.Name))
 	state := dnsStatePending
-	if states := statusStates(saved, zone); unchanged && states[recordKey(rec.Name, rec.Type)] != "" {
-		state = states[recordKey(rec.Name, rec.Type)]
+	if unchanged {
+		state = adminStates(saved, zone, []dnsRecord{rec})[recordKey(rec.Name, rec.Type)]
 	}
 	writeJSON(w, rowFor(rec, dnsOwnerAdmin, state))
 }
