@@ -2884,11 +2884,15 @@ jobs:
           # The job list can lag a few seconds behind a needed job that just
           # finished, so a job shown as still running is listed again before
           # it fails the gate. A job truly missing from needs stays running.
+          jobs=""
           for round in 1 2 3 4; do
-            if ! jobs="$(list_jobs)" || [ -z "$jobs" ]; then
+            if ! fresh="$(list_jobs)" || [ -z "$fresh" ]; then
+              # Keep checking the last listing that worked, if there is one.
+              [ -n "$jobs" ] && break
               echo "::warning::could not list the jobs of this run; the needs results above stand"
               exit 0
             fi
+            jobs="$fresh"
             running="$(awk -F'\t' '$2 != "completed" && $1 != "ci gate" && $1 != "ci report" && $1 != "e2e capture overhead (kind)"' <<<"$jobs")"
             [ -z "$running" ] && break
             [ "$round" -lt 4 ] && sleep 15
