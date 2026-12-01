@@ -1,5 +1,5 @@
 import {
-  Navigate, RootRoute, Route, Outlet,
+  Navigate, RootRoute, Route, Outlet, useSearch,
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
@@ -240,19 +240,25 @@ const dnsZonesRoute = new Route({
 });
 
 // One zone's detail page. $name is the DNSZone object name; the cluster it
-// lives in rides in ?cluster=. The API guards every /dns route with the admin
-// wildcard permission ("*"), so the page gates on the same.
+// lives in rides in ?cluster= (none means the local cluster). The API guards
+// every /dns route with the admin wildcard permission ("*") on the cluster it
+// is asked about, so the page gates on the same permission on that cluster.
+function DnsZoneDetailGate() {
+  const { cluster = "local" } = useSearch({ from: "/app-layout/admin/dns-zones/$name" });
+  return (
+    <RequirePermission perm="*" cluster={cluster}>
+      <DnsZoneDetailPage />
+    </RequirePermission>
+  );
+}
+
 const dnsZoneDetailRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/admin/dns-zones/$name",
   validateSearch: (search: Record<string, unknown>): { cluster?: string } => ({
     cluster: typeof search.cluster === "string" && search.cluster !== "" ? search.cluster : undefined,
   }),
-  component: () => (
-    <RequirePermission perm="*">
-      <DnsZoneDetailPage />
-    </RequirePermission>
-  ),
+  component: DnsZoneDetailGate,
 });
 
 const backupsRoute = new Route({
