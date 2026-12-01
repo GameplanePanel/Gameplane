@@ -866,6 +866,20 @@ backups:
   maxConcurrentExports: 3
   # How long one download worker may live (Go duration, 1m to 24h).
   exportTTL: 1h
+  # Safety backup before a restore overwrites a server (spec 049). Gameplane
+  # takes a restic snapshot of the server's current data (tag
+  # gameplane-pre-restore) and starts the restore only once it succeeded.
+  # Restic restores store it in the backup's repository; upload restores in
+  # the server's own backup repository (backupPolicy.repoRef), else in the
+  # namespace's backup destination, and run without one when there is
+  # neither. The repository credentials must allow writing. false restores
+  # straight over the data, as before.
+  preRestoreRecoveryPoint:
+    enabled: true
+    # Days a recovery point is kept before Gameplane forgets it from the
+    # repository, 0 to 3650. 0 keeps every recovery point until you remove
+    # it yourself.
+    keepDays: 7
 
 # SFTP endpoint for game server files (spec 040). Off by default. Every login and
 # file operation is authorised by the Gameplane API as the signed-in user.

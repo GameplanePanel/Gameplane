@@ -180,10 +180,47 @@ spec:
 
 The Backup must be in the same namespace, in phase `Succeeded`, with a
 snapshot ID. Follow it with
-`kubectl -n gameplane-games get restore my-game-restore-1 -w`. A restore that
-fails during the final copy can leave the data partly replaced. The server
-then stays stopped and the Restore's message says so. Check the data before
-you start it.
+`kubectl -n gameplane-games get restore my-game-restore-1 -w`.
+
+Before a restic restore writes to the server's volume, Gameplane takes a restic
+snapshot of the data that is there now and waits for it to finish. This
+recovery point goes into the same repository as the backup and is tagged
+`gameplane-pre-restore`; its ID is in the Restore's `status.preRestoreSnapshot`.
+Expect the restore to take longer and the repository to grow by that snapshot.
+The repository credentials must allow writing: a restore from a repository you
+can only read (an imported repository, a read-only key) stops at the recovery
+point. If the recovery point fails, the restore does not start, nothing is
+changed and the server stays stopped. A restore from an uploaded archive takes a recovery point
+too: into the server's own backup repository when its backup policy names one
+(`spec.backupPolicy.repoRef`, a Secret with `repo` and `password`), else into
+the namespace's backup destination. With neither it runs without one, and the
+Restore's `RecoveryPoint` condition says so. CSI volume snapshot restores never take one: they create a new server.
+
+Gameplane forgets a recovery point from the repository 7 days after it was
+taken (Helm value `backups.preRestoreRecoveryPoint.keepDays`; `0` keeps them
+all), also when the Restore was deleted earlier. Each one waits as a suspended
+Job, `recovery-point-forget-<restore UID>`, in the server's namespace: delete
+that Job to keep the recovery point for good. If removing it fails (the
+repository is locked by a long backup or restore, or cannot be reached),
+Gameplane records a Warning event and tries again later, up to 8 times over
+about three days, as `recovery-point-forget-<restore UID>-<attempt>`; after
+that the failed Job stays and the snapshot stays in the repository. One case
+is not covered: if you delete a Restore while its recovery point is still
+being taken, a snapshot restic already wrote is never removed by Gameplane;
+find it with `restic snapshots --tag restore-uid-<restore UID>`. To restore
+without a recovery point, set `backups.preRestoreRecoveryPoint.enabled` to
+`false`.
+
+A restore that fails during the final copy can still leave the data partly
+replaced. The server then stays stopped and the Restore's message names the
+recovery point, so you can restore that snapshot with restic from the same
+repository. Check the data before you start the server.
+
+Once a restic restore has pinned its snapshot, deleting the backup it came from
+no longer cancels it: the restore keeps the repository reference and snapshot ID
+it needs and never reads the backup again. Restores that had already started
+before you upgraded keep the earlier behaviour and still stop if their backup
+is deleted.
 
 A backup that finished is not always a consistent recovery point. Read
 [backup consistency and volume coverage](operator-operations.md#backup-consistency-and-volume-coverage)
