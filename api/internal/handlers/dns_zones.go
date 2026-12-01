@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -246,6 +247,11 @@ func decodeDNSBody(w http.ResponseWriter, req *http.Request, v any) bool {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return false
 	}
+	// The body is one JSON document: anything after it but white space is refused.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
+		return false
+	}
 	return true
 }
 
@@ -318,15 +324,30 @@ type dnsCreatedZone struct {
 	secretMade bool
 }
 
-// rollbackDNSCreates removes what the request wrote. It is best effort: a failure is logged.
+// dnsCleanupTimeout bounds the rollback of a failed create.
+const dnsCleanupTimeout = 30 * time.Second
+
+// dnsCleanupContext returns a context for undoing a failed create. It keeps the
+// request's values but not its cancellation or deadline, so a request that
+// timed out while writing to a later cluster still removes what it wrote to
+// the earlier ones. The cleanup has its own bound.
+func dnsCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), dnsCleanupTimeout)
+}
+
+// rollbackDNSCreates removes what the request wrote. It is best effort: a
+// failure is logged with the cluster and the object left behind, so an operator
+// can remove it before the create is retried.
 func rollbackDNSCreates(ctx context.Context, created []dnsCreatedZone) {
+	ctx, cancel := dnsCleanupContext(ctx)
+	defer cancel()
 	for _, c := range created {
 		if err := c.target.client.Dynamic.Resource(kube.GVRDNSZone).Delete(ctx, c.name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			slog.Error("dns zone rollback failed", "cluster", c.target.id, "zone", c.name, "err", err)
 		}
 		if c.secretMade {
 			if err := c.target.client.Secrets(c.target.secretNS).Delete(ctx, c.secretName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-				slog.Error("dns credentials rollback failed", "cluster", c.target.id, "secret", c.secretName, "err", err)
+				slog.Error("dns credentials rollback failed", "cluster", c.target.id, "namespace", c.target.secretNS, "secret", c.secretName, "err", err)
 			}
 		}
 	}
@@ -391,7 +412,7 @@ func (h dnsZonesHandler) create(w http.ResponseWriter, req *http.Request) {
 			if err := createDNSCredentials(ctx, t, plan.secretName, plan.provider, plan.secretData); err != nil {
 				rollbackDNSCreates(ctx, created)
 				if apierrors.IsAlreadyExists(err) {
-					httperr.Write(w, req, messages.New("server.dns.zone_exists", nil))
+					httperr.Write(w, req, credentialsSecretExists(t, plan.secretName))
 					return
 				}
 				writeDNSErr(w, req, fmt.Errorf("write credentials: %w", err))
@@ -402,8 +423,11 @@ func (h dnsZonesHandler) create(w http.ResponseWriter, req *http.Request) {
 		obj, err := t.client.Dynamic.Resource(kube.GVRDNSZone).Create(ctx, plan.zoneObject(), metav1.CreateOptions{})
 		if err != nil {
 			if entry.secretMade {
-				if derr := t.client.Secrets(t.secretNS).Delete(ctx, entry.secretName, metav1.DeleteOptions{}); derr != nil && !apierrors.IsNotFound(derr) {
-					slog.Error("dns credentials rollback failed", "cluster", t.id, "secret", entry.secretName, "err", derr)
+				cctx, cancel := dnsCleanupContext(ctx)
+				derr := t.client.Secrets(t.secretNS).Delete(cctx, entry.secretName, metav1.DeleteOptions{})
+				cancel()
+				if derr != nil && !apierrors.IsNotFound(derr) {
+					slog.Error("dns credentials rollback failed", "cluster", t.id, "namespace", t.secretNS, "secret", entry.secretName, "err", derr)
 				}
 			}
 			rollbackDNSCreates(ctx, created)
@@ -517,15 +541,30 @@ func (h dnsZonesHandler) update(w http.ResponseWriter, req *http.Request) {
 		fields = append(fields, "paused")
 	}
 	if credSecret != "" {
-		if _, err := putDNSCredentials(ctx, t, credSecret, credProvider, credData); err != nil {
-			writeDNSErr(w, req, fmt.Errorf("write credentials: %w", err))
+		// A Secret Gameplane does not manage is refused before anything is written.
+		if err := checkDNSCredentialsWritable(ctx, t, credSecret); err != nil {
+			writeDNSErr(w, req, err)
 			return
 		}
 	}
+	// The zone is written first. The update carries the resourceVersion read
+	// above, so a concurrent edit fails here with a 409 and nothing is changed:
+	// the credentials are never rotated by a PATCH whose zone write failed.
 	saved, err := t.client.Dynamic.Resource(kube.GVRDNSZone).Update(ctx, updated, metav1.UpdateOptions{})
 	if err != nil {
 		writeDNSErr(w, req, err)
 		return
+	}
+	if credSecret != "" {
+		if _, err := putDNSCredentials(ctx, t, credSecret, credProvider, credData); err != nil {
+			// The zone fields are saved and the credentials are not: the audit
+			// row of this failed request says which.
+			auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
+				"zone", zone, "cluster", t.id, "fields", strings.Join(slices.DeleteFunc(fields, func(f string) bool { return f == "credentials" }), ","),
+				"credentials", "not_saved"))
+			writeDNSErr(w, req, fmt.Errorf("write credentials: %w", err))
+			return
+		}
 	}
 	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
 		"zone", zone, "cluster", t.id, "fields", strings.Join(fields, ",")))
@@ -545,10 +584,15 @@ func parseKeepRecords(raw string) (bool, error) {
 }
 
 // remove answers DELETE /dns/zones/{name} with 204. The DNS hub finalizer
-// withdraws the zone's records unless the zone is paused. With keep_records=true
-// the zone is paused first, so its records stay in the provider. The Admin
-// record set is removed only when records are not kept. Credentials Secrets are
-// left in place, because the manager needs them while the finalizer runs (open question 6).
+// withdraws the zone's records unless the zone is paused: for a hosted zone it
+// empties the whole zone, Admin records included. With keep_records=true the
+// zone is paused first, so its records stay in the provider, and the Admin
+// record set is kept. Otherwise the Admin set is removed only after the zone
+// deletion is accepted, so a failed zone delete never loses the admin's
+// records. Both writes are bound to the zone object read by this request
+// (resourceVersion for the pause, UID for the delete), so a zone recreated
+// under the same name in between is left alone. Credentials Secrets are left
+// in place, because the manager needs them while the finalizer runs (OD-9 row 5).
 func (h dnsZonesHandler) remove(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	keep, err := parseKeepRecords(req.URL.Query().Get(dnsKeepRecordsParam))
@@ -563,24 +607,34 @@ func (h dnsZonesHandler) remove(w http.ResponseWriter, req *http.Request) {
 	zone, _ := zoneKind(obj)
 	zones := t.client.Dynamic.Resource(kube.GVRDNSZone)
 	if keep {
-		if _, err := zones.Patch(ctx, obj.GetName(), types.MergePatchType, []byte(`{"spec":{"paused":true}}`), metav1.PatchOptions{}); err != nil {
+		patch := `{"spec":{"paused":true}}`
+		if rv := obj.GetResourceVersion(); rv != "" {
+			patch = fmt.Sprintf(`{"metadata":{"resourceVersion":%q},"spec":{"paused":true}}`, rv)
+		}
+		if _, err := zones.Patch(ctx, obj.GetName(), types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
 			writeDNSErr(w, req, err)
 			return
 		}
-	} else {
-		// Removing the Admin set first lets the hub withdraw its records while the zone still exists.
+	}
+	opts := metav1.DeleteOptions{}
+	if uid := obj.GetUID(); uid != "" {
+		opts.Preconditions = &metav1.Preconditions{UID: &uid}
+	}
+	if err := zones.Delete(ctx, obj.GetName(), opts); err != nil {
+		writeDNSErr(w, req, err)
+		return
+	}
+	// The zone deletion is accepted: the audit row records it even when the
+	// Admin set removal below fails.
+	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneDelete,
+		"zone", zone, "cluster", t.id, "keep_records", fmt.Sprint(keep)))
+	if !keep {
 		err := t.client.Dynamic.Resource(kube.GVRDNSRecordSet).Namespace(t.ns).Delete(ctx, adminSetName(obj.GetName()), metav1.DeleteOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
 			writeDNSErr(w, req, fmt.Errorf("delete admin record set: %w", err))
 			return
 		}
 	}
-	if err := zones.Delete(ctx, obj.GetName(), metav1.DeleteOptions{}); err != nil {
-		writeDNSErr(w, req, err)
-		return
-	}
-	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneDelete,
-		"zone", zone, "cluster", t.id, "keep_records", fmt.Sprint(keep)))
 	w.WriteHeader(http.StatusNoContent)
 }
 

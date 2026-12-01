@@ -167,6 +167,8 @@ func TestValidateDNSHosted(t *testing.T) {
 		{name: "seventeen nameservers", mutate: func(h *dnsHostedBody) { h.Nameservers = append(slices.Clone(sixteenNS), "ns17.example.com") }, wantErr: "between 1 and 16"},
 		{name: "empty nameserver", mutate: func(h *dnsHostedBody) { h.Nameservers = []string{"ns1.example.com", ""} }, wantErr: "each nameserver"},
 		{name: "long nameserver", mutate: func(h *dnsHostedBody) { h.Nameservers = []string{strings.Repeat("a", 254)} }, wantErr: "each nameserver"},
+		{name: "nameserver that is not a host name", mutate: func(h *dnsHostedBody) { h.Nameservers = []string{"not a host"} }, wantErr: "each nameserver"},
+		{name: "nameserver with a trailing dot", mutate: func(h *dnsHostedBody) { h.Nameservers = []string{"ns1.example.com."} }},
 		{name: "seventeen secondaries", mutate: func(h *dnsHostedBody) {
 			h.Secondaries = append(slices.Clone(sixteenSecondaries), dnsSecondaryBody{Address: "192.0.2.2", TSIGSecretRef: "tsig"})
 		}, wantErr: "at most 16 entries"},
@@ -707,8 +709,8 @@ func TestPreflightDNSSecret(t *testing.T) {
 			t.Fatalf("seed secret: %v", err)
 		}
 		err := preflightDNSSecret(ctx, f.target(), "dns-taken")
-		if id := dnsFxMsgID(err); id != "server.dns.zone_exists" {
-			t.Fatalf("error = %v, want server.dns.zone_exists", err)
+		if id := dnsFxMsgID(err); id != "server.dns.credentials_secret_exists" {
+			t.Fatalf("error = %v, want server.dns.credentials_secret_exists", err)
 		}
 	})
 	t.Run("read error", func(t *testing.T) {

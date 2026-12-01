@@ -5,12 +5,14 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -344,7 +346,11 @@ func TestDNSZonesCreateRefusesBeforeAnyWrite(t *testing.T) {
 			dnsFxSecret(dnsFxSecretNS, "dns-example-com", nil, map[string][]byte{"apiToken": []byte("theirs")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed secret: %v", err)
 		}
-		dnsFxWant(t, f.admin(http.MethodPost, "/dns/zones", dnsFxCloudflareBody), http.StatusConflict, "server.dns.zone_exists")
+		rr := f.admin(http.MethodPost, "/dns/zones", dnsFxCloudflareBody)
+		dnsFxWant(t, rr, http.StatusConflict, "server.dns.credentials_secret_exists")
+		if body := rr.Body.String(); !strings.Contains(body, "dns-example-com") || !strings.Contains(body, dnsFxSecretNS) {
+			t.Fatalf("body = %s, want the Secret and its namespace named", body)
+		}
 		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
 		if err != nil || string(sec.Data["apiToken"]) != "theirs" {
 			t.Fatalf("existing Secret was changed: %v, %v", sec, err)
@@ -392,7 +398,7 @@ func TestDNSZonesCreateRollback(t *testing.T) {
 		f := newDNSFx(t)
 		_, edgeTyped := f.addCluster("edge", "gp-edge")
 		dnsFxFail(edgeTyped, "create", "secrets", exists)
-		dnsFxWant(t, f.admin(http.MethodPost, "/dns/zones", multi), http.StatusConflict, "server.dns.zone_exists")
+		dnsFxWant(t, f.admin(http.MethodPost, "/dns/zones", multi), http.StatusConflict, "server.dns.credentials_secret_exists")
 		if f.zoneExists("example-com") || f.secretExists("dns-example-com") {
 			t.Fatal("rollback left the home zone or Secret behind")
 		}
@@ -605,6 +611,33 @@ func TestDNSZonesUpdateCredentials(t *testing.T) {
 		dnsFxFail(f.typed, "create", "secrets", errors.New("quota exceeded"))
 		dnsFxWant(t, f.admin(http.MethodPatch, dnsFxZonePath, `{"credentials":{"apiToken":"t"}}`), http.StatusInternalServerError, "")
 	})
+
+	t.Run("Secret read error is refused before any write", func(t *testing.T) {
+		f := newDNSFx(t, dnsFxProviderZone("example.com", "cloudflare"))
+		dnsFxFail(f.typed, "get", "secrets", errors.New("apiserver down"))
+		dnsFxWant(t, f.admin(http.MethodPatch, dnsFxZonePath, `{"credentials":{"apiToken":"t"},"paused":true}`), http.StatusInternalServerError, "")
+		zone, err := f.dyn.Resource(kube.GVRDNSZone).Get(t.Context(), "example-com", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get zone: %v", err)
+		}
+		if paused, _, _ := unstructured.NestedBool(zone.Object, "spec", "paused"); paused {
+			t.Fatal("the zone was updated although the Secret could not be read")
+		}
+	})
+
+	t.Run("a failed zone write leaves the credentials alone", func(t *testing.T) {
+		f := newDNSFx(t, dnsFxProviderZone("example.com", "cloudflare"))
+		old := dnsFxSecret(dnsFxSecretNS, "dns-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("old")})
+		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(), old, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("seed secret: %v", err)
+		}
+		dnsFxFail(f.dyn, "update", "dnszones", apierrors.NewConflict(schema.GroupResource{Group: "gameplane.local", Resource: "dnszones"}, "example-com", errors.New("object was modified")))
+		dnsFxWant(t, f.admin(http.MethodPatch, dnsFxZonePath, `{"credentials":{"apiToken":"new"},"defaultTTL":600}`), http.StatusConflict, "")
+		sec, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(t.Context(), "dns-example-com", metav1.GetOptions{})
+		if err != nil || string(sec.Data["apiToken"]) != "old" {
+			t.Fatalf("secret = %v, %v, want the old token after a failed zone write", sec, err)
+		}
+	})
 }
 
 func TestDNSZonesUpdateSaveErrors(t *testing.T) {
@@ -711,19 +744,44 @@ func TestDNSZonesRemove(t *testing.T) {
 		}
 	})
 
-	t.Run("admin set delete error keeps the zone", func(t *testing.T) {
+	t.Run("admin set delete error after the zone deletion is reported", func(t *testing.T) {
 		f := newDNSFx(t, dnsFxHostedZone("example.com"), adminSet())
 		dnsFxFail(f.dyn, "delete", "dnsrecordsets", errors.New("apiserver down"))
 		dnsFxWant(t, f.admin(http.MethodDelete, dnsFxZonePath, ""), http.StatusInternalServerError, "")
-		if !f.zoneExists("example-com") {
-			t.Fatal("zone deleted although its admin set could not be removed")
+		if f.zoneExists("example-com") {
+			t.Fatal("zone kept although its deletion comes first")
 		}
 	})
 
-	t.Run("zone delete error", func(t *testing.T) {
-		f := newDNSFx(t, dnsFxHostedZone("example.com"))
+	t.Run("zone delete error keeps the admin set", func(t *testing.T) {
+		f := newDNSFx(t, dnsFxHostedZone("example.com"), adminSet())
 		dnsFxFail(f.dyn, "delete", "dnszones", errors.New("apiserver down"))
 		dnsFxWant(t, f.admin(http.MethodDelete, dnsFxZonePath, ""), http.StatusInternalServerError, "")
+		if !setExists(f) {
+			t.Fatal("admin set removed although the zone deletion failed")
+		}
+	})
+
+	t.Run("writes are bound to the zone that was read", func(t *testing.T) {
+		zone := dnsFxHostedZone("example.com")
+		zone.SetResourceVersion("41")
+		zone.SetUID("uid-1")
+		f := newDNSFx(t, zone)
+		patches := dnsFxCapturePatches(f.dyn, "dnszones")
+		var preconditions *metav1.Preconditions
+		f.dyn.PrependReactor("delete", "dnszones", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			if d, ok := a.(clienttesting.DeleteAction); ok {
+				preconditions = d.GetDeleteOptions().Preconditions
+			}
+			return false, nil, nil
+		})
+		dnsFxWant(t, f.admin(http.MethodDelete, dnsFxZonePath+"?keep_records=true", ""), http.StatusNoContent, "")
+		if len(*patches) != 1 || (*patches)[0] != `{"metadata":{"resourceVersion":"41"},"spec":{"paused":true}}` {
+			t.Fatalf("patches = %v, want the pause bound to resourceVersion 41", *patches)
+		}
+		if preconditions == nil || preconditions.UID == nil || *preconditions.UID != "uid-1" {
+			t.Fatalf("delete preconditions = %+v, want UID uid-1", preconditions)
+		}
 	})
 }
 
@@ -811,5 +869,42 @@ func TestDNSZonesAuditTargetNeverHoldsCredentials(t *testing.T) {
 	}
 	if strings.Contains(target, canary2) || strings.Contains(target, canary1) {
 		t.Fatalf("rotate audit target leaks a credential value: %q", target)
+	}
+}
+
+func TestDecodeDNSBodyRefusesTrailingData(t *testing.T) {
+	tests := []struct {
+		body string
+		ok   bool
+	}{
+		{`{"paused":true}`, true},
+		{"{\"paused\":true}\n  \t", true},
+		{`{"paused":true} {}`, false},
+		{`{"paused":true}{"paused":false}`, false},
+		{`{"paused":true} x`, false},
+	}
+	for _, tc := range tests {
+		req := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(tc.body))
+		rr := httptest.NewRecorder()
+		var v dnsZonePatchBody
+		if got := decodeDNSBody(rr, req, &v); got != tc.ok {
+			t.Errorf("decodeDNSBody(%q) = %v, want %v", tc.body, got, tc.ok)
+		}
+		if !tc.ok && rr.Code != http.StatusBadRequest {
+			t.Errorf("decodeDNSBody(%q) status = %d, want 400", tc.body, rr.Code)
+		}
+	}
+}
+
+func TestDNSCleanupContextOutlivesTheRequest(t *testing.T) {
+	parent, cancel := context.WithCancel(t.Context())
+	cancel()
+	ctx, stop := dnsCleanupContext(parent)
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("cleanup context err = %v, want a live context after the request is cancelled", err)
+	}
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > dnsCleanupTimeout {
+		t.Fatalf("cleanup deadline = %v, %v, want one within %v", deadline, ok, dnsCleanupTimeout)
 	}
 }

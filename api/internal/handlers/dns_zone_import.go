@@ -44,7 +44,10 @@ type zoneEntry struct {
 	text         string
 	leadingSpace bool
 	open         bool
-	tokens       []string
+	// bad is the rejection reason of an entry the lexer could not read
+	// (an unterminated quoted string, or a ')' without its '(').
+	bad    string
+	tokens []string
 }
 
 // zoneFileParse is the outcome of parsing a zone file for one hosted zone.
@@ -105,12 +108,8 @@ func (h dnsZonesHandler) importZone(w http.ResponseWriter, req *http.Request) {
 			writeDNSErr(w, req, err)
 			return
 		}
-		serverIDs := make(map[string]bool, len(server))
-		for _, r := range server {
-			serverIDs[r.ID] = true
-		}
 		for _, rec := range res.records {
-			if serverIDs[dnsRecordID(rec.Name, rec.Type)] {
+			if serverConflict(server, rec) {
 				httperr.WriteMessage(w, req, messages.New("server.dns.record_exists", nil))
 				return
 			}
@@ -146,6 +145,10 @@ func parseZoneFile(text, zone string, defaultTTL int64) zoneFileParse {
 			reject(e, "unbalanced parentheses")
 			continue
 		}
+		if e.bad != "" {
+			reject(e, e.bad)
+			continue
+		}
 		toks := e.tokens
 		if strings.HasPrefix(toks[0], "$") {
 			switch strings.ToUpper(toks[0]) {
@@ -155,6 +158,12 @@ func parseZoneFile(text, zone string, defaultTTL int64) zoneFileParse {
 					continue
 				}
 				name := qualifyZoneName(toks[1], origin)
+				// Check the syntax and length first: every relative owner after
+				// this line repeats the origin, so an oversized one must never be kept.
+				if len(name) > 253 || !dnsRecordNameRE.MatchString(name) {
+					reject(e, "$ORIGIN must be a valid DNS name of at most 253 characters")
+					continue
+				}
 				if name != zone && !strings.HasSuffix(name, "."+zone) {
 					reject(e, "$ORIGIN must be the zone or a name below it")
 					continue
@@ -187,6 +196,7 @@ func parseZoneFile(text, zone string, defaultTTL int64) zoneFileParse {
 			idx = 1
 		}
 		recTTL := ttl
+		class := ""
 		for idx < len(toks) {
 			tok := toks[idx]
 			if zoneFileDigits(tok) {
@@ -198,11 +208,20 @@ func parseZoneFile(text, zone string, defaultTTL int64) zoneFileParse {
 				idx++
 				continue
 			}
-			if up := strings.ToUpper(tok); up == "IN" || up == "CH" || up == "HS" {
+			up := strings.ToUpper(tok)
+			if up == "IN" {
 				idx++
 				continue
 			}
+			if up == "CH" || up == "HS" || up == "CS" {
+				// A record set has no class field: only IN (written or implied) can be stored.
+				class = up
+			}
 			break
+		}
+		if class != "" {
+			reject(e, "class "+class+" cannot be imported")
+			continue
 		}
 		if idx >= len(toks) {
 			reject(e, "no record type")
@@ -221,7 +240,8 @@ func parseZoneFile(text, zone string, defaultTTL int64) zoneFileParse {
 			continue
 		}
 		if len(owner) > 253 || !dnsRecordNameRE.MatchString(owner) {
-			reject(e, "name "+owner+" is not a valid DNS name")
+			// The owner can be as long as its source line: keep the reason bounded.
+			reject(e, "name "+zoneFileText(owner, 253)+" is not a valid DNS name")
 			continue
 		}
 		if owner != zone && !strings.HasSuffix(owner, "."+zone) {
@@ -308,9 +328,10 @@ func splitZoneEntries(text string) []zoneEntry {
 	var cur *zoneEntry
 	depth := 0
 	for i, raw := range strings.Split(text, "\n") {
-		toks, delta := tokenizeZoneLine(raw)
+		lx := lexZoneLine(raw)
+		toks, delta := lx.tokens, lx.delta
 		if cur == nil {
-			if len(toks) == 0 && delta <= 0 {
+			if len(toks) == 0 && delta <= 0 && !lx.unterminated {
 				continue
 			}
 			cur = &zoneEntry{
@@ -320,6 +341,15 @@ func splitZoneEntries(text string) []zoneEntry {
 			}
 		}
 		cur.tokens = append(cur.tokens, toks...)
+		if cur.bad == "" {
+			switch {
+			case lx.unterminated:
+				cur.bad = "unterminated quoted string"
+			case depth+lx.minDelta < 0 && len(cur.tokens) > 0:
+				// A ')' closed a group that was never opened.
+				cur.bad = "unbalanced parentheses"
+			}
+		}
 		depth += delta
 		if depth <= 0 {
 			depth = 0
@@ -341,18 +371,43 @@ func splitZoneEntries(text string) []zoneEntry {
 // tokenizeZoneLine splits one physical line into tokens. Quoted strings stay one
 // token with their quotes. Parentheses are dropped and returned as a depth change.
 func tokenizeZoneLine(line string) ([]string, int) {
-	var toks []string
+	lx := lexZoneLine(line)
+	return lx.tokens, lx.delta
+}
+
+// zoneLine is one lexed physical line of a zone file.
+type zoneLine struct {
+	tokens []string
+	// delta is the parenthesis depth change of the line; minDelta is the
+	// lowest running depth change, so a ')' before its '(' shows as below zero.
+	delta, minDelta int
+	// unterminated reports a quoted string still open at the end of the line.
+	unterminated bool
+}
+
+// lexZoneLine splits one physical line into tokens. A backslash escapes the
+// next character (RFC 1035 \X), inside or outside quotes, and is kept in the
+// token, so an escaped quote never ends a quoted string and an escaped ';'
+// never starts a comment. Quoted strings stay one token with their quotes.
+func lexZoneLine(line string) zoneLine {
+	var out zoneLine
 	var cur strings.Builder
 	inQuote := false
-	delta := 0
+	escaped := false
 	flush := func() {
 		if cur.Len() > 0 {
-			toks = append(toks, cur.String())
+			out.tokens = append(out.tokens, cur.String())
 			cur.Reset()
 		}
 	}
 	for _, r := range line {
 		switch {
+		case escaped:
+			cur.WriteRune(r)
+			escaped = false
+		case r == '\\':
+			cur.WriteRune(r)
+			escaped = true
 		case inQuote:
 			cur.WriteRune(r)
 			if r == '"' {
@@ -363,21 +418,23 @@ func tokenizeZoneLine(line string) ([]string, int) {
 			inQuote = true
 		case r == ';':
 			flush()
-			return toks, delta
+			return out
 		case r == '(':
 			flush()
-			delta++
+			out.delta++
 		case r == ')':
 			flush()
-			delta--
+			out.delta--
+			out.minDelta = min(out.minDelta, out.delta)
 		case r == ' ' || r == '\t' || r == '\r':
 			flush()
 		default:
 			cur.WriteRune(r)
 		}
 	}
+	out.unterminated = inQuote
 	flush()
-	return toks, delta
+	return out
 }
 
 // qualifyZoneTarget makes the host name in the data of a CNAME, NS, MX or SRV
