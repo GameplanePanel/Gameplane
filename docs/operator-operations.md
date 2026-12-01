@@ -403,17 +403,29 @@ Operator notes:
   server stops, and the message names this value.
 - `backups.maxUploadSize` (default `20Gi`) caps an upload. Larger files are
   refused as soon as the upload starts, and nothing is stored.
+- Gameplane takes a recovery point of the server's current data before the
+  copy starts: into the server's own backup repository (its backup policy's
+  `repoRef`) when that Secret holds `repo` and `password`, else into the
+  namespace's backup destination (see
+  [restore one server](disaster-recovery.md#restore-one-server)). With neither
+  the upload restore runs without one, and the Restore's `RecoveryPoint`
+  condition says so.
 - A failure during the final copy can leave the server's data partly replaced.
   The restore then ends Failed, the server stays stopped, and the message says
-  so. Check the data before starting the server again.
+  so and names the recovery point, if one was taken. Check the data before
+  starting the server again.
 - Unsafe archives are rejected with a plain reason, and nothing is written to a
   server. The checks refuse absolute paths, `..` names, links that point outside
   the data folder, device files, truncated or oversized content, and archives
   whose manifest format is newer than this Gameplane.
 
 Helm values: `backups.maxUploadSize`, `backups.uploadStagingStorageClass`,
-`backups.maxConcurrentExports`, `backups.exportTTL`. Operator flags:
-`--backup-upload-staging-storage-class`, `--backup-export-ttl`. The BackupExport
+`backups.maxConcurrentExports`, `backups.exportTTL`,
+`backups.preRestoreRecoveryPoint.enabled` (default `true`),
+`backups.preRestoreRecoveryPoint.keepDays` (default `7`, `0` keeps them).
+Operator flags: `--backup-upload-staging-storage-class`, `--backup-export-ttl`,
+`--backup-pre-restore-recovery-point`,
+`--backup-pre-restore-recovery-point-keep-days`. The BackupExport
 CRD is `backupexports.gameplane.local` (short name `bkx`); see
 `operator/specs.md` and `api/specs.md` for the contracts.
 
