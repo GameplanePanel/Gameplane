@@ -45,6 +45,16 @@ describe("HostedRecordsTable", () => {
     expect(screen.queryByRole("button", { name: "Add record" })).toBeNull();
   });
 
+  it("shows the owning server under the Gameplane chip", async () => {
+    seedRecords("/dns/zones/example-com/records", [
+      makeRecord({ id: "1111111111111111", name: "play.example.com", type: "A", ttl: 300, values: ["198.51.100.7"], owner: "gameplane", server: "mc-survival" }),
+    ]);
+    renderWithQuery(<HostedRecordsTable zone={provider} />);
+    const row = await screen.findByTestId("dns-record-row");
+    expect(within(row).getByText("Gameplane")).toBeInTheDocument();
+    expect(within(row).getByText("mc-survival")).toBeInTheDocument();
+  });
+
   it("says so when a provider zone has no Gameplane records", async () => {
     seedRecords("/dns/zones/example-com/records", []);
     renderWithQuery(<HostedRecordsTable zone={provider} />);
