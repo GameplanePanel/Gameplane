@@ -287,11 +287,14 @@ subjects:
     name: {{ $name }}
     namespace: {{ $ns }}
 ---
-# Credential Secrets: get only (the manager reads the named Secret through an uncached
-# reader, so it never lists or watches), in the DNS credentials namespace and nowhere else.
+# Credential Secrets, in the DNS credentials namespace and nowhere else: get (the manager
+# reads the named Secret through an uncached reader, so it never lists or watches), and for
+# a provider manager also delete, so it can remove the Secret the API created once that zone
+# is disconnected (the hub never touches Secrets). The zone manager only reads TSIG keys.
 # That namespace holds DNS Secrets only (OD-10), so this Role reaches nothing else.
 # RBAC cannot filter by label or by a name that is not known at install time, so the
-# label gameplane.io/dns-credentials={{ $provider }} is enforced in the manager when it reads.
+# label gameplane.io/dns-credentials={{ $provider }} and the zone's delete-credentials
+# annotation are enforced in the manager before it reads or deletes.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -301,7 +304,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [get]
+    verbs: {{ if eq $provider "zone" }}[get]{{ else }}[get, delete]{{ end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
