@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"time"
 
@@ -41,6 +42,9 @@ func RESTConfig(data []byte) (*rest.Config, error) {
 		return nil, fmt.Errorf("build kubeconfig client: %w", err)
 	}
 	result.Dial = guardedDial
+	// Ignore HTTPS_PROXY and friends from the process environment as well:
+	// a proxy would make the guarded dial reach the proxy, not the server.
+	result.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 	return result, nil
 }
 

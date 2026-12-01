@@ -1485,7 +1485,9 @@ Access to cluster credentials is protected by several layers:
   kubeconfig that sets its own `proxy-url` or whose server is a cloud
   metadata endpoint or a link-local address, and every remote-cluster
   connection checks the resolved address when it dials, so a hostname that
-  resolves to one of those addresses is refused too. Private and loopback
+  resolves to one of those addresses is refused too. Proxy settings from the
+  process environment (`HTTPS_PROXY` and friends) are ignored for remote
+  clusters, so the guard always sees the real server address. Private and loopback
   addresses stay reachable and `insecure-skip-tls-verify` is still accepted
   in the Helm install; the standalone policy below is stricter.
 - **Standalone destination policy.** Standalone clients require verified HTTPS,
