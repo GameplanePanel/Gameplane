@@ -52,6 +52,9 @@ const (
 	// dnsTestAnnotation is stamped on a DNSZone by POST /test; the DNS hub
 	// re-checks the zone when it sees a new value (spec 046 T031).
 	dnsTestAnnotation = "gameplane.local/dns-test"
+	// dnsDeleteCredentialsAnnotation tells the DNS hub to delete the zone's
+	// credentials Secret once the zone is removed (decided 2026-12-01).
+	dnsDeleteCredentialsAnnotation = "gameplane.local/dns-delete-credentials"
 	// dnsProviderLabel selects provider credential Secrets. The value is the
 	// provider name. The domain is the one written in the DNSZone CRD comment
 	// (gameplane.io), which the manager reads.
@@ -591,8 +594,9 @@ func parseKeepRecords(raw string) (bool, error) {
 // deletion is accepted, so a failed zone delete never loses the admin's
 // records. Both writes are bound to the zone object read by this request
 // (resourceVersion for the pause, UID for the delete), so a zone recreated
-// under the same name in between is left alone. Credentials Secrets are left
-// in place, because the manager needs them while the finalizer runs (OD-9 row 5).
+// under the same name in between is left alone. The credentials Secret is not
+// deleted here, because the manager needs it while the finalizer runs: the DNS
+// hub deletes it after the withdrawal (dnsDeleteCredentialsAnnotation).
 func (h dnsZonesHandler) remove(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	keep, err := parseKeepRecords(req.URL.Query().Get(dnsKeepRecordsParam))
