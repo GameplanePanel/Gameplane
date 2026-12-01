@@ -5,6 +5,7 @@ import { APIError } from "@/lib/api";
 import { useMe, can } from "@/lib/auth";
 import { Button, Card } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { appURL } from "@/lib/appURL";
 
 function isUnauthorized(error: unknown): boolean {
   return error instanceof APIError && error.status === 401;
@@ -24,7 +25,7 @@ export function RequirePermission({ perm, children }: PermProps) {
   const { data: me, error, isLoading, refetch } = useMe();
 
   useEffect(() => {
-    if (isUnauthorized(error)) location.assign("/login");
+    if (isUnauthorized(error)) location.assign(appURL("/login"));
   }, [error]);
 
   if (isLoading) return <RoleSkeleton />;

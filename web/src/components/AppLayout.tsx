@@ -41,6 +41,7 @@ import { SafeModeBanner } from "@/components/ui/SafeModeBanner";
 import { ThemePreviewBanner } from "@/components/ThemePreviewBanner";
 import { TelemetryNotice } from "@/components/ui/TelemetryNotice";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { appURL } from "@/lib/appURL";
 
 // The localStorage key the theme boot script in index.html reads before
 // React mounts — must stay in sync (see index.html and theme-tokens.md).
@@ -119,7 +120,7 @@ export function AppLayout() {
 
   useEffect(() => {
     if (error instanceof APIError && error.status === 401) {
-      location.assign("/login");
+      location.assign(appURL("/login"));
     }
   }, [error]);
 
@@ -165,7 +166,7 @@ export function AppLayout() {
   const onLogout = async () => {
     unmountCustomCssOverlay();
     await Auth.logout().catch(() => {});
-    location.assign("/login");
+    location.assign(appURL("/login"));
   };
 
   // Sidebar is deliberately router-free (its tests mock the router module),
