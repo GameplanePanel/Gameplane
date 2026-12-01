@@ -470,6 +470,7 @@ func main() {
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)
 		handlers.MountTelemetry(p, store, telemetrySettings)
 		handlers.MountSecuritySettings(p, reg, auditor)
+		handlers.MountDNS(p, reg)
 		handlers.MountNotifications(p, notifier, k8s, credentialsNS)
 		handlers.MountAuthProviderSecrets(p, k8s, credentialsNS)
 		handlers.MountCluster(p, reg, store, Version, cfg.clusterOps, cfg.updateChannel)
