@@ -186,9 +186,10 @@ func (t *TokenBucket) UserMiddleware(next http.Handler) http.Handler {
 var ShareLimiter = namedBucket("public_share", 20.0/60.0, 20)
 
 // AllowUser is a helper for rate-limit checks keyed on something other
-// than the IP (e.g. username). Returns the same bool as Middleware's
-// check but lets callers produce custom 429 responses.
-func (t *TokenBucket) AllowUser(key string) bool { return t.Allow(key) }
+// than the IP (e.g. username). It uses the same hashed bucket key as check
+// (the request-budget path), so it drains the bucket a login request consults,
+// and lets callers produce custom 429 responses.
+func (t *TokenBucket) AllowUser(key string) bool { return t.Allow(bucketKey(key)) }
 
 // LimiterSourceKey maps a client address to its per-IP limiter key: IPv4
 // addresses are used as is, IPv6 addresses collapse to their /64 so one
