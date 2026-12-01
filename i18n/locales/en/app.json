@@ -687,6 +687,18 @@
     "defaultMessage": "Recovery cannot continue safely because the original operation metadata is unavailable. An administrator must inspect the server and its active workers.",
     "description": "Recovery requires intervention when the original operation provenance cannot be established."
   },
+  "condition.recoverypoint.nobackupdestination": {
+    "defaultMessage": "No safety backup was taken because the server has no complete backup repository and the namespace has no complete backup destination.",
+    "description": "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on an uploaded-archive Restore with no usable repository. The message names any incomplete Secret."
+  },
+  "condition.recoverypoint.norepository": {
+    "defaultMessage": "No safety backup was taken because the restore has no backup repository.",
+    "description": "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on a Restore that had no repository for a safety backup."
+  },
+  "condition.recoverypoint.taken": {
+    "defaultMessage": "A safety backup of the server was taken before the restore changed any data.",
+    "description": "RecoveryPoint condition on a Restore whose pre-restore safety backup succeeded. The message names the snapshot and repository."
+  },
   "condition.retentionstopfailed.sidecar_stop_failed": {
     "defaultMessage": "Stopping the capture sidecar at the end of retention failed.",
     "description": "Condition when the retention-expiry stop failed."
