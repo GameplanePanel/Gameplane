@@ -4,6 +4,7 @@ import {
   Bell,
   Boxes,
   Cog,
+  Globe,
   Info,
   Key,
   Link as LinkIcon,
@@ -23,7 +24,9 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 // and /settings/sftp). It has two labelled groups, per the
 // Screen/Settings — SFTP design (assets/design-export 1006926387-249):
 // "Account" (Theme, MCP tokens, SFTP; every signed-in user) and "Server" (the admin
-// sections; only when showAdminSections). Admin settings sections are
+// sections; only when showAdminSections). "DNS zones" sits after "Mod
+// registries", per Screen/Admin Settings — DNS zones (assets/design-export
+// 440032010-1877). Admin settings sections are
 // in-page state (not routes), so ordinary entries report their key through
 // onSelect; the Account entries are real routes and render as router Links.
 
@@ -36,6 +39,7 @@ export type SettingsNavKey =
   | "modules"
   | "themeSources"
   | "modRegistries"
+  | "dnsZones"
   | "notifications"
   | "telemetry"
   | "updates"
@@ -67,6 +71,7 @@ const navMessages = defineMessages({
   modules: { id: "web.components.ui.settings_nav.module_sources", defaultMessage: "Module sources", description: "Settings nav: label of the Module sources settings section" },
   themeSources: { id: "web.components.ui.settings_nav.theme_sources", defaultMessage: "Theme sources", description: "Settings nav: label of the Theme sources settings page (admins with themes:manage)" },
   modRegistries: { id: "web.components.ui.settings_nav.mod_registries", defaultMessage: "Mod registries", description: "Settings nav: label of the Mod registries settings section" },
+  dnsZones: { id: "web.components.ui.settings_nav.dns_zones", defaultMessage: "DNS zones", description: "Settings nav: label of the DNS zones settings section (administrators)" },
   notifications: { id: "web.components.ui.settings_nav.notifications", defaultMessage: "Notifications", description: "Settings nav: label of the Notifications settings section" },
   telemetry: { id: "web.components.ui.settings_nav.telemetry", defaultMessage: "Telemetry", description: "Settings nav: label of the Telemetry settings section" },
   updates: { id: "web.components.ui.settings_nav.updates", defaultMessage: "Updates", description: "Settings nav: label of the Updates settings section" },
@@ -87,6 +92,7 @@ const serverItems: NavItem[] = [
   { key: "modules",       label: navMessages.modules,       icon: Boxes },
   { key: "themeSources",  label: navMessages.themeSources,  icon: Layers },
   { key: "modRegistries", label: navMessages.modRegistries, icon: Key },
+  { key: "dnsZones",      label: navMessages.dnsZones,      icon: Globe },
   { key: "notifications", label: navMessages.notifications, icon: Bell },
   { key: "telemetry",     label: navMessages.telemetry,     icon: Activity },
   { key: "updates",       label: navMessages.updates,       icon: RefreshCcw },
@@ -105,6 +111,7 @@ export function SettingsNav({
   onSelect,
   showAdminSections,
   showThemeSources = false,
+  showDnsZones = true,
 }: {
   active?: SettingsNavKey;
   onSelect: (key: SettingsSectionKey) => void;
@@ -112,12 +119,16 @@ export function SettingsNav({
   showAdminSections: boolean;
   /** true (themes:manage) lists the Theme sources entry in the Server group, with or without showAdminSections. */
   showThemeSources?: boolean;
+  /** false hides DNS zones, which needs the admin wildcard ("*") on a cluster, not config:manage alone. */
+  showDnsZones?: boolean;
 }) {
   const intl = useOptionalIntl();
   // Theme sources follows themes:manage only; the other Server entries follow config:manage.
-  const visibleServerItems = serverItems.filter((item) =>
-    item.key === "themeSources" ? showThemeSources : showAdminSections,
-  );
+  const visibleServerItems = serverItems.filter((item) => {
+    if (item.key === "themeSources") return showThemeSources;
+    if (item.key === "dnsZones") return showAdminSections && showDnsZones;
+    return showAdminSections;
+  });
   const renderItem = ({ key, label, icon: Icon }: NavItem) =>
     isRouted(key) ? (
       <Link key={key} to={routeByKey[key]} className={itemClass(active === key)} aria-current={active === key ? "page" : undefined}>

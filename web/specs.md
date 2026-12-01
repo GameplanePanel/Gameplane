@@ -1294,6 +1294,17 @@ openEventStream(opts: EventStreamOptions)
 7. **Operator is authoritative** — business logic lives in the operator; the dashboard is a pure view layer
 8. **Generic, template-driven rendering** — Game configuration (Create Server steps, Settings tab) and status (Overview metrics) render via the template's declared schema (`spec.configSchema`, `spec.capabilities.status.metrics`, etc.), with no per-game branching; the surface works identically for every game type (FR-024). The Create wizard's Configure step and Settings > Game configuration share one field renderer, `ConfigFields` (`web/src/components/server/ConfigFields.tsx`)
 
+## DNS zones and server DNS records (spec 046)
+
+Admin screens for the DNS layer and the server's DNS card. Code: `src/components/dns/`, `src/routes/DnsZoneDetail.tsx`. Every `/dns` route needs the admin wildcard (`*`) on the target cluster; the API enforces it per cluster.
+
+- **Admin settings > DNS zones** (`?section=dnsZones` deep link): `ZoneList` asks `GET /dns/zones` on every cluster the user administers and lists the zones together. It shows a loading state, an empty state, a "DNS is off" state when every cluster answers 404, and one failure row per cluster whose request failed; a failed refresh keeps the cached rows and still shows its failure row. Row actions: view details, edit, pause or resume changes, disconnect. The nav entry is shown only to users who hold `*` on some cluster, because `config:manage` alone cannot use the section.
+- **Add, edit and disconnect dialogs**: add takes the zone, kind (Provider or Hosted), provider credentials or hosted settings, default TTL and target clusters. Edit sends the default TTL, credentials only when typed (all fields of the provider, or none), and the hosted block only when it differs from what the dialog loaded, so a TTL-only save never overwrites hosted settings changed meanwhile. Disconnect asks whether to keep the published records.
+- **Hosted settings form** (`HostedZoneFields`): SOA defaults refresh 3600, retry 600, expire 1209600, minimum 300; each is a whole number, refresh, retry and expire at least 1, minimum at least 0. Up to 16 name servers and 16 secondaries (the API limits). Blank rows are dropped; a secondary row with only one of address or TSIG secret reference blocks the save.
+- **Zone detail** (`/admin/dns-zones/$name?cluster=`): summary, state and message, hosted settings, and for hosted zones the record table. The table is keyed by cluster and zone, so an open record editor never carries over to another zone. The breadcrumb label comes from the cached zone (`AppLayout`).
+- **Hosted records**: add, edit and delete records of the zone's Admin record set; server-owned rows are read-only and show the owning server. A blank TTL means the zone default (on an edit the dialog sends the default, because the API reads 0 as "keep"). Zone-file import reads one file of at most 1 MiB, ignores a read that finishes after a newer selection, and shows the parsed, ignored and rejected counts.
+- **Server > Settings > Networking**: the "Publish to DNS" switch writes `spec.networking.dns.publish` (on unless set to false); the DNS records card lists the server's observed records with state, reason and zone, and the handover note when a record already exists.
+
 ## Dependencies
 
 **Runtime:**
