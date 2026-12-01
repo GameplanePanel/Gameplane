@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft (open decisions OD-1 to OD-3 in `OPEN-DECISIONS.md` are not settled yet)
+**Status**: Draft (all open decisions OD-1 to OD-3 settled 2026-12-01, see `OPEN-DECISIONS.md`)
 
 **Input**: Security re-review finding F10 (2026-12-01), "Multi-volume restore is not atomic": `copyVolumes()` in `agent/internal/archive/copy.go` replaces volumes one after another, so when volume A is restored and volume B then fails, A holds restored data while B holds the original data, a game state that never existed. The reviewer recommends checking every target volume before changing any of them and, "for stronger guarantees, staged restoration or recoverable snapshots before destructive copying". valgul chose "Also add a safety copy now" on 2026-12-01. The preflight half is handled by the thread "Fix findings from security re-review" (branch `fix/rereview-f10-f13`); this spec covers only the safety copy.
 
@@ -55,13 +55,13 @@ The node running the copy dies halfway through a volume (or the copy pod is evic
 **Acceptance Scenarios**:
 
 1. **Given** a copy that stops partway through a volume, **When** the operator sees the copy did not finish, **Then** every volume the copy touched is put back to its pre-restore contents before the restore ends.
-2. **Given** a roll-back that cannot finish, **When** the operator gives up, **Then** what happens follows OD-2, the server stays stopped and the status says plainly which volumes may be partly replaced and where the old data is.
+2. **Given** a roll-back that cannot finish, **When** the operator gives up, **Then** what happens follows OD-2, the server stays stopped and the status says plainly which volumes may be partly replaced and names the kept volume holding the old data (OD-2 A).
 
 ---
 
 ### User Story 3 - The user knows what is at stake before confirming (Priority: P2)
 
-Before confirming an upload restore, the dashboard tells the user the old data is kept until every volume is restored and put back if anything fails, instead of today's warning that a failure can leave data partly replaced. If a safety copy cannot be made (OD-1), the dashboard says so before the server stops.
+Before confirming an upload restore, the dashboard tells the user the old data is kept until every volume is restored and put back if anything fails, instead of today's warning that a failure can leave data partly replaced. If a safety copy cannot be made, the dashboard says so before the server stops.
 
 **Why this priority**: The spec 041 warning becomes wrong once this ships; the text must match the behaviour.
 
@@ -75,10 +75,10 @@ Before confirming an upload restore, the dashboard tells the user the old data i
 ### Edge Cases
 
 - The safety copy itself fails (no room, I/O error): the restore is refused before any server volume is changed, the server is resumed as it is today for a pre-copy failure, and the reason is shown.
-- Roll-back fails too (disk broken, node gone again): OD-2.
+- Roll-back fails too (disk broken, node gone again): retried up to 3 times, then the old data is kept 7 days on the staging volume (OD-2 A).
 - Operator restarts during copy or roll-back: on restart it continues the roll-back from status, never deletes the safety copy while a volume may still need it.
 - The user deletes the Restore while a roll-back is running: the roll-back still finishes (or the safety copy is kept per OD-2) before the safety copy is removed.
-- A server with a backup destination: spec 049 also takes its safety backup first (OD-3 says whether both run).
+- A server with a backup destination: spec 049 also takes its safety backup, and the local safety copy still runs (OD-3 A).
 - A plain archive with the top folder dropped (spec 041 FR-010a) is a one-volume copy; it gets the same safety copy.
 - Volume contents changed by something else between the safety copy and roll-back: impossible while the server is fenced and suspended; the spec relies on the existing fence.
 - Files the copy worker cannot read on the old volume (owned by another user, mode 000): the safety copy must still capture them, or refuse the restore before any volume changes; never silently skip them.
@@ -87,15 +87,15 @@ Before confirming an upload restore, the dashboard tells the user the old data i
 
 ### Functional Requirements
 
-- **FR-001**: Before any server volume is emptied or written, the panel MUST make a complete safety copy of the current contents of every volume the restore will change (OD-1 says where), keeping file contents, modes, symlinks and modification times as `copyVolume` keeps them today.
+- **FR-001**: Before any server volume is emptied or written, the panel MUST make a complete safety copy of the current contents of every volume the restore will change on the upload's temporary staging volume (OD-1 A), which MUST be sized for the upload, its unpacked content and the server's volumes, keeping file contents, modes, symlinks and modification times as `copyVolume` keeps them today.
 - **FR-002**: If the safety copy cannot be made complete for every target volume, the restore MUST end Failed before any server volume changes, with a plain reason, and the server MUST be resumed as for any other pre-copy failure.
 - **FR-003**: If copying any volume fails, or the copy stops before reporting success for every volume, the panel MUST put back the pre-restore contents of every volume the copy touched, including the one that failed, before the restore ends.
 - **FR-004**: After a successful roll-back, the restore MUST end Failed with a message naming the failed volume and reason and saying that the server's data was put back as it was; the server MUST be left as spec 041 leaves it after a failure.
 - **FR-005**: Roll-back progress MUST be recorded in the Restore status so an operator restart or a new copy pod continues it, and the safety copy MUST NOT be removed while any volume may still need it.
-- **FR-006**: When a roll-back cannot finish, the panel MUST follow OD-2, keep the server stopped, and say in status and in the dashboard which volumes may be partly replaced and where the old data is kept.
+- **FR-006**: When a roll-back fails, the operator MUST retry it up to 3 times a few minutes apart (OD-2 A). If it still fails, the restore MUST end Failed, the server MUST stay stopped, the staging volume holding the old data MUST be kept for 7 days and then removed, and the panel MUST say in status and in the dashboard which volumes may be partly replaced and where the old data is kept.
 - **FR-007**: After every volume is copied, the safety copy MUST be removed when the restore ends, and the staging volume MUST still be deleted at the end of the restore as spec 041 FR-014 requires (except where OD-2 keeps it).
 - **FR-008**: The restore warning on the upload review step MUST be changed to describe the new behaviour (story 3); spec 041 FR-014's "data may be partly replaced" text MUST be updated in spec 041 and in the language pack.
-- **FR-009**: Interaction with spec 049's safety backup MUST follow OD-3.
+- **FR-009**: When the server has a backup destination, both protections MUST run (OD-3 A): spec 049's safety backup (subject to its own chart setting) and this spec's local safety copy. Neither replaces the other.
 - **FR-010**: The safety copy and roll-back MUST keep every spec 041 path guarantee: no entry is followed out of its volume, no absolute or escaping symlink is created, all filesystem access goes through root-scoped handles.
 - **FR-011**: Taking the safety copy, rolling back and removing it MUST be written to the Restore's events and status; the audit log entry for the restore (spec 041 FR-016) MUST record whether a roll-back happened.
 

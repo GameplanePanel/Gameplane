@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,5 +31,5 @@
 
 ## Notes
 
-- The spec has no inline markers; the three open choices are OD-1 to OD-3 in `OPEN-DECISIONS.md`, asked as decision cards. The box above is ticked once all three are settled.
+- The spec has no inline markers; the three open choices are OD-1 to OD-3 in `OPEN-DECISIONS.md`, asked as decision cards and all settled by valgul on 2026-12-01.
 - Background names code paths (`copy.go`, `copyVolume`) only to describe the finding being fixed; requirements stay behavioural.
