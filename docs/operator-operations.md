@@ -416,3 +416,34 @@ Helm values: `backups.maxUploadSize`, `backups.uploadStagingStorageClass`,
 `--backup-upload-staging-storage-class`, `--backup-export-ttl`. The BackupExport
 CRD is `backupexports.gameplane.local` (short name `bkx`); see
 `operator/specs.md` and `api/specs.md` for the contracts.
+
+## Re-attach retained data
+
+A GameServer controls its `<server>-data` claim, and deleting the server lets
+Kubernetes garbage-collect that claim. A claim that survives (the server was
+deleted with `--cascade=orphan`, the claim was created by hand, or a tool
+restored it) has no controller. The operator does not adopt it silently,
+because adoption would make the claim disappear with the server.
+
+When you create a GameServer named `smp` and an unowned `smp-data` already
+exists, the server stays `Pending`. Its `Ready` condition is `False` with
+reason `DataClaimNotOwned`, a Warning event of the same reason names the
+claim, and the operator leaves the claim unchanged. Choose one:
+
+- Reuse the data. Annotate the claim with the exact server name, then wait up
+  to 15 seconds:
+
+  ```sh
+  kubectl annotate pvc smp-data gameplane.local/reattach-to=smp
+  ```
+
+  The operator makes the server the claim's controller and emits a
+  `DataClaimReattached` event. From then on the claim is deleted with the
+  server again. A value that names another server is refused; so is a claim
+  controlled by another owner or already being deleted.
+- Start empty. Delete or rename the old claim.
+
+The claim keeps its original size and storage class; the server's
+`spec.storage` is not applied to an existing claim. Servers created by a
+volume-snapshot Restore are unaffected: they follow the Restore's own claim
+checks.

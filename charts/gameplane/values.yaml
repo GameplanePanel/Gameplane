@@ -343,8 +343,13 @@ api:
     # database regardless; this just mirrors them to the log pipeline.
     stdout: false
     # Outbound webhook push sink. When url is set, the API POSTs each audit
-    # event as JSON to it (best-effort, non-blocking — events always land in
-    # the database regardless). Point it at any HTTP/JSON receiver: a log
+    # event as JSON to it, in order, and retries until the receiver accepts
+    # it: an outage or an API restart delays events, it does not lose them.
+    # Delivery never blocks a request. An event can arrive twice after a
+    # restart, so each one carries its row "id" and "hash" (also sent as the
+    # Idempotency-Key header) for the receiver to drop repeats. Events removed
+    # by api.audit.retentionDays before the receiver came back are counted as
+    # dropped. Point it at any HTTPS/JSON receiver: a log
     # aggregator (Loki push, Splunk HEC, Vector), a SIEM, or the bundled
     # audit-syslog bridge (see syslogBridge below).
     webhook:

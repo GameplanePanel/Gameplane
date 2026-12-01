@@ -55,9 +55,11 @@ ordinary issues. Examples:
   container is not a sandbox for hostile code;
 - the audit hash chain is not keyed, so it does not stop someone who can
   already write to the database;
-- module signature verification, strict network policies and tenant isolation
-  are optional and off by default (see
-  [hardened multi-tenant hosting](docs/hardened-multi-tenant.md));
+- strict network policies and tenant isolation are optional and off by
+  default (see [hardened multi-tenant hosting](docs/hardened-multi-tenant.md));
+- signature verification is on by default for the official module and theme
+  catalogs only; a module or theme source you add yourself is verified only
+  when you configure it;
 - the public telemetry receiver accepts unauthenticated reports by design.
 
 Out of scope: vulnerabilities in a game server or a third-party game image
