@@ -138,13 +138,17 @@ suspended server still scales down; `gameserver_workload_guards.go`):
   tunnel or sentinel account) or one labelled
   `app.kubernetes.io/managed-by: Helm` (chart component accounts). A missing
   account is left to the StatefulSet controller.
-- **Image override** (`validateImageOverride`): with
-  `--allowed-image-registry` set (repeatable; Helm
-  `operator.allowedImageRegistries`), `spec.image` must sit under one of the
-  registry hosts or host/path prefixes, on a path boundary, with Docker Hub
-  short names expanded (`itzg/x` is `docker.io/itzg/x`). Unset leaves the
-  override open. Template and version images are module-controlled and not
-  checked.
+- **Image allowlist** (`validateImageOverride`, `validateTemplateImages`):
+  with `--allowed-image-registry` set (repeatable; Helm
+  `operator.allowedImageRegistries`), every image taken from user-writable
+  data must sit under one of the registry hosts or host/path prefixes, on a
+  path boundary, with Docker Hub short names expanded (`itzg/x` is
+  `docker.io/itzg/x`): `spec.image`, and (when `spec.image` is empty) the
+  selected version's image or the GameTemplate `spec.image` that the game
+  container would run, plus `spec.agent.image` of the template. A refusal is a
+  `workloadPolicyRejection`, reported like the other guards. Unset leaves
+  every image open. Images from operator settings (default agent, config-init,
+  sentinel, tunnel, capture, restic) are not checked.
 
 The API already limits `spec.serviceAccountName` and `spec.image` to
 administrators; the last two guards are the operator's own defence in depth.

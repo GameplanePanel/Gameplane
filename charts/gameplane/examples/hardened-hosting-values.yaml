@@ -19,10 +19,10 @@ podSecurity:
 operator:
   # One pre-provisioned namespace per tenant, each with its own quota.
   gameNamespaces: [tenant-a, tenant-b]
-  # Registries an admin's GameServer image override may pull from. Empty (the
-  # default) allows any registry. Template images are set by the module; for
-  # the official catalog they are covered by module signature verification,
-  # and a third-party module source is trusted as configured.
+  # Registries the game and agent images of a GameServer may pull from: an
+  # admin's image override and the template, version and template agent
+  # images. Empty (the default) allows any registry. Keep the registries of
+  # every module source you use on this list, or its servers are refused.
   allowedImageRegistries:
     - ghcr.io/gameplanepanel
     - docker.io/itzg
