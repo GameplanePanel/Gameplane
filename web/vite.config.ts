@@ -93,9 +93,9 @@ function cspHeader(): Plugin {
 }
 
 // dropMockWorker removes public/mockServiceWorker.js from production builds.
-// Only the E2E mock mode and the website demo build (--mode demo, a static
-// site with no API behind it) (`vite --mode mock`, served by the dev server, which
-// reads public/ directly) registers it; a production image that still served
+// Only the E2E mock mode (`vite --mode mock`, served by the dev server, which
+// reads public/ directly) and the website demo build (`--mode demo`, a static
+// site with no API behind it) register it; a production image that still served
 // it would hand any script on the dashboard origin a ready-made service
 // worker that answers the dashboard's own requests and outlives the page.
 function dropMockWorker(): Plugin {
