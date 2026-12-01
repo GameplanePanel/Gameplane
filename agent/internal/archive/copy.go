@@ -192,43 +192,25 @@ func copyVolume(src, dst string) error {
 	return v.replace()
 }
 
-// openVolume opens the staged volume src and the target mount dst and checks
-// both are directories. It changes nothing.
+// openVolume opens the staged volume src and the target mount dst, both of
+// which must be directories. It changes nothing.
 func openVolume(src, dst string) (*preparedVolume, error) {
 	// os.OpenRoot follows a symlink at the top level; refuse one explicitly so a
 	// staged volume folder can never be redirected elsewhere.
 	if li, err := os.Lstat(src); err == nil && li.Mode()&fs.ModeSymlink != 0 {
 		return nil, errors.New("staged volume is a symlink")
 	}
+	// os.OpenRoot refuses a path that is not a directory.
 	srcRoot, err := os.OpenRoot(src)
 	if err != nil {
 		return nil, fmt.Errorf("staged volume: %w", err)
-	}
-	si, err := srcRoot.Stat(".")
-	if err != nil {
-		_ = srcRoot.Close()
-		return nil, fmt.Errorf("staged volume: %w", err)
-	}
-	if !si.IsDir() {
-		_ = srcRoot.Close()
-		return nil, errors.New("staged volume is not a directory")
 	}
 	dstRoot, err := os.OpenRoot(dst)
 	if err != nil {
 		_ = srcRoot.Close()
 		return nil, fmt.Errorf("target mount: %w", err)
 	}
-	v := &preparedVolume{dst: dst, srcRoot: srcRoot, dstRoot: dstRoot}
-	di, err := dstRoot.Stat(".")
-	if err != nil {
-		v.close()
-		return nil, fmt.Errorf("target mount: %w", err)
-	}
-	if !di.IsDir() {
-		v.close()
-		return nil, errors.New("target mount is not a directory")
-	}
-	return v, nil
+	return &preparedVolume{dst: dst, srcRoot: srcRoot, dstRoot: dstRoot}, nil
 }
 
 // replace empties the target mount and copies the staged tree into it.
@@ -351,40 +333,34 @@ type filesystemUse struct {
 // other writers during the copy are not visible here, so the copy can still run
 // out of space; this check refuses every restore that cannot fit.
 func preflightVolumes(vols []*preparedVolume) error {
-	byFS := map[string]*filesystemUse{}
+	byFS := map[uint64]*filesystemUse{}
 	var order []*filesystemUse
 	for _, v := range vols {
 		need, err := measureVolume(v.srcRoot, v.dst)
 		if err != nil {
 			return v.wrap(err)
 		}
-		freedBlocks, freedIn, err := measureTarget(v.dstRoot, int64(need.st.Bsize))
+		freed, err := measureTarget(v.dstRoot, int64(need.st.Bsize))
 		if err != nil {
 			return v.wrap(err)
 		}
-		key := fmt.Sprint(need.st.Fsid)
-		if need.st.Fsid == (unix.Fsid{}) {
-			// No filesystem ID: never merge with another target.
-			key = "path:" + v.dst
-		}
-		use, ok := byFS[key]
+		use, ok := byFS[freed.dev]
 		if !ok {
 			use = &filesystemUse{st: need.st}
-			byFS[key] = use
+			byFS[freed.dev] = use
 			order = append(order, use)
 		}
 		use.names = append(use.names, v.name)
 		use.need += need.blocks
 		use.entries += need.entries
-		use.freedBlocks += freedBlocks
-		use.freedIn += freedIn
+		use.freedBlocks += freed.blocks
+		use.freedIn += freed.inodes
 	}
+	errs := make([]error, 0, len(order))
 	for _, use := range order {
-		if err := checkUsable(use); err != nil {
-			return err
-		}
+		errs = append(errs, checkUsable(use))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // wrap names the volume in err when it has a name (copyVolumes), and returns
@@ -415,48 +391,60 @@ func checkUsable(use *filesystemUse) error {
 	return nil
 }
 
+// targetUse is what clearing a target mount frees, and the device of the
+// filesystem that holds it (targets on one device share its free space).
+type targetUse struct {
+	dev            uint64
+	blocks, inodes uint64
+}
+
 // measureTarget returns what clearDir frees on the target mount: its entries'
 // allocated blocks, in blocks of bsize bytes rounded down, and their inodes. A
-// hard-linked inode counts once. The filesystem's own lost+found at the root is
-// not counted, since it is not game data and is left in place.
-func measureTarget(dst *os.Root, bsize int64) (blocks, inodes uint64, err error) {
+// hard-linked inode counts once, and an entry that cannot be read counts as
+// freeing nothing. The filesystem's own lost+found at the root is not counted,
+// since it is not game data and is left in place.
+func measureTarget(dst *os.Root, bsize int64) (targetUse, error) {
 	if bsize <= 0 {
-		return 0, 0, errors.New("target mount reports no block size")
+		return targetUse{}, errors.New("target mount reports no block size")
 	}
+	var use targetUse
 	seen := map[uint64]bool{}
 	var allocated uint64
-	err = fs.WalkDir(dst.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(dst.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
-		}
-		if rel == "." {
-			return nil
 		}
 		if rel == "lost+found" && d.IsDir() {
 			return fs.SkipDir
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		sys, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			return nil
-		}
-		if seen[sys.Ino] {
-			return nil
-		}
-		seen[sys.Ino] = true
-		inodes++
-		if sys.Blocks > 0 {
-			allocated += uint64(sys.Blocks) * 512
+		sys := statOf(d)
+		switch {
+		case sys == nil:
+		case rel == ".":
+			use.dev = sys.Dev
+		case !seen[sys.Ino]:
+			seen[sys.Ino] = true
+			use.inodes++
+			if sys.Blocks > 0 {
+				allocated += uint64(sys.Blocks) * 512
+			}
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, 0, fmt.Errorf("measure target mount: %w", err)
+		return targetUse{}, fmt.Errorf("measure target mount: %w", err)
 	}
-	return allocated / uint64(bsize), inodes, nil
+	use.blocks = allocated / uint64(bsize)
+	return use, nil
+}
+
+// statOf returns the raw stat of d, or nil when it cannot be read.
+func statOf(d fs.DirEntry) *syscall.Stat_t {
+	var sys *syscall.Stat_t
+	if info, err := d.Info(); err == nil {
+		sys, _ = info.Sys().(*syscall.Stat_t)
+	}
+	return sys
 }
 
 // measureStaged returns the blocks of bsize bytes and the entries (below the
