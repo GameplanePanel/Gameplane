@@ -43,6 +43,8 @@ func TestCheckMarkup(t *testing.T) {
 		{name: "numeric entity", raw: "&#39;", want: "contains an HTML entity"},
 		{name: "javascript link", raw: "<link>JavaScript:alert(1)</link>", want: "contains a javascript: link"},
 		{name: "script tag", raw: "x '<script>'", want: "contains a script tag"},
+		{name: "script tag split by quoting", raw: "x '<'script>alert(1)'<'/script>", want: "contains a script tag"},
+		{name: "quoted angle brackets as text", raw: "{username}+'<'server'>'", want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

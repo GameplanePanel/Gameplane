@@ -4,8 +4,14 @@
 package kubeconfig
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
 
+	"github.com/GameplanePanel/gameplane/netguard"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -14,6 +20,10 @@ import (
 // RESTConfig parses a remote kubeconfig without allowing credentials from the
 // host filesystem or authentication plugins. All entries are checked, including
 // entries outside the current context, before client-go builds a REST config.
+// A kubeconfig that names its own proxy or a cloud metadata endpoint is
+// refused, and the returned config dials through netguard.IsAllowed, so a
+// server name that resolves to a link-local or metadata address is refused
+// when connecting. Private and loopback addresses stay reachable.
 func RESTConfig(data []byte) (*rest.Config, error) {
 	// Load only decodes the supplied bytes; unlike ClientConfig, it does not
 	// read token files or prepare executable authentication.
@@ -24,11 +34,64 @@ func RESTConfig(data []byte) (*rest.Config, error) {
 	if err := validateEmbeddedCredentials(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateDestinations(cfg); err != nil {
+		return nil, err
+	}
 	result, err := clientcmd.NewNonInteractiveClientConfig(*cfg, "", &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 	if err != nil {
 		return nil, fmt.Errorf("build kubeconfig client: %w", err)
 	}
+	result.Dial = guardedDial
+	// Ignore HTTPS_PROXY and friends from the process environment as well:
+	// a proxy would make the guarded dial reach the proxy, not the server.
+	result.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 	return result, nil
+}
+
+// validateDestinations refuses, for every cluster entry, a kubeconfig-chosen
+// proxy and a server that is a metadata hostname or a literal address the
+// operator policy blocks. Names are checked again, by address, when dialing.
+func validateDestinations(cfg *clientcmdapi.Config) error {
+	for _, cluster := range cfg.Clusters {
+		if cluster == nil {
+			continue
+		}
+		if cluster.ProxyURL != "" {
+			return unsupportedField("proxy-url")
+		}
+		u, err := url.Parse(cluster.Server)
+		if err != nil {
+			// client-go reports a malformed server itself; never echo the value.
+			continue
+		}
+		host := u.Hostname()
+		if netguard.HostIsMetadata(host) {
+			return netguard.ErrBlockedAddr
+		}
+		if ip := net.ParseIP(host); ip != nil && !netguard.IsAllowed(ip) {
+			return netguard.ErrBlockedAddr
+		}
+	}
+	return nil
+}
+
+// guardedDial is the dial hook of every remote-cluster client: it refuses
+// metadata hostnames, then checks the resolved address at connect time.
+func guardedDial(ctx context.Context, network, address string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("split remote cluster address: %w", err)
+	}
+	if netguard.HostIsMetadata(host) {
+		return nil, netguard.ErrBlockedAddr
+	}
+	dialer := netguard.Dialer(30*time.Second, netguard.IsAllowed)
+	dialer.KeepAlive = 30 * time.Second
+	conn, err := dialer.DialContext(ctx, network, address)
+	if err != nil {
+		return nil, fmt.Errorf("dial remote cluster: %w", err)
+	}
+	return conn, nil
 }
 
 func validateEmbeddedCredentials(cfg *clientcmdapi.Config) error {
@@ -55,6 +118,10 @@ func validateEmbeddedCredentials(cfg *clientcmdapi.Config) error {
 		}
 	}
 	return nil
+}
+
+func unsupportedField(field string) error {
+	return fmt.Errorf("kubeconfig field %s is not supported", field)
 }
 
 func unsupportedCredential(field string) error {

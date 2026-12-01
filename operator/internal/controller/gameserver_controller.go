@@ -2820,7 +2820,10 @@ func buildConfigInitContainer(image string, tmpl *gameplanev1alpha1.GameTemplate
 func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.GameTemplate, fsGroup *int64, defaults ...*corev1.ResourceRequirements) corev1.Container {
 	image = configInitImageOrDefault(image)
 	mountPath := effectiveMountPath(tmpl)
-	cpCmd := "cp -RL " + configFilesStagingPath + "/* '" + mountPath + "/'"
+	// The mount path comes from the template, so it is quoted for the shell:
+	// a path holding a single quote must stay one word, never end the quoting.
+	dest := shellSingleQuote(mountPath + "/")
+	cpCmd := "cp -RL " + configFilesStagingPath + "/* " + dest
 	var security *corev1.SecurityContext
 
 	// Newly created files must inherit the declared shared group even on
@@ -2833,7 +2836,7 @@ func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.Game
 		// root-owned, shared-group-writable file, but cannot chmod that file.
 		// Inspect the current group/mode before mutating so repeat starts and
 		// profile upgrades do not require ownership of already-correct files.
-		cpCmd += fmt.Sprintf(" && cd %s && find ./* -follow \\( -type f -o -type d \\) | while IFS= read -r p; do dest='%s/'\"$p\"; group=$(stat -c %%g \"$dest\") || exit 1; [ \"$group\" = %d ] || chgrp %d \"$dest\" || exit 1; mode=$(stat -c %%a \"$dest\") || exit 1; [ $((0$mode & 0020)) -ne 0 ] || chmod g+w \"$dest\" || exit 1; done", configFilesStagingPath, mountPath, group, group)
+		cpCmd += fmt.Sprintf(" && cd %s && find ./* -follow \\( -type f -o -type d \\) | while IFS= read -r p; do dest=%s\"$p\"; group=$(stat -c %%g \"$dest\") || exit 1; [ \"$group\" = %d ] || chgrp %d \"$dest\" || exit 1; mode=$(stat -c %%a \"$dest\") || exit 1; [ $((0$mode & 0020)) -ne 0 ] || chmod g+w \"$dest\" || exit 1; done", configFilesStagingPath, dest, group, group)
 	}
 
 	return corev1.Container{
@@ -2850,6 +2853,12 @@ func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.Game
 			{Name: "data", MountPath: mountPath},
 		},
 	}
+}
+
+// shellSingleQuote returns s as one single-quoted POSIX shell word. A single
+// quote inside s closes the quoting, adds an escaped quote and reopens it.
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Each explicit request or limit overrides that resource's template value.
