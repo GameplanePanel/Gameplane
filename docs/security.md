@@ -912,6 +912,77 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   the game and other writers on the volume are not counted, and storage quotas
   are not visible to the agent. Idle sessions close after `sftp.idleTimeout`.
 
+## DNS layer (spec 046, optional)
+
+The DNS layer (`dns.enabled`, off by default; see [dns.md](dns.md)) holds
+credentials for your DNS providers and can serve your zones, so it is built so
+that the part that talks to the network holds the secrets and the part that
+decides does not.
+
+- **Provider credentials.** Each provider zone has one Secret in the DNS
+  namespace, labelled `gameplane.io/dns-credentials=<provider>`.
+  The API writes it when an admin adds a zone and replaces its whole data on a
+  credential change. No route returns a value: the API and the dashboard only
+  report whether the credentials are set, error messages name a key and never a
+  value, and the audit log records names, kinds and counts only. Disconnecting a
+  zone keeps its Secret.
+- **Who can read them.** Only the managers. Each enabled manager is its own
+  Deployment with its own ServiceAccount, with a Role that can `get` Secrets in
+  the DNS namespace and nothing else cluster-wide except reading `DNSZone`
+  objects. The hub's ServiceAccount has no rule on Secrets. RBAC cannot
+  filter by label or by a name that is unknown at install time, so a manager
+  can read every Secret in the DNS namespace, refuses one without its
+  provider's label, and reads only the Secret a zone names, through an uncached
+  reader that never lists or watches. The DNS namespace is
+  `<control-plane namespace>-dns` (by default `<release namespace>-credentials-dns`).
+  The chart creates it, keeps it on uninstall and refuses to use a name Gameplane
+  uses for anything else, so it holds DNS Secrets only and a manager never
+  reaches the API's own credentials. The native API can create, read, update and
+  delete Secrets there by name, and never lists them. The Admin record set of
+  hosted zones stays in the control-plane namespace.
+- **Credentials stay in the manager.** A manager never sends a credential to the
+  hub, and no response or log line it writes holds one. The hub learns only the
+  outcome of each call.
+- **TSIG keys.** A hosted zone's secondaries each have a TSIG key in a Secret
+  you create, labelled `gameplane.io/dns-credentials=zone`. The API never
+  creates, returns or edits a key. Only `hmac-sha256` is accepted. The zone
+  manager answers only SOA, AXFR and IXFR, only when the request is signed with
+  a verified key, and only from a source address inside the allowed secondary's
+  CIDR with that secondary's own key. Anything else is refused and logged with
+  the source, name, type and reason. It never answers public queries, and AXFR
+  over UDP is refused. Port 53 is open to any source at the network layer,
+  because the secondaries' addresses are not known to the chart. These in-process
+  checks are the access control, so list each secondary as a single `/32` or
+  `/128` and give each its own key. To rotate a key, replace the Secret (the
+  zone manager reloads keys every 30 seconds) and update the secondary.
+- **mTLS between the hub and the managers.** The hub calls each manager over
+  HTTPS on port 8443 with TLS 1.3 and a client certificate. The chart generates
+  a CA (`gameplane-dns-ca`) at install time and reuses it on upgrade. A manager
+  accepts only a client certificate whose common name is `gameplane-dns-hub`,
+  and the hub verifies each manager's certificate against its Service name. DNS
+  pods mount only their own certificate, key and the CA certificate. The CA key
+  stays in a Secret no DNS pod mounts.
+- **HTTPS everywhere, no plain HTTP.** The hub's metrics are served over HTTPS
+  with its own certificate, and the hub's health endpoint is off. The API never
+  calls a manager. It only reads and writes Kubernetes objects. The kubelet
+  probes of the hub and of every manager are TCP checks of their HTTPS port
+  (8443), so nothing in the layer listens for plain HTTP.
+- **Network policies.** With `networkPolicies.enabled`, the hub reaches only
+  the managers' port 8443, and a manager accepts connections on that port only
+  from the hub and the kubelet. Besides cluster DNS and the Kubernetes API, the
+  Cloudflare, OVH and Hetzner managers can dial only public addresses on port
+  443, and the RFC 2136 manager can dial the ports in
+  `dns.managers.rfc2136.ports`. Only the zone manager accepts traffic from
+  anywhere, and only on its DNS port.
+- **Pods.** The hub and every manager run as a non-root user with a read-only
+  root filesystem, no added capabilities and the runtime default seccomp
+  profile.
+- **Admins only, audited.** Zone and record routes need the administrator role
+  on the target cluster. Zone and record changes are written to the audit log.
+- **Never overwrite what is not ours.** Gameplane changes or deletes only
+  records whose ownership marker names this cluster and server. See
+  [ownership](dns.md#ownership-and-what-gameplane-will-not-overwrite).
+
 ## Runtime mod installs (agent)
 
 Separately from the module supply chain above, a running server can install
@@ -1467,6 +1538,13 @@ Secrets Gameplane reads or creates, by convention:
   `gameplane.local/notification-sink=true` in the API credentials namespace
   (user-supplied; referenced by name from Admin Settings → Notifications, read
   by the API at delivery time — see [notifications](notifications.md)).
+- DNS provider credentials and TSIG keys: Secrets labelled
+  `gameplane.io/dns-credentials=<provider>` (`cloudflare`, `ovh`, `hetzner`,
+  `rfc2136`) or `gameplane.io/dns-credentials=zone` (TSIG keys), in the
+  DNS namespace (`<control-plane namespace>-dns`). The API writes provider
+  credentials when an admin
+  adds a zone; you create TSIG keys. Only the DNS managers read them. See
+  [DNS layer](#dns-layer-spec-046-optional).
 - telemetry receiver credentials — `api.telemetry.receiver.dashboard.tokenSecretRef`
   (dashboard and `/metrics` token, at least 32 characters) and `api.telemetry.receiver.pepperSecretRef`
   (install-ID pepper), both user-supplied and injected as env vars

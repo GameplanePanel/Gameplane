@@ -390,6 +390,8 @@ export interface GameTemplate {
       advertise: boolean;
       wakeProtocol?: "minecraft" | "terraria" | "generic" | "none";
     }>;
+    // DNS SRV records published for servers of this template (spec 046).
+    srv?: GameTemplateSRV[];
     logPath?: string;
     consoleMode?: "rcon" | "pty" | "none";
     // authentication: whether the console requires a password (default true).
@@ -513,6 +515,22 @@ export interface GameServerNetworking {
   // operator-side, not by the CRD.
   address?: string;
   tunnel?: GameServerTunnel;
+  // DNS publication for this server (spec 046). Absent means publish: true.
+  dns?: GameServerDNS;
+}
+
+// One template port's public address and port, when a router or edge forwards
+// traffic to the server (spec 046). Wins over the address the operator derives.
+export interface DNSPublicMapping {
+  port: string;
+  address: string;
+  publicPort: number;
+}
+
+export interface GameServerDNS {
+  // false stops Gameplane writing this server's records. Absent means true.
+  publish?: boolean;
+  publicMappings?: DNSPublicMapping[];
 }
 
 export interface GameServerStorage {
@@ -739,6 +757,9 @@ export interface GameServer {
     // Observed state of the capture sidecar for this server.
     capture?: CaptureStatus;
     security?: GameServerSecurityStatus;
+    // Published DNS records of this server (spec 046). Absent when the
+    // cluster runs no DNS hub or nothing was reconciled yet.
+    dns?: GameServerDNSStatus;
   };
 }
 
@@ -1185,6 +1206,220 @@ export interface ThemeSourceInput {
   credentialSecret?: string | null;
   refreshInterval?: number;
   enabled?: boolean;
+}
+
+// ---------------------------------------------------------------------
+// DNS zones and hosted records (spec 046). The REST shapes of
+// contracts/rest-api.md come first; the CRD mirrors (DNSZone, DNSRecordSet,
+// operator/api/v1alpha1/dns*_types.go, T010) follow them.
+// ---------------------------------------------------------------------
+
+export type DNSZoneKind = "Provider" | "Hosted";
+export type DNSProvider = "cloudflare" | "ovh" | "hetzner" | "rfc2136";
+export type DNSZoneState =
+  | "Connected"
+  | "ManagerUnreachable"
+  | "CredentialsRejected"
+  | "ZoneNotFound"
+  | "NoWritePermission"
+  | "Pending";
+export type DNSRecordType = "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "CAA" | "NS";
+export type DNSRecordState = "Published" | "Present" | "Pending" | "NotPublished";
+
+export interface DNSZoneSOA {
+  mname: string;
+  rname: string;
+  refresh: number;
+  retry: number;
+  expire: number;
+  minimum: number;
+}
+
+export interface DNSZoneSecondary {
+  address: string;
+  /** Name of the Secret holding the TSIG key (name, algorithm, secret). */
+  tsigSecretRef: string;
+}
+
+export interface DNSZoneHosted {
+  soa: DNSZoneSOA;
+  nameservers: string[];
+  secondaries?: DNSZoneSecondary[];
+}
+
+/** One zone as returned by GET/POST/PATCH /dns/zones. Credential values are never returned. */
+export interface DNSZoneView {
+  name: string;
+  zone: string;
+  kind: DNSZoneKind;
+  /** Omitted for Hosted zones. */
+  provider?: DNSProvider;
+  state: DNSZoneState;
+  message: string;
+  lastSyncTime: string | null;
+  ownedRecords: number;
+  credentialsSet: boolean;
+  defaultTTL: number;
+  paused: boolean;
+  hosted?: DNSZoneHosted;
+  /** Hosted zones only. */
+  serial?: number;
+  cluster: string;
+}
+
+/** Provider credentials, keyed by the provider's required keys. Write-only. */
+export type DNSCredentials = Record<string, string>;
+
+/** POST /dns/zones body. clusters[] overrides ?cluster= when given. */
+export interface DNSZoneCreate {
+  zone: string;
+  kind: DNSZoneKind;
+  provider?: DNSProvider;
+  credentials?: DNSCredentials;
+  defaultTTL?: number;
+  hosted?: DNSZoneHosted;
+  clusters?: string[];
+}
+
+/** PATCH /dns/zones/{name} body. At least one field. Zone and kind cannot change. */
+export interface DNSZonePatch {
+  defaultTTL?: number;
+  credentials?: DNSCredentials;
+  hosted?: DNSZoneHosted;
+  paused?: boolean;
+}
+
+/** One cluster's zone in a multi-cluster create response. */
+export interface DNSZoneClusterView {
+  cluster: string;
+  zone: DNSZoneView;
+}
+
+/** POST /dns/zones response: the zone view for one cluster, or { items } for several. */
+export type DNSZoneCreateResult = DNSZoneView | { items: DNSZoneClusterView[] };
+
+export interface DNSZoneList {
+  items: DNSZoneView[];
+}
+
+export interface DNSZoneTestResult {
+  state: DNSZoneState;
+  message: string;
+}
+
+/** One record row. owner "admin" is an Admin record, "gameplane" a GameServer or hub-owned record. */
+export interface DNSRecordRow {
+  id: string;
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+  owner: "admin" | "gameplane";
+  /** The owning GameServer's name, on gameplane rows only. */
+  server?: string;
+  state: DNSRecordState;
+}
+
+/** POST /dns/zones/{name}/records body. */
+export interface DNSRecordInput {
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+/** PUT /dns/zones/{name}/records/{id} body. name and type keep their value when omitted. */
+export interface DNSRecordPatch {
+  name?: string;
+  type?: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+export interface DNSImportRejected {
+  line: number;
+  text: string;
+  reason: string;
+}
+
+/** POST /dns/zones/{name}/import response. */
+export interface DNSImportResult {
+  parsed: number;
+  ignored: number;
+  rejected: DNSImportRejected[];
+}
+
+// One SRV record a GameTemplate declares for a template port (spec.srv[]).
+export interface GameTemplateSRV {
+  /** RFC 6335 service name without the leading underscore, e.g. "minecraft". */
+  service: string;
+  protocol: "tcp" | "udp";
+  /** Name of an advertised spec.ports entry. */
+  port: string;
+  priority?: number;
+  weight?: number;
+}
+
+/** One desired record of a DNSRecordSet: FQDN name without a trailing dot. */
+export interface DNSRecord {
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+/** Observed state of one desired record (DNSRecordSet.status.records[], GameServer.status.dns.records[]). */
+export interface DNSRecordStatus {
+  name: string;
+  type: DNSRecordType;
+  zone?: string;
+  state?: DNSRecordState;
+  /** Explains a state other than Published. */
+  reason?: string;
+  appliedValues?: string[];
+  lastAppliedTime?: string;
+}
+
+export interface GameServerDNSStatus {
+  /** Explains why nothing (or not everything) is published. */
+  reason?: string;
+  records?: DNSRecordStatus[];
+}
+
+export interface DNSRecordSet {
+  metadata: ObjectMeta;
+  spec: {
+    owner: { kind: "GameServer" | "Admin"; name?: string };
+    /** Admin record sets only. */
+    zone?: string;
+    records?: DNSRecord[];
+  };
+  status?: {
+    observedGeneration?: number;
+    records?: DNSRecordStatus[];
+  };
+}
+
+export interface DNSZone {
+  metadata: ObjectMeta;
+  spec: {
+    zone: string;
+    kind: DNSZoneKind;
+    provider?: DNSProvider;
+    credentialsSecretRef?: string;
+    defaultTTL?: number;
+    paused?: boolean;
+    hosted?: DNSZoneHosted;
+  };
+  status?: {
+    state?: DNSZoneState;
+    message?: string;
+    lastSyncTime?: string;
+    ownedRecords?: number;
+    /** Hosted zones only. */
+    serial?: number;
+    conditions?: Array<{ type: string; status: string; reason?: string; message?: string; lastTransitionTime?: string }>;
+  };
 }
 
 // A named set of catalog permissions.
