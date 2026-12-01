@@ -1043,6 +1043,10 @@
     "defaultMessage": "records can only be edited in a zone hosted by Gameplane",
     "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record write or import targeted a Provider zone."
   },
+  "server.dns.zone_saved_credentials_not_saved": {
+    "defaultMessage": "the zone changes ({fields}) are saved but the new credentials are not; send the credentials again",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): a zone update saved its zone fields, the credentials write failed, and the zone fields could not be put back. fields lists the saved zone fields; the credentials Secret is unchanged."
+  },
   "server.empty_body": {
     "defaultMessage": "empty body",
     "description": "API error when a route that expects a JSON body receives none."

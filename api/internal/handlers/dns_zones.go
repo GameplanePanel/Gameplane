@@ -319,11 +319,16 @@ func clusterIDsFor(req *http.Request, reg *kube.Registry, requested []string) ([
 	return ids, nil
 }
 
-// dnsCreatedZone records what one cluster's create wrote, for rollback.
+// dnsCreatedZone records what one cluster's create wrote, for rollback (an
+// empty name means only the Secret was written there). The
+// UIDs bind the rollback deletes to the objects this request created, so an
+// object recreated under the same name in the meantime is never removed.
 type dnsCreatedZone struct {
 	target     dnsTarget
 	name       string
+	zoneUID    types.UID
 	secretName string
+	secretUID  types.UID
 	secretMade bool
 }
 
@@ -338,22 +343,71 @@ func dnsCleanupContext(ctx context.Context) (context.Context, context.CancelFunc
 	return context.WithTimeout(context.WithoutCancel(ctx), dnsCleanupTimeout)
 }
 
-// rollbackDNSCreates removes what the request wrote. It is best effort: a
-// failure is logged with the cluster and the object left behind, so an operator
-// can remove it before the create is retried.
-func rollbackDNSCreates(ctx context.Context, created []dnsCreatedZone) {
+// uidDeleteOptions binds a delete to the object with this UID. An empty UID
+// (an object whose create answer carried none) deletes by name only.
+func uidDeleteOptions(uid types.UID) metav1.DeleteOptions {
+	if uid == "" {
+		return metav1.DeleteOptions{}
+	}
+	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
+}
+
+// rollbackDNSCreates removes what the request wrote and returns what it could
+// not remove, as "cluster/zone/<name>" and "cluster/secret/<namespace>/<name>".
+// A delete whose UID precondition fails (the object was already replaced) or
+// whose object is gone counts as removed. Each failure is also logged.
+func rollbackDNSCreates(ctx context.Context, created []dnsCreatedZone) []string {
 	ctx, cancel := dnsCleanupContext(ctx)
 	defer cancel()
+	var left []string
 	for _, c := range created {
-		if err := c.target.client.Dynamic.Resource(kube.GVRDNSZone).Delete(ctx, c.name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if c.name == "" {
+			// Only the Secret was written in this cluster.
+			left = append(left, rollbackDNSSecret(ctx, c)...)
+			continue
+		}
+		if err := c.target.client.Dynamic.Resource(kube.GVRDNSZone).Delete(ctx, c.name, uidDeleteOptions(c.zoneUID)); err != nil && !rollbackGone(err) {
 			slog.Error("dns zone rollback failed", "cluster", c.target.id, "zone", c.name, "err", err)
+			left = append(left, c.target.id+"/zone/"+c.name)
 		}
-		if c.secretMade {
-			if err := c.target.client.Secrets(c.target.secretNS).Delete(ctx, c.secretName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-				slog.Error("dns credentials rollback failed", "cluster", c.target.id, "namespace", c.target.secretNS, "secret", c.secretName, "err", err)
-			}
-		}
+		left = append(left, rollbackDNSSecret(ctx, c)...)
 	}
+	return left
+}
+
+// rollbackDNSSecret removes the credentials Secret one cluster's create wrote,
+// if it wrote one, and returns it when the delete failed.
+func rollbackDNSSecret(ctx context.Context, c dnsCreatedZone) []string {
+	if !c.secretMade {
+		return nil
+	}
+	err := c.target.client.Secrets(c.target.secretNS).Delete(ctx, c.secretName, uidDeleteOptions(c.secretUID))
+	if err == nil || rollbackGone(err) {
+		return nil
+	}
+	slog.Error("dns credentials rollback failed", "cluster", c.target.id, "namespace", c.target.secretNS, "secret", c.secretName, "err", err)
+	return []string{c.target.id + "/secret/" + c.target.secretNS + "/" + c.secretName}
+}
+
+// rollbackGone reports whether a rollback delete found nothing of its own to
+// remove: the object is gone, or one with a different UID took its name.
+func rollbackGone(err error) bool {
+	return apierrors.IsNotFound(err) || apierrors.IsConflict(err)
+}
+
+// auditDNSCreateFailure records a failed create in the request's audit row.
+// When the rollback left objects behind it lists them, so the incomplete
+// create is kept in the audit log (and sent to the audit webhook), not only
+// in the API log, and an operator can remove them before retrying.
+func auditDNSCreateFailure(ctx context.Context, plan dnsZonePlan, ids []string, left []string) {
+	kv := []string{"zone", plan.zone, "kind", plan.kind, "provider", plan.provider,
+		"clusters", strings.Join(ids, ","), "credentials", credentialsFlag(plan.secretName)}
+	if len(left) == 0 {
+		kv = append(kv, "rollback", "complete")
+	} else {
+		kv = append(kv, "rollback", "incomplete", "left", strings.Join(left, ","))
+	}
+	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneCreate, kv...))
 }
 
 // create answers POST /dns/zones with 201. A single cluster gets the zone view;
@@ -412,8 +466,9 @@ func (h dnsZonesHandler) create(w http.ResponseWriter, req *http.Request) {
 		entry := dnsCreatedZone{target: t, name: plan.objName}
 		if plan.secretName != "" {
 			entry.secretName = plan.secretName
-			if err := createDNSCredentials(ctx, t, plan.secretName, plan.provider, plan.secretData); err != nil {
-				rollbackDNSCreates(ctx, created)
+			uid, err := createDNSCredentialsUID(ctx, t, plan.secretName, plan.provider, plan.secretData)
+			if err != nil {
+				auditDNSCreateFailure(ctx, plan, ids, rollbackDNSCreates(ctx, created))
 				if apierrors.IsAlreadyExists(err) {
 					httperr.Write(w, req, credentialsSecretExists(t, plan.secretName))
 					return
@@ -422,18 +477,16 @@ func (h dnsZonesHandler) create(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			entry.secretMade = true
+			entry.secretUID = uid
 		}
 		obj, err := t.client.Dynamic.Resource(kube.GVRDNSZone).Create(ctx, plan.zoneObject(), metav1.CreateOptions{})
 		if err != nil {
-			if entry.secretMade {
-				cctx, cancel := dnsCleanupContext(ctx)
-				derr := t.client.Secrets(t.secretNS).Delete(cctx, entry.secretName, metav1.DeleteOptions{})
-				cancel()
-				if derr != nil && !apierrors.IsNotFound(derr) {
-					slog.Error("dns credentials rollback failed", "cluster", t.id, "namespace", t.secretNS, "secret", entry.secretName, "err", derr)
-				}
-			}
-			rollbackDNSCreates(ctx, created)
+			// This cluster's Secret (no zone was made here) is rolled back with
+			// the earlier clusters' writes.
+			left := rollbackDNSCreates(ctx, append(created, dnsCreatedZone{
+				target: t, secretName: entry.secretName, secretUID: entry.secretUID, secretMade: entry.secretMade,
+			}))
+			auditDNSCreateFailure(ctx, plan, ids, left)
 			if apierrors.IsAlreadyExists(err) {
 				httperr.Write(w, req, messages.New("server.dns.zone_exists", nil))
 				return
@@ -441,6 +494,7 @@ func (h dnsZonesHandler) create(w http.ResponseWriter, req *http.Request) {
 			writeDNSErr(w, req, fmt.Errorf("create dnszone on %s: %w", t.id, err))
 			return
 		}
+		entry.zoneUID = obj.GetUID()
 		created = append(created, entry)
 		views = append(views, dnsZoneClusterView{Cluster: t.id, Zone: t.zoneView(ctx, obj)})
 	}
@@ -560,18 +614,50 @@ func (h dnsZonesHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	if credSecret != "" {
 		if _, err := putDNSCredentials(ctx, t, credSecret, credProvider, credData); err != nil {
-			// The zone fields are saved and the credentials are not: the audit
-			// row of this failed request says which.
-			auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
-				"zone", zone, "cluster", t.id, "fields", strings.Join(slices.DeleteFunc(fields, func(f string) bool { return f == "credentials" }), ","),
-				"credentials", "not_saved"))
-			writeDNSErr(w, req, fmt.Errorf("write credentials: %w", err))
+			h.undoZoneUpdate(w, req, t, zone, obj, saved, fields, fmt.Errorf("write credentials: %w", err))
 			return
 		}
 	}
 	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
 		"zone", zone, "cluster", t.id, "fields", strings.Join(fields, ",")))
 	writeJSON(w, t.zoneView(ctx, saved))
+}
+
+// undoZoneUpdate answers a PATCH whose zone write succeeded but whose
+// credentials write failed. It puts the zone's spec back as it was before the
+// request, bound to the resourceVersion of the write it undoes, so a PATCH
+// either changes nothing or changes everything. When the spec cannot be put
+// back (for example a concurrent edit came in between), the answer is the
+// structured server.dns.zone_saved_credentials_not_saved error naming the
+// fields that are saved, and the audit row says the same.
+func (h dnsZonesHandler) undoZoneUpdate(w http.ResponseWriter, req *http.Request, t dnsTarget, zone string, before, saved *unstructured.Unstructured, fields []string, credErr error) {
+	ctx := req.Context()
+	savedFields := slices.DeleteFunc(slices.Clone(fields), func(f string) bool { return f == "credentials" })
+	if len(savedFields) == 0 {
+		// A credentials-only PATCH changed no zone field: nothing to undo.
+		auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
+			"zone", zone, "cluster", t.id, "fields", "", "credentials", "not_saved"))
+		writeDNSErr(w, req, credErr)
+		return
+	}
+	restore := saved.DeepCopy()
+	if spec, ok := before.Object["spec"]; ok {
+		restore.Object["spec"] = spec
+	}
+	cctx, cancel := dnsCleanupContext(ctx)
+	_, rerr := t.client.Dynamic.Resource(kube.GVRDNSZone).Update(cctx, restore, metav1.UpdateOptions{})
+	cancel()
+	if rerr == nil {
+		auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
+			"zone", zone, "cluster", t.id, "fields", "", "credentials", "not_saved", "undone", strings.Join(savedFields, ",")))
+		writeDNSErr(w, req, credErr)
+		return
+	}
+	slog.Error("dns zone update could not be undone after a credentials failure", "cluster", t.id, "zone", zone, "err", rerr)
+	auth.SetAuditTarget(ctx, audit.DNSTarget(audit.EventDNSZoneUpdate,
+		"zone", zone, "cluster", t.id, "fields", strings.Join(savedFields, ","), "credentials", "not_saved"))
+	httperr.Write(w, req, messages.New("server.dns.zone_saved_credentials_not_saved",
+		map[string]any{"fields": strings.Join(savedFields, ", ")}))
 }
 
 // parseKeepRecords reads keep_records: absent or false is false, true is true, anything else is an error.
