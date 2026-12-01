@@ -50,8 +50,10 @@ func validSRVServiceName(name string) bool {
 // outside the cluster. ip or hostAddr is set when an address is known; port is
 // the public port (0 when unknown); why explains the gap when nothing is published.
 type dnsPortPublication struct {
-	name     string
-	ip       string
+	name string
+	// ips holds the port's public IP addresses: at most one IPv4 and one
+	// IPv6 address, so a dual-stack endpoint publishes both A and AAAA.
+	ips      []string
 	hostAddr string
 	port     int32
 	why      string
@@ -60,8 +62,9 @@ type dnsPortPublication struct {
 // desiredDNSRecords returns the records a game server publishes for its
 // hostname (research.md R7 and R8). endpoints are the reconciled
 // status.endpoints (tunnel endpoints first), svc the fronting Service (nil while
-// it does not exist), and nodeIP the external address of the node serving a
-// NodePort or Hostport server ("" when unknown). reason joins why some
+// it does not exist), and nodeIPs the external addresses of the node serving a
+// NodePort or Hostport server (at most one IPv4 and one IPv6, empty when
+// unknown). reason joins why some
 // advertised ports or SRV entries are not published; it is empty when nothing
 // was skipped.
 func desiredDNSRecords(
@@ -69,7 +72,7 @@ func desiredDNSRecords(
 	tmpl *gameplanev1alpha1.GameTemplate,
 	endpoints []gameplanev1alpha1.GameServerEndpoint,
 	svc *corev1.Service,
-	nodeIP string,
+	nodeIPs []string,
 	hostname string,
 	ttl int32,
 ) (records []gameplanev1alpha1.DNSRecord, reason string) {
@@ -98,32 +101,35 @@ func desiredDNSRecords(
 		}
 		order = append(order, p.Name)
 		protocols[p.Name] = p.Protocol
-		pub := resolveDNSPortPublication(gs, p, endpoints, svc, nodeIP)
+		pub := resolveDNSPortPublication(gs, p, endpoints, svc, nodeIPs)
 		pubs[p.Name] = pub
-		if pub.ip == "" && pub.hostAddr == "" {
+		if len(pub.ips) == 0 && pub.hostAddr == "" {
 			addReason(pub.why)
 		}
 	}
 
-	// The A/AAAA record follows the first port that resolves to an IP address.
-	primary := ""
+	// The A and AAAA records follow the first port that resolves to an IP
+	// address: A for its IPv4 address, AAAA for its IPv6 address, both when
+	// the endpoint is dual-stack (spec.md edge cases).
+	var primary []string
 	for _, name := range order {
-		if ip := pubs[name].ip; ip != "" {
-			primary = ip
+		if ips := pubs[name].ips; len(ips) > 0 {
+			primary = ips
 			break
 		}
 	}
-	if primary != "" {
-		recType := gameplanev1alpha1.DNSRecordTypeA
-		if parsed := net.ParseIP(primary); parsed != nil && parsed.To4() == nil {
-			recType = gameplanev1alpha1.DNSRecordTypeAAAA
+	for _, family := range []gameplanev1alpha1.DNSRecordType{gameplanev1alpha1.DNSRecordTypeA, gameplanev1alpha1.DNSRecordTypeAAAA} {
+		for _, ip := range primary {
+			if dnsAddressRecordType(ip) != family {
+				continue
+			}
+			records = append(records, gameplanev1alpha1.DNSRecord{
+				Name:   hostname,
+				Type:   family,
+				TTL:    ttl,
+				Values: []string{ip},
+			})
 		}
-		records = append(records, gameplanev1alpha1.DNSRecord{
-			Name:   hostname,
-			Type:   recType,
-			TTL:    ttl,
-			Values: []string{primary},
-		})
 	}
 
 	for _, srv := range tmpl.Spec.SRV {
@@ -145,7 +151,7 @@ func desiredDNSRecords(
 			addReason(fmt.Sprintf("Not published: SRV %s name is longer than %d characters", srv.Service, maxDNSNameLength))
 			continue
 		}
-		if pub.ip == "" && pub.hostAddr == "" {
+		if len(pub.ips) == 0 && pub.hostAddr == "" {
 			// The port has no address; its reason was reported above.
 			addReason(pub.why)
 			continue
@@ -155,13 +161,13 @@ func desiredDNSRecords(
 			continue
 		}
 		// The SRV target is the server hostname, so the port must sit on the
-		// address that hostname resolves to: the primary IP, or the ingress
+		// addresses that hostname resolves to: the primary IPs, or the ingress
 		// hostname the admin pointed the server hostname at.
 		switch {
-		case pub.ip != "" && pub.ip == primary:
-		case pub.ip == "" && pub.hostAddr != "" && pub.hostAddr == hostname:
+		case len(pub.ips) > 0 && slices.Equal(pub.ips, primary):
+		case len(pub.ips) == 0 && pub.hostAddr != "" && pub.hostAddr == hostname:
 		default:
-			if pub.ip == "" {
+			if len(pub.ips) == 0 {
 				addReason(cmp.Or(pub.why, "Not published: address is a hostname"))
 			} else {
 				addReason(fmt.Sprintf("Not published: %s address differs from %s", pub.name, hostname))
@@ -188,7 +194,7 @@ func resolveDNSPortPublication(
 	p gameplanev1alpha1.GamePort,
 	endpoints []gameplanev1alpha1.GameServerEndpoint,
 	svc *corev1.Service,
-	nodeIP string,
+	nodeIPs []string,
 ) dnsPortPublication {
 	pub := dnsPortPublication{name: p.Name}
 
@@ -199,7 +205,7 @@ func resolveDNSPortPublication(
 			}
 			pub.port = m.PublicPort
 			if net.ParseIP(m.Address) != nil {
-				pub.ip = m.Address
+				pub.ips = []string{m.Address}
 			} else {
 				pub.hostAddr = m.Address
 			}
@@ -215,19 +221,19 @@ func resolveDNSPortPublication(
 			pub.why = "Not published: tunnel address is a hostname"
 			return pub
 		}
-		pub.ip = ep.Host
+		pub.ips = []string{ep.Host}
 		pub.port = ep.Port
 		return pub
 	}
 
 	if gs.Spec.Networking.Expose == "Hostport" {
-		if nodeIP == "" {
+		if len(nodeIPs) == 0 {
 			pub.why = "Not published: node address unknown"
 			return pub
 		}
 		// The pod binds hostPort = containerPort for advertised ports, so the
 		// container port is the public port in this mode.
-		pub.ip = nodeIP
+		pub.ips = nodeIPs
 		pub.port = p.ContainerPort
 		return pub
 	}
@@ -246,13 +252,12 @@ func resolveDNSPortPublication(
 
 	switch svc.Spec.Type {
 	case corev1.ServiceTypeLoadBalancer:
+		var lbIPs []string
 		for _, ing := range svc.Status.LoadBalancer.Ingress {
-			if ing.IP != "" {
-				pub.ip = ing.IP
-				break
-			}
+			lbIPs = append(lbIPs, ing.IP)
 		}
-		if pub.ip == "" {
+		pub.ips = dnsFamilyAddresses(lbIPs)
+		if len(pub.ips) == 0 {
 			for _, ing := range svc.Status.LoadBalancer.Ingress {
 				if ing.Hostname != "" {
 					pub.hostAddr = ing.Hostname
@@ -260,22 +265,22 @@ func resolveDNSPortPublication(
 				}
 			}
 		}
-		if pub.ip == "" && pub.hostAddr == "" {
+		if len(pub.ips) == 0 && pub.hostAddr == "" {
 			pub.why = "Not published: load balancer has no address"
 			return pub
 		}
-		if pub.ip == "" {
+		if len(pub.ips) == 0 {
 			pub.why = "Not published: address is a hostname"
 		}
 		if servicePort != nil {
 			pub.port = servicePort.Port
 		}
 	case corev1.ServiceTypeNodePort:
-		if nodeIP == "" {
+		if len(nodeIPs) == 0 {
 			pub.why = "Not published: node address unknown"
 			return pub
 		}
-		pub.ip = nodeIP
+		pub.ips = nodeIPs
 		if servicePort != nil {
 			pub.port = servicePort.NodePort
 		}
@@ -286,31 +291,57 @@ func resolveDNSPortPublication(
 	return pub
 }
 
-// nodeExternalIP returns the node's first global unicast external IP, or "".
-func nodeExternalIP(node *corev1.Node) string {
-	for _, addr := range node.Status.Addresses {
-		ip := net.ParseIP(addr.Address)
-		if addr.Type == corev1.NodeExternalIP && ip.IsGlobalUnicast() {
-			return addr.Address
-		}
+// dnsAddressRecordType returns the address record type for an IP: A for
+// IPv4, AAAA for IPv6, "" when ip is not an IP address.
+func dnsAddressRecordType(ip string) gameplanev1alpha1.DNSRecordType {
+	parsed := net.ParseIP(ip)
+	switch {
+	case parsed == nil:
+		return ""
+	case parsed.To4() != nil:
+		return gameplanev1alpha1.DNSRecordTypeA
+	default:
+		return gameplanev1alpha1.DNSRecordTypeAAAA
 	}
-	return ""
 }
 
-// dnsNodeAddress returns the external address of the node that serves a
-// NodePort or Hostport server, or "" when it is not known or not applicable.
-func (r *GameServerReconciler) dnsNodeAddress(ctx context.Context, gs *gameplanev1alpha1.GameServer, svc *corev1.Service) (string, error) {
+// dnsFamilyAddresses keeps the first IPv4 and the first IPv6 address of ips,
+// in their original order, and drops anything that is not an IP address.
+func dnsFamilyAddresses(ips []string) []string {
+	var out []string
+	var haveV4, haveV6 bool
+	for _, ip := range ips {
+		switch dnsAddressRecordType(ip) {
+		case gameplanev1alpha1.DNSRecordTypeA:
+			if !haveV4 {
+				haveV4 = true
+				out = append(out, ip)
+			}
+		case gameplanev1alpha1.DNSRecordTypeAAAA:
+			if !haveV6 {
+				haveV6 = true
+				out = append(out, ip)
+			}
+		}
+	}
+	return out
+}
+
+// dnsNodeAddresses returns the external addresses of the node that serves a
+// NodePort or Hostport server (at most one IPv4 and one IPv6), or nil when
+// they are not known or not applicable.
+func (r *GameServerReconciler) dnsNodeAddresses(ctx context.Context, gs *gameplanev1alpha1.GameServer, svc *corev1.Service) ([]string, error) {
 	if gs.Spec.Networking.Expose == "Hostport" {
 		node, err := r.hostportEndpointNode(ctx, gs)
 		if err != nil || node == nil {
-			return "", err
+			return nil, err
 		}
-		return nodeExternalIP(node), nil
+		return nodeExternalIPs(node, nil), nil
 	}
 	if svc != nil && svc.Spec.Type == corev1.ServiceTypeNodePort {
-		return r.nodePortExternalIP(ctx, svc)
+		return r.nodePortExternalIPs(ctx, svc)
 	}
-	return "", nil
+	return nil, nil
 }
 
 // reconcileDNSRecordSet keeps the DNSRecordSet of a game server in step with
@@ -329,11 +360,11 @@ func (r *GameServerReconciler) reconcileDNSRecordSet(
 	var records []gameplanev1alpha1.DNSRecord
 	var reason string
 	if hostname != "" && publish {
-		nodeIP, err := r.dnsNodeAddress(ctx, gs, svc)
+		nodeIPs, err := r.dnsNodeAddresses(ctx, gs, svc)
 		if err != nil {
 			return fmt.Errorf("resolve DNS node address: %w", err)
 		}
-		records, reason = desiredDNSRecords(gs, tmpl, gs.Status.Endpoints, svc, nodeIP, hostname, defaultDNSRecordTTL)
+		records, reason = desiredDNSRecords(gs, tmpl, gs.Status.Endpoints, svc, nodeIPs, hostname, defaultDNSRecordTTL)
 	}
 
 	if len(records) == 0 {

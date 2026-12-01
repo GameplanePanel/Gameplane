@@ -59,14 +59,26 @@ func (r *GameServerReconciler) reconcileNodePlacement(ctx context.Context, gs *g
 }
 
 // nodePortExternalIP follows the live Service selector through sleep and
-// wake, so the node it reports hosts the selected game or wake sentinel.
+// wake, so the node it reports hosts the selected game or wake sentinel. It
+// returns the first external address of the Service's IP families.
 func (r *GameServerReconciler) nodePortExternalIP(ctx context.Context, svc *corev1.Service) (string, error) {
+	ips, err := r.nodePortExternalIPs(ctx, svc)
+	if err != nil || len(ips) == 0 {
+		return "", err
+	}
+	return ips[0], nil
+}
+
+// nodePortExternalIPs is nodePortExternalIP with every family: the first
+// external IPv4 and the first external IPv6 address of the node, in the
+// node's order, limited to the Service's IP families.
+func (r *GameServerReconciler) nodePortExternalIPs(ctx context.Context, svc *corev1.Service) ([]string, error) {
 	if len(svc.Spec.Selector) == 0 {
-		return "", nil
+		return nil, nil
 	}
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(svc.Namespace), client.MatchingLabels(svc.Spec.Selector)); err != nil {
-		return "", fmt.Errorf("list pods for Service %s: %w", svc.Name, err)
+		return nil, fmt.Errorf("list pods for Service %s: %w", svc.Name, err)
 	}
 	// A rollout may briefly have two pods. Prefer a ready backend, with a
 	// stable tie-break so an informer list's order can't change the address.
@@ -90,24 +102,35 @@ func (r *GameServerReconciler) nodePortExternalIP(ctx context.Context, svc *core
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return "", fmt.Errorf("get node %s: %w", pod.Spec.NodeName, err)
+			return nil, fmt.Errorf("get node %s: %w", pod.Spec.NodeName, err)
 		}
 		if !node.DeletionTimestamp.IsZero() || !hostportNodeReady(&node) {
 			continue
 		}
-		for _, addr := range node.Status.Addresses {
-			ip := net.ParseIP(addr.Address)
-			if addr.Type != corev1.NodeExternalIP || !ip.IsGlobalUnicast() {
-				continue
-			}
-			family := corev1.IPv6Protocol
-			if ip.To4() != nil {
-				family = corev1.IPv4Protocol
-			}
-			if len(svc.Spec.IPFamilies) == 0 || slices.Contains(svc.Spec.IPFamilies, family) {
-				return addr.Address, nil
-			}
+		if ips := nodeExternalIPs(&node, svc.Spec.IPFamilies); len(ips) > 0 {
+			return ips, nil
 		}
 	}
-	return "", nil
+	return nil, nil
+}
+
+// nodeExternalIPs returns the node's first global unicast external IPv4 and
+// IPv6 address, in the node's order, keeping only the given IP families
+// (every family when families is empty).
+func nodeExternalIPs(node *corev1.Node, families []corev1.IPFamily) []string {
+	var ips []string
+	for _, addr := range node.Status.Addresses {
+		ip := net.ParseIP(addr.Address)
+		if addr.Type != corev1.NodeExternalIP || !ip.IsGlobalUnicast() {
+			continue
+		}
+		family := corev1.IPv6Protocol
+		if ip.To4() != nil {
+			family = corev1.IPv4Protocol
+		}
+		if len(families) == 0 || slices.Contains(families, family) {
+			ips = append(ips, addr.Address)
+		}
+	}
+	return dnsFamilyAddresses(ips)
 }

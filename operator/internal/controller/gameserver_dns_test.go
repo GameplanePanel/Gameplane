@@ -61,6 +61,10 @@ func dnsTestARecord(ip string) gameplanev1alpha1.DNSRecord {
 	return gameplanev1alpha1.DNSRecord{Name: dnsTestHost, Type: gameplanev1alpha1.DNSRecordTypeA, TTL: 300, Values: []string{ip}}
 }
 
+func dnsTestAAAARecord(ip string) gameplanev1alpha1.DNSRecord {
+	return gameplanev1alpha1.DNSRecord{Name: dnsTestHost, Type: gameplanev1alpha1.DNSRecordTypeAAAA, TTL: 300, Values: []string{ip}}
+}
+
 func dnsTestSRVRecord(service, proto, value string) gameplanev1alpha1.DNSRecord {
 	return gameplanev1alpha1.DNSRecord{
 		Name:   "_" + service + "._" + proto + "." + dnsTestHost,
@@ -80,7 +84,7 @@ func TestDesiredDNSRecords(t *testing.T) {
 		tmpl       *gameplanev1alpha1.GameTemplate
 		endpoints  []gameplanev1alpha1.GameServerEndpoint
 		svc        *corev1.Service
-		nodeIP     string
+		nodeIPs    []string
 		hostname   string
 		wantRec    []gameplanev1alpha1.DNSRecord
 		wantReason string
@@ -114,10 +118,44 @@ func TestDesiredDNSRecords(t *testing.T) {
 			gs:       dnsTestServer("NodePort"),
 			tmpl:     dnsTestTemplate(nil, tcpSRV),
 			svc:      &corev1.Service{Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Ports: []corev1.ServicePort{{Name: "game", Port: 25565, NodePort: 31234}}}},
-			nodeIP:   "198.51.100.7",
+			nodeIPs:  []string{"198.51.100.7"},
 			hostname: dnsTestHost,
 			wantRec: []gameplanev1alpha1.DNSRecord{
 				dnsTestARecord("198.51.100.7"),
+				dnsTestSRVRecord("minecraft", "tcp", "0 0 31234 play.example.com."),
+			},
+		},
+		{
+			name: "Dual-stack LoadBalancer publishes A, AAAA and SRV",
+			gs:   dnsTestServer("LoadBalancer"),
+			tmpl: dnsTestTemplate(nil, tcpSRV),
+			svc: &corev1.Service{
+				Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer, Ports: []corev1.ServicePort{{Name: "game", Port: 25565}}},
+				Status: corev1.ServiceStatus{LoadBalancer: corev1.LoadBalancerStatus{Ingress: []corev1.LoadBalancerIngress{
+					{IP: "2001:db8::5"}, {IP: "203.0.113.5"}, {IP: "203.0.113.6"},
+				}}},
+			},
+			hostname: dnsTestHost,
+			wantRec:  []gameplanev1alpha1.DNSRecord{dnsTestARecord("203.0.113.5"), dnsTestAAAARecord("2001:db8::5"), srvSmp},
+		},
+		{
+			name:     "IPv6-only LoadBalancer publishes AAAA and SRV",
+			gs:       dnsTestServer("LoadBalancer"),
+			tmpl:     dnsTestTemplate(nil, tcpSRV),
+			svc:      dnsTestLBService("2001:db8::5", ""),
+			hostname: dnsTestHost,
+			wantRec:  []gameplanev1alpha1.DNSRecord{dnsTestAAAARecord("2001:db8::5"), srvSmp},
+		},
+		{
+			name:     "Dual-stack node publishes A and AAAA",
+			gs:       dnsTestServer("NodePort"),
+			tmpl:     dnsTestTemplate(nil, tcpSRV),
+			svc:      &corev1.Service{Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Ports: []corev1.ServicePort{{Name: "game", Port: 25565, NodePort: 31234}}}},
+			nodeIPs:  []string{"2001:db8::7", "198.51.100.7"},
+			hostname: dnsTestHost,
+			wantRec: []gameplanev1alpha1.DNSRecord{
+				dnsTestARecord("198.51.100.7"),
+				dnsTestAAAARecord("2001:db8::7"),
 				dnsTestSRVRecord("minecraft", "tcp", "0 0 31234 play.example.com."),
 			},
 		},
@@ -134,7 +172,7 @@ func TestDesiredDNSRecords(t *testing.T) {
 			gs:       dnsTestServer("Hostport"),
 			tmpl:     dnsTestTemplate(nil, tcpSRV),
 			svc:      &corev1.Service{Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP}},
-			nodeIP:   "198.51.100.8",
+			nodeIPs:  []string{"198.51.100.8"},
 			hostname: dnsTestHost,
 			wantRec: []gameplanev1alpha1.DNSRecord{
 				dnsTestARecord("198.51.100.8"),
@@ -305,7 +343,7 @@ func TestDesiredDNSRecords(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			gotRec, gotReason := desiredDNSRecords(tc.gs, tc.tmpl, tc.endpoints, tc.svc, tc.nodeIP, tc.hostname, defaultDNSRecordTTL)
+			gotRec, gotReason := desiredDNSRecords(tc.gs, tc.tmpl, tc.endpoints, tc.svc, tc.nodeIPs, tc.hostname, defaultDNSRecordTTL)
 			if !reflect.DeepEqual(gotRec, tc.wantRec) {
 				t.Errorf("records = %+v, want %+v", gotRec, tc.wantRec)
 			}
@@ -399,6 +437,33 @@ func TestObservedDNSRecords(t *testing.T) {
 			}
 			if cond := dnsPublishedCondition(dnsTestServer("LoadBalancer"), desired, got); cond.Reason != tc.wantReason {
 				t.Errorf("condition reason = %q, want %q", cond.Reason, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestNodeExternalIPs(t *testing.T) {
+	node := &corev1.Node{Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
+		{Type: corev1.NodeInternalIP, Address: "10.0.0.8"},
+		{Type: corev1.NodeExternalIP, Address: "fe80::1"},
+		{Type: corev1.NodeExternalIP, Address: "2001:db8::7"},
+		{Type: corev1.NodeExternalIP, Address: "198.51.100.7"},
+		{Type: corev1.NodeExternalIP, Address: "198.51.100.9"},
+		{Type: corev1.NodeHostName, Address: "node-a"},
+	}}}
+	tests := []struct {
+		name     string
+		families []corev1.IPFamily
+		want     []string
+	}{
+		{name: "every family", want: []string{"2001:db8::7", "198.51.100.7"}},
+		{name: "IPv4 only", families: []corev1.IPFamily{corev1.IPv4Protocol}, want: []string{"198.51.100.7"}},
+		{name: "IPv6 only", families: []corev1.IPFamily{corev1.IPv6Protocol}, want: []string{"2001:db8::7"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nodeExternalIPs(node, tc.families); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("nodeExternalIPs = %v, want %v", got, tc.want)
 			}
 		})
 	}
