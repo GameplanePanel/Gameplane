@@ -14,4 +14,4 @@ it is fixed, an `http://` sink fails every delivery, a cluster with an
 `http://` server turns Unhealthy with `BadKubeconfig`). For a receiver with a
 private CA, set the new `api.trustedCA.configMapName`. See
 [URLs that carry credentials](../../docs/security.md#urls-that-carry-credentials).
-[PR #NNN](https://github.com/GameplanePanel/Gameplane/pull/NNN)
+[PR #1223](https://github.com/GameplanePanel/Gameplane/pull/1223)
