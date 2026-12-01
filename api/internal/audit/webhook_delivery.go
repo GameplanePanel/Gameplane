@@ -139,7 +139,7 @@ func (s *WebhookSink) runDurable(ctx context.Context) {
 			slog.Warn("audit webhook delivery pass failed")
 		}
 		if ctx.Err() != nil {
-			s.releaseLease()
+			s.releaseLease(ctx)
 			return
 		}
 		if delivered && err == nil {
@@ -147,7 +147,7 @@ func (s *WebhookSink) runDurable(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
-			s.releaseLease()
+			s.releaseLease(ctx)
 			return
 		case e := <-s.ch:
 			s.post(ctx, e)
@@ -182,14 +182,14 @@ func (s *WebhookSink) deliverPending(ctx context.Context) (bool, error) {
 	}
 	delivered := false
 	for _, e := range events {
-		if ctx.Err() != nil {
-			return delivered, nil
+		if err := ctx.Err(); err != nil {
+			return delivered, err
 		}
 		backoff := s.tuning.backoffMin
 		for !s.deliver(ctx, e.Event, e.hash) {
 			select {
 			case <-ctx.Done():
-				return delivered, nil
+				return delivered, ctx.Err()
 			case <-time.After(backoff):
 			}
 			backoff = min(backoff*2, s.tuning.backoffMax)
@@ -255,8 +255,9 @@ func (s *WebhookSink) writeCursor(ctx context.Context, prev string, next webhook
 
 // releaseLease gives up delivery on shutdown so the next process does not
 // wait for the lease to run out.
-func (s *WebhookSink) releaseLease() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func (s *WebhookSink) releaseLease(parent context.Context) {
+	// The worker's context is already cancelled here; keep its values only.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
 	defer cancel()
 	raw, cur, ok, err := s.loadCursor(ctx)
 	if err != nil || !ok || cur.Holder != s.holder {
