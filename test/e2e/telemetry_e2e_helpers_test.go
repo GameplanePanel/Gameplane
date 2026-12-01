@@ -292,7 +292,10 @@ func bundledReceiverImage(ctx context.Context, t *testing.T) string {
 // mounted (so /metrics is on port 8081), no per-source limit and an emptyDir
 // store; otherwise it is run as an old image does, on port 8080 alone. Each
 // extraEnv entry is a "NAME=value" pair added to the container's environment
-// (for example INGEST_POW=true).
+// (for example INGEST_POW=true). The API refuses a plain-http custom
+// endpoint, so an nginx sidecar terminates https on Service port 8443 with
+// the e2e fixture certificate (deploy/kind/e2e.sh) and proxies to 8080; use
+// receiverEndpoint for the URL the API is pointed at.
 func deployTelemetryReceiver(ctx context.Context, t *testing.T, kind, image string, dashboard bool, extraEnv ...string) string {
 	t.Helper()
 	return deployTelemetryReceiverKept(ctx, t, t, kind, image, dashboard, extraEnv...)
@@ -310,13 +313,14 @@ func deployTelemetryReceiverKept(ctx context.Context, t, cleanupOn *testing.T, k
 	name := "telemetry-e2e-" + kind + "-" + hex.EncodeToString(suffix[:])
 	env := "            - { name: LISTEN_ADDR, value: \":8080\" }\n"
 	volumes, mounts, ports := "", "", "            - { name: http, containerPort: 8080 }\n"
-	svcPorts := "    - { name: http, port: 8080, targetPort: http }\n"
+	svcPorts := "    - { name: http, port: 8080, targetPort: http }\n" +
+		"    - { name: https, port: 8443, targetPort: https }\n"
 	if dashboard {
 		env += "            - { name: DATA_DIR, value: /data }\n" +
 			"            - { name: INGEST_SOURCE_DAILY_LIMIT, value: \"0\" }\n" +
 			"            - name: DASHBOARD_TOKEN\n" +
 			"              valueFrom: { secretKeyRef: { name: " + telemetryDashSecret + ", key: token } }\n"
-		volumes = "      volumes:\n        - { name: data, emptyDir: {} }\n"
+		volumes = "        - { name: data, emptyDir: {} }\n"
 		mounts = "          volumeMounts:\n            - { name: data, mountPath: /data }\n"
 		ports += "            - { name: dashboard, containerPort: 8081 }\n"
 		svcPorts += "    - { name: dashboard, port: 8081, targetPort: dashboard }\n"
@@ -325,7 +329,25 @@ func deployTelemetryReceiverKept(ctx context.Context, t, cleanupOn *testing.T, k
 		name, value, _ := strings.Cut(kv, "=")
 		env += fmt.Sprintf("            - { name: %s, value: %q }\n", name, value)
 	}
-	manifest := fmt.Sprintf(`apiVersion: apps/v1
+	manifest := fmt.Sprintf(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: %[1]s-tls-proxy
+  namespace: gameplane-system
+data:
+  default.conf: |
+    server {
+      listen 8443 ssl;
+      ssl_certificate /tls/tls.crt;
+      ssl_certificate_key /tls/tls.key;
+      location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+      }
+    }
+---
+apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: %[1]s
@@ -353,7 +375,30 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
-%[5]s%[6]s---
+%[5]s        - name: tls-proxy
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: https, containerPort: 8443 }
+          readinessProbe:
+            tcpSocket: { port: https }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: tls-proxy-conf, mountPath: /etc/nginx/conf.d, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: proxy-tmp, mountPath: /tmp }
+      volumes:
+        - name: tls-proxy-conf
+          configMap: { name: %[1]s-tls-proxy }
+        - name: tls
+          secret: { secretName: gameplane-e2e-fixture-tls }
+        - { name: proxy-tmp, emptyDir: {} }
+%[6]s---
 apiVersion: v1
 kind: Service
 metadata:
@@ -368,7 +413,7 @@ spec:
 		t.Fatalf("apply receiver %s: %v\n%s", name, err, out)
 	}
 	cleanupOn.Cleanup(func() {
-		_, _ = envInstance.Kubectl(context.WithoutCancel(ctx), "delete", "deploy/"+name, "svc/"+name,
+		_, _ = envInstance.Kubectl(context.WithoutCancel(ctx), "delete", "deploy/"+name, "svc/"+name, "configmap/"+name+"-tls-proxy",
 			"--namespace", "gameplane-system", "--ignore-not-found")
 	})
 	if out, err := envInstance.Kubectl(ctx, "rollout", "status", "deploy/"+name,
@@ -376,6 +421,12 @@ spec:
 		t.Fatalf("wait for receiver %s: %v\n%s", name, err, out)
 	}
 	return name
+}
+
+// receiverEndpoint is the https ingest URL of a receiver that
+// deployTelemetryReceiver started, served by its TLS sidecar.
+func receiverEndpoint(name string) string {
+	return fmt.Sprintf("https://%s.gameplane-system.svc:8443/ingest", name)
 }
 
 // dashboardRequest sends one request to 127.0.0.1:<port> without following
