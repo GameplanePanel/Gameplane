@@ -470,6 +470,11 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	if err := r.reconcilePVC(ctx, &gs, &tmpl); err != nil {
+		if errors.Is(err, errDataClaimNotOwned) {
+			// Refused, not failed: nothing else is created until the claim is
+			// removed, renamed or explicitly re-attached.
+			return ctrl.Result{RequeueAfter: dataClaimBlockedRetry}, r.setDataClaimBlocked(ctx, &gs, err)
+		}
 		if errors.Is(err, errSnapshotClaimConflict) && gs.Spec.Suspend && gs.Annotations[restoreGuardAnnotation] != "" {
 			// Cleanup needs an observed, stopped StatefulSet. Only reconcile
 			// that fence; no game, file-only pod or maintenance worker may run.
@@ -898,6 +903,9 @@ func (r *GameServerReconciler) reconcilePVC(
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace},
 	}
+	// reattached is set when this pass adopts an existing, unowned claim that
+	// carries the explicit re-attach annotation for this GameServer.
+	reattached := false
 	mutate := func() error {
 		if pvc.CreationTimestamp.IsZero() {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
@@ -931,6 +939,15 @@ func (r *GameServerReconciler) reconcilePVC(
 				}
 			}
 		}
+		// Never adopt a claim this GameServer does not control: an unowned
+		// <server>-data would otherwise be garbage-collected with the
+		// GameServer. Retained data is handed over only through the
+		// gameplane.local/reattach-to annotation.
+		adopt, err := dataClaimAdoption(gs, pvc)
+		if err != nil {
+			return err
+		}
+		reattached = adopt
 		return controllerutil.SetControllerReference(gs, pvc, r.Scheme)
 	}
 	if gs.Annotations[annoRestoreCreatedBy] != "" {
@@ -946,6 +963,10 @@ func (r *GameServerReconciler) reconcilePVC(
 		return r.Create(ctx, pvc)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, mutate)
+	if err == nil && reattached {
+		r.recordDataClaimEvent(gs, corev1.EventTypeNormal, "DataClaimReattached",
+			fmt.Sprintf("Existing claim %q was re-attached to this GameServer because of %s=%s", pvc.Name, dataClaimReattachAnnotation, gs.Name))
+	}
 	return err
 }
 
