@@ -1,6 +1,7 @@
 package files
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -119,10 +120,46 @@ func TestSpaceGuard_StopsReadAtChunkEnd(t *testing.T) {
 	if err != nil || n != 5 {
 		t.Fatalf("first read = %d, %v; want 5 bytes, cut at the chunk end", n, err)
 	}
-	if n, err := g.Read(make([]byte, 8)); err != nil || n != 8 {
-		t.Fatalf("second read = %d, %v; want 8 bytes after renewing", n, err)
+	// At the boundary the guard reads one byte ahead, renews, and passes it on.
+	if n, err := g.Read(make([]byte, 8)); err != nil || n != 1 {
+		t.Fatalf("second read = %d, %v; want the 1 byte read ahead after renewing", n, err)
 	}
 	if h.reserved != streamRecheckBytes {
 		t.Fatalf("reserved = %d, want one chunk (%d) after the renewal", h.reserved, streamRecheckBytes)
 	}
+	if n, err := g.Read(make([]byte, 8)); err != nil || n != 8 {
+		t.Fatalf("third read = %d, %v; want 8 bytes inside the new chunk", n, err)
+	}
+	if n, err := g.Read(nil); err != nil || n != 0 {
+		t.Fatalf("empty read = %d, %v; want 0, nil", n, err)
+	}
+}
+
+// A chunked body that ends exactly at a chunk boundary commits without a claim
+// for a chunk it never sends. The volume has room above the floor for the first
+// 8 MiB only: once they are written, every later statfs reports just the floor
+// free, so a renewal would be refused.
+func TestStream_ChunkedBodyEndingAtChunkBoundaryCommits(t *testing.T) {
+	h, root, _ := raceHandler(t)
+	calls := 0
+	h.freeBytes = func(int) (uint64, error) {
+		calls++
+		if calls == 1 {
+			return streamHeadroomBytes + streamRecheckBytes, nil
+		}
+		return streamHeadroomBytes, nil
+	}
+	// bytes.Reader returns its last bytes and io.EOF in separate reads.
+	body := io.MultiReader(bytes.NewReader(make([]byte, streamRecheckBytes)))
+	if err := h.storeStream([]string{"exact.bin"}, 0, -1, body); err != nil {
+		t.Fatalf("storeStream: %v", err)
+	}
+	fi, err := os.Stat(filepath.Join(root, "exact.bin"))
+	if err != nil || fi.Size() != streamRecheckBytes {
+		t.Fatalf("exact.bin = %v, %v; want %d bytes committed", fi, err, streamRecheckBytes)
+	}
+	if calls != 1 {
+		t.Fatalf("statfs calls = %d, want 1 (no renewal at the end of the body)", calls)
+	}
+	assertNoStreamTemp(t, root)
 }

@@ -10,28 +10,36 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// checkUsable compares what the restored volumes need with the blocks and
-// inodes the worker can use after clearing the targets, and skips the inode
-// check on a filesystem that reports no inodes (F10).
-func TestCheckUsableComparesWithFreePlusCleared(t *testing.T) {
+// The pool replays the replacement in order: a target's freed space is added
+// only when its own turn comes, so a volume cannot borrow space that a later
+// target frees (F10). Statfs reports 2 usable blocks and 2 free inodes.
+func TestFilesystemPoolReplaysReplacementOrder(t *testing.T) {
 	st := unix.Statfs_t{Bsize: 4096, Blocks: 100, Bavail: 2, Files: 100, Ffree: 2}
-	fits := &filesystemUse{st: st, names: []string{"world"}, need: 3, entries: 3, freedBlocks: 1, freedIn: 1}
-	if err := checkUsable(fits); err != nil {
-		t.Fatalf("volumes that fit refused: %v", err)
+	big := volumeNeed{blocks: 5, entries: 1}
+	small := volumeNeed{blocks: 1, entries: 1}
+	// The large volume first: its own target frees 1 block, so 3 are usable.
+	if err := newFilesystemPool(st).take(big, targetUse{blocks: 1}); err == nil || !strings.Contains(err.Error(), "blocks") {
+		t.Fatalf("error = %v, want a block refusal although a later target frees more", err)
 	}
-	tooBig := *fits
-	tooBig.need = 4
-	if err := checkUsable(&tooBig); err == nil || !strings.Contains(err.Error(), "blocks") || !strings.Contains(err.Error(), "world") {
-		t.Fatalf("error = %v, want a block refusal naming world", err)
+	// The other order fits: 2 + 10 - 1 leaves 11, and 11 + 1 covers 5.
+	pool := newFilesystemPool(st)
+	if err := pool.take(small, targetUse{blocks: 10}); err != nil {
+		t.Fatalf("small volume refused: %v", err)
 	}
-	tooMany := *fits
-	tooMany.entries = 4
-	if err := checkUsable(&tooMany); err == nil || !strings.Contains(err.Error(), "inodes") {
+	if err := pool.take(big, targetUse{blocks: 1}); err != nil {
+		t.Fatalf("large volume refused after the larger target was cleared: %v", err)
+	}
+	if pool.blocks != 7 {
+		t.Fatalf("pool blocks = %d, want 7 left", pool.blocks)
+	}
+	// Inodes follow the same rule.
+	if err := newFilesystemPool(st).take(volumeNeed{entries: 4}, targetUse{inodes: 1}); err == nil || !strings.Contains(err.Error(), "inodes") {
 		t.Fatalf("error = %v, want an inode refusal", err)
 	}
-	noInodes := tooMany
-	noInodes.st.Files = 0
-	if err := checkUsable(&noInodes); err != nil {
+	// A filesystem reporting no inodes gets no inode check.
+	noInodes := st
+	noInodes.Files, noInodes.Ffree = 0, 0
+	if err := newFilesystemPool(noInodes).take(volumeNeed{entries: 1 << 20}, targetUse{}); err != nil {
 		t.Fatalf("filesystem without inodes refused: %v", err)
 	}
 }
