@@ -13,7 +13,7 @@ RUN apk add --no-cache \
     procps-ng~=4.0.6 \
     libstdc++~=15.2.0 \
     libgcc~=15.2.0 \
-    openssl~=3.5.9 \
+    openssl~=3.5.10 \
     zlib~=1.4
 
 # Create gameplane runtime user with fixed UID/GID 1000
