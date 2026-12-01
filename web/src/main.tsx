@@ -7,6 +7,7 @@ import { RouterProvider as AriaRouterProvider } from "react-aria-components";
 import { routeTree } from "@/router/tree";
 import { createAriaNavigate, createAriaUseHref } from "@/lib/ariaRouter";
 import { AppI18nProvider } from "@/lib/i18n/I18nProvider";
+import { DemoBanner } from "@/components/demo/DemoBanner";
 // Fonts are bundled, not loaded from Google Fonts: a third-party stylesheet
 // would run in the dashboard origin on every page, the login page included,
 // and the CSP would have to allow it (see cspHeader in vite.config.ts).
@@ -20,7 +21,9 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "@/styles/globals.css";
 
-const router = createRouter({ routeTree });
+// basepath is "/" for installs; the website demo build serves the dashboard
+// from a sub-path (vite --mode demo, see vite.config.ts).
+const router = createRouter({ routeTree, basepath: import.meta.env.BASE_URL });
 
 declare module "@tanstack/react-router" {
   interface Register { router: typeof router }
@@ -42,17 +45,36 @@ async function bootstrap(): Promise<void> {
     const { startMSW } = await import("@/test/browser-msw");
     await startMSW();
   }
+  // VITE_DEMO comes from web/.env.demo (`vite build --mode demo`): the public
+  // demo on the project website, answered entirely by an in-browser mock API.
+  // Statically dead in every other build, like the branch above.
+  const demo = import.meta.env.VITE_DEMO === "true";
+  if (demo) {
+    const { startDemo } = await import("@/demo/start");
+    await startDemo();
+  }
+
+  const app = (
+    <AriaRouterProvider
+      navigate={createAriaNavigate(router)}
+      useHref={createAriaUseHref(router)}
+    >
+      <RouterProvider router={router} />
+    </AriaRouterProvider>
+  );
 
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
         <AppI18nProvider>
-          <AriaRouterProvider
-            navigate={createAriaNavigate(router)}
-            useHref={createAriaUseHref(router)}
-          >
-            <RouterProvider router={router} />
-          </AriaRouterProvider>
+          {demo ? (
+            // The banner stays above every page; the page fills the rest of
+            // the viewport, as the root fills all of it in other builds.
+            <div className="flex h-full flex-col">
+              <DemoBanner />
+              <div className="min-h-0 flex-1 overflow-auto">{app}</div>
+            </div>
+          ) : app}
         </AppI18nProvider>
       </QueryClientProvider>
     </React.StrictMode>,

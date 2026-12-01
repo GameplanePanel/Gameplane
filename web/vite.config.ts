@@ -3,7 +3,7 @@ import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -93,7 +93,8 @@ function cspHeader(): Plugin {
 }
 
 // dropMockWorker removes public/mockServiceWorker.js from production builds.
-// Only the E2E mock mode (`vite --mode mock`, served by the dev server, which
+// Only the E2E mock mode and the website demo build (--mode demo, a static
+// site with no API behind it) (`vite --mode mock`, served by the dev server, which
 // reads public/ directly) registers it; a production image that still served
 // it would hand any script on the dashboard origin a ready-made service
 // worker that answers the dashboard's own requests and outlives the page.
@@ -108,7 +109,7 @@ function dropMockWorker(): Plugin {
       mode = config.mode;
     },
     closeBundle() {
-      if (mode === "mock") return;
+      if (mode === "mock" || mode === "demo") return;
       rmSync(path.join(outDir, "mockServiceWorker.js"), { force: true });
     },
   };
@@ -130,11 +131,34 @@ function htmlBypass(req: { headers: Record<string, string | string[] | undefined
   return undefined;
 }
 
-export default defineConfig({
+// demoPages writes 404.html for the website demo build (--mode demo). GitHub
+// Pages serves 404.html for any path it has no file for, so a reload or a
+// shared link on a dashboard route (/demo/servers) still loads the SPA.
+function demoPages(): Plugin {
+  let outDir = "";
+  let mode = "";
+  return {
+    name: "gameplane-demo-pages",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+      mode = config.mode;
+    },
+    closeBundle() {
+      if (mode !== "demo") return;
+      copyFileSync(path.join(outDir, "index.html"), path.join(outDir, "404.html"));
+    },
+  };
+}
+
+// The website demo is served from a sub-path of the project website
+// (GAMEPLANE_DEMO_BASE, default /demo/); every other build from the root.
+export default defineConfig(({ mode }) => ({
+  base: mode === "demo" ? (process.env.GAMEPLANE_DEMO_BASE ?? "/demo/") : "/",
   // The TS client and its worker load on the first script edit. Prebundle their
   // dependencies so Vite does not reload the dashboard and close that file.
   optimizeDeps: { include: ["vscode-languageserver-protocol/browser", "@bjorn3/browser_wasi_shim"] },
-  plugins: [react(), i18nFixtures(), i18nPseudo(), cspHeader(), dropMockWorker()],
+  plugins: [react(), i18nFixtures(), i18nPseudo(), cspHeader(), dropMockWorker(), demoPages()],
   preview: { headers: isolationHeaders },
   worker: { format: "es" },
   resolve: {
@@ -191,4 +215,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
