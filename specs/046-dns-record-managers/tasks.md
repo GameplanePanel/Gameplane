@@ -122,7 +122,7 @@
 - [X] T060 [US5] `web/src/components/dns/DnsRecordsCard.tsx` on the server Networking tab, plus the publish toggle in the networking settings form.
 - [X] T061 [P] [US5] Web tests `web/src/components/dns/*.test.tsx` and `web/src/routes/AdminSettings_dns.test.tsx` (coverage gates).
 - [X] T062 [P] [US5] i18n strings for every new UI text in the shared language packs (`i18n/`), passing `check-i18n`.
-- [ ] T063 [US5] Browser smoke test of the new screens (CLAUDE.md rule 13, Chrome MCP at sonnet) at 1440 and 390, light and dark.
+- [X] T063 [US5] Browser smoke test of the new screens (CLAUDE.md rule 13, Chrome MCP at sonnet) at 1440 and 390, light and dark.
 
 ## Phase 8: Polish & cross-cutting
 
