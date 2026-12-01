@@ -901,7 +901,14 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   `serviceMonitors.scrapeNamespaceSelector`. The public `gameplane-sftp`
   Service carries only SSH.
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
-  free space. Idle sessions close after `sftp.idleTimeout`.
+  free space. A known-length upload is refused before it writes when it does
+  not fit beside the bytes other in-flight uploads have reserved. An upload of
+  unknown length (chunked, which includes every SFTP write) is refused unless
+  the free space beyond those reservations covers a 64 MiB headroom floor
+  (`streamHeadroomBytes`) plus the resume offset, and it is aborted mid-copy
+  once that free space falls below the floor. Small files therefore cannot be
+  written to a volume with less than that floor free. Idle sessions close after
+  `sftp.idleTimeout`.
 
 ## Runtime mod installs (agent)
 
@@ -1013,7 +1020,12 @@ stdout (cluster log aggregation), the audit webhook, and the S3 batch sink
 (see [Secrets](#secrets) below for how their credentials are contained).
 Because delivery is push-based and decoupled from the request path, an
 attacker who compromises the database after the fact cannot retroactively
-alter what was already shipped to those destinations. Treat the hash chain
+alter what was already shipped to those destinations. The audit webhook
+delivers from a saved position in the audit table and retries until the
+receiver accepts each event, so a receiver outage or an API restart delays
+events instead of dropping them. An event can be delivered twice; drop
+repeats on the receiver with the `id` and `hash` fields. The S3 sink and
+stdout stay best-effort. Treat the hash chain
 as tamper-*evidence* for common-case tampering and corruption, and the
 external sinks as the actual tamper-*proof* trail.
 

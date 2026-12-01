@@ -8,8 +8,18 @@ Pin both Applications to the same Gameplane release, or the same Git commit. Syn
 
 | Application | Source | Settings |
 | --- | --- | --- |
-| CRDs | Helm chart `oci://ghcr.io/gameplanepanel/charts/gameplane-crds`, at the same version as the workload chart. Or the plain directory `charts/gameplane/charts/gameplane-crds/crds`. | Use `ServerSideApply=true` for the large schemas. Keep automated pruning off and sync this Application without prune. For Application deletion, preserve its resources by using non-cascading deletion. |
+| CRDs | Helm chart `oci://ghcr.io/gameplanepanel/charts/gameplane-crds`, at the same version as the workload chart. Or the plain directory `charts/gameplane/charts/gameplane-crds/crds`. | Use `ServerSideApply=true`: the GameServer and GameTemplate schemas are each about 100 KiB as JSON, and a client-side apply copies the whole definition into an annotation that is limited to 262144 bytes. Keep automated pruning off and sync this Application without prune. For Application deletion, preserve its resources by using non-cascading deletion. |
 | Workload | Helm chart `charts/gameplane` | Set `spec.source.helm.skipCrds: true` and include `examples/argocd-values.yaml` in `spec.source.helm.valueFiles`. The profile disables the CRD apply hook. Set the release name to `gameplane` and the destination namespace to `gameplane-system`. |
+
+From 0.5.0 the workload chart carries no `crds/` directory, so `skipCrds` has nothing to skip there. It still matters for 0.4.x and earlier, where the chart bundled the CRDs, and it is harmless afterwards.
+
+Deleting a CRD deletes every object of its kind, and a GameServer owns its data volumes. This is why the CRD Application never prunes.
+
+## Upgrades and rollback
+
+Change the version of both Applications in one commit. The operator expects the CRDs of its own release.
+
+Roll the operator back only together with its CRDs. From 0.5.0 an older operator cannot update scheduled Backups under the newer Backup CRD, and its retention selects Backups by schedule label alone. Read [Scheduled backup retention and provenance](operator-operations.md#scheduled-backup-retention-and-provenance) before such a rollback.
 
 If the workload Application tracks current `master`, leaving `image.tag` empty
 uses rolling `:edge` images with pull policy `Always`. This fallback matches

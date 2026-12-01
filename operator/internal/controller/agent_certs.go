@@ -81,11 +81,21 @@ func (r *GameServerReconciler) reconcileAgentTLS(
 	var existing corev1.Secret
 	getErr := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: name}, &existing)
 	if getErr == nil {
-		// Check cert freshness AND that it was signed by the current CA.
-		// If the CA changed, reissue even if the existing cert is still valid.
+		// Never reuse or adopt a Secret this GameServer does not control: any
+		// user able to create Secrets in the games namespace could otherwise
+		// plant one under the predictable name and supply the agent's server
+		// key. Same rule as gameserver_rcon.go.
+		if !metav1.IsControlledBy(&existing, gs) {
+			r.recordAgentTLSSecretForeign(gs, name)
+			return fmt.Errorf("agent TLS Secret %s/%s: %w", gs.Namespace, name, errAgentTLSSecretNotOwned)
+		}
+		// Check cert freshness, SANs, the CA fingerprint annotation, AND that the
+		// cert chains to the current CA. The annotation alone is not trusted:
+		// if the CA changed or the cert was not signed by it, reissue.
 		existingCAFingerprint := existing.Annotations["gameplane.local/ca-fingerprint"]
 		if certValidFor(existing.Data["tls.crt"], agentCertRenewalThreshold, agentDNSNames(gs)) &&
-			existingCAFingerprint == caFingerprint {
+			existingCAFingerprint == caFingerprint &&
+			certChainsToCA(existing.Data["tls.crt"], caCert) {
 			return nil
 		}
 	} else if !apierrors.IsNotFound(getErr) {
@@ -101,6 +111,11 @@ func (r *GameServerReconciler) reconcileAgentTLS(
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gs.Namespace},
 	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sec, func() error {
+		// Re-check ownership on the freshly read object (guards a Secret that
+		// appeared between the Get above and this write).
+		if sec.ResourceVersion != "" && !metav1.IsControlledBy(sec, gs) {
+			return errAgentTLSSecretNotOwned
+		}
 		sec.Type = corev1.SecretTypeTLS
 		sec.Data = map[string][]byte{
 			corev1.TLSCertKey:       certPEM,
@@ -113,10 +128,44 @@ func (r *GameServerReconciler) reconcileAgentTLS(
 		sec.Annotations["gameplane.local/ca-fingerprint"] = caFingerprint
 		return controllerutil.SetControllerReference(gs, sec, r.Scheme)
 	})
+	if errors.Is(err, errAgentTLSSecretNotOwned) {
+		r.recordAgentTLSSecretForeign(gs, name)
+	}
 	if err != nil {
 		return fmt.Errorf("upsert agent TLS Secret %s/%s: %w", gs.Namespace, name, err)
 	}
 	return nil
+}
+
+// errAgentTLSSecretNotOwned reports that <gs>-agent-tls exists but is not
+// controlled by the GameServer, so the operator refuses to reuse or overwrite it.
+var errAgentTLSSecretNotOwned = errors.New("secret exists and is not controlled by this GameServer")
+
+// recordAgentTLSSecretForeign emits a Warning event on gs (no Secret contents).
+// It is a no-op without an EventRecorder.
+func (r *GameServerReconciler) recordAgentTLSSecretForeign(gs *gameplanev1alpha1.GameServer, secretName string) {
+	if r.EventRecorder == nil {
+		return
+	}
+	reason := "AgentTLSSecretNotOwned"
+	message := fmt.Sprintf("Secret %q already exists and was not created by this GameServer; the operator will not use it for the agent TLS certificate. Delete or rename it so the operator can generate one", secretName)
+	r.EventRecorder.Eventf(gs, nil, corev1.EventTypeWarning, reason, reason, "%s", message)
+}
+
+// certChainsToCA reports whether the PEM leaf certificate carries a valid
+// signature from the given CA certificate (and the CA may sign certificates).
+// It does not check validity windows: certValidFor covers the leaf, and an
+// expired CA must not make the operator rewrite the Secret on every reconcile.
+func certChainsToCA(certPEM []byte, caCert *x509.Certificate) bool {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false
+	}
+	return cert.CheckSignatureFrom(caCert) == nil
 }
 
 // certValidFor reports whether the PEM cert still has at least d of

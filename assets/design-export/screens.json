@@ -509,7 +509,7 @@
     "name": "Gameplane/Connection Card — Tunnel States (reference)",
     "width": 870,
     "height": 343,
-    "hash": "9935acb46b886d80ea2d7ff29e2bd4a5cbbd80fbfc95d9ecccb9c2b24ac2c05f"
+    "hash": "b27a027f29f556db0fec71a7ebee736b38b3757ce7010c930d3dfd5734a3d2bf"
   },
   {
     "file": "xCJlu",
@@ -957,7 +957,7 @@
     "name": "State/Server Actions Menu — Owner-only disabled",
     "width": 520,
     "height": 220,
-    "hash": "f7ab62c917a71607c83d11fb33afdb34288a52a1cf646bc7a37bf379b09f714f"
+    "hash": "c4066d9b0ae682263459803403da41e837b0babfd5bf5d2e2dde80ad61b9c400"
   },
   {
     "file": "IMSD5",
@@ -2760,19 +2760,27 @@
     "hash": "4161b2b66ce39eb6db041c1db2b5409c68c943878cff34f0a600921d4bc4abea"
   },
   {
-    "file": "996271189-1",
-    "figId": "996271189:1",
+    "file": "1795781194-1",
+    "figId": "1795781194:1",
+    "name": "Screen/Server Detail — Overview (Autosave recovery)",
+    "width": 1440,
+    "height": 1360,
+    "hash": "f0f45b198660c85ef8ee3ba27707838245c7a6f9cae9335aa40f0b4997de7888"
+  },
+  {
+    "file": "837883181-1",
+    "figId": "837883181:1",
     "name": "Screen/Login — Demo",
     "width": 1440,
     "height": 900,
-    "hash": "13e031d6bda532fb864a99e0b13a19dbf4578f3f873a80c36cd97a9f8de24e63"
+    "hash": "f2243f61dfa9c881ce41a45a508d7105eaacd854ae883533a11de8eaf6136e7c"
   },
   {
-    "file": "996271189-104",
-    "figId": "996271189:104",
+    "file": "837883181-104",
+    "figId": "837883181:104",
     "name": "Screen/Dashboard Home — Demo",
     "width": 1440,
     "height": 1194,
-    "hash": "74309fc972bf692294e0c87ddbc8aeb4189e1100fe3874206ba7ad6986e64426"
+    "hash": "9dadc4cc6f79fbc50d71ca80cdbb727c0429096eba1fb599ad03bce5dbdd03a3"
   }
 ]

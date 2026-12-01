@@ -9571,6 +9571,14 @@
     "defaultMessage": "{username}+'<'server'>'",
     "description": "SFTP page: the user+server username form; <server> is a placeholder the user replaces with a server name"
   },
+  "web.routes.server_detail.autosave_recovery_body": {
+    "defaultMessage": "A backup was removed before saving was turned back on. Gameplane keeps retrying. Restart the server to restore saving right away.",
+    "description": "Server detail: body of the autosave warning banner; explains that a backup was removed while game saving was paused, that Gameplane keeps retrying, and that a restart restores saving"
+  },
+  "web.routes.server_detail.autosave_recovery_title": {
+    "defaultMessage": "Autosave may be paused",
+    "description": "Server detail: title of the warning banner shown while a removed backup may have left the game with autosave turned off"
+  },
   "web.routes.server_detail.loading": {
     "defaultMessage": "Loading…",
     "description": "Server detail: loading text shown in the body of a tab while that tab's content is still loading"
