@@ -59,23 +59,72 @@ func TestMeasureTargetCountsWhatClearingFrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	blocks, inodes, err := measureTarget(root, 512)
+	use, err := measureTarget(root, 512)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inodes != 1 {
-		t.Fatalf("inodes = %d, want 1 (a.bin and its hard link b.bin; lost+found left out)", inodes)
+	if use.inodes != 1 {
+		t.Fatalf("inodes = %d, want 1 (a.bin and its hard link b.bin; lost+found left out)", use.inodes)
 	}
 	var st unix.Stat_t
 	if err := unix.Lstat(filepath.Join(dir, "a.bin"), &st); err != nil {
 		t.Fatal(err)
 	}
 	// st_blocks is in 512-byte units, so a.bin alone, counted once, is st.Blocks.
-	if want := uint64(st.Blocks); blocks != want {
-		t.Fatalf("blocks = %d, want %d (a.bin once; b.bin and lost+found left out)", blocks, want)
+	if want := uint64(st.Blocks); use.blocks != want {
+		t.Fatalf("blocks = %d, want %d (a.bin once; b.bin and lost+found left out)", use.blocks, want)
 	}
-	if _, _, err := measureTarget(root, 0); err == nil {
+	var dirSt unix.Stat_t
+	if err := unix.Stat(dir, &dirSt); err != nil {
+		t.Fatal(err)
+	}
+	if use.dev != dirSt.Dev {
+		t.Fatalf("dev = %d, want the target's device %d", use.dev, dirSt.Dev)
+	}
+	if _, err := measureTarget(root, 0); err == nil {
 		t.Fatal("zero block size accepted")
+	}
+}
+
+// A target that cannot be read is refused before anything is cleared: the
+// space it would free is unknown (F10).
+func TestCopyVolumeUnreadableTargetRefusedBeforeClear(t *testing.T) {
+	root := stagedVolume(t, "world")
+	dst := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dst, "old.txt"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(dst, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	restrictDirForTest(t, locked, 0)
+	err := copyVolume(filepath.Join(root, "volumes", "world"), dst)
+	if err == nil || !strings.Contains(err.Error(), "measure target mount") {
+		t.Fatalf("error = %v, want a target measure refusal", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "old.txt")); err != nil {
+		t.Errorf("target cleared despite refusal: %v", err)
+	}
+}
+
+// A volume that fails while it is being copied is reported under its name,
+// and is not listed as copied (F10).
+func TestCopyVolumesReportsCopyFailureByName(t *testing.T) {
+	root := stagedVolume(t, "world")
+	if err := unix.Mkfifo(filepath.Join(root, "volumes", "world", "pipe"), 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	targets := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(targets, "world"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := copyVolumes(root, targets, []string{"world"})
+	if err == nil || !strings.Contains(err.Error(), `volume "world"`) || !strings.Contains(err.Error(), "unsupported file type") {
+		t.Fatalf("error = %v, want the copy failure named for world", err)
+	}
+	if len(copied) != 0 {
+		t.Errorf("copied = %v, want none", copied)
 	}
 }
 

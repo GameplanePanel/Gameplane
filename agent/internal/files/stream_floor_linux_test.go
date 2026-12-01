@@ -103,3 +103,26 @@ func TestReservation_RenewRefusalHoldsNothing(t *testing.T) {
 		t.Fatalf("reserved = %d after release, want 0", h.reserved)
 	}
 }
+
+// spaceGuard never passes on bytes past the chunk its reservation covers: a
+// read that would cross the boundary is cut at it, and the next read claims the
+// next chunk first.
+func TestSpaceGuard_StopsReadAtChunkEnd(t *testing.T) {
+	h := &handler{freeBytes: func(int) (uint64, error) { return streamHeadroomBytes + 2*streamRecheckBytes, nil }}
+	res, err := h.reserve(-1, 5)
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	defer res.release()
+	g := &spaceGuard{res: res, dirFD: -1, r: strings.NewReader(strings.Repeat("x", 20)), next: 5}
+	n, err := g.Read(make([]byte, 8))
+	if err != nil || n != 5 {
+		t.Fatalf("first read = %d, %v; want 5 bytes, cut at the chunk end", n, err)
+	}
+	if n, err := g.Read(make([]byte, 8)); err != nil || n != 8 {
+		t.Fatalf("second read = %d, %v; want 8 bytes after renewing", n, err)
+	}
+	if h.reserved != streamRecheckBytes {
+		t.Fatalf("reserved = %d, want one chunk (%d) after the renewal", h.reserved, streamRecheckBytes)
+	}
+}
