@@ -76,4 +76,23 @@ describe("DNS routes", () => {
       view.client.clear();
     }
   });
+
+  it("refuses the zone detail of a cluster where the user is not an administrator", async () => {
+    let asked = 0;
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: { local: { "*": ["*"] } } }))),
+      http.get("/dns/zones/example-com", () => {
+        asked += 1;
+        return HttpResponse.json(makeZone({ cluster: "edge" }));
+      }),
+    );
+    const view = mount("/admin/dns-zones/example-com?cluster=edge");
+    try {
+      expect(await screen.findByText("Access denied")).toBeInTheDocument();
+      expect(asked).toBe(0);
+    } finally {
+      view.unmount();
+      view.client.clear();
+    }
+  });
 });
