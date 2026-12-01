@@ -218,7 +218,7 @@ export function ZoneDetail({ name, cluster }: { name: string; cluster: string })
                 <SummaryRow label={intl.formatMessage(M.lastSync)}>{lastSync}</SummaryRow>
                 <SummaryRow label={intl.formatMessage(M.ownedByGameplane)}>{zone.ownedRecords}</SummaryRow>
                 <SummaryRow label={intl.formatMessage(M.lastCheck)}>
-                  <span className={zone.state === "Connected" ? "text-success" : zone.state === "Pending" ? "text-muted" : zoneMessageClass(zone.state)}>{lastCheck}</span>
+                  <span className={zone.state === "Connected" ? undefined : zone.state === "Pending" ? "text-muted" : zoneMessageClass(zone.state)}>{lastCheck}</span>
                 </SummaryRow>
               </dl>
             )}

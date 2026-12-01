@@ -58,6 +58,11 @@ export function DnsRecordsCard({ publish, status }: DnsRecordsCardProps) {
   const zones = [...new Set(records.map((r) => r.zone).filter((z): z is string => !!z))];
   const handover = handoverRecord(records);
 
+  // The reason line takes the badge's colour: amber while pending, red when
+  // not published (design 440032010-14059).
+  const reasonClass = (color: string): string =>
+    color === "warning" ? "text-warning" : color === "danger" ? "text-danger" : "text-muted";
+
   // The line under a record: the operator's reason, or a fixed text for a
   // record that is present but not owned.
   const reasonOf = (r: DNSRecordStatus): string | null => {
@@ -86,7 +91,7 @@ export function DnsRecordsCard({ publish, status }: DnsRecordsCardProps) {
                   {(r.appliedValues ?? []).map((value, i) => (
                     <div key={i} className="break-all font-mono text-xs text-muted">{value}</div>
                   ))}
-                  {reason && <div className="text-xs text-muted">{reason}</div>}
+                  {reason && <div className={`text-xs ${reasonClass(badge.color)}`}>{reason}</div>}
                 </div>
               </li>
             );
