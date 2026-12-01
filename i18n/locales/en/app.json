@@ -8679,6 +8679,10 @@
     "defaultMessage": "Refresh",
     "description": "Audit log: button that reloads the audit events; keep it short"
   },
+  "web.routes.audit_log.source_sftp": {
+    "defaultMessage": "SFTP",
+    "description": "Audit log: chip next to an action that was made through the SFTP endpoint; keep it short"
+  },
   "web.routes.audit_log.status_all": {
     "defaultMessage": "All",
     "description": "Audit log: status filter tab that shows every event"

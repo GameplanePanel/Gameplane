@@ -1577,6 +1577,10 @@ export interface AuditEvent {
   target?: string;
   status: number;
   ip?: string;
+  /** Why the row was written, such as a security override's before and after (spec 030). */
+  reason?: string;
+  /** "sftp" for a request made through the SFTP endpoint (spec 040), absent otherwise. */
+  source?: string;
 }
 
 export interface AuditVerifyResult {
