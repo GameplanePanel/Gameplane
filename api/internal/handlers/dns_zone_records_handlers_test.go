@@ -566,3 +566,63 @@ func TestDNSRecordsCNAMEExclusive(t *testing.T) {
 		dnsFxWant(t, f.admin(http.MethodPut, recURL("alias.example.com", "CNAME"), `{"name":"alias2.example.com","values":["www.example.com."]}`), http.StatusOK, "")
 	})
 }
+
+func TestDNSRecordsStateFollowsTheHub(t *testing.T) {
+	wwwID := recURL("www.example.com", "A")
+	applied := func(values ...any) *unstructured.Unstructured {
+		st := dnsFxStatus("example.com", "www.example.com", "A", "Published")
+		st["appliedValues"] = values
+		return dnsFxAdminSet("example.com", []any{dnsFxRec("www.example.com", "A", 300, "192.0.2.77")}, []any{st})
+	}
+
+	t.Run("list shows pending while the hub still serves the old values", func(t *testing.T) {
+		f := newDNSFx(t, dnsFxHostedZone("example.com"), applied("192.0.2.1"))
+		items, _ := dnsFxJSON(t, f.admin(http.MethodGet, dnsFxRecordsPath, ""))["items"].([]any)
+		if m, _ := items[0].(map[string]any); len(items) != 1 || m["state"] != "Pending" {
+			t.Fatalf("items = %v, want www Pending", items)
+		}
+	})
+
+	t.Run("a repeated edit is pending until the hub applies it", func(t *testing.T) {
+		f := newDNSFx(t, dnsFxHostedZone("example.com"), applied("192.0.2.1"))
+		rr := f.admin(http.MethodPut, wwwID, `{"values":["192.0.2.77"]}`)
+		dnsFxWant(t, rr, http.StatusOK, "")
+		if got := dnsFxJSON(t, rr); got["state"] != "Pending" {
+			t.Fatalf("row = %v, want Pending", got)
+		}
+	})
+
+	t.Run("a no-op edit of an applied record stays published", func(t *testing.T) {
+		f := newDNSFx(t, dnsFxHostedZone("example.com"), applied("192.0.2.77"))
+		rr := f.admin(http.MethodPut, wwwID, `{"values":["192.0.2.77"]}`)
+		dnsFxWant(t, rr, http.StatusOK, "")
+		if got := dnsFxJSON(t, rr); got["state"] != "Published" {
+			t.Fatalf("row = %v, want Published", got)
+		}
+	})
+}
+
+func TestDNSRecordsCNAMENextToServerRecord(t *testing.T) {
+	t.Run("an admin CNAME on a server name is refused", func(t *testing.T) {
+		f := newRecFx(t)
+		rr := f.admin(http.MethodPost, dnsFxRecordsPath, `{"name":"gs.example.com","type":"CNAME","values":["www.example.com."]}`)
+		dnsFxWant(t, rr, http.StatusConflict, "server.dns.record_exists")
+	})
+	t.Run("an admin AAAA on a server name is allowed", func(t *testing.T) {
+		f := newRecFx(t)
+		rr := f.admin(http.MethodPost, dnsFxRecordsPath, `{"name":"gs.example.com","type":"AAAA","values":["2001:db8::1"]}`)
+		dnsFxWant(t, rr, http.StatusCreated, "")
+	})
+}
+
+func TestDNSRecordsProviderZoneLeavesAKeptAdminSet(t *testing.T) {
+	seed := recSeed()
+	f := newDNSFx(t, dnsFxProviderZone("example.com", "cloudflare"), seed[1], seed[2])
+	wwwID := recURL("www.example.com", "A")
+	dnsFxWant(t, f.admin(http.MethodPut, wwwID, `{"values":["192.0.2.9"]}`), http.StatusNotFound, "")
+	dnsFxWant(t, f.admin(http.MethodDelete, wwwID, ""), http.StatusNotFound, "")
+	recs := f.adminRecords(t.Context(), "example.com")
+	if len(recs) != 2 || recs[0].Values[0] != "192.0.2.1" {
+		t.Fatalf("kept admin records = %+v, want them unchanged", recs)
+	}
+}

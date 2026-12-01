@@ -57,7 +57,7 @@ func TestParseZoneFileAccepts(t *testing.T) {
 		},
 		{
 			name:       "lower case directives, classes and types",
-			text:       "$ttl 700\nwww ch a 192.0.2.1\nmail hs mx 10 mx.example.com.\n",
+			text:       "$ttl 700\nwww in a 192.0.2.1\nmail in mx 10 mx.example.com.\n",
 			defaultTTL: 300,
 			wantRecs: []dnsRecord{
 				{Name: "www.example.com", Type: "A", TTL: 700, Values: []string{"192.0.2.1"}},
@@ -188,6 +188,14 @@ func TestParseZoneFileRejects(t *testing.T) {
 		{name: "cname after data", text: "www IN A 192.0.2.1\nwww IN CNAME t.example.com.\n", wantReason: "a CNAME must be the only record for its name", wantLine: 2, wantRecs: 1},
 		{name: "second cname", text: "c IN CNAME a.example.com.\nc IN CNAME b.example.com.\n", wantReason: "a CNAME must be the only record for its name", wantLine: 2, wantRecs: 1},
 		{name: "data after cname", text: "c IN CNAME a.example.com.\nc IN A 192.0.2.1\n", wantReason: "a name with a CNAME cannot hold other records", wantLine: 2, wantRecs: 1},
+		{name: "origin that is not a DNS name", text: "$ORIGIN bad!name.example.com.\n", wantReason: "$ORIGIN must be a valid DNS name of at most 253 characters", wantLine: 1},
+		{name: "origin longer than 253 characters", text: "$ORIGIN " + strings.Repeat("a.", 130) + "example.com.\n", wantReason: "$ORIGIN must be a valid DNS name of at most 253 characters", wantLine: 1},
+		{name: "chaos class", text: "txt CH TXT \"hello\"\n", wantReason: "class CH cannot be imported", wantLine: 1},
+		{name: "hesiod class after a ttl", text: "www 300 hs A 192.0.2.1\n", wantReason: "class HS cannot be imported", wantLine: 1},
+		{name: "unterminated quoted string", text: "txt IN TXT \"hello\n", wantReason: "unterminated quoted string", wantLine: 1},
+		{name: "escaped quote leaves the string open", text: "txt IN TXT \"a\\\"\n", wantReason: "unterminated quoted string", wantLine: 1},
+		{name: "close parenthesis without an open one", text: "www IN A 192.0.2.1 )\n", wantReason: "unbalanced parentheses", wantLine: 1},
+		{name: "close before open on one line", text: "www IN A ) ( 192.0.2.1 )\n", wantReason: "unbalanced parentheses", wantLine: 1},
 		{name: "ttl differs inside a group", text: "www 120 IN A 192.0.2.1\nwww 240 IN A 192.0.2.2\n", wantReason: "ttl differs from the earlier record of the same name and type", wantLine: 2, wantRecs: 1},
 	}
 	for _, tc := range tests {
@@ -345,6 +353,10 @@ func TestTokenizeZoneLine(t *testing.T) {
 		{name: "two opens", line: "((x", want: []string{"x"}, wantDelta: 2},
 		{name: "carriage return", line: "a b\r", want: []string{"a", "b"}},
 		{name: "paren after comment is ignored", line: "a ; (", want: []string{"a"}},
+		{name: "escaped quote stays in the string", line: `t TXT "a\";b"`, want: []string{"t", "TXT", `"a\";b"`}},
+		{name: "comment after an escaped quote and the closing one", line: `t TXT "a\"" ; c`, want: []string{"t", "TXT", `"a\""`}},
+		{name: "escaped semicolon outside quotes", line: `t TXT a\;b`, want: []string{"t", "TXT", `a\;b`}},
+		{name: "escaped parenthesis is data", line: `t TXT a\(b`, want: []string{"t", "TXT", `a\(b`}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -603,4 +615,64 @@ func TestImportZoneRoute(t *testing.T) {
 		}
 		dnsFxWant(t, importDo(t, f, dnsFxAdmin(), name, strings.NewReader(b.String())), http.StatusUnprocessableEntity, "server.dns.record_invalid")
 	})
+}
+
+func TestLexZoneLineFlags(t *testing.T) {
+	if lx := lexZoneLine(`t TXT "open`); !lx.unterminated || !slices.Equal(lx.tokens, []string{"t", "TXT", `"open`}) {
+		t.Fatalf("unterminated line = %+v", lx)
+	}
+	if lx := lexZoneLine(`t TXT "a\"b"`); lx.unterminated {
+		t.Fatalf("closed string with an escaped quote = %+v, want terminated", lx)
+	}
+	if lx := lexZoneLine("a ) ( b"); lx.delta != 0 || lx.minDelta != -1 {
+		t.Fatalf("close before open = %+v, want delta 0 and minDelta -1", lx)
+	}
+	if lx := lexZoneLine("(a b)"); lx.minDelta != 0 {
+		t.Fatalf("balanced line = %+v, want minDelta 0", lx)
+	}
+}
+
+func TestParseZoneFileKeepsEscapedQuotedData(t *testing.T) {
+	res := parseZoneFile("txt IN TXT \"a\\\";b\" ; comment\n", "example.com", 300)
+	if len(res.rejected) != 0 || len(res.records) != 1 {
+		t.Fatalf("parse = %+v, want one record", res)
+	}
+	if got := res.records[0].Values; !slices.Equal(got, []string{`"a\";b"`}) {
+		t.Fatalf("values = %q, want the whole quoted data", got)
+	}
+}
+
+func TestParseZoneFileBadOriginKeepsThePreviousOne(t *testing.T) {
+	text := "$ORIGIN sub.example.com.\n$ORIGIN " + strings.Repeat("a", 300) + ".example.com.\nhost IN A 192.0.2.1\n"
+	res := parseZoneFile(text, "example.com", 300)
+	if len(res.rejected) != 1 || res.rejected[0].Line != 2 {
+		t.Fatalf("rejected = %+v, want the oversized $ORIGIN", res.rejected)
+	}
+	if len(res.records) != 1 || res.records[0].Name != "host.sub.example.com" {
+		t.Fatalf("records = %+v, want host under the earlier origin", res.records)
+	}
+}
+
+func TestParseZoneFileBoundsTheInvalidNameReason(t *testing.T) {
+	res := parseZoneFile(strings.Repeat("x", 2000)+"! IN A 192.0.2.1\n", "example.com", 300)
+	if len(res.rejected) != 1 {
+		t.Fatalf("rejected = %+v, want one", res.rejected)
+	}
+	if r := res.rejected[0].Reason; len(r) > 300 || !strings.HasSuffix(r, " is not a valid DNS name") {
+		t.Fatalf("reason has %d bytes, want a bounded reason", len(r))
+	}
+}
+
+func TestImportZoneRouteRefusesACNAMEOnAServerName(t *testing.T) {
+	const zone = "example.com"
+	name := dnsFxObjName(zone)
+	server := dnsFxServerSet("mc-a", zone,
+		[]any{dnsFxRec("mc.example.com", "A", 60, "192.0.2.50")},
+		[]any{dnsFxStatus(zone, "mc.example.com", "A", "Published")})
+	f := newDNSFx(t, dnsFxHostedZone(zone), server)
+	rr := importDo(t, f, dnsFxAdmin(), name, strings.NewReader("mc IN CNAME other.example.net.\n"))
+	dnsFxWant(t, rr, http.StatusConflict, "server.dns.record_exists")
+	if set, err := getAdminSet(t.Context(), f.target(), name); err != nil || set != nil {
+		t.Fatalf("admin set = %v, %v, want none after a refused import", set, err)
+	}
 }

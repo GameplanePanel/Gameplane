@@ -168,6 +168,9 @@ func TestCheckDNSValue(t *testing.T) {
 		{typ: "SRV", value: "1 b 3 t.example.com", wantErr: "SRV priority, weight and port"},
 		{typ: "SRV", value: "1 2 70000 t.example.com", wantErr: "SRV priority, weight and port"},
 		{typ: "SRV", value: "1 2 3 bad!host", wantErr: "SRV target"},
+		{typ: "SRV", value: "0 0 0 ."},
+		{typ: "MX", value: "0 ."},
+		{typ: "MX", value: "10 .", wantErr: "null MX"},
 		{typ: "TXT", value: "anything at all, including = and \" characters"},
 		{typ: "CAA", value: `0 issue "letsencrypt.org"`},
 	}
@@ -464,6 +467,14 @@ func TestServerOwns(t *testing.T) {
 	if err != nil || owned {
 		t.Fatalf("serverOwns for another type = %v, %v, want false", owned, err)
 	}
+	owned, err = f.target().serverOwns(ctx, "example.com", dnsRecord{Name: "mc.example.com", Type: "CNAME"})
+	if err != nil || !owned {
+		t.Fatalf("serverOwns for a CNAME on a server name = %v, %v, want true", owned, err)
+	}
+	owned, err = f.target().serverOwns(ctx, "example.com", dnsRecord{Name: "mc.example.com", Type: "AAAA"})
+	if err != nil || owned {
+		t.Fatalf("serverOwns for an AAAA next to a server A = %v, %v, want false", owned, err)
+	}
 	owned, err = f.target().serverOwns(ctx, "other.com", dnsRecord{Name: "mc.example.com", Type: "A"})
 	if err != nil || owned {
 		t.Fatalf("serverOwns in another zone = %v, %v, want false", owned, err)
@@ -532,5 +543,90 @@ func TestCNAMEConflict(t *testing.T) {
 				t.Fatalf("cnameConflict = %v, want an error containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestServerConflict(t *testing.T) {
+	rows := []dnsRecordRow{
+		rowFor(dnsRecord{Name: "mc.example.com", Type: "A"}, dnsOwnerGameplane, "Published"),
+		rowFor(dnsRecord{Name: "alias.example.com.", Type: "CNAME"}, dnsOwnerGameplane, "Published"),
+	}
+	tests := []struct {
+		rec  dnsRecord
+		want bool
+	}{
+		{dnsRecord{Name: "mc.example.com", Type: "A"}, true},
+		{dnsRecord{Name: "MC.example.com", Type: "cname"}, true},
+		{dnsRecord{Name: "mc.example.com", Type: "AAAA"}, false},
+		{dnsRecord{Name: "mc.example.com", Type: "TXT"}, false},
+		{dnsRecord{Name: "alias.example.com", Type: "TXT"}, true},
+		{dnsRecord{Name: "other.example.com", Type: "CNAME"}, false},
+	}
+	for _, tc := range tests {
+		if got := serverConflict(rows, tc.rec); got != tc.want {
+			t.Errorf("serverConflict(%+v) = %v, want %v", tc.rec, got, tc.want)
+		}
+	}
+}
+
+func TestAdminStates(t *testing.T) {
+	recs := []dnsRecord{
+		{Name: "www.example.com", Type: "A", TTL: 300, Values: []string{"192.0.2.77"}},
+		{Name: "mc.example.com", Type: "A", TTL: 300, Values: []string{"192.0.2.2"}},
+		{Name: "new.example.com", Type: "A", TTL: 300, Values: []string{"192.0.2.3"}},
+	}
+	status := func() []any {
+		www := dnsFxStatus("example.com", "www.example.com", "A", "Published")
+		www["appliedValues"] = []any{"192.0.2.1"}
+		mc := dnsFxStatus("example.com", "mc.example.com", "A", "Published")
+		mc["appliedValues"] = []any{"192.0.2.2"}
+		return []any{www, mc}
+	}
+
+	t.Run("published only where the applied values match", func(t *testing.T) {
+		set := dnsFxAdminSet("example.com", nil, status())
+		got := adminStates(set, "example.com", recs)
+		if got["www.example.com|A"] != "Pending" || got["mc.example.com|A"] != "Published" || got["new.example.com|A"] != "Pending" {
+			t.Fatalf("states = %v", got)
+		}
+	})
+
+	t.Run("a status older than the spec is pending", func(t *testing.T) {
+		set := dnsFxAdminSet("example.com", nil, status())
+		set.SetGeneration(3)
+		if err := unstructured.SetNestedField(set.Object, int64(2), "status", "observedGeneration"); err != nil {
+			t.Fatal(err)
+		}
+		if got := adminStates(set, "example.com", recs); got["mc.example.com|A"] != "Pending" {
+			t.Fatalf("states = %v, want mc Pending until the hub observes generation 3", got)
+		}
+		if err := unstructured.SetNestedField(set.Object, int64(3), "status", "observedGeneration"); err != nil {
+			t.Fatal(err)
+		}
+		if got := adminStates(set, "example.com", recs); got["mc.example.com|A"] != "Published" {
+			t.Fatalf("states = %v, want mc Published once observed", got)
+		}
+	})
+
+	t.Run("other states pass through", func(t *testing.T) {
+		set := dnsFxAdminSet("example.com", nil, []any{dnsFxStatus("example.com", "mc.example.com", "A", "NotPublished")})
+		if got := adminStates(set, "example.com", recs); got["mc.example.com|A"] != "NotPublished" {
+			t.Fatalf("states = %v", got)
+		}
+	})
+}
+
+func TestStatusApplied(t *testing.T) {
+	with := dnsFxStatus("example.com", "WWW.example.com", "a", "Published")
+	with["appliedValues"] = []any{"192.0.2.1", "192.0.2.2"}
+	set := dnsFxAdminSet("example.com", nil, []any{
+		with,
+		dnsFxStatus("example.com", "mc.example.com", "A", "Published"),
+		dnsFxStatus("other.com", "www.other.com", "A", "Published"),
+		"not an object",
+	})
+	got := statusApplied(set, "example.com")
+	if len(got) != 1 || len(got["www.example.com|A"]) != 2 || got["www.example.com|A"][1] != "192.0.2.2" {
+		t.Fatalf("applied = %v, want only the www entry", got)
 	}
 }
