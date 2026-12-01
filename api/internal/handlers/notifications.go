@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"sort"
 
 	"github.com/go-chi/chi/v5"
@@ -15,6 +14,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
+	"github.com/GameplanePanel/gameplane/netguard"
 )
 
 // sinkSecretPrefix derives the managed Secret's name from the sink name.
@@ -84,10 +84,11 @@ type sinkSecretBody struct {
 // sinkSecretData validates b for its kind and returns the exact Secret
 // key set the notify package's delivery paths read.
 func sinkSecretData(b sinkSecretBody) (map[string]string, error) {
+	// Sink URLs carry the Authorization value, ntfy token or a capability
+	// token in the path: plain http is refused, with no opt-in.
 	requireURL := func() error {
-		u, err := url.Parse(b.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return errors.New("url must be an http(s) URL")
+		if err := netguard.RequireHTTPS(b.URL); err != nil {
+			return errors.New("url must be an https URL")
 		}
 		return nil
 	}

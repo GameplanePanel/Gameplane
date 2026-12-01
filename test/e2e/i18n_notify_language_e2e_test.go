@@ -382,7 +382,7 @@ func TestAPI_I18n_NotifyLanguage(t *testing.T) {
 
 	// Secrets hold each sink's URL; configRef must name the returned Secret.
 	for _, s := range configuredSinks {
-		url := fmt.Sprintf("http://e2e-notify-sink.gameplane-system.svc.cluster.local:8080/cgi-bin/hook?%s", s.query)
+		url := fmt.Sprintf("https://e2e-notify-sink.gameplane-system.svc.cluster.local:8443/cgi-bin/hook?%s", s.query)
 		resp, body, err := admin.Do(http.MethodPut, "/admin/notifications/sinks/"+s.name+"/secret",
 			map[string]string{"kind": "webhook", "url": url, "authorization": ""})
 		if resp != nil {

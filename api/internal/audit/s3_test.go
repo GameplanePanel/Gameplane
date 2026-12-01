@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -380,7 +381,6 @@ func TestS3Sink_NDJSONIncludesReason(t *testing.T) {
 	cfg := S3Config{
 		Endpoint:  "s3.example.internal",
 		Bucket:    "test-bucket",
-		Insecure:  true,
 		AccessKey: "test",
 		SecretKey: "test",
 	}
@@ -426,8 +426,8 @@ func TestS3Sink_NDJSONIncludesReason(t *testing.T) {
 }
 
 // TestS3Sink_InsecureUsesPlainHTTP verifies the documented behavior:
-// S3Config.Insecure selects plain HTTP (minio-go Secure=false), not
-// HTTPS-with-verification-skipped. Insecure=false must still select HTTPS.
+// S3Config.Insecure (plain HTTP) is refused for a real endpoint, never
+// downgraded or turned into skipped verification. Insecure=false selects HTTPS.
 func TestS3Sink_InsecureUsesPlainHTTP(t *testing.T) {
 	insecure, err := NewS3Sink(S3Config{
 		Endpoint:  "s3.example.internal",
@@ -436,11 +436,8 @@ func TestS3Sink_InsecureUsesPlainHTTP(t *testing.T) {
 		AccessKey: "test",
 		SecretKey: "test",
 	})
-	if err != nil {
-		t.Fatalf("new sink (insecure): %v", err)
-	}
-	if scheme := insecure.client.EndpointURL().Scheme; scheme != "http" {
-		t.Errorf("Insecure: true => endpoint scheme = %q, want %q (plain HTTP)", scheme, "http")
+	if !errors.Is(err, ErrS3PlainHTTP) || insecure != nil {
+		t.Fatalf("new sink (insecure) = %v, %v; want ErrS3PlainHTTP", insecure, err)
 	}
 
 	secure, err := NewS3Sink(S3Config{

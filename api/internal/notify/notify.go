@@ -89,7 +89,9 @@ func New(store *db.Store, k *kube.Client, controlNS string) *Notifier {
 		// point them at LAN/in-cluster receivers. Link-local (cloud
 		// metadata), unspecified, multicast, and NAT64/6to4 stay blocked
 		// at dial time.
-		client: netguard.HTTPClient(10*time.Second, netguard.IsAllowed),
+		// HTTPSClient: sink URLs carry credentials, so every request and
+		// redirect must be https (sendHTTPHeaders also checks before sending).
+		client: netguard.HTTPSClient(10*time.Second, netguard.IsAllowed),
 		ch:     make(chan Event, queueSize),
 	}
 }

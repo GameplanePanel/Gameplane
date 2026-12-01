@@ -5,6 +5,7 @@ package kubeconfig
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -59,10 +60,19 @@ func validateDestinations(cfg *clientcmdapi.Config) error {
 		if cluster.ProxyURL != "" {
 			return unsupportedField("proxy-url")
 		}
+		// The embedded token or client key travels to this server, so plain
+		// http, and a scheme-less server that client-go may dial without TLS,
+		// are refused. An empty server is left to client-go.
+		if cluster.Server != "" && netguard.RequireHTTPS(cluster.Server) != nil {
+			return errServerNotHTTPS
+		}
 		u, err := url.Parse(cluster.Server)
 		if err != nil {
 			// client-go reports a malformed server itself; never echo the value.
 			continue
+		}
+		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return errServerNotHTTPS
 		}
 		host := u.Hostname()
 		if netguard.HostIsMetadata(host) {
@@ -119,6 +129,10 @@ func validateEmbeddedCredentials(cfg *clientcmdapi.Config) error {
 	}
 	return nil
 }
+
+// errServerNotHTTPS refuses a cluster server that is not an https URL without
+// credentials, query or fragment. It names no value.
+var errServerNotHTTPS = errors.New("kubeconfig cluster server must be an https URL without credentials, query or fragment")
 
 func unsupportedField(field string) error {
 	return fmt.Errorf("kubeconfig field %s is not supported", field)

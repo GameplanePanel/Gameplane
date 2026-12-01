@@ -6,6 +6,8 @@ Gameplane supports OpenID Connect (OIDC) for single sign-on. Providers are manag
 
 Before adding a provider, set **Admin Settings → General → External URL** to your public dashboard hostname (e.g. `https://gameplane.example.com`). The API refuses to build providers without it — the redirect/callback URL is derived from this setting.
 
+The issuer must be an `https://` URL, and so must the authorization and token endpoints it advertises: the client secret is sent to the token endpoint. An `http://` issuer is refused, from the dashboard and from `api.oidc.issuer`; there is no opt-in. An in-cluster IdP (Keycloak, Authentik) must serve TLS; if its certificate comes from your own CA, set `api.trustedCA.configMapName` (see [URLs that carry credentials](security.md#urls-that-carry-credentials)).
+
 ## Adding a provider
 
 **Admin Settings → Authentication → Add provider**
@@ -541,7 +543,7 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 
 | Issue | Check |
 |-------|-------|
-| "issuer discovery failed" (login page won't load) | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, the API container must trust it — there is no chart value for this today, so either use a publicly-trusted certificate on the IdP or mount your CA into the API pod's system trust store. |
+| "issuer discovery failed" (login page won't load) | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, put the CA certificate in a ConfigMap and set `api.trustedCA.configMapName`. An `http://` issuer is refused: the API logs `oidc disabled` (Helm flags) or the provider's sign-in fails with the generic error (dashboard), and `helm upgrade` fails on an `http://` `api.oidc.issuer`. |
 | "redirect_uri mismatch" at login | **External URL changed after registering the app.** If you set a new `External URL` in Admin Settings, update the redirect URI in your IdP's client config to match `{new-url}/auth/oidc/{provider-name}/callback`. |
 | "state mismatch" or "nonce mismatch" (login error) | **Cookies blocked or clock skew.** Ensure your browser accepts session cookies (`gameplane_oidc_state`, `gameplane_oidc_nonce`) and that server and IdP clocks are synchronized (within 5 minutes). Check browser DevTools → Network/Cookies for blocked third-party cookies if in an iframe. |
 | Login succeeds but user is stuck at viewer role | **Without role rules, new OIDC users start as viewer.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |

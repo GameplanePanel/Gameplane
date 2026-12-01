@@ -238,7 +238,10 @@ func main() {
 	}
 	oidcAuth, err := auth.NewOIDCWithPolicy(ctx, cfg.oidcIssuer, cfg.oidcClientID, cfg.oidcClientSecret, cfg.oidcRedirectURL, helmPolicy)
 	if err != nil && cfg.oidcIssuer != "" {
-		logger.Warn("oidc disabled", "err", err)
+		// An http:// issuer (refused since plain HTTP was removed for URLs
+		// that carry credentials) lands here too: the panel keeps running
+		// with local sign-in, and the Helm "helm" provider stays absent.
+		logger.Error("oidc disabled", "err", err)
 	}
 	credentialsNS, moduleConfigMapNS := cfg.managementNamespaces()
 	// The security settings ConfigMap of the home cluster lives here (the
@@ -285,7 +288,9 @@ func main() {
 			SecretKey: cfg.auditS3SecretKey,
 		})
 		if err != nil {
-			logger.Warn("audit s3 sink init failed", "err", err)
+			// Includes a leftover --audit-s3-insecure (audit.ErrS3PlainHTTP):
+			// the sink stays off, audit events still land in the database.
+			logger.Error("audit s3 sink disabled", "err", err)
 		} else {
 			done := make(chan struct{})
 			go func() { s3Sink.Start(ctx); close(done) }()
@@ -769,7 +774,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 		return nil
 	})
 	fs.StringVar(&c.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
-	fs.StringVar(&c.oidcIssuer, "oidc-issuer", envOr("GAMEPLANE_OIDC_ISSUER", ""), "OIDC issuer URL")
+	fs.StringVar(&c.oidcIssuer, "oidc-issuer", envOr("GAMEPLANE_OIDC_ISSUER", ""), "OIDC issuer URL (https only; an http:// issuer is refused and OIDC stays disabled)")
 	fs.StringVar(&c.oidcClientID, "oidc-client-id", envOr("GAMEPLANE_OIDC_CLIENT_ID", ""), "OIDC client id")
 	fs.StringVar(&c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
 	fs.StringVar(&c.oidcRedirectURL, "oidc-redirect-url", envOr("GAMEPLANE_OIDC_REDIRECT_URL", ""), "OIDC redirect URL")
@@ -841,7 +846,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.auditS3Bucket, "audit-s3-bucket", envOr("GAMEPLANE_AUDIT_S3_BUCKET", ""), "S3 bucket for audit events (required if endpoint is set)")
 	fs.StringVar(&c.auditS3Prefix, "audit-s3-prefix", envOr("GAMEPLANE_AUDIT_S3_PREFIX", ""), "S3 object key prefix (e.g., 'gameplane-audit')")
 	fs.StringVar(&c.auditS3Region, "audit-s3-region", envOr("GAMEPLANE_AUDIT_S3_REGION", ""), "S3 region (e.g., 'us-east-1'; defaults to us-east-1 if empty)")
-	fs.BoolVar(&c.auditS3Insecure, "audit-s3-insecure", envOr("GAMEPLANE_AUDIT_S3_INSECURE", "") == "true", "use plain HTTP instead of HTTPS for the S3 endpoint (no TLS at all; for local S3-compatible endpoints on dev/homelab clusters)")
+	fs.BoolVar(&c.auditS3Insecure, "audit-s3-insecure", envOr("GAMEPLANE_AUDIT_S3_INSECURE", "") == "true", "removed: plain HTTP to the S3 endpoint is refused; when set, the S3 audit sink stays disabled and an error is logged")
 	// S3 credentials come from environment only (mounted Secret), never flags.
 	c.auditS3AccessKey = envOr("GAMEPLANE_AUDIT_S3_ACCESS_KEY", "")
 	c.auditS3SecretKey = envOr("GAMEPLANE_AUDIT_S3_SECRET_KEY", "")

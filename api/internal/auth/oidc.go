@@ -25,10 +25,17 @@ const (
 )
 
 // oidcHTTPClient carries every request to an identity provider: discovery,
-// key fetches and the code exchange. Like notification sinks, it refuses
-// cloud-metadata, link-local and other reserved addresses at dial time, so
-// an issuer URL can't be aimed at them; LAN and in-cluster IdPs still work.
-var oidcHTTPClient = netguard.HTTPClient(30*time.Second, netguard.IsAllowed)
+// key fetches, the code exchange (which sends the client secret) and
+// userinfo. Like notification sinks, it refuses cloud-metadata, link-local
+// and other reserved addresses at dial time, so an issuer URL can't be aimed
+// at them; LAN and in-cluster IdPs still work. Every request must be https
+// (netguard.HTTPSClient), including endpoints and redirects named by the
+// discovery document.
+var oidcHTTPClient = netguard.HTTPSClient(30*time.Second, netguard.IsAllowed)
+
+// errIssuerNotHTTPS refuses an issuer, or a discovered authorization or token
+// endpoint, that is not https. It names no URL.
+var errIssuerNotHTTPS = errors.New("oidc issuer and its endpoints must use https")
 
 // Sign-in decision results, the result= values of the audit reason
 // (contracts/audit-events.md).
@@ -142,9 +149,18 @@ func NewOIDCWithPolicy(
 	if issuer == "" {
 		return nil, nil
 	}
+	if err := netguard.RequireHTTPS(issuer); err != nil {
+		return nil, errIssuerNotHTTPS
+	}
 	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, oidcHTTPClient), issuer)
 	if err != nil {
 		return nil, err
+	}
+	// The browser is sent to the authorization endpoint and the client secret
+	// to the token endpoint: both come from the discovery document, so check
+	// them too instead of waiting for the first sign-in to fail.
+	if ep := provider.Endpoint(); netguard.RequireHTTPS(ep.AuthURL) != nil || netguard.RequireHTTPS(ep.TokenURL) != nil {
+		return nil, errIssuerNotHTTPS
 	}
 	scopes := []string{oidc.ScopeOpenID, "profile", "email"}
 	if pol != nil {

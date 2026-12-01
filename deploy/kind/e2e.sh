@@ -332,6 +332,29 @@ EOF
         fi
     fi
 
+    # Plain http is refused for URLs that carry credentials, so the in-cluster
+    # fixtures the API dials (fake OIDC issuer, notification sink) serve https
+    # with a throwaway CA. The API trusts it through api.trustedCA; e2e tests
+    # read the same ConfigMap (test/e2e/fixture_tls_e2e_test.go).
+    echo "creating e2e fixture CA, TLS Secret and trusted-CA ConfigMap"
+    FIXTURE_TLS_DIR="$(mktemp -d)"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=gameplane-e2e-fixture-ca \
+        -keyout "${FIXTURE_TLS_DIR}/ca.key" -out "${FIXTURE_TLS_DIR}/ca.crt" 2>/dev/null
+    openssl req -newkey rsa:2048 -nodes -subj /CN=gameplane-e2e-fixture \
+        -keyout "${FIXTURE_TLS_DIR}/tls.key" -out "${FIXTURE_TLS_DIR}/tls.csr" 2>/dev/null
+    printf '%s\n' \
+        "subjectAltName=DNS:gameplane-test-fakeoidc.gameplane-system.svc.cluster.local,DNS:e2e-notify-sink.gameplane-system.svc.cluster.local,DNS:localhost,IP:127.0.0.1" \
+        "extendedKeyUsage=serverAuth" > "${FIXTURE_TLS_DIR}/ext.cnf"
+    openssl x509 -req -in "${FIXTURE_TLS_DIR}/tls.csr" -CA "${FIXTURE_TLS_DIR}/ca.crt" \
+        -CAkey "${FIXTURE_TLS_DIR}/ca.key" -CAcreateserial -days 30 \
+        -extfile "${FIXTURE_TLS_DIR}/ext.cnf" -out "${FIXTURE_TLS_DIR}/tls.crt" 2>/dev/null
+    kubectl create secret tls gameplane-e2e-fixture-tls --namespace gameplane-system \
+        --cert="${FIXTURE_TLS_DIR}/tls.crt" --key="${FIXTURE_TLS_DIR}/tls.key" \
+        --dry-run=client -o yaml | kubectl apply -f -
+    kubectl create configmap gameplane-e2e-trusted-ca --namespace gameplane-system \
+        --from-file=ca.crt="${FIXTURE_TLS_DIR}/ca.crt" --dry-run=client -o yaml | kubectl apply -f -
+    rm -rf "${FIXTURE_TLS_DIR}"
+
     echo "creating gameplane-oidc client-secret Secret"
     kubectl create secret generic gameplane-oidc \
         --namespace gameplane-system \
@@ -370,14 +393,21 @@ spec:
             requests: { cpu: 10m, memory: 16Mi }
             limits: { cpu: 200m, memory: 64Mi }
           ports:
-            - { name: http, containerPort: 8080 }
+            - { name: https, containerPort: 8080 }
           env:
-            - { name: ISSUER, value: "http://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080" }
+            - { name: ISSUER, value: "https://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080" }
             - { name: CLIENT_ID, value: "gameplane-e2e-helm-oidc" }
             - { name: REDIRECT_URI, value: "https://gameplane.e2e.invalid/auth/oidc/helm/callback" }
+            - { name: TLS_CERT_FILE, value: /tls/tls.crt }
+            - { name: TLS_KEY_FILE, value: /tls/tls.key }
+          volumeMounts:
+            - { name: tls, mountPath: /tls, readOnly: true }
           readinessProbe:
-            httpGet: { path: /.well-known/openid-configuration, port: http }
+            httpGet: { path: /.well-known/openid-configuration, port: https, scheme: HTTPS }
             initialDelaySeconds: 1
+      volumes:
+        - name: tls
+          secret: { secretName: gameplane-e2e-fixture-tls }
 ---
 apiVersion: v1
 kind: Service
@@ -390,7 +420,7 @@ metadata:
 spec:
   selector: { app.kubernetes.io/name: gameplane-test-fakeoidc }
   ports:
-    - { name: http, port: 8080, targetPort: http }
+    - { name: https, port: 8080, targetPort: https }
 EOF
     kubectl rollout status --namespace gameplane-system \
         deployment/gameplane-test-fakeoidc --timeout=120s
@@ -448,7 +478,8 @@ EOF
         --set "capture.image=gameplane-test/capture-sidecar:${TAG}" \
         --set "api.resources.limits.memory=1Gi" \
         --set "api.oidc.enabled=true" \
-        --set "api.oidc.issuer=http://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080" \
+        --set "api.oidc.issuer=https://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080" \
+        --set "api.trustedCA.configMapName=gameplane-e2e-trusted-ca" \
         --set "api.oidc.clientID=gameplane-e2e-helm-oidc" \
         --set "api.oidc.redirectURL=https://gameplane.e2e.invalid/auth/oidc/helm/callback" \
         --set "api.oidc.roleMappings.admin[0]=gameplane-e2e-oidc-admins" \

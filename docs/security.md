@@ -108,7 +108,9 @@ administrator editing providers can neither exfiltrate arbitrary control-plane
 Secrets through a provider's `configRef` nor delete kubectl-/GitOps-
 created ones over HTTP. Provider changes apply on save, no restart: the
 registry re-reads the config row per auth request and rebuilds OIDC
-clients lazily (issuer discovery cached, failures back off).
+clients lazily (issuer discovery cached, failures back off). The issuer
+must be `https://`, and so must the endpoints its discovery document names
+(see [URLs that carry credentials](#urls-that-carry-credentials)).
 
 A provider configured through Helm flags (`api.oidc.*`) appears as the
 read-only `helm` provider; it is owned by values.yaml and cannot be
@@ -1025,7 +1027,76 @@ Two further containments: sink credentials resolve only from Secrets
 labelled `gameplane.local/notification-sink=true` in the control-plane
 namespace (so a sink `configRef` can't be aimed at an arbitrary Secret),
 and delivery errors are sanitized to never echo the sink URL, whose path
-often embeds a capability token.
+often embeds a capability token. Sink URLs must be `https://` (see
+[URLs that carry credentials](#urls-that-carry-credentials)).
+
+## URLs that carry credentials
+
+The URLs below carry a credential and must be `https://`. Plain `http://`
+is refused, with no opt-in. Other URLs that carry credentials are not
+covered yet (see the end of this section). The rule covers:
+
+- **OIDC issuers**, from the dashboard and from `api.oidc.issuer` /
+  `--oidc-issuer`, and every request made from them: the authorization and
+  token endpoints the discovery document names, key and userinfo fetches,
+  and redirects. The code exchange sends the client secret.
+- **Notification sink URLs** (`discord`, `slack`, `webhook`, `ntfy`). They
+  carry the `Authorization` value, the ntfy token or a capability token in
+  the path. SMTP keeps its own `tls` setting.
+- **Remote cluster kubeconfig servers** in the Helm install, in every
+  cluster entry (standalone installs already required https). The embedded
+  token or client key goes to that server.
+- **The S3 audit endpoint** (`api.audit.s3.*`). The plain-HTTP opt-in is
+  gone: the `api.audit.s3.insecure` chart value was removed, and the
+  `--audit-s3-insecure` flag is refused.
+
+The rule is checked twice: by the validator that accepts the setting (the
+dashboard API, the chart render) and by the client that uses it
+(`netguard.RequireHTTPS` and the `netguard.HTTPSOnly` transport). So a value
+saved before the rule, a Secret written with `kubectl`, or a redirect is
+refused when it is used. An upgrade rewrites nothing:
+
+- A dashboard OIDC provider with an `http://` issuer no longer builds: its
+  sign-in button returns the generic error and the cause is logged. The
+  authentication settings cannot be saved until the issuer is changed.
+- An `http://` `api.oidc.issuer` fails `helm upgrade` when the chart renders.
+  A raw `--oidc-issuer=http://…` logs `oidc disabled` at error level, and
+  the panel keeps running with its other providers.
+- A saved `http://` sink fails each delivery permanently
+  (`gameplane_notify_deliveries_total{result="failed"}`), and its test send
+  answers 502 with `sink url: … must use https`.
+- A registered cluster whose kubeconfig server is `http://` turns Unhealthy
+  with reason `BadKubeconfig`, and the API drops its client until the
+  kubeconfig is replaced (`PUT /clusters/{name}/kubeconfig`).
+- `api.audit.s3.insecure: true` fails the chart render. A leftover
+  `--audit-s3-insecure` or `GAMEPLANE_AUDIT_S3_INSECURE=true` keeps the S3
+  sink off and logs `audit s3 sink disabled`; audit events still go to the
+  database.
+
+For a receiver whose certificate comes from a private CA (an in-cluster
+Keycloak, ntfy or MinIO), set `api.trustedCA.configMapName` to a ConfigMap
+of PEM certificates; the API adds them to its system roots. TLS
+verification is never skipped.
+
+Not covered by this rule yet: these still accept `http://` and are tracked
+separately.
+
+- A custom audit webhook (`api.audit.webhook.url`), also when
+  `api.audit.webhook.authSecretRef` adds an `Authorization` header.
+- A custom telemetry endpoint, also with an ingest token.
+- Backup destination repositories (`rest:http://…` or `s3:http://…`), which
+  carry the repository password and any credentials in the URL.
+- Module and theme sources: `http` archive sources and OCI registries with
+  `insecure: true`.
+- The MCP server's loopback link, and the in-cluster links between
+  Gameplane's own components (the bundled audit syslog bridge, the bundled
+  telemetry receiver, SFTP, web to API).
+
+**Documented exception: game admin APIs inside the pod.** Palworld's REST
+API, FS25's web API and txAdmin, and Rust's WebRCON only offer plain HTTP or
+`ws://`. The agent talks to them on the pod's loopback address
+(`127.0.0.1`), so that traffic never leaves the pod; it is the only plain
+HTTP the rule allows (maintainer decision, 2026-12-01).
 
 ## Steam display-name lookup
 
@@ -1574,7 +1645,10 @@ Access to cluster credentials is protected by several layers:
   process environment (`HTTPS_PROXY` and friends) are ignored for remote
   clusters, so the guard always sees the real server address. Private and loopback
   addresses stay reachable and `insecure-skip-tls-verify` is still accepted
-  in the Helm install; the standalone policy below is stricter.
+  in the Helm install, but every cluster server must be an `https://` URL
+  without credentials, query or fragment: plain `http://` and scheme-less
+  servers are refused, in every entry. The standalone policy below is
+  stricter.
 - **Standalone destination policy.** Standalone clients require verified HTTPS,
   reject redirects and forward proxies, and validate all DNS answers before
   dialing a pinned address. Loopback, metadata, link-local and other unsafe
