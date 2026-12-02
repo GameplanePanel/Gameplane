@@ -131,8 +131,8 @@
 - [X] T066 [P] E2E tests for Cloudflare, OVH, Hetzner that `t.Skip` unless `DNS_E2E_<PROVIDER>_*` secrets are set (written, never withdrawn) in `test/e2e/dns_providers_e2e_test.go`.
 - [X] T067 [P] `docs/networking.md`: hostname section explains the hint stays and the DNS layer publishes; new `docs/dns.md` (providers, exposure modes and mapping sources, hosted-zone secondary setup, ExternalDNS hand-over); `docs/security.md` credentials and TSIG notes; `docs/architecture.md` component table (FR-027).
 - [X] T068 [P] `operator/specs.md` record-set builder section; `README.md` features list and `check-features-sync` inputs. (`operator/specs.md` section written in PR #1171; the `README.md` part is still open.)
-- [ ] T069 [P] Website docs page for DNS in `GameplanePanel/website` (design-first per website rules) and pointer bump.
-- [ ] T070 Changelog entries `changelog/unreleased/<PR>-dns-*.md` in each user-visible PR (CRD fields, Helm values, API routes, modules SRV).
+- [X] T069 [P] Website docs page for DNS in `GameplanePanel/website` (design-first per website rules) and pointer bump.
+- [X] T070 Changelog entries `changelog/unreleased/<PR>-dns-*.md` in each user-visible PR (CRD fields, Helm values, API routes, modules SRV).
 - [ ] T071 Run quickstart.md end to end on a dev cluster (valgul, manual walk), then archive per CLAUDE.md rule 16.
 
 ## Dependencies
