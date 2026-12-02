@@ -247,11 +247,8 @@ func dnsTargetFor(req *http.Request, reg *kube.Registry, cl string) (dnsTarget, 
 // with every install, so on a cluster with the DNS layer off the API's own
 // service account is refused: that is "no DNS layer", not the caller's fault.
 func dnsZonesDenied(err error) bool {
-	if !apierrors.IsForbidden(err) {
-		return false
-	}
 	var status apierrors.APIStatus
-	if !errors.As(err, &status) {
+	if !apierrors.IsForbidden(err) || !errors.As(err, &status) {
 		return false
 	}
 	d := status.Status().Details
