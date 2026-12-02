@@ -32,9 +32,13 @@ import (
 
 const (
 	dnsFxNS = "gp-system"
-	// dnsFxSecretNS is where the DNS Secrets of the home cluster live (OD-10).
+	// dnsFxSecretNS is where the hosted zones' TSIG Secrets of the home cluster live (OD-10).
 	dnsFxSecretNS = dnsFxNS + "-dns"
-	dnsFxHosted   = `{"soa":{"mname":"ns1.example.com","rname":"hostmaster.example.com","refresh":3600,"retry":600,"expire":86400,"minimum":300},"nameservers":["ns1.example.com"]}`
+	// dnsFxCloudflareNS is where the home cluster's cloudflare credentials live (review 3, F14).
+	dnsFxCloudflareNS = dnsFxNS + "-dns-cloudflare"
+	// dnsFxOVHNS is where the home cluster's ovh credentials live (review 3, F14).
+	dnsFxOVHNS  = dnsFxNS + "-dns-ovh"
+	dnsFxHosted = `{"soa":{"mname":"ns1.example.com","rname":"hostmaster.example.com","refresh":3600,"retry":600,"expire":86400,"minimum":300},"nameservers":["ns1.example.com"]}`
 )
 
 // dnsFx is the home cluster of one test: fake clients behind a registry and a router.
@@ -330,6 +334,6 @@ func (f *dnsFx) zoneExists(name string) bool {
 // secretExists reports whether a Secret is stored in the DNS Secrets namespace of the home cluster.
 func (f *dnsFx) secretExists(name string) bool {
 	f.t.Helper()
-	_, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Get(f.t.Context(), name, metav1.GetOptions{})
+	_, err := f.typed.CoreV1().Secrets(dnsFxCloudflareNS).Get(f.t.Context(), name, metav1.GetOptions{})
 	return err == nil
 }

@@ -60,10 +60,15 @@ func dnsEnvRouter(t *testing.T) (chi.Router, string) {
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create control-plane namespace %s: %v", ns, err)
 	}
-	// The chart creates the DNS Secrets namespace next to the control-plane one (OD-10).
-	if _, err := kubeC.Typed.CoreV1().Namespaces().Create(t.Context(),
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: dnsSecretNamespace(ns)}}, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("create DNS secrets namespace of %s: %v", ns, err)
+	// The chart creates the DNS Secrets namespaces next to the control-plane one: TSIG
+	// keys (OD-10) and one per provider (review 3, F14).
+	for _, secretNS := range []string{dnsSecretNamespace(ns),
+		dnsProviderSecretNamespace(ns, "cloudflare"), dnsProviderSecretNamespace(ns, "ovh"),
+		dnsProviderSecretNamespace(ns, "hetzner"), dnsProviderSecretNamespace(ns, "rfc2136")} {
+		if _, err := kubeC.Typed.CoreV1().Namespaces().Create(t.Context(),
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: secretNS}}, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("create DNS secrets namespace %s: %v", secretNS, err)
+		}
 	}
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, kubeC)
@@ -149,7 +154,7 @@ func TestDNSZones_CreateProviderNeverLeaksCredentials(t *testing.T) {
 		t.Fatalf("credentialsSet = %v, want true", got)
 	}
 
-	sec, err := kubeC.Typed.CoreV1().Secrets(dnsSecretNamespace(ns)).Get(t.Context(), dnsSecretName(dnsEnvObjName(zone)), metav1.GetOptions{})
+	sec, err := kubeC.Typed.CoreV1().Secrets(dnsProviderSecretNamespace(ns, "cloudflare")).Get(t.Context(), dnsSecretName(dnsEnvObjName(zone)), metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get credentials secret: %v", err)
 	}
@@ -307,17 +312,17 @@ func TestDNSZones_CreateRefusesExistingCredentialsSecret(t *testing.T) {
 	pre := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      secName,
-			Namespace: dnsSecretNamespace(ns),
+			Namespace: dnsProviderSecretNamespace(ns, "cloudflare"),
 			Labels:    map[string]string{dnsProviderLabel: "cloudflare", ManagedByLabel: managedByValue},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{"apiToken": []byte(oldValue)},
 	}
-	if _, err := kubeC.Typed.CoreV1().Secrets(dnsSecretNamespace(ns)).Create(t.Context(), pre, metav1.CreateOptions{}); err != nil {
+	if _, err := kubeC.Typed.CoreV1().Secrets(dnsProviderSecretNamespace(ns, "cloudflare")).Create(t.Context(), pre, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create existing credentials secret: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = kubeC.Typed.CoreV1().Secrets(dnsSecretNamespace(ns)).Delete(context.Background(), secName, metav1.DeleteOptions{})
+		_ = kubeC.Typed.CoreV1().Secrets(dnsProviderSecretNamespace(ns, "cloudflare")).Delete(context.Background(), secName, metav1.DeleteOptions{})
 	})
 
 	body := fmt.Sprintf(`{"zone":%q,"kind":"Provider","provider":"cloudflare","credentials":{"apiToken":%q}}`, zone, newValue)
@@ -329,7 +334,7 @@ func TestDNSZones_CreateRefusesExistingCredentialsSecret(t *testing.T) {
 		t.Fatal("conflict response leaks a credential value")
 	}
 
-	sec, err := kubeC.Typed.CoreV1().Secrets(dnsSecretNamespace(ns)).Get(t.Context(), secName, metav1.GetOptions{})
+	sec, err := kubeC.Typed.CoreV1().Secrets(dnsProviderSecretNamespace(ns, "cloudflare")).Get(t.Context(), secName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get existing credentials secret: %v", err)
 	}
