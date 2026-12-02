@@ -15,7 +15,7 @@
 {{- $hub := $dns.hub | default dict }}
 {{- $ns := .Release.Namespace }}
 {{- $adminNS := include "gameplane.dnsNamespace" . }}
-{{- $credNS := include "gameplane.dnsCredentialsNamespace" . }}
+{{- $secretNamespaces := include "gameplane.dnsSecretNamespaces" . | fromJsonArray }}
 {{- $managers := include "gameplane.dnsManagers" . | fromJsonArray }}
 {{- $clusterID := include "gameplane.dnsClusterID" . }}
 {{- $networkPolicies := .Values.networkPolicies.enabled }}
@@ -31,16 +31,19 @@
 {{- else if not (eq (include "gameplane.apiEnabled" .) "true") }}
 {{- $apiSubjects = $dns.panelSubjects | default list }}
 {{- end }}
-# DNS Secrets only (OD-10): the provider credentials and TSIG keys the API writes and the
-# managers read. Kept on uninstall so a reinstall finds the zones' credentials again.
+{{- range $secretNS := $secretNamespaces }}
+# DNS Secrets only (OD-10): the hosted zones' TSIG keys ("-dns"), or one provider's credentials
+# ("-dns-<provider>", review 3 F14). The API writes them and one manager reads them. Kept on
+# uninstall so a reinstall finds the zones' credentials again.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ $credNS }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  name: {{ $secretNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
 ---
+{{- end }}
 # The cluster identity written into every ownership marker. Stored so it never changes by
 # accident (see gameplane.dnsClusterID); kept on uninstall with the records it marks.
 apiVersion: v1
@@ -257,6 +260,7 @@ spec:
 {{- range $provider := $managers }}
 {{- $name := printf "gameplane-dns-%s" $provider }}
 {{- $cfg := index $dns.managers $provider }}
+{{- $credNS := include "gameplane.dnsManagerNamespace" (list $ $provider) }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -287,14 +291,15 @@ subjects:
     name: {{ $name }}
     namespace: {{ $ns }}
 ---
-# Credential Secrets, in the DNS credentials namespace and nowhere else: get (the manager
+# Credential Secrets, in this manager's own namespace and nowhere else: get (the manager
 # reads the named Secret through an uncached reader, so it never lists or watches), and for
 # a provider manager also delete, so it can remove the Secret the API created once that zone
 # is disconnected (the hub never touches Secrets). The zone manager only reads TSIG keys.
-# That namespace holds DNS Secrets only (OD-10), so this Role reaches nothing else.
-# RBAC cannot filter by label or by a name that is not known at install time, so the
-# label gameplane.io/dns-credentials={{ $provider }} and the zone's delete-credentials
-# annotation are enforced in the manager before it reads or deletes.
+# Each provider has its own namespace (review 3, F14) holding that provider's Secrets only,
+# so this Role reaches no other provider's credentials. RBAC cannot filter by label or by a
+# name that is not known at install time, so inside that namespace the label
+# gameplane.io/dns-credentials={{ $provider }} and the zone's delete-credentials annotation
+# are still enforced in the manager before it reads or deletes.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -558,15 +563,16 @@ metadata:
   labels: {{- include "gameplane.labels" . | nindent 4 }}
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns }
 subjects: {{- toYaml $apiSubjects | nindent 2 }}
+{{- range $secretNS := $secretNamespaces }}
 ---
-# DNS credentials namespace: the provider credential and TSIG Secrets of the zones. They are
+# A DNS Secret namespace: the provider credential or TSIG Secrets of the zones. They are
 # written (never listed) by name, so the verbs carry no list or watch.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ .Release.Name }}-api-dns-credentials
-  namespace: {{ $credNS }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  name: {{ $.Release.Name }}-api-dns-credentials
+  namespace: {{ $secretNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
 rules:
   - apiGroups: [""]
     resources: [secrets]
@@ -575,10 +581,11 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ .Release.Name }}-api-dns-credentials
-  namespace: {{ $credNS }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns-credentials }
+  name: {{ $.Release.Name }}-api-dns-credentials
+  namespace: {{ $secretNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $.Release.Name }}-api-dns-credentials }
 subjects: {{- toYaml $apiSubjects | nindent 2 }}
+{{- end }}
 {{- end }}
 {{- end }}

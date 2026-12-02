@@ -27,15 +27,16 @@
 {{- if not $enabled }}
 {{- fail "dns.enabled requires at least one manager: set dns.managers.<cloudflare|ovh|hetzner|rfc2136|zone>.enabled=true" }}
 {{- end }}
-{{- /* The DNS credentials namespace is the control-plane namespace plus "-dns"; the chart creates it and it holds DNS Secrets only (OD-10). */}}
-{{- $credentials := include "gameplane.dnsCredentialsNamespace" . }}
+{{- /* The DNS Secret namespaces are the control-plane namespace plus "-dns" (TSIG keys) and plus "-dns-<provider>" per provider manager; the chart creates them and they hold DNS Secrets only (OD-10, review 3 F14). */}}
+{{- $taken := list .Release.Namespace (include "gameplane.dnsNamespace" .) (.Values.operator.agentCASecretNamespace | default .Release.Namespace) (.Values.operator.moduleNamespace | default .Release.Namespace) }}
+{{- $taken = concat $taken (include "gameplane.operatorGameNamespaces" . | fromJsonArray) }}
+{{- range $credentials := include "gameplane.dnsSecretNamespaces" . | fromJsonArray }}
 {{- if gt (len $credentials) 63 }}
 {{- fail (printf "dns.enabled: the DNS credentials namespace %q is longer than 63 characters; use a shorter control-plane namespace" $credentials) }}
 {{- end }}
-{{- $taken := list .Release.Namespace (include "gameplane.dnsNamespace" .) (.Values.operator.agentCASecretNamespace | default .Release.Namespace) (.Values.operator.moduleNamespace | default .Release.Namespace) }}
-{{- $taken = concat $taken (include "gameplane.operatorGameNamespaces" . | fromJsonArray) }}
 {{- if has $credentials $taken }}
 {{- fail (printf "dns.enabled: the DNS credentials namespace %q is already used by Gameplane for something else; it must hold DNS Secrets only" $credentials) }}
+{{- end }}
 {{- end }}
 {{- range $image := list "image" "hub.image" }}
 {{- $cfg := $dns }}

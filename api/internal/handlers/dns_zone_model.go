@@ -263,7 +263,7 @@ func (t dnsTarget) providerCredentialsReady(ctx context.Context, obj *unstructur
 	if provider == "" || secretName == "" {
 		return false
 	}
-	sec, err := t.client.Secrets(t.secretNS).Get(ctx, secretName, metav1.GetOptions{})
+	sec, err := t.client.Secrets(t.forProvider(provider).secretNS).Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {
 		if !apierrors.IsNotFound(err) {
 			slog.Warn("dns credentials secret unreadable", "cluster", t.id, "secret", secretName, "err", err)

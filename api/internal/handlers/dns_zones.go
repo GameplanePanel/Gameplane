@@ -196,15 +196,32 @@ type dnsTarget struct {
 	client *kube.Client
 	// ns is the control-plane namespace. It holds the Admin DNSRecordSet.
 	ns string
-	// secretNS holds the provider credential Secrets and the hosted TSIG
-	// Secrets, and nothing else (OD-10): a DNS manager can read every Secret
-	// of the namespace it reads credentials from.
+	// secretNS holds DNS Secrets and nothing else (OD-10): a DNS manager can
+	// read every Secret of the namespace it reads credentials from. On a
+	// target from dnsTargetFor it is the hosted zones' TSIG namespace; on a
+	// target from forProvider it is that provider's credentials namespace.
 	secretNS string
 }
 
-// dnsSecretNamespace is the namespace of the DNS Secrets of a cluster whose
-// control-plane namespace is ns. The chart creates it under the same name.
+// dnsSecretNamespace is the namespace of the hosted zones' TSIG Secrets of a
+// cluster whose control-plane namespace is ns, which only the zone manager
+// reads. The chart creates it under the same name.
 func dnsSecretNamespace(ns string) string { return ns + "-dns" }
+
+// dnsProviderSecretNamespace is the namespace of one DNS provider's credential
+// Secrets (review 3, F14): each provider manager's Role reaches only its own
+// provider's Secrets. The chart creates it under the same name.
+func dnsProviderSecretNamespace(ns, provider string) string { return ns + "-dns-" + provider }
+
+// forProvider returns the target whose secretNS is provider's credentials
+// namespace. An empty provider (a hosted zone) keeps the TSIG namespace.
+func (t dnsTarget) forProvider(provider string) dnsTarget {
+	if provider == "" {
+		return t
+	}
+	t.secretNS = dnsProviderSecretNamespace(t.ns, provider)
+	return t
+}
 
 // dnsTargetFor returns the target of cluster cl after the cluster-wide check.
 // The caller must hold "*" cluster-wide on cl (or on the "*" cluster).
@@ -440,7 +457,8 @@ func (h dnsZonesHandler) create(w http.ResponseWriter, req *http.Request) {
 			writeDNSErr(w, req, err)
 			return
 		}
-		targets = append(targets, t)
+		// A provider zone's Secret lives in that provider's namespace.
+		targets = append(targets, t.forProvider(plan.provider))
 	}
 	// Preflight every cluster before any write.
 	for _, t := range targets {
@@ -599,7 +617,7 @@ func (h dnsZonesHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	if credSecret != "" {
 		// A Secret Gameplane does not manage is refused before anything is written.
-		if err := checkDNSCredentialsWritable(ctx, t, credSecret); err != nil {
+		if err := checkDNSCredentialsWritable(ctx, t.forProvider(credProvider), credSecret); err != nil {
 			writeDNSErr(w, req, err)
 			return
 		}
@@ -613,7 +631,7 @@ func (h dnsZonesHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if credSecret != "" {
-		if _, err := putDNSCredentials(ctx, t, credSecret, credProvider, credData); err != nil {
+		if _, err := putDNSCredentials(ctx, t.forProvider(credProvider), credSecret, credProvider, credData); err != nil {
 			h.undoZoneUpdate(w, req, t, zone, obj, saved, fields, fmt.Errorf("write credentials: %w", err))
 			return
 		}

@@ -443,8 +443,8 @@ func TestProviderCredentialsReady(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDNSFx(t)
 			if tc.data != nil {
-				if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
-					dnsFxSecret(dnsFxSecretNS, "dns-example-com", dnsFxManagedLabels("ovh"), tc.data), metav1.CreateOptions{}); err != nil {
+				if _, err := f.typed.CoreV1().Secrets(dnsFxOVHNS).Create(t.Context(),
+					dnsFxSecret(dnsFxOVHNS, "dns-example-com", dnsFxManagedLabels("ovh"), tc.data), metav1.CreateOptions{}); err != nil {
 					t.Fatalf("create secret: %v", err)
 				}
 			}
@@ -510,8 +510,8 @@ func TestZoneView(t *testing.T) {
 		if err := unstructured.SetNestedField(obj.Object, true, "spec", "paused"); err != nil {
 			t.Fatalf("set paused: %v", err)
 		}
-		if _, err := f.typed.CoreV1().Secrets(dnsFxSecretNS).Create(t.Context(),
-			dnsFxSecret(dnsFxSecretNS, "dns-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
+		if _, err := f.typed.CoreV1().Secrets(dnsFxCloudflareNS).Create(t.Context(),
+			dnsFxSecret(dnsFxCloudflareNS, "dns-example-com", dnsFxManagedLabels("cloudflare"), map[string][]byte{"apiToken": []byte("t")}), metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create secret: %v", err)
 		}
 		v := f.target().zoneView(t.Context(), obj)

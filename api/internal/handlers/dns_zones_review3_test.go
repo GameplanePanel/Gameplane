@@ -56,7 +56,7 @@ func TestDNSZonesCreateRollbackIsAudited(t *testing.T) {
 		dnsFxFail(f.typed, "delete", "secrets", errors.New("delete denied"))
 		rr, target := dnsFxSendAudited(f, http.MethodPost, "/dns/zones", multi)
 		dnsFxWant(t, rr, http.StatusInternalServerError, "")
-		for _, want := range []string{"rollback=incomplete", "local/zone/example-com", "local/secret/" + dnsFxSecretNS + "/dns-example-com"} {
+		for _, want := range []string{"rollback=incomplete", "local/zone/example-com", "local/secret/" + dnsFxCloudflareNS + "/dns-example-com"} {
 			if !strings.Contains(target, want) {
 				t.Fatalf("audit target = %q, want it to contain %q", target, want)
 			}

@@ -84,10 +84,14 @@ The chart refuses to render when a requirement is not met:
 | `dns.hub.resources`, `dns.managers.<name>.resources` | none | Kubernetes resources blocks. |
 | `dns.nodeSelector`, `dns.tolerations`, `dns.affinity`, `dns.topologySpreadConstraints`, `dns.priorityClassName` | empty | Placement of the hub and every manager. |
 
-Credential and TSIG Secrets live in a namespace of their own, named after the
-control-plane namespace with `-dns` added (by default
-`<release namespace>-credentials-dns`). The chart creates it and keeps it on
-uninstall, and nothing else lives there. It needs no extra values. The Admin
+Each provider's credential Secrets live in a namespace of their own, named
+after the control-plane namespace with `-dns-<provider>` added (by default
+`<release namespace>-credentials-dns-cloudflare`, `…-dns-ovh`, `…-dns-hetzner`,
+`…-dns-rfc2136`), so one provider manager can never read another provider's
+credentials. TSIG keys of hosted zones live in the control-plane namespace with
+`-dns` added (by default `<release namespace>-credentials-dns`), which only the
+zone manager reads. The chart creates these namespaces and keeps them on
+uninstall, and nothing else lives there. They need no extra values. The Admin
 record set of hosted zones stays in the control-plane namespace.
 
 With `dns.enabled=false` the chart renders nothing for DNS, the operator builds
@@ -103,7 +107,7 @@ In **Admin Settings → DNS zones**, choose **Add zone**, enter the domain
 without a trailing dot, pick the provider, and enter its credentials. You can
 add the same zone to several clusters in one step. Gameplane stores the
 credentials as a Secret named `dns-<zone with dots as hyphens>` (for example
-`dns-example-com`) in the DNS namespace, labelled
+`dns-example-com`) in the provider's DNS namespace, labelled
 `gameplane.io/dns-credentials=<provider>`.
 
 When you save, the hub runs a write test: it creates and deletes a temporary
@@ -179,8 +183,8 @@ server listens on a port other than 53, list it in
 ### Declare a zone with kubectl
 
 The dashboard is the usual way. A zone is also an ordinary resource, so you can
-keep it in Git. Create the Secret in the DNS namespace (`<dns-namespace>` below, by default
-`<release namespace>-credentials-dns`), label it, and
+keep it in Git. Create the Secret in the provider's DNS namespace (`<dns-namespace>` below, by default
+`<release namespace>-credentials-dns-<provider>`, for example `…-credentials-dns-cloudflare`), label it, and
 reference it by name:
 
 ```sh
@@ -232,14 +236,14 @@ flowchart LR
 
 Zone transfers and change notices are signed with a TSIG key per secondary. You
 create the Secret yourself. Gameplane never creates or returns a key. Put it in
-the DNS namespace with the label `gameplane.io/dns-credentials=zone`:
+the TSIG namespace, `<tsig-namespace>` below (the control-plane namespace plus `-dns`; by default `<release namespace>-credentials-dns`), with the label `gameplane.io/dns-credentials=zone`:
 
 ```sh
-kubectl -n <dns-namespace> create secret generic tsig-example \
+kubectl -n <tsig-namespace> create secret generic tsig-example \
   --from-literal=name=gameplane-transfer \
   --from-literal=algorithm=hmac-sha256 \
   --from-literal=secret="$(openssl rand -base64 32)"
-kubectl -n <dns-namespace> label secret tsig-example \
+kubectl -n <tsig-namespace> label secret tsig-example \
   gameplane.io/dns-credentials=zone
 ```
 
@@ -249,7 +253,7 @@ The keys are `name` (the TSIG key name), `algorithm` (only `hmac-sha256`) and
 Read the secret back once to give it to your secondary:
 
 ```sh
-kubectl -n <dns-namespace> get secret tsig-example \
+kubectl -n <tsig-namespace> get secret tsig-example \
   -o jsonpath='{.data.secret}' | base64 -d
 ```
 
