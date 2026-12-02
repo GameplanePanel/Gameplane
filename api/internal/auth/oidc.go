@@ -35,7 +35,7 @@ var oidcHTTPClient = netguard.HTTPSClient(30*time.Second, netguard.IsAllowed)
 
 // errIssuerNotHTTPS refuses an issuer, or a discovered authorization or token
 // endpoint, that is not https. It names no URL.
-var errIssuerNotHTTPS = errors.New("oidc issuer and its endpoints must use https")
+var errIssuerNotHTTPS = fmt.Errorf("oidc issuer and its endpoints must use https: %w", netguard.ErrNotHTTPS)
 
 // Sign-in decision results, the result= values of the audit reason
 // (contracts/audit-events.md).

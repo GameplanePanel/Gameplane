@@ -327,7 +327,10 @@ Top-level knobs (see `values.yaml` for the full list):
   API adds them to its system roots for outbound https, for an OIDC issuer,
   notification sink or S3 audit endpoint whose certificate comes from a private
   CA (an in-cluster Keycloak, ntfy or MinIO). TLS verification is never
-  skipped.
+  skipped. Create the ConfigMap before `helm upgrade`: the API pod does not
+  start while it is missing. The API reads the certificates once at start,
+  so restart it after you change them
+  (`kubectl rollout restart deploy/gameplane-api -n <namespace>`).
 - `api.oidc.enabled` + the following settings — wire OIDC login from Helm (shows
   up as the read-only `helm` provider). Providers can also be added at runtime
   under **Admin Settings → Authentication** — no Helm values or restart needed;
