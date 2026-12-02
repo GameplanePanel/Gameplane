@@ -71,6 +71,10 @@ const (
 	IDBackupDownloadFailed       = "server.backup.download.failed"        // "The download could not start. Try again."
 	IDBackupDownloadStartTimeout = "server.backup.download.start_timeout" // "The download did not start in time. Try again."
 	IDRestoreUploadFailed        = "server.restore.upload.failed"         // "The upload could not be received. Try again."
+	// IDDNSZonePartiallySaved is the 500 of a DNS zone update that saved its zone
+	// fields but not its credentials (review 3, F16). Its text names only field names, so
+	// the id stays visible and the caller learns the request changed the zone.
+	IDDNSZonePartiallySaved = "server.dns.zone_saved_credentials_not_saved" // "the zone changes ({fields}) are saved but the new credentials are not; ..."
 )
 
 // keepsIDOn5xx reports whether a 5xx message keeps its own id and text. Every other 5xx
@@ -78,7 +82,8 @@ const (
 func keepsIDOn5xx(id string) bool {
 	switch id {
 	case IDRemoteClusterNotImplemented, IDFilesStarting,
-		IDBackupDownloadFailed, IDBackupDownloadStartTimeout, IDRestoreUploadFailed:
+		IDBackupDownloadFailed, IDBackupDownloadStartTimeout, IDRestoreUploadFailed,
+		IDDNSZonePartiallySaved:
 		return true
 	}
 	return false
@@ -109,6 +114,7 @@ func KnownIDs() []string {
 		IDBackupDownloadFailed,
 		IDBackupDownloadStartTimeout,
 		IDRestoreUploadFailed,
+		IDDNSZonePartiallySaved,
 	}
 }
 

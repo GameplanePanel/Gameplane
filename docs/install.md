@@ -606,6 +606,10 @@ a slow or down sink never blocks or fails a request.
 
 - `api.audit.retentionDays` — prune events older than N days (`0` = keep
   forever, the default).
+- `api.audit.retentionKeepUndelivered` — set `true` so retention never deletes
+  an event the audit webhook has not delivered yet, however old. A long
+  receiver outage then grows the audit table instead of losing events; they
+  are counted as `retained`. Off by default; no effect without a webhook.
 - `api.audit.stdout` — also emit each event as a structured JSON log line, for a
   cluster log aggregator (Loki/ELK/CloudWatch) scraping the pod's stdout.
 - `api.audit.webhook.url` — POST each event as JSON to an HTTPS receiver (a log
@@ -619,8 +623,10 @@ a slow or down sink never blocks or fails a request.
   receiver can drop repeats. Watch
   `gameplane_audit_webhook_events_total{result="sent|failed|dropped"}` on
   `/metrics`: a growing `failed` count means the receiver is refusing or
-  unreachable and events are waiting, and `dropped` counts events that
-  `api.audit.retentionDays` removed before the receiver took them.
+  unreachable and events are waiting, `dropped` counts events that
+  `api.audit.retentionDays` removed before the receiver took them, and
+  `retained` counts events a retention sweep kept for the receiver because
+  `api.audit.retentionKeepUndelivered` is on.
 - `api.audit.webhook.authSecretRef` — optional `Authorization` header for the
   webhook, sourced from a Secret (never a flag — see [security](security.md)).
 - `api.audit.webhook.syslogBridge.enabled` — deploy the bundled

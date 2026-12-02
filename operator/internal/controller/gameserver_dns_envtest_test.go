@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -302,4 +303,92 @@ func TestGameServer_DNSRecordSetOfAnotherOwnerIsLeftAlone(t *testing.T) {
 	if len(rs.OwnerReferences) != 0 {
 		t.Errorf("foreign record set gained owner references: %+v", rs.OwnerReferences)
 	}
+}
+
+// TestGameServer_DNSRecordSetUsesPinnedTemplateRevision — the SRV records come
+// from the server's effective (pinned) template revision, not from the latest
+// installed GameTemplate. With the OnRequest rollout policy a catalog edit that
+// renames the SRV service is seen (status.templateRevision.desired moves) but
+// not adopted, so the DNSRecordSet keeps the pinned service name.
+func TestGameServer_DNSRecordSetUsesPinnedTemplateRevision(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withGameServerReconcilerDNS(t, ns))
+
+	tmpl := dnsEnvtestTemplate(t)
+	gs := buildGameServer(ns, "smp", tmpl.Name)
+	gs.Spec.Networking = gameplanev1alpha1.GameServerNetworking{
+		Expose:   "LoadBalancer",
+		Hostname: "play.example.com",
+	}
+	gs.Spec.TemplateRollout = &gameplanev1alpha1.TemplateRolloutSpec{Policy: "OnRequest"}
+	if err := k8sClient.Create(context.Background(), gs); err != nil {
+		t.Fatalf("create gameserver: %v", err)
+	}
+
+	key := types.NamespacedName{Namespace: ns, Name: "smp"}
+	eventually(t, func() (bool, string) {
+		var svc corev1.Service
+		if err := k8sClient.Get(context.Background(), key, &svc); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	})
+	dnsEnvtestSetLoadBalancerIP(t, key, "203.0.113.5")
+
+	// The first reconcile admits the installed revision as the baseline pin
+	// (OnRequest only gates later revisions), so no pod needs to be seeded.
+	var pin string
+	eventually(t, func() (bool, string) {
+		pin = getGameServer(t, ns, "smp").Annotations[effectiveTemplateAnnotation]
+		if pin == "" {
+			return false, "effective template pin not recorded yet"
+		}
+		var rs gameplanev1alpha1.DNSRecordSet
+		if err := k8sClient.Get(context.Background(), key, &rs); err != nil {
+			return false, err.Error()
+		}
+		if got := dnsEnvtestRecordValue(&rs, "_minecraft._tcp.play.example.com", gameplanev1alpha1.DNSRecordTypeSRV); len(got) != 1 || got[0] != "0 0 25565 play.example.com." {
+			return false, "SRV record not set yet"
+		}
+		return true, ""
+	})
+
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cur gameplanev1alpha1.GameTemplate
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: tmpl.Name}, &cur); err != nil {
+			return err
+		}
+		cur.Spec.SRV = []gameplanev1alpha1.GameTemplateSRV{{Service: "mcalt", Protocol: "tcp", Port: "game"}}
+		return k8sClient.Update(context.Background(), &cur)
+	}); err != nil {
+		t.Fatalf("update template SRV: %v", err)
+	}
+
+	// The operator sees the new catalog revision but does not adopt it.
+	eventually(t, func() (bool, string) {
+		cur := getGameServer(t, ns, "smp")
+		st := cur.Status.TemplateRevision
+		if st == nil || st.Desired == "" || st.Desired == pin {
+			return false, "new template revision not observed yet"
+		}
+		return true, ""
+	})
+
+	consistently(t, 2*time.Second, func() (bool, string) {
+		cur := getGameServer(t, ns, "smp")
+		if got := cur.Annotations[effectiveTemplateAnnotation]; got != pin {
+			return false, "effective pin moved to " + got
+		}
+		var rs gameplanev1alpha1.DNSRecordSet
+		if err := k8sClient.Get(context.Background(), key, &rs); err != nil {
+			return false, err.Error()
+		}
+		if got := dnsEnvtestRecordValue(&rs, "_minecraft._tcp.play.example.com", gameplanev1alpha1.DNSRecordTypeSRV); len(got) != 1 || got[0] != "0 0 25565 play.example.com." {
+			return false, "pinned SRV record changed"
+		}
+		if got := dnsEnvtestRecordValue(&rs, "_mcalt._tcp.play.example.com", gameplanev1alpha1.DNSRecordTypeSRV); got != nil {
+			return false, "SRV record from the unadopted template revision appeared"
+		}
+		return true, ""
+	})
 }

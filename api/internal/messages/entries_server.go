@@ -582,6 +582,12 @@ var serverEntries = []Entry{
 		Status:      http.StatusConflict,
 	},
 	{
+		ID:          "server.dns.zone_saved_credentials_not_saved",
+		English:     "the zone changes ({fields}) are saved but the new credentials are not; send the credentials again",
+		Description: "API error from the DNS zones API (handlers/dns_zones.go): a zone update saved its zone fields, the credentials write failed, and the zone fields could not be put back. fields lists the saved zone fields; the credentials Secret is unchanged.",
+		Status:      http.StatusInternalServerError,
+	},
+	{
 		ID:          "server.dns.secret_not_managed",
 		English:     "a secret with that name exists but is not managed by Gameplane",
 		Description: "API error from the DNS zones API (handlers/dns_zones.go): a credentials Secret with the derived name exists without Gameplane's labels.",

@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
@@ -388,6 +389,13 @@ func checkDNSCredentialsWritable(ctx context.Context, t dnsTarget, name string) 
 // never overwrites: a Secret that already exists is an AlreadyExists error, so a
 // create cannot replace credentials it did not write.
 func createDNSCredentials(ctx context.Context, t dnsTarget, name, provider string, data map[string][]byte) error {
+	_, err := createDNSCredentialsUID(ctx, t, name, provider, data)
+	return err
+}
+
+// createDNSCredentialsUID is createDNSCredentials that also returns the new
+// Secret's UID, which binds a rollback delete to this Secret.
+func createDNSCredentialsUID(ctx context.Context, t dnsTarget, name, provider string, data map[string][]byte) (types.UID, error) {
 	desired := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
@@ -397,10 +405,11 @@ func createDNSCredentials(ctx context.Context, t dnsTarget, name, provider strin
 		Type: corev1.SecretTypeOpaque,
 		Data: data,
 	}
-	if _, err := t.client.Secrets(t.secretNS).Create(ctx, desired, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("create credentials secret %s: %w", name, err)
+	made, err := t.client.Secrets(t.secretNS).Create(ctx, desired, metav1.CreateOptions{})
+	if err != nil {
+		return "", fmt.Errorf("create credentials secret %s: %w", name, err)
 	}
-	return nil
+	return made.GetUID(), nil
 }
 
 // preflightDNSSecret refuses a zone create whose credentials Secret name is already

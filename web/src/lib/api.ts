@@ -11,6 +11,16 @@ import type {
   NetworkCaptureList,
   ShareLink,
   ShareLinkPublic,
+  DNSImportResult,
+  DNSRecordInput,
+  DNSRecordPatch,
+  DNSRecordRow,
+  DNSZoneCreate,
+  DNSZoneCreateResult,
+  DNSZoneList,
+  DNSZonePatch,
+  DNSZoneTestResult,
+  DNSZoneView,
 } from "@/types";
 
 const CSRF_COOKIE = "gameplane_csrf";
@@ -691,6 +701,80 @@ export const createClusterSftpToken = (cluster: string) =>
 // DELETE /clusters/{name}/sftp-token/{id} (cluster:manage) — 204.
 export const revokeClusterSftpToken = (cluster: string, tokenId: number) =>
   api<void>(`${clusterSftpPath(cluster)}-token/${encodeURIComponent(String(tokenId))}`, { method: "DELETE" });
+
+// ---------------------------------------------------------------------
+// DNS zones and hosted records (spec 046, contracts/rest-api.md). Admin only.
+// Each call acts on one cluster, passed as ?cluster= (never a central route).
+// The router has no /api/v1 prefix: the dev proxy strips /api (vite.config.ts).
+// ---------------------------------------------------------------------
+
+const dnsZonePath = (name: string) => `/dns/zones/${encodeURIComponent(name)}`;
+
+// GET /dns/zones (admin) — { items }.
+export const listDNSZones = (cluster?: string) => api<DNSZoneList>("/dns/zones", { cluster });
+
+// GET /dns/zones/{name} (admin) — zone view.
+export const getDNSZone = (name: string, cluster?: string) => api<DNSZoneView>(dnsZonePath(name), { cluster });
+
+// POST /dns/zones (admin) — 201. One cluster: the zone view. Several: { items }.
+// Hosted zones take one cluster only (server.dns.hosted_single_cluster).
+export const createDNSZone = (body: DNSZoneCreate, cluster?: string) =>
+  api<DNSZoneCreateResult>("/dns/zones", { method: "POST", body, cluster });
+
+// PATCH /dns/zones/{name} (admin) — zone view.
+export const updateDNSZone = (name: string, body: DNSZonePatch, cluster?: string) =>
+  api<DNSZoneView>(dnsZonePath(name), { method: "PATCH", body, cluster });
+
+// POST /dns/zones/{name}/test (admin) — current status. The check runs asynchronously.
+export const testDNSZone = (name: string, cluster?: string) =>
+  api<DNSZoneTestResult>(`${dnsZonePath(name)}/test`, { method: "POST", cluster });
+
+// DELETE /dns/zones/{name}?keep_records= (admin) — 204. keep_records=true leaves the records in the provider.
+export const deleteDNSZone = (name: string, keepRecords: boolean, cluster?: string) =>
+  api<void>(`${dnsZonePath(name)}?keep_records=${keepRecords ? "true" : "false"}`, { method: "DELETE", cluster });
+
+// GET /dns/zones/{name}/records (admin) — { items }. Hosted zones include admin records.
+export const listDNSRecords = (name: string, cluster?: string) =>
+  api<{ items: DNSRecordRow[] }>(`${dnsZonePath(name)}/records`, { cluster });
+
+// POST /dns/zones/{name}/records (admin) — 201; hosted zones only (server.dns.zone_not_hosted).
+export const createDNSRecord = (name: string, body: DNSRecordInput, cluster?: string) =>
+  api<DNSRecordRow>(`${dnsZonePath(name)}/records`, { method: "POST", body, cluster });
+
+// PUT /dns/zones/{name}/records/{id} (admin) — 200; server-owned records return 403 owned_by_gameplane.
+export const updateDNSRecord = (name: string, id: string, body: DNSRecordPatch, cluster?: string) =>
+  api<DNSRecordRow>(`${dnsZonePath(name)}/records/${encodeURIComponent(id)}`, { method: "PUT", body, cluster });
+
+// DELETE /dns/zones/{name}/records/{id} (admin) — 204.
+export const deleteDNSRecord = (name: string, id: string, cluster?: string) =>
+  api<void>(`${dnsZonePath(name)}/records/${encodeURIComponent(id)}`, { method: "DELETE", cluster });
+
+// POST /dns/zones/{name}/import (admin) — 200. Plain-text zone file body, at most 1 MiB, once per zone.
+// The body is not JSON, so raw fetch is used as for the restore upload.
+export async function importDNSZone(
+  name: string,
+  zoneFile: string,
+  cluster?: string,
+  signal?: AbortSignal,
+): Promise<DNSImportResult> {
+  const res = await fetch(withClusterParam(`${dnsZonePath(name)}/import`, cluster ?? "local"), {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: {
+      ...csrfHeaders(),
+      "Content-Type": "text/plain; charset=utf-8",
+      Accept: "application/json, application/problem+json",
+    },
+    body: zoneFile,
+    signal,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new APIError(res.status, text, res.statusText, res.headers.get("content-type") ?? undefined, res.headers.get("retry-after"));
+  }
+  return (await res.json()) as DNSImportResult;
+}
 
 // ---------------------------------------------------------------------
 // Backup archives (spec 041, contracts/api.md): download as a plain browser

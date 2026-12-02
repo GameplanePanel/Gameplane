@@ -339,6 +339,12 @@ api:
   # audit_events table doesn't grow unbounded on long-lived installs.
   audit:
     retentionDays: 0
+    # When true, retentionDays never deletes an event the webhook below has
+    # not delivered yet, however old: a long receiver outage grows the audit
+    # table instead of losing events (counted as "retained", not "dropped").
+    # For installs whose compliance rules require every event to reach the
+    # receiver. No effect without webhook.url or syslogBridge.
+    retentionKeepUndelivered: false
     # When true, the API also emits each audit event as a structured JSON
     # line on stdout, so a cluster log aggregator (Loki/ELK/CloudWatch) can
     # capture the audit trail as an external sink. Events always land in the

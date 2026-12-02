@@ -108,7 +108,7 @@
 - [X] T053 [P] [US4] `gp-module/internal/validator/`: validate `spec.srv[]` (port exists and is advertised, service name, protocol, unique pair, max 8) with tests.
 - [X] T054 [P] [US4] `docs/module-authoring.md`: document `spec.srv`.
 - [X] T055 [US4] In `GameplanePanel/module`: add `srv: [{service: minecraft, protocol: tcp, port: game}]` to `minecraft-java/template.yaml` and `minecraft-proxy/template.yaml`, README notes; PR there, then pointer bump `modules` in Gameplane with its changelog entry (FR-021).
-- [ ] T056 [US4] Operator uses the server's effective template revision for `spec.srv` (pinned revisions keep their own declaration) in `operator/internal/controller/gameserver_dns.go`; envtest case in `gameserver_dns_envtest_test.go`.
+- [X] T056 [US4] Operator uses the server's effective template revision for `spec.srv` (pinned revisions keep their own declaration) in `operator/internal/controller/gameserver_dns.go`; envtest case in `gameserver_dns_envtest_test.go`.
 
 ## Phase 7: User Story 5 — Admin sees DNS health (P3) and the dashboard
 

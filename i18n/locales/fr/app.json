@@ -11469,5 +11469,1013 @@
   "server.security.invalid": {
     "defaultMessage": "dérogation de sécurité invalide : {detail}",
     "description": "API error from the GameServer save path when spec.security has an invalid shape. Argument setting names the offending setting; argument detail says what is wrong."
+  },
+  "server.dns.credentials_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): the credentials do not match the provider's keys; detail names the missing or unknown key, never a value."
+  },
+  "server.dns.hosted_single_cluster": {
+    "defaultMessage": "une zone hébergée par Gameplane ne peut exister que dans un seul cluster",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because a Hosted zone targeted more than one cluster."
+  },
+  "server.dns.import_not_empty": {
+    "defaultMessage": "cette zone contient déjà des enregistrements ; un fichier de zone ne peut être importé qu’une seule fois",
+    "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): import refused because the admin record set already holds records."
+  },
+  "server.dns.import_too_large": {
+    "defaultMessage": "le fichier de zone dépasse 1 Mio",
+    "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): the zone file body exceeds the 1 MiB limit."
+  },
+  "server.dns.owned_by_gameplane": {
+    "defaultMessage": "cet enregistrement est géré par Gameplane et ne peut pas être modifié à la main",
+    "description": "API error from the DNS records API (handlers/dns_zone_records.go): a change targeted a record that a GameServer owns."
+  },
+  "server.dns.record_exists": {
+    "defaultMessage": "un enregistrement avec ce nom et ce type existe déjà",
+    "description": "API error from the DNS records API (handlers/dns_zone_records.go): create or rename refused because the name and type are taken in the zone."
+  },
+  "server.dns.record_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record failed validation; detail names the field."
+  },
+  "server.dns.secret_not_managed": {
+    "defaultMessage": "un secret portant ce nom existe mais n’est pas géré par Gameplane",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): a credentials Secret with the derived name exists without Gameplane's labels."
+  },
+  "server.dns.zone_exists": {
+    "defaultMessage": "une zone DNS portant ce nom existe déjà",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone object or its name is taken in a target cluster."
+  },
+  "server.dns.zone_invalid": {
+    "defaultMessage": "{detail}",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): the zone request failed validation; detail names the field."
+  },
+  "server.dns.zone_not_hosted": {
+    "defaultMessage": "les enregistrements ne peuvent être modifiés que dans une zone hébergée par Gameplane",
+    "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record write or import targeted a Provider zone."
+  },
+  "web.components.dns.common.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "DNS dialogs: button that closes the dialog without saving; keep it short"
+  },
+  "web.components.dns.common.kind_hosted": {
+    "defaultMessage": "Hébergée",
+    "description": "DNS zones: short kind label of a zone hosted by Gameplane"
+  },
+  "web.components.dns.common.kind_hosted_by_gameplane": {
+    "defaultMessage": "Hébergée par Gameplane",
+    "description": "DNS zones: long kind label of a zone Gameplane holds itself as a hidden primary"
+  },
+  "web.components.dns.common.kind_provider": {
+    "defaultMessage": "Fournisseur",
+    "description": "DNS zones: short kind label of a zone managed through a provider API"
+  },
+  "web.components.dns.common.kind_provider_api": {
+    "defaultMessage": "API du fournisseur",
+    "description": "DNS zones: long kind label of a zone Gameplane writes through the provider's API"
+  },
+  "web.components.dns.common.none": {
+    "defaultMessage": "—",
+    "description": "DNS zones: dash shown in place of a value that does not apply, such as the provider of a hosted zone"
+  },
+  "web.components.dns.common.not_admin": {
+    "defaultMessage": "Seuls les administrateurs d’un cluster peuvent gérer ses zones DNS.",
+    "description": "DNS zones: text shown instead of the zone list to a user who is not an administrator"
+  },
+  "web.components.dns.common.provider_cloudflare": {
+    "defaultMessage": "Cloudflare",
+    "description": "DNS zones: provider name; a brand, keep it as is"
+  },
+  "web.components.dns.common.provider_hetzner": {
+    "defaultMessage": "Hetzner",
+    "description": "DNS zones: provider name; a brand, keep it as is"
+  },
+  "web.components.dns.common.provider_ovh": {
+    "defaultMessage": "OVH",
+    "description": "DNS zones: provider name; a brand, keep it as is"
+  },
+  "web.components.dns.common.provider_rfc2136": {
+    "defaultMessage": "RFC 2136",
+    "description": "DNS zones: provider name for standard dynamic DNS updates; a standard's name, keep it as is"
+  },
+  "web.components.dns.common.record_not_published": {
+    "defaultMessage": "Non publié",
+    "description": "DNS record state badge: the record cannot be published"
+  },
+  "web.components.dns.common.record_present": {
+    "defaultMessage": "Présent",
+    "description": "DNS record state badge: a record Gameplane does not own already has the wanted values"
+  },
+  "web.components.dns.common.record_published": {
+    "defaultMessage": "Publié",
+    "description": "DNS record state badge: Gameplane wrote the record to the zone"
+  },
+  "web.components.dns.common.state_connected": {
+    "defaultMessage": "Connectée",
+    "description": "DNS zone state badge: the zone answers and accepts changes"
+  },
+  "web.components.dns.common.state_credentials_rejected": {
+    "defaultMessage": "Identifiants refusés",
+    "description": "DNS zone state badge: the provider refused the saved credentials"
+  },
+  "web.components.dns.common.state_manager_unreachable": {
+    "defaultMessage": "Gestionnaire injoignable",
+    "description": "DNS zone state badge: the provider's manager component does not answer"
+  },
+  "web.components.dns.common.state_no_write_permission": {
+    "defaultMessage": "Pas d’autorisation d’écriture",
+    "description": "DNS zone state badge: the credentials can read the zone but cannot change it"
+  },
+  "web.components.dns.common.state_paused": {
+    "defaultMessage": "En pause",
+    "description": "DNS zone state badge: an admin paused changes in this zone"
+  },
+  "web.components.dns.common.state_pending": {
+    "defaultMessage": "En attente",
+    "description": "DNS zone or record state badge: not checked or not applied yet"
+  },
+  "web.components.dns.common.state_zone_not_found": {
+    "defaultMessage": "Zone introuvable",
+    "description": "DNS zone state badge: the provider account has no such zone"
+  },
+  "web.components.dns.import.choose_file": {
+    "defaultMessage": "Choisir un fichier",
+    "description": "Import zone file dialog: button that opens the file picker"
+  },
+  "web.components.dns.import.description": {
+    "defaultMessage": "Collez ou téléversez le fichier de zone existant de {zone}. Cette opération n’est possible qu’une fois, tant que la zone ne contient aucun enregistrement de votre part.",
+    "description": "Import zone file dialog: text under the title; zone is the domain name"
+  },
+  "web.components.dns.import.done": {
+    "defaultMessage": "Terminé",
+    "description": "Import result dialog: button that closes the dialog; keep it short"
+  },
+  "web.components.dns.import.ignored": {
+    "defaultMessage": "Ignorées",
+    "description": "Import result dialog: label of the number of SOA and zone NS lines left out"
+  },
+  "web.components.dns.import.ignored_note": {
+    "defaultMessage": "Les lignes ignorées sont l’enregistrement SOA et les enregistrements NS propres à la zone. Gameplane les conserve à partir des paramètres de la zone.",
+    "description": "Import result dialog: explanation of the ignored count"
+  },
+  "web.components.dns.import.note": {
+    "defaultMessage": "Le SOA et les lignes NS propres à la zone sont ignorés : Gameplane les conserve à partir des paramètres de la zone. Les lignes illisibles sont listées après l’import et rien d’autre n’est omis.",
+    "description": "Import zone file dialog: note above the buttons"
+  },
+  "web.components.dns.import.parsed": {
+    "defaultMessage": "Lues",
+    "description": "Import result dialog: label of the number of lines read into records"
+  },
+  "web.components.dns.import.rejected": {
+    "defaultMessage": "Rejetées",
+    "description": "Import result dialog: label of the number of lines that could not be read"
+  },
+  "web.components.dns.import.rejected_line": {
+    "defaultMessage": "ligne {line} : {text}",
+    "description": "Import result dialog: one rejected line; line is its number in the file, text its content"
+  },
+  "web.components.dns.import.rejected_lines": {
+    "defaultMessage": "Lignes rejetées",
+    "description": "Import result dialog: heading of the list of lines that could not be read"
+  },
+  "web.components.dns.import.result_description": {
+    "defaultMessage": "{zone} contient désormais les enregistrements ci-dessous. L’import ne peut pas être relancé ; modifiez les enregistrements à la main à partir de maintenant.",
+    "description": "Import result dialog: text under the title; zone is the domain name"
+  },
+  "web.components.dns.import.result_title": {
+    "defaultMessage": "Fichier de zone importé",
+    "description": "Import result dialog: title"
+  },
+  "web.components.dns.import.size_hint": {
+    "defaultMessage": "Texte brut, 1 Mio au maximum.",
+    "description": "Import zone file dialog: hint beside the file button (MiB is a unit)"
+  },
+  "web.components.dns.import.submit": {
+    "defaultMessage": "Importer",
+    "description": "Import zone file dialog: button that runs the import; keep it short"
+  },
+  "web.components.dns.import.too_large": {
+    "defaultMessage": "Le fichier de zone dépasse 1 Mio.",
+    "description": "Import zone file dialog: error for a file or text over the size limit"
+  },
+  "web.components.dns.import.unreadable": {
+    "defaultMessage": "Le fichier n’a pas pu être lu.",
+    "description": "Import zone file dialog: error when the chosen file cannot be read"
+  },
+  "web.components.dns.import.zone_file": {
+    "defaultMessage": "Fichier de zone",
+    "description": "Import zone file dialog: label of the text area"
+  },
+  "web.components.dns.records.add_description": {
+    "defaultMessage": "Ajoutez un enregistrement à {zone}.",
+    "description": "Add record dialog: text under the title; zone is the domain name"
+  },
+  "web.components.dns.records.add_record": {
+    "defaultMessage": "Ajouter un enregistrement",
+    "description": "DNS records: button that opens the add record dialog, and the dialog's title and submit button"
+  },
+  "web.components.dns.records.col_actions": {
+    "defaultMessage": "Actions",
+    "description": "DNS records table: column with the row's buttons"
+  },
+  "web.components.dns.records.col_name": {
+    "defaultMessage": "Nom",
+    "description": "DNS records table: column with the record name"
+  },
+  "web.components.dns.records.col_owner": {
+    "defaultMessage": "Propriétaire",
+    "description": "DNS records table: column saying who owns the record"
+  },
+  "web.components.dns.records.col_state": {
+    "defaultMessage": "État",
+    "description": "DNS records table: column with the publication state"
+  },
+  "web.components.dns.records.col_ttl": {
+    "defaultMessage": "TTL",
+    "description": "DNS records table: column with the time to live in seconds"
+  },
+  "web.components.dns.records.col_type": {
+    "defaultMessage": "Type",
+    "description": "DNS records table: column with the record type"
+  },
+  "web.components.dns.records.col_values": {
+    "defaultMessage": "Valeurs",
+    "description": "DNS records table: column with the record values"
+  },
+  "web.components.dns.records.delete_confirm": {
+    "defaultMessage": "Supprimer l’enregistrement",
+    "description": "Delete record dialog: confirm button"
+  },
+  "web.components.dns.records.delete_for": {
+    "defaultMessage": "Supprimer l’enregistrement {type} {name}",
+    "description": "DNS records table: screen-reader name of a row's delete button; type is the record type, name the record name"
+  },
+  "web.components.dns.records.delete_text": {
+    "defaultMessage": "L’enregistrement est retiré de la zone et de vos secondaires lors de leur prochain transfert.",
+    "description": "Delete record dialog: explanation"
+  },
+  "web.components.dns.records.delete_title": {
+    "defaultMessage": "Supprimer l’enregistrement {type} {name} ?",
+    "description": "Delete record dialog: title; type is the record type, name the record name"
+  },
+  "web.components.dns.records.edit_description": {
+    "defaultMessage": "Modifiez un enregistrement de {zone}.",
+    "description": "Edit record dialog: text under the title; zone is the domain name"
+  },
+  "web.components.dns.records.edit_for": {
+    "defaultMessage": "Modifier l’enregistrement {type} {name}",
+    "description": "DNS records table: screen-reader name of a row's edit button; type is the record type, name the record name"
+  },
+  "web.components.dns.records.edit_title": {
+    "defaultMessage": "Modifier l’enregistrement",
+    "description": "Edit record dialog: title"
+  },
+  "web.components.dns.records.empty_provider": {
+    "defaultMessage": "Gameplane n’a encore créé aucun enregistrement dans cette zone.",
+    "description": "DNS records table: text shown when a provider zone has no Gameplane-owned records"
+  },
+  "web.components.dns.records.empty_text": {
+    "defaultMessage": "Ajoutez des enregistrements à la main, ou importez le fichier de zone de votre hébergeur DNS actuel. L’import n’est proposé qu’une fois, tant que la zone ne contient aucun enregistrement de votre part.",
+    "description": "DNS records empty state of a hosted zone: explanation"
+  },
+  "web.components.dns.records.empty_title": {
+    "defaultMessage": "Aucun enregistrement pour l’instant",
+    "description": "DNS records empty state of a hosted zone: title"
+  },
+  "web.components.dns.records.hosted_description": {
+    "defaultMessage": "Tous les enregistrements de cette zone, sauf le SOA et les enregistrements NS propres à la zone. Les enregistrements créés par Gameplane pour les serveurs sont en lecture seule.",
+    "description": "DNS zone detail: text under the records title of a hosted zone"
+  },
+  "web.components.dns.records.hosted_title": {
+    "defaultMessage": "Enregistrements",
+    "description": "DNS zone detail: title of the records card of a hosted zone"
+  },
+  "web.components.dns.records.import_zone_file": {
+    "defaultMessage": "Importer un fichier de zone",
+    "description": "DNS records: button that opens the import dialog, and the dialog's title"
+  },
+  "web.components.dns.records.invalid": {
+    "defaultMessage": "Saisissez un nom et au moins une valeur. Un TTL, s’il est indiqué, doit être compris entre 60 et 86400 secondes.",
+    "description": "Record dialog: error shown when the form is incomplete or the TTL is out of range"
+  },
+  "web.components.dns.records.name": {
+    "defaultMessage": "Nom",
+    "description": "Record dialog: label of the record name field"
+  },
+  "web.components.dns.records.name_hint": {
+    "defaultMessage": "Relatif à la zone. Utilisez @ pour la zone elle-même.",
+    "description": "Record dialog: hint under the record name field"
+  },
+  "web.components.dns.records.owner_admin": {
+    "defaultMessage": "Administrateur",
+    "description": "DNS records table: owner badge of a record an administrator added"
+  },
+  "web.components.dns.records.owner_gameplane": {
+    "defaultMessage": "Gameplane",
+    "description": "DNS records table: owner badge of a record Gameplane created for a server; a product name"
+  },
+  "web.components.dns.records.provider_description": {
+    "defaultMessage": "Uniquement les enregistrements créés par Gameplane dans cette zone. Les autres enregistrements chez le fournisseur ne sont jamais modifiés ni supprimés.",
+    "description": "DNS zone detail: text under the records title of a provider zone"
+  },
+  "web.components.dns.records.read_only": {
+    "defaultMessage": "Lecture seule",
+    "description": "DNS records table: shown in place of the buttons of a record Gameplane owns"
+  },
+  "web.components.dns.records.save_record": {
+    "defaultMessage": "Enregistrer l’enregistrement",
+    "description": "Edit record dialog: button that saves the record"
+  },
+  "web.components.dns.records.ttl": {
+    "defaultMessage": "TTL",
+    "description": "Record dialog: label of the time-to-live field"
+  },
+  "web.components.dns.records.ttl_hint": {
+    "defaultMessage": "En secondes. Laissez vide pour utiliser la valeur par défaut de la zone ({ttl}).",
+    "description": "Record dialog: hint under the TTL field; ttl is the zone's default in seconds"
+  },
+  "web.components.dns.records.type": {
+    "defaultMessage": "Type",
+    "description": "Record dialog: label of the record type field"
+  },
+  "web.components.dns.records.type_hint": {
+    "defaultMessage": "A, AAAA, CNAME, MX, TXT, SRV, CAA ou NS (NS uniquement sous le nom de la zone).",
+    "description": "Record dialog: hint under the record type field; the names are record types, keep them as is"
+  },
+  "web.components.dns.records.values": {
+    "defaultMessage": "Valeurs",
+    "description": "Record dialog: label of the values field"
+  },
+  "web.components.dns.records.values_hint": {
+    "defaultMessage": "Une valeur par ligne.",
+    "description": "Record dialog: hint under the values field"
+  },
+  "web.components.dns.server.handover_intro": {
+    "defaultMessage": "L’enregistrement d’adresse existe déjà et pointe vers ce serveur : Gameplane n’y touche pas et ne publie que ses autres enregistrements. Pour confier ce nom à Gameplane :",
+    "description": "Server DNS records: first paragraph of the ExternalDNS hand-over notice"
+  },
+  "web.components.dns.server.handover_step_1": {
+    "defaultMessage": "Empêchez ExternalDNS de gérer {zone}, par exemple avec son filtre de domaine. L’indication de nom d’hôte reste sur le Service ; Gameplane ne la supprime jamais.",
+    "description": "Server DNS records: step 1 of the ExternalDNS hand-over; zone is the domain name"
+  },
+  "web.components.dns.server.handover_step_1_no_zone": {
+    "defaultMessage": "Empêchez ExternalDNS de gérer ce domaine, par exemple avec son filtre de domaine. L’indication de nom d’hôte reste sur le Service ; Gameplane ne la supprime jamais.",
+    "description": "Server DNS records: step 1 of the ExternalDNS hand-over when the zone name is not known"
+  },
+  "web.components.dns.server.handover_step_2": {
+    "defaultMessage": "Supprimez l’enregistrement ExternalDNS de {hostname} chez le fournisseur.",
+    "description": "Server DNS records: step 2 of the ExternalDNS hand-over; hostname is the server's hostname"
+  },
+  "web.components.dns.server.handover_step_3": {
+    "defaultMessage": "Gameplane crée l’enregistrement d’adresse à sa prochaine synchronisation et l’affiche comme Publié.",
+    "description": "Server DNS records: step 3 of the ExternalDNS hand-over"
+  },
+  "web.components.dns.server.handover_title": {
+    "defaultMessage": "ExternalDNS publie aussi {hostname}",
+    "description": "Server DNS records: title of the notice shown when another tool already publishes the address record; hostname is the server's hostname"
+  },
+  "web.components.dns.server.hint_stays": {
+    "defaultMessage": "Le nom d’hôte est toujours écrit comme indication ExternalDNS sur le Service, comme auparavant.",
+    "description": "Server DNS records card: text under the reason when nothing is published (ExternalDNS and Service are technical terms)"
+  },
+  "web.components.dns.server.no_records_title": {
+    "defaultMessage": "Non publié",
+    "description": "Server DNS records card: title when no record is published and the operator gave no reason"
+  },
+  "web.components.dns.server.off": {
+    "defaultMessage": "Désactivé",
+    "description": "Server networking settings: state text beside the Publish to DNS switch when it is off"
+  },
+  "web.components.dns.server.off_text": {
+    "defaultMessage": "Gameplane a supprimé les enregistrements qu’il avait créés pour ce nom d’hôte. Activez la publication pour les recréer.",
+    "description": "Server DNS records card: text when Publish to DNS is off"
+  },
+  "web.components.dns.server.off_title": {
+    "defaultMessage": "La publication est désactivée pour ce serveur",
+    "description": "Server DNS records card: title when Publish to DNS is off"
+  },
+  "web.components.dns.server.on": {
+    "defaultMessage": "Activé",
+    "description": "Server networking settings: state text beside the Publish to DNS switch when it is on"
+  },
+  "web.components.dns.server.present_reason": {
+    "defaultMessage": "Présent (n’appartient pas à Gameplane)",
+    "description": "Server DNS records card: line under a record that already exists and is not owned by Gameplane"
+  },
+  "web.components.dns.server.publish_hint": {
+    "defaultMessage": "Crée des enregistrements DNS pour le nom d’hôte de ce serveur lorsqu’il se trouve dans une zone connectée. Activé par défaut.",
+    "description": "Server networking settings: hint under the Publish to DNS label"
+  },
+  "web.components.dns.server.publish_label": {
+    "defaultMessage": "Publier dans le DNS",
+    "description": "Server networking settings: label of the switch that publishes this server's DNS records"
+  },
+  "web.components.dns.server.records_hint": {
+    "defaultMessage": "Ce que Gameplane publie pour le nom d’hôte de ce serveur, et pourquoi un enregistrement n’est pas publié.",
+    "description": "Server networking settings: hint under the DNS records label"
+  },
+  "web.components.dns.server.records_label": {
+    "defaultMessage": "Enregistrements DNS",
+    "description": "Server networking settings: label of the card listing this server's DNS records"
+  },
+  "web.components.dns.server.records_list": {
+    "defaultMessage": "Enregistrements DNS de ce serveur",
+    "description": "Server DNS records card: screen-reader name of the record list; not visible on screen"
+  },
+  "web.components.dns.server.through_zone": {
+    "defaultMessage": "Publié via la zone {zone}",
+    "description": "Server DNS records card: footer naming the zone the records go to; zone is the domain name"
+  },
+  "web.components.dns.zone_detail.back": {
+    "defaultMessage": "Retour aux zones DNS",
+    "description": "DNS zone detail: link back to the zone list"
+  },
+  "web.components.dns.zone_detail.check_failed": {
+    "defaultMessage": "Échec",
+    "description": "DNS zone detail: last check value of a zone whose check failed"
+  },
+  "web.components.dns.zone_detail.check_passed": {
+    "defaultMessage": "Test d’écriture réussi",
+    "description": "DNS zone detail: last check value of a connected zone"
+  },
+  "web.components.dns.zone_detail.check_pending": {
+    "defaultMessage": "Pas encore vérifiée",
+    "description": "DNS zone detail: last check value of a zone that was not checked yet"
+  },
+  "web.components.dns.zone_detail.cluster": {
+    "defaultMessage": "Cluster",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.credentials": {
+    "defaultMessage": "Identifiants",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.credentials_ovh": {
+    "defaultMessage": "Endpoint, clé d’application, secret d’application, clé de consommateur",
+    "description": "DNS zone detail: the kinds of credentials an OVH zone holds"
+  },
+  "web.components.dns.zone_detail.credentials_rfc": {
+    "defaultMessage": "Serveur, nom de la clé TSIG, algorithme TSIG, secret TSIG",
+    "description": "DNS zone detail: the kinds of credentials an RFC 2136 zone holds"
+  },
+  "web.components.dns.zone_detail.default_ttl": {
+    "defaultMessage": "TTL par défaut",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.disconnect": {
+    "defaultMessage": "Déconnecter",
+    "description": "DNS zone detail: button that opens the disconnect dialog; keep it short"
+  },
+  "web.components.dns.zone_detail.edit": {
+    "defaultMessage": "Modifier",
+    "description": "DNS zone detail: button that opens the edit zone dialog; keep it short"
+  },
+  "web.components.dns.zone_detail.hosted_note": {
+    "defaultMessage": "Gameplane répond aux transferts de zone et envoie les notifications de changement uniquement aux secondaires listés. Il ne répond pas aux requêtes DNS publiques.",
+    "description": "DNS zone detail: note under the summary of a hosted zone"
+  },
+  "web.components.dns.zone_detail.kind": {
+    "defaultMessage": "Type",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.last_check": {
+    "defaultMessage": "Dernière vérification",
+    "description": "DNS zone detail: summary row label for the result of the connection check"
+  },
+  "web.components.dns.zone_detail.last_sync": {
+    "defaultMessage": "Dernière synchronisation réussie",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.name_servers": {
+    "defaultMessage": "Serveurs de noms",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.never": {
+    "defaultMessage": "Jamais",
+    "description": "DNS zone detail: last sync value of a zone that never synced"
+  },
+  "web.components.dns.zone_detail.not_found": {
+    "defaultMessage": "Cette zone DNS n’existe pas, ou la publication DNS n’est pas activée sur son cluster.",
+    "description": "DNS zone detail: error shown when the zone cannot be found"
+  },
+  "web.components.dns.zone_detail.owned_by_gameplane": {
+    "defaultMessage": "Enregistrements appartenant à Gameplane",
+    "description": "DNS zone detail: summary row label and title of the records card of a provider zone"
+  },
+  "web.components.dns.zone_detail.pause": {
+    "defaultMessage": "Mettre en pause",
+    "description": "DNS zone detail: button that pauses changes in the zone; keep it short"
+  },
+  "web.components.dns.zone_detail.paused_note": {
+    "defaultMessage": "En pause : {count, plural, one {# enregistrement reste tel quel} other {# enregistrements restent tels quels}} et Gameplane ne fait aucune modification dans cette zone jusqu’à la reprise.",
+    "description": "DNS zone detail: line under the title of a paused zone; count is the number of owned records"
+  },
+  "web.components.dns.zone_detail.provider": {
+    "defaultMessage": "Fournisseur",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.records_owned": {
+    "defaultMessage": "Enregistrements possédés",
+    "description": "DNS zone detail: summary row label of a hosted zone"
+  },
+  "web.components.dns.zone_detail.resume": {
+    "defaultMessage": "Reprendre",
+    "description": "DNS zone detail: button that resumes changes in a paused zone; keep it short"
+  },
+  "web.components.dns.zone_detail.secondaries": {
+    "defaultMessage": "Secondaires",
+    "description": "DNS zone detail: summary row label"
+  },
+  "web.components.dns.zone_detail.secondary_line": {
+    "defaultMessage": "{address} · Secret {secret}",
+    "description": "DNS zone detail: one secondary: its address range and the name of its TSIG Secret"
+  },
+  "web.components.dns.zone_detail.seconds": {
+    "defaultMessage": "{count, plural, one {# seconde} other {# secondes}}",
+    "description": "DNS zone detail: a duration in seconds, such as 300 seconds"
+  },
+  "web.components.dns.zone_detail.serial": {
+    "defaultMessage": "Numéro de série",
+    "description": "DNS zone detail: summary row label for the zone serial number"
+  },
+  "web.components.dns.zone_detail.soa": {
+    "defaultMessage": "SOA",
+    "description": "DNS zone detail: summary row label (SOA is a record type)"
+  },
+  "web.components.dns.zone_detail.soa_timers": {
+    "defaultMessage": "refresh {refresh} · retry {retry} · expire {expire} · minimum {minimum}",
+    "description": "DNS zone detail: the four SOA timers on one line; each value is a number of seconds"
+  },
+  "web.components.dns.zone_detail.test": {
+    "defaultMessage": "Tester",
+    "description": "DNS zone detail: button that re-runs the connection check; keep it short"
+  },
+  "web.components.dns.zone_detail.test_queued": {
+    "defaultMessage": "Vérification demandée pour {zone}. L’état se met à jour à la fin de la vérification.",
+    "description": "DNS zones: notice after pressing Test; zone is the domain name"
+  },
+  "web.components.dns.zone_dialog.add_description": {
+    "defaultMessage": "Connectez un domaine pour que Gameplane puisse y publier les enregistrements des serveurs.",
+    "description": "Add zone dialog: text under the title"
+  },
+  "web.components.dns.zone_dialog.add_name_server": {
+    "defaultMessage": "Ajouter un serveur de noms",
+    "description": "Hosted zone form: button that adds a name server field"
+  },
+  "web.components.dns.zone_dialog.add_secondary": {
+    "defaultMessage": "Ajouter un secondaire",
+    "description": "Hosted zone form: button that adds a secondary row"
+  },
+  "web.components.dns.zone_dialog.add_title": {
+    "defaultMessage": "Ajouter une zone DNS",
+    "description": "Add zone dialog: title"
+  },
+  "web.components.dns.zone_dialog.api_token": {
+    "defaultMessage": "Jeton d’API",
+    "description": "Zone dialog: label of the provider API token field"
+  },
+  "web.components.dns.zone_dialog.api_token_placeholder": {
+    "defaultMessage": "Collez le jeton d’API",
+    "description": "Add zone dialog: placeholder of the API token field"
+  },
+  "web.components.dns.zone_dialog.cloudflare_hint": {
+    "defaultMessage": "Nécessite l’autorisation Zone.DNS edit sur cette zone. Stocké dans un Secret. Après l’enregistrement, il apparaît seulement comme « défini ».",
+    "description": "Add zone dialog: hint under the Cloudflare API token (Zone.DNS is a Cloudflare permission name, Secret a technical term)"
+  },
+  "web.components.dns.zone_dialog.cluster": {
+    "defaultMessage": "Cluster",
+    "description": "Add zone dialog: label of the cluster choice of a hosted zone"
+  },
+  "web.components.dns.zone_dialog.cluster_hint": {
+    "defaultMessage": "Une zone hébergée vit dans un seul cluster.",
+    "description": "Add zone dialog: hint under the cluster choice of a hosted zone"
+  },
+  "web.components.dns.zone_dialog.clusters": {
+    "defaultMessage": "Clusters",
+    "description": "Add zone dialog: label of the cluster checkboxes of a provider zone"
+  },
+  "web.components.dns.zone_dialog.clusters_hint": {
+    "defaultMessage": "La zone et ses identifiants sont créés dans chaque cluster sélectionné.",
+    "description": "Add zone dialog: hint under the cluster checkboxes"
+  },
+  "web.components.dns.zone_dialog.credentials_not_set": {
+    "defaultMessage": "Non défini",
+    "description": "Zone dialog and detail: badge saying no credentials are saved; keep it short"
+  },
+  "web.components.dns.zone_dialog.credentials_set": {
+    "defaultMessage": "Défini",
+    "description": "Zone dialog and detail: badge saying credentials are saved; keep it short"
+  },
+  "web.components.dns.zone_dialog.default_ttl": {
+    "defaultMessage": "TTL par défaut",
+    "description": "Zone dialog: label of the default time-to-live field (TTL is a technical term)"
+  },
+  "web.components.dns.zone_dialog.default_ttl_hint": {
+    "defaultMessage": "En secondes, de 60 à 86400. Utilisé pour les enregistrements créés par Gameplane.",
+    "description": "Zone dialog: hint under the default TTL field"
+  },
+  "web.components.dns.zone_dialog.disconnect_choice": {
+    "defaultMessage": "Sort des enregistrements",
+    "description": "Disconnect zone dialog: screen-reader name of the choice between removing and keeping records; not visible on screen"
+  },
+  "web.components.dns.zone_dialog.disconnect_description": {
+    "defaultMessage": "Gameplane possède {count, plural, one {# enregistrement} other {# enregistrements}} dans cette zone. Choisissez ce qu’il advient des enregistrements créés par Gameplane.",
+    "description": "Disconnect zone dialog: text under the title; count is the number of records Gameplane owns"
+  },
+  "web.components.dns.zone_dialog.disconnect_note": {
+    "defaultMessage": "Les serveurs dont le nom d’hôte se trouve dans cette zone afficheront « Non publié : aucune zone connectée ».",
+    "description": "Disconnect zone dialog: note above the buttons"
+  },
+  "web.components.dns.zone_dialog.disconnect_title": {
+    "defaultMessage": "Déconnecter {zone} ?",
+    "description": "Disconnect zone dialog: title; zone is the domain name"
+  },
+  "web.components.dns.zone_dialog.edit_credentials_hint": {
+    "defaultMessage": "Les valeurs enregistrées ne sont jamais affichées. Pour les remplacer, renseignez tous les champs d’identifiants ; le test d’écriture est alors relancé.",
+    "description": "Edit zone dialog: hint under the credential fields of a provider with several fields"
+  },
+  "web.components.dns.zone_dialog.edit_credentials_partial": {
+    "defaultMessage": "Renseignez tous les champs d’identifiants, ou laissez-les tous vides pour conserver les identifiants enregistrés.",
+    "description": "Edit zone dialog: error shown when only some credential fields are filled"
+  },
+  "web.components.dns.zone_dialog.edit_hosted_description": {
+    "defaultMessage": "Modifiez les valeurs SOA, les serveurs de noms, les secondaires ou le TTL par défaut. Le nom et le type de la zone ne peuvent pas être modifiés.",
+    "description": "Edit zone dialog: text under the title of a hosted zone"
+  },
+  "web.components.dns.zone_dialog.edit_provider_description": {
+    "defaultMessage": "Modifiez les identifiants ou le TTL par défaut. Le nom, le type et le fournisseur de la zone ne peuvent pas être modifiés.",
+    "description": "Edit zone dialog: text under the title of a provider zone"
+  },
+  "web.components.dns.zone_dialog.edit_title": {
+    "defaultMessage": "Modifier {zone}",
+    "description": "Edit zone dialog: title; zone is the domain name"
+  },
+  "web.components.dns.zone_dialog.edit_token_hint": {
+    "defaultMessage": "Le jeton enregistré n’est jamais affiché. En saisir un nouveau le remplace et relance le test d’écriture.",
+    "description": "Edit zone dialog: hint under the API token field"
+  },
+  "web.components.dns.zone_dialog.hetzner_hint": {
+    "defaultMessage": "Un jeton du projet qui contient cette zone, avec accès en écriture. Stocké dans un Secret. Après l’enregistrement, il apparaît seulement comme « défini ».",
+    "description": "Add zone dialog: hint under the Hetzner API token"
+  },
+  "web.components.dns.zone_dialog.keep_records": {
+    "defaultMessage": "Conserver les enregistrements",
+    "description": "Disconnect zone dialog: option that leaves Gameplane's records in place"
+  },
+  "web.components.dns.zone_dialog.keep_records_hint": {
+    "defaultMessage": "Les enregistrements restent chez le fournisseur exactement tels quels. Gameplane cesse de les mettre à jour et ne les supprime plus.",
+    "description": "Disconnect zone dialog: explanation of the Keep records option"
+  },
+  "web.components.dns.zone_dialog.keep_token_placeholder": {
+    "defaultMessage": "Laissez vide pour conserver le jeton actuel",
+    "description": "Edit zone dialog: placeholder of the API token field"
+  },
+  "web.components.dns.zone_dialog.keep_value_placeholder": {
+    "defaultMessage": "Laissez vide pour conserver la valeur actuelle",
+    "description": "Edit zone dialog: placeholder of a credential field other than an API token"
+  },
+  "web.components.dns.zone_dialog.kind": {
+    "defaultMessage": "Type",
+    "description": "Add zone dialog: label of the choice between a provider zone and a hosted zone"
+  },
+  "web.components.dns.zone_dialog.kind_hosted_hint": {
+    "defaultMessage": "Gameplane détient toute la zone en tant que primaire masqué. Vos serveurs DNS secondaires la copient par transfert de zone et répondent aux requêtes publiques.",
+    "description": "Add zone dialog: hint under the kind choice when Hosted by Gameplane is selected"
+  },
+  "web.components.dns.zone_dialog.kind_provider_hint": {
+    "defaultMessage": "Gameplane écrit les enregistrements via l’API du fournisseur. Ne peut pas être modifié par la suite.",
+    "description": "Add zone dialog: hint under the kind choice when Provider API is selected"
+  },
+  "web.components.dns.zone_dialog.name_server_n": {
+    "defaultMessage": "Serveur de noms {n}",
+    "description": "Hosted zone form: screen-reader name of one name server field; n is its position"
+  },
+  "web.components.dns.zone_dialog.name_servers": {
+    "defaultMessage": "Serveurs de noms",
+    "description": "Hosted zone form: heading of the name server list"
+  },
+  "web.components.dns.zone_dialog.name_servers_hint": {
+    "defaultMessage": "Les noms publics de vos secondaires. Ils deviennent les enregistrements NS de la zone ; Gameplane lui-même ne répond pas aux requêtes publiques.",
+    "description": "Hosted zone form: hint under the name server list (NS is a record type)"
+  },
+  "web.components.dns.zone_dialog.ovh_application_key": {
+    "defaultMessage": "Clé d’application",
+    "description": "Zone dialog: label of the OVH application key field"
+  },
+  "web.components.dns.zone_dialog.ovh_application_key_placeholder": {
+    "defaultMessage": "Collez la clé d’application",
+    "description": "Add zone dialog: placeholder of the OVH application key field"
+  },
+  "web.components.dns.zone_dialog.ovh_application_secret": {
+    "defaultMessage": "Secret d’application",
+    "description": "Zone dialog: label of the OVH application secret field"
+  },
+  "web.components.dns.zone_dialog.ovh_application_secret_placeholder": {
+    "defaultMessage": "Collez le secret d’application",
+    "description": "Add zone dialog: placeholder of the OVH application secret field"
+  },
+  "web.components.dns.zone_dialog.ovh_consumer_key": {
+    "defaultMessage": "Clé de consommateur",
+    "description": "Zone dialog: label of the OVH consumer key field"
+  },
+  "web.components.dns.zone_dialog.ovh_consumer_key_placeholder": {
+    "defaultMessage": "Collez la clé de consommateur",
+    "description": "Add zone dialog: placeholder of the OVH consumer key field"
+  },
+  "web.components.dns.zone_dialog.ovh_endpoint": {
+    "defaultMessage": "Endpoint",
+    "description": "Zone dialog: label of the OVH API endpoint field, such as ovh-eu"
+  },
+  "web.components.dns.zone_dialog.ovh_hint": {
+    "defaultMessage": "La clé de consommateur doit être autorisée à lire et écrire les enregistrements de cette zone. Stockée dans un Secret. Après l’enregistrement, elle apparaît seulement comme « définie ».",
+    "description": "Add zone dialog: hint under the OVH credential fields"
+  },
+  "web.components.dns.zone_dialog.provider": {
+    "defaultMessage": "Fournisseur",
+    "description": "Zone dialog: label of the DNS provider field"
+  },
+  "web.components.dns.zone_dialog.remove_name_server": {
+    "defaultMessage": "Retirer le serveur de noms {n}",
+    "description": "Hosted zone form: screen-reader name of the button that removes a name server; n is its position"
+  },
+  "web.components.dns.zone_dialog.remove_records": {
+    "defaultMessage": "Supprimer les enregistrements",
+    "description": "Disconnect zone dialog: option that deletes Gameplane's records"
+  },
+  "web.components.dns.zone_dialog.remove_records_hint": {
+    "defaultMessage": "Gameplane supprime {count, plural, one {l’enregistrement} other {les # enregistrements}} qu’il possède dans cette zone, puis se déconnecte. Les enregistrements qu’il n’a pas créés restent intacts.",
+    "description": "Disconnect zone dialog: explanation of the Remove records option; count is the number of owned records"
+  },
+  "web.components.dns.zone_dialog.remove_secondary": {
+    "defaultMessage": "Retirer le secondaire {n}",
+    "description": "Hosted zone form: screen-reader name of the button that removes a secondary; n is its position"
+  },
+  "web.components.dns.zone_dialog.required": {
+    "defaultMessage": "Renseignez tous les champs de ce formulaire. Le TTL par défaut doit être compris entre 60 et 86400 secondes.",
+    "description": "Zone dialog: error shown when a required field is empty or the TTL is out of range"
+  },
+  "web.components.dns.zone_dialog.rfc_hint": {
+    "defaultMessage": "Stocké dans un Secret. Après l’enregistrement, il apparaît seulement comme « défini ».",
+    "description": "Add zone dialog: hint under the TSIG secret field"
+  },
+  "web.components.dns.zone_dialog.rfc_server": {
+    "defaultMessage": "Serveur",
+    "description": "Zone dialog: label of the RFC 2136 server field (host and port)"
+  },
+  "web.components.dns.zone_dialog.rfc_server_hint": {
+    "defaultMessage": "Hôte et port du primaire qui accepte les mises à jour dynamiques (BIND, PowerDNS, Knot, Technitium et autres).",
+    "description": "Add zone dialog: hint under the RFC 2136 server field; the names are DNS server products"
+  },
+  "web.components.dns.zone_dialog.rfc_server_placeholder": {
+    "defaultMessage": "ns1.example.dev:53",
+    "description": "Add zone dialog: example placeholder of the RFC 2136 server field; an example value"
+  },
+  "web.components.dns.zone_dialog.rfc_tsig_algorithm": {
+    "defaultMessage": "Algorithme TSIG",
+    "description": "Zone dialog: label of the TSIG algorithm field"
+  },
+  "web.components.dns.zone_dialog.rfc_tsig_name": {
+    "defaultMessage": "Nom de la clé TSIG",
+    "description": "Zone dialog: label of the TSIG key name field (TSIG is a technical term)"
+  },
+  "web.components.dns.zone_dialog.rfc_tsig_name_placeholder": {
+    "defaultMessage": "gameplane-update",
+    "description": "Add zone dialog: example placeholder of the TSIG key name field; an example value"
+  },
+  "web.components.dns.zone_dialog.rfc_tsig_secret": {
+    "defaultMessage": "Secret TSIG",
+    "description": "Zone dialog: label of the TSIG secret field"
+  },
+  "web.components.dns.zone_dialog.rfc_tsig_secret_placeholder": {
+    "defaultMessage": "Collez le secret en base64",
+    "description": "Add zone dialog: placeholder of the TSIG secret field"
+  },
+  "web.components.dns.zone_dialog.secondaries": {
+    "defaultMessage": "Secondaires autorisés à copier la zone",
+    "description": "Hosted zone form: heading of the list of secondary DNS servers"
+  },
+  "web.components.dns.zone_dialog.secondaries_hint": {
+    "defaultMessage": "Seules ces adresses peuvent transférer la zone, avec une signature par la clé du Secret nommé (clés : name, algorithm, secret). Toute autre demande de transfert est refusée et journalisée.",
+    "description": "Hosted zone form: hint under the secondaries list; name, algorithm and secret are the Secret's key names, keep them as is"
+  },
+  "web.components.dns.zone_dialog.secondary_address": {
+    "defaultMessage": "Adresse (CIDR)",
+    "description": "Hosted zone form: column label of a secondary's address range (CIDR is a technical term)"
+  },
+  "web.components.dns.zone_dialog.secondary_address_n": {
+    "defaultMessage": "Adresse du secondaire {n}",
+    "description": "Hosted zone form: screen-reader name of one secondary's address field; n is its position"
+  },
+  "web.components.dns.zone_dialog.secondary_address_placeholder": {
+    "defaultMessage": "203.0.113.10/32",
+    "description": "Hosted zone form: example placeholder of a secondary's address; an example value"
+  },
+  "web.components.dns.zone_dialog.secondary_secret": {
+    "defaultMessage": "Nom du Secret TSIG",
+    "description": "Hosted zone form: column label of the name of the Secret holding a secondary's TSIG key"
+  },
+  "web.components.dns.zone_dialog.secondary_secret_n": {
+    "defaultMessage": "Nom du Secret TSIG du secondaire {n}",
+    "description": "Hosted zone form: screen-reader name of one secondary's Secret name field; n is its position"
+  },
+  "web.components.dns.zone_dialog.secondary_secret_placeholder": {
+    "defaultMessage": "tsig-games",
+    "description": "Hosted zone form: example placeholder of a Secret name; an example value"
+  },
+  "web.components.dns.zone_dialog.soa_expire": {
+    "defaultMessage": "Expire",
+    "description": "Hosted zone form: label of the SOA expire time field"
+  },
+  "web.components.dns.zone_dialog.soa_hint": {
+    "defaultMessage": "En secondes. Le numéro de série est géré par Gameplane et augmente à chaque modification.",
+    "description": "Hosted zone form: hint under the SOA number fields"
+  },
+  "web.components.dns.zone_dialog.soa_minimum": {
+    "defaultMessage": "Minimum",
+    "description": "Hosted zone form: label of the SOA minimum TTL field"
+  },
+  "web.components.dns.zone_dialog.soa_mname": {
+    "defaultMessage": "Serveur de noms primaire",
+    "description": "Hosted zone form: label of the SOA primary name server field"
+  },
+  "web.components.dns.zone_dialog.soa_mname_placeholder": {
+    "defaultMessage": "ns1.example.net",
+    "description": "Hosted zone form: example placeholder of a name server field; an example value"
+  },
+  "web.components.dns.zone_dialog.soa_record": {
+    "defaultMessage": "Enregistrement SOA",
+    "description": "Hosted zone form: heading of the SOA record fields (SOA is a record type)"
+  },
+  "web.components.dns.zone_dialog.soa_refresh": {
+    "defaultMessage": "Refresh",
+    "description": "Hosted zone form: label of the SOA refresh interval field"
+  },
+  "web.components.dns.zone_dialog.soa_retry": {
+    "defaultMessage": "Retry",
+    "description": "Hosted zone form: label of the SOA retry interval field"
+  },
+  "web.components.dns.zone_dialog.soa_rname": {
+    "defaultMessage": "Adresse e-mail du responsable",
+    "description": "Hosted zone form: label of the SOA responsible mailbox field"
+  },
+  "web.components.dns.zone_dialog.soa_rname_placeholder": {
+    "defaultMessage": "hostmaster.example.org",
+    "description": "Hosted zone form: example placeholder of the SOA responsible mailbox field; an example value"
+  },
+  "web.components.dns.zone_dialog.submit_add": {
+    "defaultMessage": "Ajouter la zone",
+    "description": "Add zone dialog: button that creates the zone"
+  },
+  "web.components.dns.zone_dialog.submit_save": {
+    "defaultMessage": "Enregistrer les modifications",
+    "description": "Edit zone dialog: button that saves the changes"
+  },
+  "web.components.dns.zone_dialog.write_test_note": {
+    "defaultMessage": "À l’enregistrement, Gameplane exécute un test d’écriture : il crée puis supprime un enregistrement TXT temporaire, puis affiche la zone comme Connectée ou l’erreur du fournisseur.",
+    "description": "Add zone dialog: note above the buttons of a provider zone (TXT is a record type)"
+  },
+  "web.components.dns.zone_dialog.zone": {
+    "defaultMessage": "Zone",
+    "description": "Zone dialog: label of the domain name field"
+  },
+  "web.components.dns.zone_dialog.zone_hint": {
+    "defaultMessage": "Le nom de domaine, sans point final. Ne peut pas être modifié par la suite.",
+    "description": "Add zone dialog: hint under the domain name field"
+  },
+  "web.components.dns.zone_dialog.zone_placeholder": {
+    "defaultMessage": "example.com",
+    "description": "Add zone dialog: example placeholder of the domain name field; an example value"
+  },
+  "web.components.dns.zone_list.actions_for": {
+    "defaultMessage": "Actions pour {zone}",
+    "description": "DNS zones: screen-reader name of a row's menu button; zone is the domain name"
+  },
+  "web.components.dns.zone_list.add_zone": {
+    "defaultMessage": "Ajouter une zone",
+    "description": "DNS zones: button that opens the add zone dialog; keep it short"
+  },
+  "web.components.dns.zone_list.cluster_failed": {
+    "defaultMessage": "Impossible de charger les zones de {cluster} : {error}",
+    "description": "DNS zones: warning when one cluster's zone list failed to load; cluster is its name, error the reason"
+  },
+  "web.components.dns.zone_list.col_actions": {
+    "defaultMessage": "Actions",
+    "description": "DNS zones table: column with the row's buttons"
+  },
+  "web.components.dns.zone_list.col_cluster": {
+    "defaultMessage": "Cluster",
+    "description": "DNS zones table: column with the cluster the zone belongs to"
+  },
+  "web.components.dns.zone_list.col_kind": {
+    "defaultMessage": "Type",
+    "description": "DNS zones table: column saying whether the zone is a provider zone or hosted"
+  },
+  "web.components.dns.zone_list.col_last_sync": {
+    "defaultMessage": "Dernière synchro",
+    "description": "DNS zones table: column with the time of the last successful sync"
+  },
+  "web.components.dns.zone_list.col_provider": {
+    "defaultMessage": "Fournisseur",
+    "description": "DNS zones table: column with the DNS provider"
+  },
+  "web.components.dns.zone_list.col_records": {
+    "defaultMessage": "Enregistrements",
+    "description": "DNS zones table: column with the number of records Gameplane owns"
+  },
+  "web.components.dns.zone_list.col_state": {
+    "defaultMessage": "État",
+    "description": "DNS zones table: column with the connection state"
+  },
+  "web.components.dns.zone_list.col_zone": {
+    "defaultMessage": "Zone",
+    "description": "DNS zones table: column with the zone's domain name"
+  },
+  "web.components.dns.zone_list.description": {
+    "defaultMessage": "Les domaines dans lesquels Gameplane publie les enregistrements d’adresse et SRV des serveurs, via l’API d’un fournisseur ou sous forme de zone hébergée par Gameplane. Les identifiants sont stockés dans des Secrets et ne sont plus jamais affichés.",
+    "description": "Admin settings: text under the DNS zones title (SRV and Secret are technical terms)"
+  },
+  "web.components.dns.zone_list.disabled_text": {
+    "defaultMessage": "La couche DNS est désactivée pour ce cluster : les noms d’hôte restent de simples indications pour ExternalDNS. Un opérateur l’active dans le chart Helm avec dns.enabled=true.",
+    "description": "DNS zones: explanation shown when the cluster runs no DNS layer (ExternalDNS, Helm and dns.enabled=true are technical terms, keep them as is)"
+  },
+  "web.components.dns.zone_list.disabled_title": {
+    "defaultMessage": "La publication DNS n’est pas activée",
+    "description": "DNS zones: title shown when the cluster runs no DNS layer"
+  },
+  "web.components.dns.zone_list.disconnect_zone": {
+    "defaultMessage": "Déconnecter la zone",
+    "description": "DNS zones row menu and dialog button: removes the zone from Gameplane"
+  },
+  "web.components.dns.zone_list.edit_zone": {
+    "defaultMessage": "Modifier la zone",
+    "description": "DNS zones row menu: opens the edit zone dialog"
+  },
+  "web.components.dns.zone_list.empty_text": {
+    "defaultMessage": "Connectez une zone chez un fournisseur, ou hébergez-en une dans Gameplane, pour publier les noms d’hôte et les enregistrements SRV des serveurs.",
+    "description": "DNS zones empty state: explanation"
+  },
+  "web.components.dns.zone_list.empty_title": {
+    "defaultMessage": "Aucune zone DNS pour l’instant",
+    "description": "DNS zones empty state: title"
+  },
+  "web.components.dns.zone_list.footer": {
+    "defaultMessage": "Chaque nom d’hôte est dirigé vers la zone connectée dont le suffixe correspond le plus longuement. Chaque modification de zone ou d’enregistrement est écrite dans le journal d’audit.",
+    "description": "DNS zones: note under the zone table"
+  },
+  "web.components.dns.zone_list.mobile_hosted": {
+    "defaultMessage": "{kind} · {cluster}",
+    "description": "DNS zone card on small screens: kind and cluster of a hosted zone on one line"
+  },
+  "web.components.dns.zone_list.mobile_never_synced": {
+    "defaultMessage": "{count, plural, one {# enregistrement} other {# enregistrements}} · jamais synchronisée",
+    "description": "DNS zone card on small screens: record count of a zone that never synced"
+  },
+  "web.components.dns.zone_list.mobile_provider": {
+    "defaultMessage": "{kind} · {provider} · {cluster}",
+    "description": "DNS zone card on small screens: kind, provider and cluster of a provider zone on one line"
+  },
+  "web.components.dns.zone_list.mobile_synced": {
+    "defaultMessage": "{count, plural, one {# enregistrement} other {# enregistrements}} · synchronisée {when}",
+    "description": "DNS zone card on small screens: record count and last sync; when is a relative time such as 2m ago"
+  },
+  "web.components.dns.zone_list.never": {
+    "defaultMessage": "Jamais",
+    "description": "DNS zones table: last sync value of a zone that never synced"
+  },
+  "web.components.dns.zone_list.pause_changes": {
+    "defaultMessage": "Mettre les modifications en pause",
+    "description": "DNS zones row menu: stops Gameplane changing records in the zone"
+  },
+  "web.components.dns.zone_list.paused_note": {
+    "defaultMessage": "En pause : {count, plural, one {# enregistrement reste tel quel} other {# enregistrements restent tels quels}} et aucune modification n’est effectuée.",
+    "description": "DNS zones table: line under a paused zone; count is the number of records Gameplane owns"
+  },
+  "web.components.dns.zone_list.resume_changes": {
+    "defaultMessage": "Reprendre les modifications",
+    "description": "DNS zones row menu: lets Gameplane change records in a paused zone again"
+  },
+  "web.components.dns.zone_list.test": {
+    "defaultMessage": "Tester",
+    "description": "DNS zones: button that re-runs the connection check of a zone; keep it short"
+  },
+  "web.components.dns.zone_list.test_for": {
+    "defaultMessage": "Tester {zone}",
+    "description": "DNS zones: screen-reader name of a row's Test button; zone is the domain name"
+  },
+  "web.components.dns.zone_list.title": {
+    "defaultMessage": "Zones DNS",
+    "description": "Admin settings: title of the DNS zones card; keep it short"
+  },
+  "web.components.dns.zone_list.view_details": {
+    "defaultMessage": "Voir les détails",
+    "description": "DNS zones row menu: opens the zone's detail page"
+  },
+  "web.components.ui.breadcrumbs.dns_zones": {
+    "defaultMessage": "Zones DNS",
+    "description": "Breadcrumb: label for the DNS zones crumb above a zone's detail page"
+  },
+  "web.components.ui.settings_nav.dns_zones": {
+    "defaultMessage": "Zones DNS",
+    "description": "Settings nav: label of the DNS zones settings section (administrators)"
   }
 }
