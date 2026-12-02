@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { AuditLogPage, auditAction } from "./AuditLog";
@@ -75,9 +75,22 @@ describe("AuditLogPage", () => {
     renderWithQuery(<AuditLogPage />);
     const reasonCell = await screen.findByText(reason);
     expect(reasonCell).toHaveAttribute("title", reason);
-    expect(screen.getAllByText("Updated server survival")).toHaveLength(2);
-    expect(screen.getAllByText("SFTP")).toHaveLength(1);
-    expect(screen.getByText("Deleted backup")).toBeInTheDocument();
+    const rowOf = (el: HTMLElement): HTMLElement => {
+      const row = el.closest("tr");
+      if (!row) throw new Error("element is not inside a table row");
+      return row;
+    };
+    const reasonRow = rowOf(reasonCell);
+    expect(within(reasonRow).getByText("Updated server survival")).toBeInTheDocument();
+    expect(within(reasonRow).queryByText("SFTP")).not.toBeInTheDocument();
+
+    const sftpRow = rowOf(screen.getByText("SFTP"));
+    expect(within(sftpRow).getByText("Updated server survival")).toBeInTheDocument();
+    expect(within(sftpRow).queryByText(reason)).not.toBeInTheDocument();
+
+    const plainRow = rowOf(screen.getByText("Deleted backup"));
+    expect(within(plainRow).queryByText("SFTP")).not.toBeInTheDocument();
+    expect(within(plainRow).queryByText(reason)).not.toBeInTheDocument();
   });
 
   it("filters rows by status class", async () => {
