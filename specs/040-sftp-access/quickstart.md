@@ -57,14 +57,16 @@ sftp -P 30222 'bob+events/lobby@<node-ip>'    # fails like a wrong password
 ## 6. Upload, rename, delete, permissions (US2)
 
 ```sh
-sftp> put big-world.zip survival/      # 2 GiB; cut the connection half way (see below), then put again
+sftp> put big-world.zip survival/      # 2 GiB; cut the connection half way (see below)
+$ sftp -P 30222 alice@<node-ip>         # reconnect
+sftp> put big-world.zip survival/      # send it again: the checksum matches
 sftp> rename survival/a.txt survival/b.txt
 sftp> mkdir survival/new && rmdir survival/new
 sftp> rm creative/x.txt                # as bob: Permission denied
 sftp> rename survival creative2        # refused: server folders are read-only
 ```
 
-To cut the upload, kill the client from another terminal (`pkill -9 -x sftp`) or drop the network: no partial `big-world.zip` remains, and an existing file keeps its old content. Do not use Ctrl-C: OpenSSH `sftp` then stops sending and closes the file normally, which the server cannot tell apart from a finished upload, so the part already sent is kept (docs/sftp.md).
+To cut the upload, kill only this test's client from another terminal (find its PID with `pgrep -a -x sftp`, then `kill -9 <pid>`) or drop the network: no partial `big-world.zip` remains, and an existing file keeps its old content. Do not use Ctrl-C: OpenSSH `sftp` then stops sending and closes the file normally, which the server cannot tell apart from a finished upload, so the part already sent is kept (docs/sftp.md).
 
 Then in the dashboard: Files tab shows the uploaded file; Audit log shows each change with source `sftp` (SC-005). A WinSCP upload with its default `*.filepart` temp-and-rename succeeds.
 
