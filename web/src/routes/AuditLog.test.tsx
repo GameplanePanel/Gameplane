@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { AuditLogPage, auditAction } from "./AuditLog";
@@ -55,6 +55,42 @@ describe("AuditLogPage", () => {
     expect(await screen.findByText("Started server")).toBeInTheDocument();
     expect(screen.getByText("Deleted server")).toBeInTheDocument();
     expect(screen.getByText("Error")).toBeInTheDocument(); // status 500
+  });
+
+  it("shows the reason under the action and an SFTP chip for SFTP rows", async () => {
+    const verifyResult: AuditVerifyResult = { ok: true, checked: 100, message: "audit chain intact" };
+    const reason = 'security:{"before":{"runAsUser":null},"after":{"runAsUser":2000},"risky":["runAsUser"]}';
+    const events = [
+      event(1, { method: "PUT", path: "/servers/survival", target: "survival", reason }),
+      event(2, { method: "PUT", path: "/servers/survival/files/stream", target: "survival", source: "sftp" }),
+      event(3, { method: "DELETE", path: "/backups/b1" }),
+    ];
+
+    fetchMock.mockImplementation((url) => {
+      const u = url.toString();
+      if (u.includes("/admin/audit/verify")) return Promise.resolve(jsonRes(verifyResult));
+      return Promise.resolve(jsonRes(events));
+    });
+
+    renderWithQuery(<AuditLogPage />);
+    const reasonCell = await screen.findByText(reason);
+    expect(reasonCell).toHaveAttribute("title", reason);
+    const rowOf = (el: HTMLElement): HTMLElement => {
+      const row = el.closest("tr");
+      if (!row) throw new Error("element is not inside a table row");
+      return row;
+    };
+    const reasonRow = rowOf(reasonCell);
+    expect(within(reasonRow).getByText("Updated server survival")).toBeInTheDocument();
+    expect(within(reasonRow).queryByText("SFTP")).not.toBeInTheDocument();
+
+    const sftpRow = rowOf(screen.getByText("SFTP"));
+    expect(within(sftpRow).getByText("Updated server survival")).toBeInTheDocument();
+    expect(within(sftpRow).queryByText(reason)).not.toBeInTheDocument();
+
+    const plainRow = rowOf(screen.getByText("Deleted backup"));
+    expect(within(plainRow).queryByText("SFTP")).not.toBeInTheDocument();
+    expect(within(plainRow).queryByText(reason)).not.toBeInTheDocument();
   });
 
   it("filters rows by status class", async () => {
