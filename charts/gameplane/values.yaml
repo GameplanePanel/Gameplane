@@ -413,7 +413,10 @@ api:
       bucket: ""          # S3 bucket name (required when endpoint is set)
       prefix: ""          # object key prefix, e.g. "gameplane-audit" (empty = root)
       region: ""          # S3 region, e.g. "us-east-1" (empty defaults to "us-east-1")
-      insecure: false     # use plain HTTP (no TLS); TLS verification is never skipped
+      # The plain-HTTP opt-in (insecure) was removed: the endpoint is always
+      # reached over https with verified TLS, and setting
+      # api.audit.s3.insecure=true fails the render. For a private CA, set
+      # api.trustedCA.
       # S3 credentials sourced from a Secret (never passed as flags). Leave
       # credentialsSecretRef.name empty to disable the S3 sink entirely.
       credentialsSecretRef:
@@ -536,8 +539,18 @@ api:
         maxBits: 22
         claimBits: 20
 
+  # Extra CA certificates the API trusts for outbound https: an OIDC issuer,
+  # notification sinks or the S3 audit endpoint served with a private CA (an
+  # in-cluster Keycloak, ntfy or MinIO, for example). Name a ConfigMap in the
+  # release namespace whose keys hold PEM certificates: every key is mounted
+  # and added to the system roots (SSL_CERT_DIR). Empty = system roots only.
+  trustedCA:
+    configMapName: ""
+
   oidc:
     enabled: false
+    # Must be an https:// URL: an http:// issuer fails the render (and the API
+    # refuses it). For a private CA, set api.trustedCA.
     issuer: ""
     clientID: ""
     clientSecretRef:

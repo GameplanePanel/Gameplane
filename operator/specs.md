@@ -782,7 +782,7 @@ until cancellation or replacement because it may have partially cleared data.
 - **Responsibility:** Periodic health checks on remote clusters.
 - **Key functions:**
   - Guard: reserve "local" cluster name (returns Unhealthy + "NameReserved").
-  - Read kubeconfig from Secret (spec.kubeconfigSecret). A kubeconfig that `operator/kubeconfig` refuses (embedded exec/file credentials, a cluster `proxy-url`, or a metadata/link-local server) sets phase Unhealthy with reason `BadKubeconfig`; the probe client ignores environment proxies and dials through `netguard.Dialer`, so a hostname resolving to a blocked address fails the health check.
+  - Read kubeconfig from Secret (spec.kubeconfigSecret). A kubeconfig that `operator/kubeconfig` refuses (embedded exec/file credentials, a cluster `proxy-url`, a server that is not an `https://` URL without credentials, query or fragment, or a metadata/link-local server) sets phase Unhealthy with reason `BadKubeconfig`; the probe client ignores environment proxies and dials through `netguard.Dialer`, so a hostname resolving to a blocked address fails the health check.
   - Discover cluster version, ping API server.
   - Set status.phase (Unknown/Healthy/Unhealthy), status.message, status.lastCheckTime.
   - Report Healthy condition.

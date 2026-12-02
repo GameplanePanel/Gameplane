@@ -35,6 +35,8 @@ via two deliberately different policies that must remain separately selectable:
 netguard/
 ├── netguard.go          # policy functions (IsAllowed, IsPublic), factories, dial guards
 ├── netguard_test.go     # table tests for address policies, metadata hostname detection, Dialer/HTTPClient enforcement
+├── https.go             # RequireHTTPS, HTTPSOnly, HTTPSClient: https-only rule for URLs that carry credentials
+├── https_test.go        # production rule, test-binary loopback exception, transport and redirect refusal
 ├── go.mod              # (module, stdlib-only)
 └── .testcoverage.yml   # 91% coverage gate
 ```
@@ -57,6 +59,14 @@ Single package; no subdirectories or internal structure.
 - **`Dialer(timeout time.Duration, allow func(net.IP) bool) *net.Dialer`** — returns a `net.Dialer` with `Timeout` set and a `Control` hook enforcing the `allow` policy at dial time. Resolving the address, binding to the local port, and establishing the connection all proceed normally; the hook runs on the resolved remote IP and returns `ErrBlockedAddr` if the policy rejects it.
 - **`HTTPClient(timeout time.Duration, allow func(net.IP) bool) *http.Client`** — returns an `http.Client` with the guarded dialer. Disables `Proxy` (a forward proxy would hide the real destination IP) and uses a custom `Transport` with conservative connection pools (`MaxIdleConns: 2`). No `CheckRedirect` is set; callers that re-validate redirect hosts supply their own.
 
+- **`HTTPSClient(timeout time.Duration, allow func(net.IP) bool) *http.Client`** — `HTTPClient` whose transport is wrapped in `HTTPSOnly`. Used by every API client that sends credentials to an administrator-entered URL (OIDC, notification sinks).
+
+### HTTPS-only rule
+
+- **`RequireHTTPS(raw string) error`** — returns `ErrNotHTTPS` unless `raw` is an absolute `https` URL with a host. Plain `http`, scheme-less and opaque URLs are refused; the error never contains the URL. Inside a Go test binary (`testing.Testing()`), and only there, `http` to a loopback IP literal is accepted so `httptest.NewServer` fakes keep working; a production binary never takes that branch.
+- **`HTTPSOnly(next http.RoundTripper) http.RoundTripper`** — refuses every request whose URL fails `RequireHTTPS` before calling `next` (redirect hops and URLs learned from remote documents included); errors from `next` are returned unchanged.
+- **`ErrNotHTTPS`** — sentinel error, `errors.Is`-matchable.
+
 ### Pre-flight check
 
 - **`CheckHostAllowed(ctx context.Context, host string, allow func(net.IP) bool) error`** — resolves `host` (literal IP or DNS name), checks it against `allow`, and returns `ErrBlockedAddr` if blocked or metadata hostname. Returns DNS lookup errors as-is. Intended for transports (git over SSH, cgo tools) where the dial is not instrumented; the residual TOCTOU window is bounded by any host-key pinning those transports already require.
@@ -76,7 +86,7 @@ Single package; no subdirectories or internal structure.
 ## Dependencies
 
 **Internal:** None.  
-**External:** stdlib only (`context`, `errors`, `net`, `net/http`, `strings`, `syscall`, `time`). No external packages listed in `go.mod`.
+**External:** stdlib only (`context`, `errors`, `net`, `net/http`, `net/url`, `strings`, `syscall`, `testing`, `time`). No external packages listed in `go.mod`.
 
 ## Security considerations
 

@@ -25,3 +25,8 @@ name = "helm"
 kind = "cli"
 version = "helm"
 reason = "e2e.sh runs helm upgrade --install gameplane (deploy/kind/e2e.sh:384; need check at up.sh:195-199)."
+
+[[dep]]
+name = "openssl"
+kind = "os-package"
+reason = "e2e.sh creates the throwaway CA and leaf certificate for the https e2e fixtures (deploy/kind/e2e.sh:341-350); with-network-peers.sh does the same for its peer fixture (deploy/kind/with-network-peers.sh:16)."

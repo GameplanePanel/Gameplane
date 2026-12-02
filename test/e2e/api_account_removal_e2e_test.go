@@ -26,7 +26,7 @@ import (
 func oidcHelmSession(t *testing.T, apiBase, idpBase, sub, email string, groups []string) (*APIClient, int64) {
 	t.Helper()
 	jar := newInsecureCookieJar()
-	cli := &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: oidcNoRedirect}
+	cli := &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: oidcNoRedirect, Transport: fixtureTLSTransport(t)}
 
 	startResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/helm/start", nil)
 	_ = startResp.Body.Close()

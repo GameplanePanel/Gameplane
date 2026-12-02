@@ -26,7 +26,7 @@ const ssoRulesFakeIDPRedirect = "https://gameplane.e2e.invalid/auth/oidc/helm/ca
 const ssoRulesFakeIDPClientID = "gameplane-e2e-helm-oidc"
 
 // ssoRulesFakeIDPIssuer is the in-cluster issuer URL the API pod dials.
-const ssoRulesFakeIDPIssuer = "http://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080"
+const ssoRulesFakeIDPIssuer = "https://gameplane-test-fakeoidc.gameplane-system.svc.cluster.local:8080"
 
 // ssoRulesLoginResult is one finished SSO round trip.
 type ssoRulesLoginResult struct {
@@ -69,6 +69,7 @@ func ssoRulesLoginOnce(t *testing.T, apiBase, idpBase, provider, sub, email stri
 		Jar:           newInsecureCookieJar(),
 		Timeout:       30 * time.Second,
 		CheckRedirect: oidcNoRedirect,
+		Transport:     fixtureTLSTransport(t),
 	}
 
 	startResp := oidcDo(t, cli, http.MethodGet, apiBase+"/auth/oidc/"+provider+"/start", nil)

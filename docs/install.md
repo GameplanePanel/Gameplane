@@ -322,13 +322,24 @@ Top-level knobs (see `values.yaml` for the full list):
 - `api.storage.existingClaim` — pre-existing PVC for the API's SQLite database (default `""`). PostgreSQL standalone deployments create no local database PVC or mount. The chart annotates `gameplane-api-data` with `helm.sh/resource-policy: keep` so switching to an existing claim preserves the previous PVC.
 - `api.panelKey.storage.existingClaim` — pre-existing key-only PVC for generated standalone encryption keys; independent of database storage. `api.panelKey.storage.size` and `storageClassName` configure a new key PVC when no existing claim is selected.
 - `api.panelKey.existingSecret` — mount an externally provisioned standalone key read-only instead of a key PVC. `api.panelKey.secretKey` selects the Secret entry (default `panel.key`); `api.panelKey.fileName` selects its mounted filename. Back up the database and matching key separately under different access policies. See [key custody](standalone-panel.md#central-panel-on-kubernetes).
+- `api.trustedCA.configMapName` — name of a ConfigMap in the release namespace
+  whose keys hold PEM CA certificates (default `""` = system roots only). The
+  API adds them to its system roots for outbound https, for an OIDC issuer,
+  notification sink or S3 audit endpoint whose certificate comes from a private
+  CA (an in-cluster Keycloak, ntfy or MinIO). TLS verification is never
+  skipped. Create the ConfigMap before `helm upgrade`: the API pod does not
+  start while it is missing. The API reads the certificates once at start,
+  so restart it after you change them
+  (`kubectl rollout restart deploy/gameplane-api -n <namespace>`).
 - `api.oidc.enabled` + the following settings — wire OIDC login from Helm (shows
   up as the read-only `helm` provider). Providers can also be added at runtime
   under **Admin Settings → Authentication** — no Helm values or restart needed;
   see [security](security.md#dashboard-managed-providers). Settings:
   - Core connection: `issuer` / `clientID` / `clientSecretRef` / `redirectURL` /
     `displayName` — OIDC provider credentials and endpoints. Per-IdP walkthroughs
-    (Keycloak, Authentik, Google) live in [oidc.md](oidc.md)
+    (Keycloak, Authentik, Google) live in [oidc.md](oidc.md). `issuer` must be
+    an `https://` URL: an `http://` issuer fails the chart render (see
+    [URLs that carry credentials](security.md#urls-that-carry-credentials))
   - Role mapping (new, seeded at install time) (since v0.3.0): <!-- doc-versions: historical -->
     - `groupsClaim` — OIDC claim name containing group memberships (default `""`).
       Typically `"groups"` or `"roles"` depending on your IdP. Empty/omitted =
@@ -639,13 +650,17 @@ a slow or down sink never blocks or fails a request.
   for delivery health. Works with AWS S3, MinIO, Backblaze, Wasabi, or any
   S3-compatible endpoint.
   - `api.audit.s3.endpoint` — S3 endpoint `host:port` (e.g.,
-    `minio:9000` for a local MinIO, `s3.amazonaws.com` for AWS).
+    `minio:9000` for a local MinIO, `s3.amazonaws.com` for AWS). The API
+    always connects over https with verified TLS; for a private CA, set
+    `api.trustedCA.configMapName`.
   - `api.audit.s3.bucket` — bucket name (required when endpoint is set).
   - `api.audit.s3.prefix` — optional object key prefix (e.g.,
     `gameplane-audit`; empty = root).
   - `api.audit.s3.region` — S3 region (e.g., `us-east-1`; empty defaults to
     `us-east-1`).
-  - `api.audit.s3.insecure` — `true` to use plain HTTP instead of HTTPS (no TLS at all; for local S3-compatible endpoints on dev/homelab clusters).
+  - `api.audit.s3.insecure` — removed. Plain HTTP to the S3 endpoint is
+    refused, and setting it to `true` fails the chart render (see
+    [URLs that carry credentials](security.md#urls-that-carry-credentials)).
   - `api.audit.s3.credentialsSecretRef` — reference to a Secret holding S3
     credentials (see [security](security.md)); leave `name` empty to disable S3.
 
@@ -658,12 +673,17 @@ a slow or down sink never blocks or fails a request.
     --from-literal=access-key=minioadmin \
     --from-literal=secret-key=minioadmin
 
+  # MinIO must serve TLS. If its certificate comes from your own CA, put the
+  # CA certificate in a ConfigMap and let the API trust it.
+  kubectl create configmap gameplane-trusted-ca -n gameplane-system \
+    --from-file=ca.crt=./my-ca.crt
+
   # Enable S3 sink pointing at local MinIO.
   helm upgrade ... \
+    --set api.trustedCA.configMapName=gameplane-trusted-ca \
     --set api.audit.s3.endpoint="minio.gameplane-system:9000" \
     --set api.audit.s3.bucket="gameplane-audit" \
     --set api.audit.s3.prefix="events" \
-    --set api.audit.s3.insecure=true \
     --set api.audit.s3.credentialsSecretRef.name=gameplane-s3-creds \
     --set api.audit.s3.credentialsSecretRef.accessKeyKey=access-key \
     --set api.audit.s3.credentialsSecretRef.secretKeyKey=secret-key

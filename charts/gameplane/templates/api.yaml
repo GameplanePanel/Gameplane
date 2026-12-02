@@ -388,9 +388,6 @@ spec:
             {{- if .Values.api.audit.s3.region }}
             - --audit-s3-region={{ .Values.api.audit.s3.region }}
             {{- end }}
-            {{- if .Values.api.audit.s3.insecure }}
-            - --audit-s3-insecure
-            {{- end }}
             {{- end }}
             {{- $telemetryURL := .Values.api.telemetry.endpoint }}
             {{- if and (not $telemetryURL) .Values.api.telemetry.receiver.enabled }}
@@ -497,6 +494,11 @@ spec:
               value: "true"
             - name: GAMEPLANE_SFTP_PORT
               value: {{ printf "%d" (int (.Values.sftp).port) | quote }}
+            {{- end }}
+            {{- /* api.trustedCA: Go adds every certificate file in these directories to the system roots. */}}
+            {{- if (.Values.api.trustedCA | default dict).configMapName }}
+            - name: SSL_CERT_DIR
+              value: "/etc/ssl/certs:/etc/gameplane/trusted-ca"
             {{- end }}
             {{- if .Values.api.oidc.enabled }}
             - name: GAMEPLANE_OIDC_CLIENT_SECRET
@@ -624,6 +626,9 @@ spec:
             - { name: agent-ca, mountPath: /etc/gameplane/agent-ca, readOnly: true }
             - { name: agent-client, mountPath: /etc/gameplane/agent-client, readOnly: true }
             {{- end }}
+            {{- if (.Values.api.trustedCA | default dict).configMapName }}
+            - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
+            {{- end }}
       volumes:
         {{- if or (not .Values.api.standalone) (eq .Values.api.db.driver "sqlite") }}
         - name: data
@@ -656,6 +661,10 @@ spec:
               - { key: ca.crt, path: ca.crt }
         - name: agent-client
           secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }} }
+        {{- end }}
+        {{- with (.Values.api.trustedCA | default dict).configMapName }}
+        - name: trusted-ca
+          configMap: { name: {{ . | quote }} }
         {{- end }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}

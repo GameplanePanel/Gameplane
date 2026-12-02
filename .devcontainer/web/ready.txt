@@ -7,6 +7,6 @@ Works here:
 
 Ports: 5173 Vite (web dev)
 Tests and lint run in CI (CLAUDE.md rule 8).
-Need something else? docker, helm, kind, kubectl → profile "dashboard-api"
+Need something else? docker, helm, kind, kubectl, openssl → profile "dashboard-api"
 Need something else? envtest, go, golangci-lint → profile "api"
 Need something else? oras, pyyaml → profile "modules"
