@@ -91,8 +91,8 @@ type dnsLayer struct {
 	// clusterID is dns.clusterID: unique per CI run, so records left at a real
 	// provider by another run are never this run's (dns_providers_e2e_test.go).
 	clusterID string
-	// credNS is the DNS credentials namespace (OD-10), read from the manager's
-	// --namespace flag so the test follows the chart.
+	// credNS is the namespace of the zone manager's TSIG keys (OD-10), read
+	// from the zone manager's --namespace flag so the test follows the chart.
 	credNS string
 }
 
@@ -147,10 +147,11 @@ func dnsRFC2136Cases(t *testing.T, fx dnsFixture) {
 	host := gs + "." + dnsRFCZone
 	srvName := "_minecraft._tcp." + host
 	const addr = "203.0.113.7"
+	owner := t
 	applyDNSTemplate(t, tmpl)
 
 	if !t.Run("publish", func(t *testing.T) {
-		applyDNSGameServer(t, gs, tmpl, map[string]any{"hostname": host, "dns": dnsMapping(addr, 40000)})
+		applyDNSGameServer(t, owner, gs, tmpl, map[string]any{"hostname": host, "dns": dnsMapping(addr, 40000)})
 		waitGSDNSRecord(t, gs, "A", 3*time.Minute, publishedWith(addr))
 		waitGSDNSRecord(t, gs, "SRV", 3*time.Minute, publishedWith("0 0 40000 "+host+"."))
 		fx.waitBindAnswer(t, "A", host, 2*time.Minute, addr)
@@ -214,7 +215,7 @@ func dnsRFC2136Cases(t *testing.T, fx dnsFixture) {
 
 	if !t.Run("unowned-record-refused", func(t *testing.T) {
 		// taken.test.lan is in the BIND zone file with no ownership marker.
-		applyDNSGameServer(t, taken, tmpl, map[string]any{"hostname": dnsTakenHost, "dns": dnsMapping("203.0.113.8", 40003)})
+		applyDNSGameServer(t, t, taken, tmpl, map[string]any{"hostname": dnsTakenHost, "dns": dnsMapping("203.0.113.8", 40003)})
 		waitGSDNSRecord(t, taken, "A", 3*time.Minute, func(r dnsRecordStatus) (bool, string) {
 			return r.State == "NotPublished" && r.Reason == dnsNotOwnedReason,
 				fmt.Sprintf("A state=%q reason=%q, want NotPublished %q", r.State, r.Reason, dnsNotOwnedReason)
@@ -257,6 +258,7 @@ func dnsHostedCases(t *testing.T, fx dnsFixture) {
 	host := gs + "." + dnsHostedZone
 	srvName := "_minecraft._tcp." + host
 	const addr = "203.0.113.9"
+	owner := t
 	applyDNSTemplate(t, tmpl)
 
 	if !t.Run("zone-service-nodeport", func(t *testing.T) {
@@ -296,7 +298,7 @@ func dnsHostedCases(t *testing.T, fx dnsFixture) {
 
 	if !t.Run("publish-reaches-secondary", func(t *testing.T) {
 		before := dnsZoneSerial(t, zone)
-		applyDNSGameServer(t, gs, tmpl, map[string]any{"hostname": host, "dns": dnsMapping(addr, 40010)})
+		applyDNSGameServer(t, owner, gs, tmpl, map[string]any{"hostname": host, "dns": dnsMapping(addr, 40010)})
 		waitGSDNSRecord(t, gs, "A", 3*time.Minute, publishedWith(addr))
 		waitGSDNSRecord(t, gs, "SRV", 3*time.Minute, publishedWith("0 0 40010 "+host+"."))
 		// SC-005: the secondary serves the change within 2 minutes, through NOTIFY
@@ -506,7 +508,7 @@ func ensureDNSLayer(t *testing.T) dnsLayer {
 		for _, d := range []string{"gameplane-operator", dnsHubDeploy, dnsRFCDeploy, dnsZoneDeploy} {
 			dnsRollout(t, d)
 		}
-		dnsLayerState = dnsLayer{clusterID: id, credNS: dnsDeploymentArg(t, dnsRFCDeploy, "--namespace=")}
+		dnsLayerState = dnsLayer{clusterID: id, credNS: dnsDeploymentArg(t, dnsZoneDeploy, "--namespace=")}
 		dnsLayerReady = true
 	})
 	if !dnsLayerReady {
@@ -869,7 +871,9 @@ func applyDNSTemplate(t *testing.T, name string) {
 	})
 }
 
-func applyDNSGameServer(t *testing.T, name, tmpl string, networking map[string]any) {
+// applyDNSGameServer creates the GameServer and deletes it when owner ends, so
+// a server created in one subtest is still there for the next ones.
+func applyDNSGameServer(t, owner *testing.T, name, tmpl string, networking map[string]any) {
 	t.Helper()
 	gs := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
@@ -883,7 +887,7 @@ func applyDNSGameServer(t *testing.T, name, tmpl string, networking map[string]a
 	if _, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(dnsGamesNS).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create gameserver %s: %v", name, err)
 	}
-	t.Cleanup(func() {
+	owner.Cleanup(func() {
 		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace(dnsGamesNS).Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 }
@@ -1066,7 +1070,8 @@ func (fx dnsFixture) waitBindContains(t *testing.T, qtype, name string, timeout 
 			return false, err.Error()
 		}
 		for _, line := range got {
-			if strings.Contains(line, part) {
+			// dig prints ";" inside a TXT string as "\;".
+			if strings.Contains(strings.ReplaceAll(line, `\;`, ";"), part) {
 				return true, ""
 			}
 		}

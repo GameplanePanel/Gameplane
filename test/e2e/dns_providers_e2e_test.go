@@ -147,10 +147,11 @@ func runDNSProviderCase(t *testing.T, c dnsProviderCase) {
 		return authoritative.LookupTXT(lctx, name+".")
 	}
 
+	owner := t
 	applyDNSTemplate(t, tmpl)
 
 	if !t.Run("publish", func(t *testing.T) {
-		applyDNSGameServer(t, gs, tmpl, map[string]any{"hostname": host, "dns": dnsMapping(addr, 40020)})
+		applyDNSGameServer(t, owner, gs, tmpl, map[string]any{"hostname": host, "dns": dnsMapping(addr, 40020)})
 		waitGSDNSRecord(t, gs, "A", 3*time.Minute, publishedWith(addr))
 		waitGSDNSRecord(t, gs, "SRV", 3*time.Minute, publishedWith("0 0 40020 "+host+"."))
 		envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
