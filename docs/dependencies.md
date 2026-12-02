@@ -194,7 +194,7 @@ BackupSchedule, BackupExport, Restore, Module, ModuleSource, Cluster and Network
 | `github.com/go-git/go-billy/v5` | v5.9.2 | (now required via `bundlefetch`) `internal/modsrc/git.go` — in-memory filesystem (`memfs`) backing the git clone above, avoiding disk writes for an admin-configured but externally-controlled fetch | direct-runtime |
 | `golang.org/x/crypto` | v0.59.0 | `internal/modsrc/git.go` — SSH key/host-key handling for git-over-SSH ModuleSource cloning, alongside `go-git`'s SSH transport | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/google/go-containerregistry` | v0.22.1 | `internal/verify/verify.go` — `name.NewDigest` + `remote.WithAuth/WithContext` resolve and authenticate the image ref being cosign-verified | direct-runtime | <!-- doc-versions: dependency -->
-| `oras.land/oras-go/v2` | v2.7.0 | `internal/oci/client.go` — pulls Module OCI bundle artifacts from the registry (`registry/remote.Repository` + retry transport) | direct-runtime |
+| `oras.land/oras-go/v2` | v2.7.0 | `bundlefetch/oci/client.go` — pulls Module OCI bundle artifacts from the registry (`registry/remote.Repository` + retry transport) | direct-runtime |
 | `github.com/opencontainers/image-spec` | v1.1.1 | (now via `bundlefetch/oci/client.go`)  — `ocispec.Manifest`/`ocispec.Descriptor` types for parsing OCI manifests when pulling module bundles | direct-runtime |
 | `github.com/sigstore/cosign/v3` | v3.1.4 | (now via `bundlefetch/verify`) `internal/verify/verify.go` — `cosign.VerifyImageSignatures`/`CheckOpts` verify Module OCI bundle signatures, keyed (against `cosign.pub`) or keyless (Fulcio/Rekor) | direct-runtime |
 | `github.com/sigstore/sigstore-go` | v1.4.0 | (now via `bundlefetch/verify`) `internal/verify/verify.go` — `pkg/root` and `pkg/tuf` load the Sigstore trusted root for keyless cosign verification (replaces the old `sigstore/pkg/fulcioroots` path) | direct-runtime |
@@ -204,7 +204,7 @@ BackupSchedule, BackupExport, Restore, Module, ModuleSource, Cluster and Network
 | `github.com/kubernetes-csi/external-snapshotter/client/v8` | v8.7.0 | `internal/controller/backup_volumesnapshot.go`/`backup_controller.go` — the CSI `VolumeSnapshot` types backing the volume-snapshot Backup/Restore strategy | direct-runtime |
 | `github.com/prometheus/client_golang` | v1.25.0 | `internal/controller/metrics.go` — custom GameServer-phase and Backup Prometheus collectors registered with controller-runtime's metrics registry | direct-runtime |
 | `github.com/go-logr/logr` | v1.4.4 | No non-test import found; only used in `internal/controller/helpers_envtest_test.go` (`logr.Discard()`). Runtime logging goes through controller-runtime's zap wrapper, which satisfies the `logr.Logger` interface without a direct import | **test-only** |
-| `github.com/opencontainers/go-digest` | v1.0.0 | Only imported by `internal/oci/testregistry_test.go` (a fake OCI registry double for tests) | **test-only** |
+| `github.com/opencontainers/go-digest` | v1.0.0 | Only imported by `bundlefetch/oci/testregistry_test.go` (a fake OCI registry double for tests) | **test-only** |
 
 Also declared as a `tool` directive (Go 1.24+ syntax, not a runtime
 dependency): `sigs.k8s.io/controller-tools/cmd/controller-gen` — invoked by
@@ -262,7 +262,7 @@ and quiesce. Direct deps from `agent/go.mod` (excluding the local
 | `k8s.io/apimachinery` | v0.37.2 | `internal/heartbeat/heartbeat.go` only — `metav1.Now()`/`PatchOptions{}`, `types.MergePatchType` to build the JSON merge-patch that updates `status.agent` | direct-runtime | <!-- doc-versions: dependency -->
 | `k8s.io/client-go` | v0.37.2 | `internal/heartbeat/heartbeat.go` only — `rest.InClusterConfig()` then `dynamic.NewForConfig(...).Resource(gvr).Namespace(...).Patch(...)` to patch the owning GameServer's status every tick; only the `dynamic` + `rest` subpackages are used, no typed clientset | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/main.go` — serves `promhttp.Handler()` at `/metrics`; only the `promhttp` subpackage, no custom collectors | direct-runtime |
-| `golang.org/x/sys` | v0.50.0 | `internal/usage/usage.go` — `unix.Statfs`/`unix.Statfs_t` to report the game data volume's disk usage over heartbeat. **Not** used for a PTY: `internal/console/console.go`'s doc comment states the agent's console is RCON-only by design ("no real PTY"); a `GameTemplate.spec.consoleMode: "pty"` game is bridged instead through `api/internal/ws/attach.go` against the Kubernetes pod-attach API, with no agent involvement at all | direct-runtime | <!-- doc-versions: dependency -->
+| `golang.org/x/sys` | v0.50.0 | `internal/usage/disk.go` — `unix.Statfs`/`unix.Statfs_t` to report the game data volume's disk usage over heartbeat. **Not** used for a PTY: `internal/console/console.go`'s doc comment states the agent's console is RCON-only by design ("no real PTY"); a `GameTemplate.spec.consoleMode: "pty"` game is bridged instead through `api/internal/ws/attach.go` against the Kubernetes pod-attach API, with no agent involvement at all | direct-runtime | <!-- doc-versions: dependency -->
 
 Note `k8s.io/apimachinery`/`k8s.io/client-go` are at v0.37.2 here, as in every other <!-- doc-versions: dependency -->
 client-go consumer today. <!-- doc-versions: dependency -->
@@ -311,7 +311,7 @@ diagnostics. Direct deps from `mcp-server/go.mod`:
 | `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | `main.go`/`tools.go` — `mcp.NewServer`, `mcp.AddTool`, `mcp.StdioTransport` implement the MCP (JSON-RPC 2.0) protocol itself; every registered tool (`list_gameplane_resources`, `get_gameplane_resource`, `list_pods`, `get_pod`, `list_events`, `get_pod_logs`, `propose_fix`) is built against this SDK's types |
 | `k8s.io/client-go` | v0.37.2 | `internal/kube/client.go` — `kubernetes.NewForConfig`/`dynamic.NewForConfig` build the typed and dynamic clientsets, kept as unexported fields on `Client` so no exported method can reach a mutating verb | <!-- doc-versions: dependency -->
 | `k8s.io/api` | v0.37.2 | `internal/kube/client.go` — `corev1` types for the typed Pod/Event reads (`ListPods`, `GetPod`, `ListEvents`, `PodLogs`) | <!-- doc-versions: dependency -->
-| `k8s.io/apimachinery` | v0.37.2 | `internal/kube/client.go` — `unstructured.Unstructured(List)`, `runtime.Scheme`, `schema.GroupVersionResource` back the dynamic-client reads of 7 of Gameplane's 9 CRDs (not Cluster or NetworkCapture) (redeclared GVK/GVR locally rather than importing the operator module's generated types, to stay standalone) | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.2 | `internal/kube/client.go` — `unstructured.Unstructured(List)`, `runtime.Scheme`, `schema.GroupVersionResource` back the dynamic-client reads of 7 of Gameplane's 12 CRDs (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet) (redeclared GVK/GVR locally rather than importing the operator module's generated types, to stay standalone) | <!-- doc-versions: dependency -->
 | `sigs.k8s.io/controller-runtime` | v0.25.3 | `main.go` — only `ctrl.GetConfig()`, to load the kubeconfig (in-cluster, falling back to `KUBECONFIG`/`~/.kube/config`) that builds the `kube.Client` above | <!-- doc-versions: dependency -->
 
 The read-only guarantee has two layers: the handler boundary (only
@@ -401,7 +401,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 - `@heroui/react` `3.2.8` — foundational component library (Button, Input, Select, Modal, Table, etc.); composed and themed in `src/components/ui/` (Gameplane's composition layer over HeroUI).
 - `@heroui/styles` `3.2.8` — companion style package with semantic token infrastructure for light/dark modes and brand customization; `@heroui/styles` is imported in `src/styles/globals.css` for global theme setup.
 - `clsx` `^2.1.1` + `tailwind-merge` `^3.7.1` — combined into the `cn()` helper in `src/lib/utils.ts`, used app-wide for conditional/merged Tailwind classes and with HeroUI's theme tokens.
-- `lucide-react` `^1.79.0` — icon set, imported in roughly 96 files (`AppLayout`, `Dashboard`, `Login`, dialogs, etc.).
+- `lucide-react` `^1.81.0` — icon set, imported in roughly 116 files (`AppLayout`, `Dashboard`, `Login`, dialogs, etc.).
 - `react-aria` — peer dependency of HeroUI, providing accessibility primitives (via `react-aria-components`) used by HeroUI atoms.
 
 **Editors / terminals**
@@ -410,7 +410,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 
 **Styling / build**
 - `tailwindcss` `^4.3.3`, `autoprefixer` `^10.7.0`, `postcss` `^8.5.33` (dev) — `postcss.config.js` wires Tailwind + autoprefixer; there is no `tailwind.config.ts`; design tokens live in `src/styles/globals.css`, which imports `@heroui/styles`.
-- `vite` `^8.3.8`, `@vitejs/plugin-react` `^6.3.0` (dev) — `vite.config.ts` drives the dev server (with the API/WS proxy to the in-cluster API used by `make web-dev`), production build, and is the engine behind `vitest.config.ts`.
+- `vite` `^8.4.0`, `@vitejs/plugin-react` `^6.3.0` (dev) — `vite.config.ts` drives the dev server (with the API/WS proxy to the in-cluster API used by `make web-dev`), production build, and is the engine behind `vitest.config.ts`.
 - `typescript` `^7.0.2` (dev) provides the native `tsc` used for the dashboard build and Playwright type checks. The i18n migration script reads TSX syntax with Babel.
 - Opening a JavaScript or TypeScript file starts Microsoft's TypeScript language server in a WebAssembly worker. The browser package is pinned to `7.1.0-dev.20261030.1`, the version Microsoft tested in Playground v2. The worker checks the open file against TypeScript's standard library in browser memory. [Microsoft's Playground implementation](https://github.com/microsoft/TypeScript-Website/pull/3653)
 - On plain HTTP, the editor sends changes to the worker with ordinary browser messages. Autocomplete and type checking require WebAssembly JavaScript Promise Integration (Chrome and Edge 137+, Firefox 153+, or Safari 27+). A secure, cross-origin-isolated page can also use shared memory, including on older browsers. With neither capability, users can still edit, highlight, and save files. [Browser support](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Suspending#browser_compatibility)

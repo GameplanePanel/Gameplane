@@ -352,7 +352,7 @@ operator/
 │   Edited manually; regenerate deepcopy + YAML after any type edit.
 │
 ├── config/
-│   ├── crd/              Generated CRD YAML (10 kinds). Do not hand-edit.
+│   ├── crd/              Generated CRD YAML (12 kinds). Do not hand-edit.
 │   ├── rbac/             Generated ServiceAccount, Role, RoleBinding, ClusterRole,
 │   │                     ClusterRoleBinding. Do not hand-edit.
 │   ├── manager/          Manager deployment, StatefulSet, and RBAC references.
@@ -406,9 +406,9 @@ operator/
 
 ## Custom Resource Definitions
 
-Ten CRD kinds under `gameplane.local/v1alpha1` (`BackupExport` added by spec 041):
+Twelve CRD kinds under `gameplane.local/v1alpha1` (`BackupExport` added by spec 041; `DNSZone` and `DNSRecordSet` added by spec 046):
 
-### Cluster-scoped (4)
+### Cluster-scoped (5)
 
 | Kind | File | Purpose |
 |------|------|---------|
@@ -416,8 +416,9 @@ Ten CRD kinds under `gameplane.local/v1alpha1` (`BackupExport` added by spec 041
 | **Module** | `module_types.go` | User request to pull and install a module (OCI bundle) from a ModuleSource. Creates a child GameTemplate on success; delete cascades to the template via owner reference. |
 | **ModuleSource** | `modulesource_types.go` | Registry of module bundles (OCI, git, HTTP, or local). Declares source location, refresh interval, optional credentials Secret, and optional cosign verification policy. Status lists available modules. |
 | **Cluster** | `cluster_types.go` | Metadata for a remote Kubernetes cluster (displayName, kubeconfig Secret ref). Cluster-scoped so multiple control planes can discover each other. Status tracks health (Unknown/Healthy/Unhealthy), lastCheckTime, conditions. |
+| **DNSZone** | `dnszone_types.go` | Cluster-scoped zone Gameplane may publish DNS records into. The DNS hub (`GameplanePanel/dns`) reconciles it; the API creates it for an administrator (spec 046). |
 
-### Namespaced (6)
+### Namespaced (7)
 
 | Kind | File | Purpose |
 |------|------|---------|
@@ -427,8 +428,9 @@ Ten CRD kinds under `gameplane.local/v1alpha1` (`BackupExport` added by spec 041
 | **Restore** | `restore_types.go` | One-shot restore of a Backup into a GameServer (typically a fresh copy). Spec refs the source Backup and target GameServer. `RestorePhase` declares Pending/Suspending/Running/Resuming/Succeeded/Failed, but the controller only ever assigns Pending/Suspending/Running/Succeeded/Failed — it clears the GameServer's suspend flag and sets Succeeded in the same pass, with no intermediate Resuming (`RestorePhaseResuming` is declared but never written; see F-260). Coordinates suspend → restic restore Job → resume. Spec 041 adds an upload source: `spec.upload` replaces `spec.backupRef` (exactly one of the two, CEL-enforced; the source cannot change after creation). Upload restores also use the phases `Receiving` and `AwaitingConfirmation`; backupRef restores never enter them. See "Restore from an uploaded archive" under RestoreReconciler. |
 | **BackupExport** | `backupexport_types.go` | One download of a restic Backup as a `.tar.gz` or `.zip` archive (spec 041). Created by the API, short name `bkx`. Spec is immutable: `backupRef` (same namespace), `backupUID` (pins the Backup identity), `format` (`tar.gz` or `zip`), optional `ttlSeconds` (60 to 86400). Status tracks phase (Pending/Ready/Completed/Failed/Expired), `serviceName` the API dials, `snapshotID`, start and completion times, `bytesSent`, and a message on Failed or Expired. See "BackupExportReconciler". |
 | **NetworkCapture** | `networkcapture_types.go` | Opt-in packet-capture session for a GameServer. Spec declares gameServer ref, optional pcap filter, max duration, max file size, and optional TTL. Status tracks phase (Pending/Running/Completed/Failed/Expired), start/completion times, packet/byte counts, and error messages. Owned by its parent GameServer via ownerReferences. |
+| **DNSRecordSet** | `dnsrecordset_types.go` | Desired DNS records of one owner and their publication state. The operator creates, updates and deletes GameServer record sets, owned by the GameServer; the DNS hub publishes them (spec 046). |
 
-**Verification:** CRD YAML in `config/crd/` generated from types via `make manifests`. All 10 kinds present and scopes correct (verified against `gameplane.local_*.yaml` files): 4 cluster-scoped (GameTemplate, Module, ModuleSource, Cluster) + 6 namespaced (GameServer, Backup, BackupSchedule, Restore, NetworkCapture, BackupExport).
+**Verification:** CRD YAML in `config/crd/` generated from types via `make manifests`. All 12 kinds present and scopes correct (verified against `gameplane.local_*.yaml` files): 5 cluster-scoped (GameTemplate, Module, ModuleSource, Cluster, DNSZone) + 7 namespaced (GameServer, Backup, BackupSchedule, Restore, NetworkCapture, BackupExport, DNSRecordSet).
 
 ## Reconcilers
 
@@ -951,7 +953,7 @@ make generate && make manifests
 
 Regenerates and commits atomically:
 - `operator/api/v1alpha1/zz_generated.deepcopy.go` — struct deepcopy methods (includes CaptureConfiguration, CaptureStatus, NetworkCapture, NetworkCaptureList, NetworkCaptureSpec, NetworkCaptureStatus deepcopy functions).
-- `operator/config/crd/gameplane.local_*.yaml` — 10 CRD manifests (includes gameplane.local_backupexports.yaml and gameplane.local_networkcaptures.yaml; gameplane.local_gameservers.yaml extended with capture spec/status schemas).
+- `operator/config/crd/gameplane.local_*.yaml` — 12 CRD manifests (includes gameplane.local_backupexports.yaml, gameplane.local_dnsrecordsets.yaml, gameplane.local_dnszones.yaml and gameplane.local_networkcaptures.yaml; gameplane.local_gameservers.yaml extended with capture spec/status schemas).
 - `operator/config/rbac/*.yaml` — ServiceAccount, Roles, RoleBindings, ClusterRoles, ClusterRoleBindings (includes pods/ephemeralcontainers and networkcaptures CRUD permissions).
 - `charts/gameplane/charts/gameplane-crds/crds/*.yaml` — the separately published `gameplane-crds` chart (not bundled in the parent chart).
 - `charts/gameplane/crd-manifests/*.yaml` — CRD copies the pre-install/pre-upgrade hook applies with `kubectl apply --server-side`.
@@ -988,9 +990,9 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 
 | Module | Version | Purpose |
 |--------|---------|---------|
-| k8s.io/api | v0.37.2 | Kubernetes core types (Pod, StatefulSet, Service, Job, etc.). |
-| k8s.io/apimachinery | v0.37.2 | Kubernetes API machinery (metav1, runtime.Scheme, etc.). |
-| k8s.io/client-go | v0.37.2 | Kubernetes client (for exec, logs, discovery). |
+| k8s.io/api | v0.37.3 | Kubernetes core types (Pod, StatefulSet, Service, Job, etc.). |
+| k8s.io/apimachinery | v0.37.3 | Kubernetes API machinery (metav1, runtime.Scheme, etc.). |
+| k8s.io/client-go | v0.37.3 | Kubernetes client (for exec, logs, discovery). |
 | sigs.k8s.io/controller-runtime | v0.25.3 | Reconciler framework (Manager, Builder, Reconciler interface). |
 | github.com/GameplanePanel/gameplane/netguard | local | SSRF dial guard (permissive policy for module fetches from private registries), used via bundlefetch. |
 | github.com/GameplanePanel/gameplane/bundlefetch | local | OCI client, cosign verify core, git/HTTP/local fetch (spec 043). |
@@ -1002,8 +1004,8 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 | github.com/opencontainers/image-spec | v1.1.1 | OCI image spec types. |
 | github.com/prometheus/client_golang | v1.25.0 | Prometheus metrics registration & exposition. |
 | github.com/robfig/cron/v3 | v3.0.1 | Cron expression parsing (BackupSchedule). |
-| github.com/sigstore/cosign/v3 | v3.1.4 | cosign signature verification (module bundles). |
-| github.com/sigstore/sigstore-go | v1.4.0 | Sigstore trusted-root (TUF) loading for keyless verification (Fulcio roots, certificate chains). |
+| github.com/sigstore/cosign/v3 | v3.1.6 | cosign signature verification (module bundles). |
+| github.com/sigstore/sigstore-go | v1.4.1 | Sigstore trusted-root (TUF) loading for keyless verification (Fulcio roots, certificate chains). |
 | golang.org/x/crypto | v0.59.0 | Cryptographic primitives (TLS, X.509). |
 | golang.org/x/mod | v0.43.0 | Semantic versioning (semver package). |
 | oras.land/oras-go/v2 | v2.7.0 | OCI artifact pull (module bundles). |

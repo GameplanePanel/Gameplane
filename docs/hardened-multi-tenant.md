@@ -33,8 +33,9 @@ These are properties of the current design. No setting removes them.
   an image of their choice. Keep `modules:*` permissions with administrators.
 - **The dashboard acts in the default games namespace.** The API accepts
   requests for `gamesNamespace` plus the namespaces listed in its
-  `GAMEPLANE_EXTRA_NAMESPACES` environment variable. The chart does not set
-  that variable today, so servers in the extra namespaces of
+  `GAMEPLANE_EXTRA_NAMESPACES` environment variable. The chart sets that
+  variable only for namespaces listed in `nativeRBAC.additionalAPIGameNamespaces`
+  (default empty). By default servers in the extra namespaces of
   `operator.gameNamespaces` are reconciled, isolated and quota-bound by the
   operator but are managed with `kubectl` or GitOps, not through the dashboard.
   Plan the tenant layout with this in mind.

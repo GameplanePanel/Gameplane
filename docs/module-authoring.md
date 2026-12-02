@@ -1323,7 +1323,7 @@ template that also binds one of these loses (or wins) an arbitrary bind
 race with the sidecar container start order. Do not declare a game port
 of **8090** (the agent's mTLS control listener) or **9090** (the agent's
 plain-HTTP Prometheus metrics listener, `agent/cmd/main.go`'s
-`--metrics-addr`) in `spec.network.ports`.
+`--metrics-addr`) in `spec.ports`.
 
 If a template's game genuinely needs one of these ports, pick a
 different port for the game and remap it at the game's own config
