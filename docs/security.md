@@ -373,8 +373,8 @@ Share links (`api/internal/db/shares.go`, schema in `api/internal/db/migrations/
 
 ## API → Agent
 
-mTLS. The Helm chart provisions a self-signed CA via a post-install
-hook (or takes an existing `gameplane-agent-ca` Secret). The operator
+mTLS. The Helm chart generates a self-signed CA at install time
+(or takes an existing `gameplane-agent-ca` Secret). The operator
 uses the CA to sign per-pod server certs; the API uses a single client
 cert. Agent refuses plain-HTTP traffic when TLS material is present.
 

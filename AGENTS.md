@@ -33,8 +33,8 @@ operator/            controller-runtime operator
   internal/controller/  reconcilers + envtest suites
   cmd/main.go        entrypoint;  config/{crd,rbac}/ GENERATED
 api/                 REST + WebSocket gateway (chi); cmd/main.go: `serve`, `gateway`, `bootstrap-admin`, `rotate-panel-key`
-  internal/{audit,auth,controlplane,db,gateway,gatewayprotocol,handlers,httperr,kube,kubeconfig,messages,notify,rbac,registry,scope,steam,telemetry,workerconn,ws}/
-agent/               in-pod sidecar; internal/{a2s,actions,archive,auth,caps,console,files,heartbeat,httpjson,lifecycle,logs,metrics,mods,players,quiesce,rcon,status,target,usage}/
+  internal/{audit,auth,controlplane,db,gateway,gatewayprotocol,handlers,httperr,kube,kubeconfig,messages,notify,rbac,registry,scope,steam,telemetry,themes,workerconn,ws}/
+agent/               in-pod sidecar; internal/{a2s,actions,archive,auth,caps,console,files,heartbeat,httpjson,lifecycle,logs,metrics,mods,players,quiesce,rcon,recoverybuild,status,target,usage}/
 audit-syslog-bridge/ SUBMODULE GameplanePanel/audit-syslog-bridge (RFC 5424 HTTP→syslog forwarder; own go.mod, not in go.work; image still built here)
 telemetry-receiver/  usage telemetry ingest
 sentinel/            wake-on-connect proxy for sleeping pods
@@ -43,7 +43,7 @@ mcp-server/          SUBMODULE GameplanePanel/mcp (read-only MCP server; own go.
 sftp/                SUBMODULE GameplanePanel/sftp (SFTP endpoint for game server files, spec 040; own go.mod, not in go.work; image still built here)
 dns/                 SUBMODULE GameplanePanel/dns (DNS hub and per-provider DNS record managers, spec 046; own go.mod, not in go.work; images dns-hub and dns-manager still built here)
 tunnel/              SUBMODULE GameplanePanel/tunnel (relay client supervisor: frp, Tailscale, playit; own go.mod, not in go.work; image still built here)
-web/                 React 19 + strict TS + Vite dashboard; src/{__tests__,api,components,lib,pages,router,routes,styles,test}/ (plus main.tsx and types.ts)
+web/                 React 19 + strict TS + Vite dashboard; src/{__tests__,api,components,demo,lib,pages,router,routes,styles,test}/ (plus main.tsx and types.ts)
 modules/             SUBMODULE GameplanePanel/module (OCI game templates)
 website/             SUBMODULE GameplanePanel/website (Astro docs/marketing; has its own CLAUDE.md and AGENTS.md)
 charts/gameplane/    Helm chart (crd-manifests/, templates/ including the crd-apply pre-upgrade hook)
@@ -115,7 +115,7 @@ After cloning: `git submodule update --init modules` (required for `make dev-up`
 | bundlefetch | Go | shared bundle fetching: OCI client, cosign verifier core, git/HTTP/local/OCI sources, no Kubernetes imports (operator, api) |
 | i18n | Go | shared language packs (`go:embed`), ICU MessageFormat subset, pack validator, `i18n-check` CI tool (api, web, operator, gp-module) |
 | gp-module | Go | module CLI: scaffold, offline validate, dry-run preview, OCI package |
-| operator | Go, controller-runtime | authoritative reconciler for 10 CRDs (`GameServer`, `GameTemplate`, `BackupExport`, …) |
+| operator | Go, controller-runtime | authoritative reconciler for 12 CRDs (`GameServer`, `GameTemplate`, `BackupExport`, …) |
 | api | Go, chi | REST/WS UX gateway; SQLite, experimental PostgreSQL |
 | agent | Go | pod sidecar: console (PTY/RCON), files, logs, heartbeats |
 | audit-syslog-bridge | Go (submodule GameplanePanel/audit-syslog-bridge) | webhook audit events → RFC 5424 syslog |
@@ -133,7 +133,7 @@ After cloning: `git submodule update --init modules` (required for `make dev-up`
 - **Dashboard screen:** design in `design.fig` + `hack/design/fig-export.ts` export to `assets/design-export/` → `web/src/routes/<name>.tsx`, register in `web/src/router/tree.tsx` → data via `web/src/lib/api.ts` + TanStack Query → `web/src/routes/<name>.test.tsx`.
 - **Game module:** edit `modules/<name>/` (`module.yaml`, `template.yaml`, `README.md`) → `make modules-push` → commit in `GameplanePanel/module` → `git add modules` + commit pointer bump in root.
 - **Website:** design in `website/website.fig` + `hack/design/fig-export.ts` export to `website/website-export/` → change `website/` per its own CLAUDE.md and AGENTS.md → commit/push/PR in `GameplanePanel/website` (default branch `master`) → `git add website` + commit pointer bump in root.
-- **Split component** (`mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`): change it per that repo's own docs → commit/push/PR in `GameplanePanel/<repo>` (`mcp` for mcp-server; default branch `master`; CI there is the shared `.github/workflows/go-component.yaml`) → after it merges, `git -C <path> fetch origin master && git -C <path> checkout <merged sha on master>` → `git add <path>` + commit pointer bump in root. A new split = one `.gitmodules` entry with `component = true` plus the path filters `hack/submodules.sh check` asks for.
+- **Split component** (`mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`, `sftp/`, `dns/`): change it per that repo's own docs → commit/push/PR in `GameplanePanel/<repo>` (`mcp` for mcp-server; default branch `master`; CI there is the shared `.github/workflows/go-component.yaml`) → after it merges, `git -C <path> fetch origin master && git -C <path> checkout <merged sha on master>` → `git add <path>` + commit pointer bump in root. A new split = one `.gitmodules` entry with `component = true` plus the path filters `hack/submodules.sh check` asks for.
 - **DB migration:** new sequential `api/internal/db/migrations/common/<NNN>_<name>.sql` (013 onward) — portable SQL both SQLite and PostgreSQL run unchanged (no `datetime('now')`/`strftime`, `AUTOINCREMENT`, `INSERT OR …`, `COLLATE NOCASE`; bind timestamps from Go). `migrations/sqlite/` and `migrations/postgres/` hold the frozen per-dialect 001–012 sets; see `api/internal/db/migrations/README.md`. Append-only, applied on API startup.
 
 ## Reference docs

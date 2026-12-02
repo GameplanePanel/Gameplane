@@ -82,6 +82,7 @@ agent/
 │   ├── players/             # Player count, names, ban lists, moderation (kick, ban, unban)
 │   ├── quiesce/             # Pause auto-saves and flush state before snapshots
 │   ├── rcon/                # RCON wire protocols (source, telnet, websocket, battleye, satisfactory, palworld, nuclearoption, rest, cli)
+│   ├── recoverybuild/       # Installed game build identity from the primary volume (recovery-build subcommand)
 │   ├── status/              # Live metrics extraction via RCON + regex
 │   ├── target/              # Binds versioned agent routes to an immutable resource UID
 │   └── usage/               # Resource usage reader (/proc or cgroups; asynchronous per-directory disk usage)
@@ -306,12 +307,12 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 |--------|---------|---------|
 | `github.com/go-chi/chi/v5` | v5.5.0 | HTTP router |
 | `github.com/coder/websocket` | v1.8.15 | WebSocket library for console, logs, player queries |
-| `k8s.io/apimachinery` | v0.37.2 | Kubernetes types for status patches |
-| `k8s.io/client-go` | v0.37.2 | Kubernetes client for heartbeat (GameServer status patches) |
+| `k8s.io/apimachinery` | v0.37.3 | Kubernetes types for status patches |
+| `k8s.io/client-go` | v0.37.3 | Kubernetes client for heartbeat (GameServer status patches) |
 | `github.com/prometheus/client_golang` | v1.25.0 | Prometheus metrics (`/metrics` endpoint) |
 | `golang.org/x/sys` | v0.50.0 | System-level utilities (used by client-go) |
 
-The agent and operator modules use `k8s.io/apimachinery`/`k8s.io/client-go` v0.37.2 and the api module v0.37.2; each module resolves its own version, so patch versions can drift between them as Dependabot bumps one module at a time.
+The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client-go` v0.37.3; each module resolves its own version, so patch versions can drift between them as Dependabot bumps one module at a time.
 
 ## Data & persistence
 

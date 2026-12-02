@@ -265,7 +265,7 @@ value after each flip, and the audit rows for the flip and the refusal.
 
 ## The `//go:build e2e` boundary — why this module is invisible to ordinary tooling
 
-All 146 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence documented project-wide in `MEMORY.md`: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
+All 150 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence documented project-wide in `MEMORY.md`: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
 
 The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (the top-level package has no untagged files; the 45 untagged `.go` files under `internal/` and `cmd/` are separate packages).
 
@@ -374,9 +374,9 @@ This module has no runtime HTTP/RPC surface of its own — its "interface" is th
 | Module | Version | Purpose |
 |---|---|---|
 | `github.com/coder/websocket` | v1.8.15 | WebSocket client (console, log-tail, PTY tests) |
-| `k8s.io/api` | v0.36.3 | Kubernetes core types |
-| `k8s.io/apimachinery` | v0.36.3 | K8s API machinery (metav1, schema, dynamic) |
-| `k8s.io/client-go` | v0.36.3 | Typed + dynamic Kubernetes clients |
+| `k8s.io/api` | v0.37.3 | Kubernetes core types |
+| `k8s.io/apimachinery` | v0.37.3 | K8s API machinery (metav1, schema, dynamic) |
+| `k8s.io/client-go` | v0.37.3 | Typed + dynamic Kubernetes clients |
 | `sigs.k8s.io/yaml` | v1.6.0 | YAML handling for fixture parsing |
 
 Verify from `test/e2e/go.mod`.

@@ -2,7 +2,7 @@
 
 **Status:** pre-v1 (v0.5.0)  
 **Module / package:** @gameplane/web  
-**Build:** Vite 8.3 + React 19.3 + TypeScript 7.0 (strict)
+**Build:** Vite 8.4 + React 19.3 + TypeScript 7.0 (strict)
 
 ## Purpose
 
@@ -268,7 +268,7 @@ The old Radix-based `ui/` components that shipped before this rebuild — `butto
    - Server count summary via StatCard at the top; search box using HeroUI Input
    - Action menu (clone, transfer, wipe, delete) via ServerActionsMenu composition (uses DropdownMenu)
 
-2. **ServerDetail Page** (`web/src/routes/ServerDetail.tsx`, 413 lines)
+2. **ServerDetail Page** (`web/src/routes/ServerDetail.tsx`, 429 lines)
    - Full server view with header showing phase chip, uptime, player count, and action buttons
    - Both the header and Overview offer Stop during Pending and Starting to users with control access to that server.
    - Tabbed interface (HeroUI Tabs) routing to eleven sub-views: Overview, Events, Console, Logs, Files, Mods, Modpacks, Players, Backups, Capture, Settings
@@ -421,13 +421,13 @@ CloneServerDialog, TransferServerDialog and WipeServerDialog do not route throug
    - Rendering strategy differs by game: ARK/Project Zomboid use idList editor; others show file list
    - Uses HeroUI Button, Input, Chip; ui/ ConfirmDialog (for destructive actions)
 
-2. **Modpacks Tab** (`web/src/routes/tabs/Modpacks.tsx`, 402 lines)
+2. **Modpacks Tab** (`web/src/routes/tabs/Modpacks.tsx`, 404 lines)
    - Modpack-capable games render a selector/browser
    - Select active pack, view pack contents, toggle mods within a pack
    - Uses HeroUI Select, Table, Button, Chip
    - "All loaders" switch (spec 035 FR-014, env-mode registries only, off by default): search drops the server's loader and Minecraft version filters, the install picker lists every version a template version entry runs ("Runs on …"), and the confirmation warns when the install switches the server version (sent as `serverVersion`). Change version stays filtered.
 
-3. **Backups Tab** (`web/src/routes/tabs/Backups.tsx`, 386 lines)
+3. **Backups Tab** (`web/src/routes/tabs/Backups.tsx`, 391 lines)
    - Per-server backup list (snapshots created via the /backups page or on-demand)
    - Users with schedule write access can edit or delete standalone schedules here. The **Managed by server settings** action opens the selected server’s **Settings → Scheduled backups**, where users with server write access can edit its inline backup policy.
    - Table columns: backup name, phase (Pending/Succeeded/Failed), size, completion time, actions
@@ -532,14 +532,14 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
    - Form state and validation managed per-step via React state; back button returns to previous step without data loss
    - Tunnel credentials saved to a Kubernetes Secret after server creation if tunnel is enabled (error chain preserved if secret-save fails)
 
-2. **Modules Catalog Page** (`web/src/routes/Modules.tsx`, 17,651 bytes)
+2. **Modules Catalog Page** (`web/src/routes/Modules.tsx`, 19,686 bytes)
    - Browse available game modules (templates) from all registered ModuleSources
    - Module cards display game icon, name, description, version, install status
    - Actions: install from catalog, manage installed versions, bulk upload, add/edit ModuleSource
    - Filter by game type or source; search by name
    - InstallDialog, UploadModuleDialog, SourceDialog (add/edit module source) for workflow UI
 
-3. **Backups Management Page** (`web/src/routes/Backups.tsx`, 45,430 bytes)
+3. **Backups Management Page** (`web/src/routes/Backups.tsx`, 45,835 bytes)
    - Tabbed interface with three sub-views: Backups (index), Schedules, Restores
    - All three table empty states use consistent horizontal and vertical padding, centered muted text, and wrapping for longer messages, including filtered and unavailable-data states. Empty messages use the table scroll viewport width and remain visible while wide column headers scroll horizontally.
    - **Backups tab:** List all Backup CRs (manual + scheduled); filter by server/status; view backup metadata (size, created/expires); select row to open detail drawer, or restore — no inline delete action on the row
@@ -697,7 +697,7 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 - **InstallDialog.tsx** (201 lines) — Modal for module installation (source, destination, version selection)
 - **UploadModuleDialog.tsx** (186 lines) — Modal for bulk module file upload
 - **SourceDialog.tsx** (573 lines) — Modal for ModuleSource creation/edit (git URL, HTTP, local)
-- **ModuleSourcesPanel.tsx** (239 lines) — Panel for managing module sources (CRUD operations)
+- **ModuleSourcesPanel.tsx** (241 lines) — Panel for managing module sources (CRUD operations)
 
 ### Design Import Rule (FR-012)
 
@@ -1059,7 +1059,7 @@ Visible tab set depends on server template + active version:
 7. **Modpacks** — Install modpacks (only if template + active version supports loader with modpack capability)
 8. **Players** — Online player snapshot, configured operator identities, ban list, whitelist, kick/ban/unban actions
 9. **Backups** — Per-server backup list, schedule management, restore trigger; reads backup repository URL from Secret `key: "repo"`
-10. **Capture** — a `CaptureWidget` component driving start/stop of packet captures and a table of past captures for this server, gated on the `captures:manage` permission. Sits between the Backups and Settings tabs per `assets/design-export/json` node `O08uaD`/`b4eaUf` (start-capture modal) and `m5kOm4` (capture list). `CaptureWidget.tsx` with `Captures` client namespace (`web/src/lib/api.ts:207-261`) and router/tab wiring (`web/src/routes/ServerDetail.tsx:392`) are implemented in `web/src`.
+10. **Capture** — a `CaptureWidget` component driving start/stop of packet captures and a table of past captures for this server, gated on the `captures:manage` permission. Sits between the Backups and Settings tabs per `assets/design-export/json` node `O08uaD`/`b4eaUf` (start-capture modal) and `m5kOm4` (capture list). `CaptureWidget.tsx` with `Captures` client namespace (`web/src/lib/api.ts:207-261`) and router/tab wiring (`web/src/routes/ServerDetail.tsx:409`) are implemented in `web/src`.
 11. **Settings** — Grouped form with sub-sections (below); changes are draft-until-save; conflict detection on reload
 
 On narrow screens, server actions wrap and the detail tab strip scrolls inside its navigation container. Selecting a tab keeps that tab visible without horizontally scrolling the page or moving the panel controls off-screen.
@@ -1318,21 +1318,21 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `clsx@2.1.1` — conditional classNames
 - `tailwind-merge@3.7.1` — Tailwind class conflict resolution
 - `tailwindcss@^4.3.3` — utility-first CSS framework
-- `lucide-react@^1.79.0` — SVG icon library
+- `lucide-react@^1.81.0` — SVG icon library
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
 
 **Dev:**
 - `typescript@7.0.2` — strict type checking
-- `vite@^8.3.8` — build + dev server
+- `vite@^8.4.0` — build + dev server
 - `@vitejs/plugin-react@^6.3.0` — React JSX transform + fast refresh
 - `vitest@^5.0.0` — unit test runner (Jest-like API, Vite-integrated)
-- `@vitest/coverage-v8@5.1.1` — V8 coverage reporter
+- `@vitest/coverage-v8@^5.1.2` — V8 coverage reporter
 - `@testing-library/react@16.3.3` — component test utilities
 - `@testing-library/jest-dom@8.0.0` — DOM matchers
 - `@testing-library/user-event@14.6.13` — user interaction simulation
-- `msw@^3.0.7` — Mock Service Worker for request interception (e2e mock mode)
+- `msw@^3.0.8` — Mock Service Worker for request interception (e2e mock mode)
 - `vitest-websocket-mock@0.8.0` — WebSocket mock for unit tests
 - `@playwright/test@^1.65.1` — browser e2e testing (mock + live modes)
 - `jsdom@^31.0.1` — DOM implementation for unit tests
