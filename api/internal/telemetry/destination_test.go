@@ -1,6 +1,11 @@
 package telemetry
 
-import "testing"
+import (
+	"errors"
+	"testing"
+
+	"github.com/GameplanePanel/gameplane/netguard"
+)
 
 func TestResolveDestination_Table(t *testing.T) {
 	const (
@@ -22,11 +27,14 @@ func TestResolveDestination_Table(t *testing.T) {
 		{name: "disabled wins over bundled", disabled: true, endpoint: bundledURL, bundled: true, wantKind: KindDisabled},
 		{name: "bundled needs an endpoint and the marker", endpoint: bundledURL, bundled: true, defaultURL: defaultURL,
 			wantKind: KindBundled, wantURL: bundledURL, wantHost: "gameplane-telemetry-receiver.gameplane-system.svc:8080"},
-		{name: "custom keeps any scheme", endpoint: "http://collector.lan:9000/in", defaultURL: defaultURL,
-			wantKind: KindCustom, wantURL: "http://collector.lan:9000/in", wantHost: "collector.lan:9000"},
+		{name: "custom over http is rejected", endpoint: "http://collector.lan:9000/in", defaultURL: defaultURL, wantErr: true},
+		{name: "custom over https", endpoint: "https://collector.lan:9000/in", defaultURL: defaultURL,
+			wantKind: KindCustom, wantURL: "https://collector.lan:9000/in", wantHost: "collector.lan:9000"},
+		{name: "bundled stays exempt from the https rule", endpoint: "http://collector.lan:9000/in", bundled: true,
+			wantKind: KindBundled, wantURL: "http://collector.lan:9000/in", wantHost: "collector.lan:9000"},
 		{name: "custom endpoint is trimmed", endpoint: "  https://c.example/i \n", wantKind: KindCustom,
 			wantURL: "https://c.example/i", wantHost: "c.example"},
-		{name: "custom with an unparsable URL is not an error", endpoint: "://bad", wantKind: KindCustom, wantURL: "://bad"},
+		{name: "custom with an unparsable URL is rejected", endpoint: "://bad", wantErr: true},
 		{name: "default when nothing else is set", defaultURL: defaultURL,
 			wantKind: KindDefault, wantURL: defaultURL, wantHost: "telemetry.example.org"},
 		{name: "bundled marker alone does not use the default", bundled: true, defaultURL: defaultURL,
@@ -62,9 +70,12 @@ func TestResolveDestination_UsesProjectConstant(t *testing.T) {
 	if err != nil || got.Kind != KindDisabled || got.URL != "" {
 		t.Fatalf("disabled: got %+v, %v", got, err)
 	}
-	got, err = ResolveDestination(false, "http://collector.lan/in", false)
+	got, err = ResolveDestination(false, "https://collector.lan/in", false)
 	if err != nil || got.Kind != KindCustom {
 		t.Fatalf("custom: got %+v, %v", got, err)
+	}
+	if got, err := ResolveDestination(false, "http://collector.lan/in", false); !errors.Is(err, netguard.ErrNotHTTPS) {
+		t.Fatalf("custom over http: got %+v, %v, want netguard.ErrNotHTTPS", got, err)
 	}
 	// Whatever DefaultEndpoint holds must itself resolve: empty means none,
 	// anything else must be a valid https URL.

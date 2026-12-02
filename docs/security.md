@@ -1055,6 +1055,21 @@ covered yet (see the end of this section). The rule covers:
 - **The S3 audit endpoint** (`api.audit.s3.*`). The plain-HTTP opt-in is
   gone: the `api.audit.s3.insecure` chart value was removed, and the
   `--audit-s3-insecure` flag is refused.
+- **A custom audit webhook** (`api.audit.webhook.url` /
+  `--audit-webhook-url`). It receives every audit event, with the
+  `Authorization` value from `api.audit.webhook.authSecretRef`.
+- **A custom telemetry endpoint** (`api.telemetry.endpoint` /
+  `--telemetry-endpoint`), which receives the ingest token. The project
+  default endpoint was already https.
+
+The chart's bundled audit syslog bridge and bundled telemetry receiver are
+exempt: the chart wires them itself (and sets `GAMEPLANE_AUDIT_WEBHOOK_BUNDLED`
+or `GAMEPLANE_TELEMETRY_BUNDLED`), and they stay in-cluster plain HTTP until
+the links between Gameplane's own components get TLS. A marker only exempts
+the bundled Service's own URL in the API's namespace
+(`gameplane-audit-syslog-bridge.<namespace>.svc`,
+`gameplane-telemetry-receiver.<namespace>.svc`), so it is not an opt-in for
+any other receiver.
 
 The rule is checked twice: by the validator that accepts the setting (the
 dashboard API, the chart render) and by the client that uses it
@@ -1078,6 +1093,12 @@ refused when it is used. An upgrade rewrites nothing:
   `--audit-s3-insecure` or `GAMEPLANE_AUDIT_S3_INSECURE=true` keeps the S3
   sink off and logs `audit s3 sink disabled`; audit events still go to the
   database.
+- An `http://` `api.audit.webhook.url` or `api.telemetry.endpoint` fails the
+  chart render. A raw `--audit-webhook-url=http://…` keeps the webhook sink
+  off and logs `audit webhook sink disabled` (audit events still go to the
+  database); a raw `--telemetry-endpoint=http://…` stops the API at startup
+  with `resolve telemetry destination`, as an invalid telemetry setting
+  already did.
 
 For a receiver whose certificate comes from a private CA (an in-cluster
 Keycloak, ntfy or MinIO), set `api.trustedCA.configMapName` to a ConfigMap
@@ -1087,9 +1108,6 @@ verification is never skipped.
 Not covered by this rule yet: these still accept `http://` and are tracked
 separately.
 
-- A custom audit webhook (`api.audit.webhook.url`), also when
-  `api.audit.webhook.authSecretRef` adds an `Authorization` header.
-- A custom telemetry endpoint, also with an ingest token.
 - Backup destination repositories (`rest:http://…` or `s3:http://…`), which
   carry the repository password and any credentials in the URL.
 - Module and theme sources: `http` archive sources and OCI registries with

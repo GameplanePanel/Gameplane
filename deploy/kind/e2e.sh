@@ -336,7 +336,8 @@ EOF
     fi
 
     # Plain http is refused for URLs that carry credentials, so the in-cluster
-    # fixtures the API dials (fake OIDC issuer, notification sink) serve https
+    # fixtures the API dials (fake OIDC issuer, notification sink, the
+    # telemetry test receivers, *.gameplane-system.svc) serve https
     # with a throwaway CA. The API trusts it through api.trustedCA; e2e tests
     # read the same ConfigMap (test/e2e/fixture_tls_e2e_test.go).
     echo "creating e2e fixture CA, TLS Secret and trusted-CA ConfigMap"
@@ -346,7 +347,7 @@ EOF
     openssl req -newkey rsa:2048 -nodes -subj /CN=gameplane-e2e-fixture \
         -keyout "${FIXTURE_TLS_DIR}/tls.key" -out "${FIXTURE_TLS_DIR}/tls.csr" 2>/dev/null
     printf '%s\n' \
-        "subjectAltName=DNS:gameplane-test-fakeoidc.gameplane-system.svc.cluster.local,DNS:e2e-notify-sink.gameplane-system.svc.cluster.local,DNS:localhost,IP:127.0.0.1" \
+        "subjectAltName=DNS:gameplane-test-fakeoidc.gameplane-system.svc.cluster.local,DNS:e2e-notify-sink.gameplane-system.svc.cluster.local,DNS:*.gameplane-system.svc,DNS:localhost,IP:127.0.0.1" \
         "extendedKeyUsage=serverAuth" > "${FIXTURE_TLS_DIR}/ext.cnf"
     openssl x509 -req -in "${FIXTURE_TLS_DIR}/tls.csr" -CA "${FIXTURE_TLS_DIR}/ca.crt" \
         -CAkey "${FIXTURE_TLS_DIR}/ca.key" -CAcreateserial -days 30 \

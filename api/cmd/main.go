@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -183,6 +184,13 @@ func main() {
 		logger.Error("invalid --telemetry-interval (minimum 1m)", "value", cfg.telemetryInterval.String())
 		os.Exit(1)
 	}
+	// The chart's BUNDLED markers only exempt the URL of the bundled service
+	// in this namespace, so setting a marker by hand is never a plain-http
+	// opt-in for any other receiver.
+	cfg.telemetryBundled = cfg.telemetryBundled &&
+		bundledServiceURL(cfg.telemetryEndpoint, "gameplane-telemetry-receiver", cfg.namespace)
+	cfg.auditWebhookBundled = cfg.auditWebhookBundled &&
+		bundledServiceURL(cfg.auditWebhookURL, "gameplane-audit-syslog-bridge", cfg.namespace)
 	telemetryDest, err := telemetry.ResolveDestination(cfg.telemetryDisabled, cfg.telemetryEndpoint, cfg.telemetryBundled)
 	if err != nil {
 		logger.Error("resolve telemetry destination", "err", err)
@@ -271,11 +279,21 @@ func main() {
 	}
 	if cfg.auditWebhookURL != "" {
 		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
-		done := make(chan struct{})
-		go func() { webhook.Start(ctx); close(done) }()
-		webhookDone = done
-		auditOpts = append(auditOpts, audit.WithWebhookSink(webhook), audit.WithRetentionKeepUndelivered(cfg.auditKeepUndelivered))
-		logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
+		var err error
+		if !cfg.auditWebhookBundled {
+			err = webhook.RequireHTTPS()
+		}
+		if err != nil {
+			// A plain-http URL: like the S3 sink, the webhook stays off and
+			// audit events still land in the database.
+			logger.Error("audit webhook sink disabled", "err", err)
+		} else {
+			done := make(chan struct{})
+			go func() { webhook.Start(ctx); close(done) }()
+			webhookDone = done
+			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook), audit.WithRetentionKeepUndelivered(cfg.auditKeepUndelivered))
+			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
+		}
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
 		s3Sink, err := audit.NewS3Sink(audit.S3Config{
@@ -707,6 +725,7 @@ type config struct {
 	auditKeepUndelivered   bool
 	auditWebhookURL        string
 	auditWebhookAuth       string
+	auditWebhookBundled    bool
 	steamAPIKey            string
 	steamCacheMaxEntries   int
 	steamCacheTTL          time.Duration
@@ -833,6 +852,10 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.
 	c.auditWebhookAuth = envOr("GAMEPLANE_AUDIT_WEBHOOK_AUTH", "")
+	// Set only by the chart when it auto-wires the bundled syslog bridge (an
+	// in-cluster http link), so it is read from the environment and has no
+	// flag. Any other webhook URL must be https.
+	c.auditWebhookBundled = envOr("GAMEPLANE_AUDIT_WEBHOOK_BUNDLED", "") == "true"
 	// The Steam Web API key is a credential (a mounted Secret), so like the
 	// tokens above it comes from the environment only, never a flag.
 	c.steamAPIKey = envOr("GAMEPLANE_STEAM_API_KEY", "")
@@ -890,6 +913,15 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 
 // resolveTrustedProxies derives trustedProxies from the parsed --trusted-proxies value. serve calls it right after fs.Parse.
 func (c *config) resolveTrustedProxies() { c.trustedProxies = strings.Split(c.trustedProxiesRaw, ",") }
+
+// bundledServiceURL reports whether raw is a plain-http URL to the chart's
+// bundled in-cluster Service svc in namespace ns (svc.ns.svc), the only URL a
+// GAMEPLANE_*_BUNDLED marker may exempt from the https rule.
+func bundledServiceURL(raw, svc, ns string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && u.Scheme == "http" && u.User == nil && ns != "" &&
+		u.Hostname() == svc+"."+ns+".svc"
+}
 
 // splitCommaList splits a comma-separated env value into trimmed, non-empty items.
 func splitCommaList(v string) []string {
