@@ -919,20 +919,22 @@ credentials for your DNS providers and can serve your zones, so it is built so
 that the part that talks to the network holds the secrets and the part that
 decides does not.
 
-- **Provider credentials.** Each provider zone has one Secret in the DNS
-  namespace, labelled `gameplane.io/dns-credentials=<provider>`.
+- **Provider credentials.** Each provider zone has one Secret in its
+  provider's DNS namespace, labelled `gameplane.io/dns-credentials=<provider>`.
   The API writes it when an admin adds a zone and replaces its whole data on a
   credential change. No route returns a value: the API and the dashboard only
   report whether the credentials are set, error messages name a key and never a
   value, and the audit log records names, kinds and counts only. Disconnecting a
-  zone keeps its Secret.
+  zone deletes its Secret only when the API created that Secret (the zone carries
+  `gameplane.local/dns-delete-credentials: "true"`); a Secret an admin made
+  before adding the zone is kept and needs its own cleanup.
 - **Who can read them.** Only the managers. Each enabled manager is its own
-  Deployment with its own ServiceAccount, with a Role that can `get` Secrets in
-  the DNS namespace and nothing else cluster-wide except reading `DNSZone`
+  Deployment with its own ServiceAccount, with a Role that can `get` Secrets (a
+  provider manager also `delete`) in its own DNS namespace and nothing else cluster-wide except reading `DNSZone`
   objects. The hub's ServiceAccount has no rule on Secrets. RBAC cannot
   filter by label or by a name that is unknown at install time, so each manager
-  gets a namespace of its own: a provider manager reads (and, on disconnect,
-  deletes) Secrets in `<control-plane namespace>-dns-<provider>` only, and the
+  gets a namespace of its own: a provider manager reads Secrets (and, on
+  disconnect, deletes the ones the API created) in `<control-plane namespace>-dns-<provider>` only, and the
   zone manager reads TSIG keys in `<control-plane namespace>-dns` only (by
   default `<release namespace>-credentials-dns-cloudflare`, …,
   `<release namespace>-credentials-dns`). A broken-into provider manager

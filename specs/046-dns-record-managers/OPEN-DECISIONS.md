@@ -1,6 +1,6 @@
 # Open decisions: spec 046 DNS records through provider managers
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-6 were raised on 2026-11-27 with the first spec draft and asked as decision cards. OD-1 to OD-6 are settled. Planning raised OD-7 and OD-8 on 2026-11-27; both are settled. No decision is open.
+Only a decision valgul answers is written here as settled. OD-1 to OD-6 were raised on 2026-11-27 with the first spec draft and asked as decision cards. OD-1 to OD-6 are settled. Planning raised OD-7 and OD-8 on 2026-11-27; both are settled. OD-11 (review 3, F14: per-provider DNS Secret namespaces) is open: it is built on the recommended option and waits for valgul's answer.
 
 ## OD-1: How does this live next to ExternalDNS? (SETTLED: own answer, valgul 2026-11-27)
 

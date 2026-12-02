@@ -236,14 +236,14 @@ flowchart LR
 
 Zone transfers and change notices are signed with a TSIG key per secondary. You
 create the Secret yourself. Gameplane never creates or returns a key. Put it in
-the TSIG namespace (`<release namespace>-credentials-dns`) with the label `gameplane.io/dns-credentials=zone`:
+the TSIG namespace, `<tsig-namespace>` below (the control-plane namespace plus `-dns`; by default `<release namespace>-credentials-dns`), with the label `gameplane.io/dns-credentials=zone`:
 
 ```sh
-kubectl -n <dns-namespace> create secret generic tsig-example \
+kubectl -n <tsig-namespace> create secret generic tsig-example \
   --from-literal=name=gameplane-transfer \
   --from-literal=algorithm=hmac-sha256 \
   --from-literal=secret="$(openssl rand -base64 32)"
-kubectl -n <dns-namespace> label secret tsig-example \
+kubectl -n <tsig-namespace> label secret tsig-example \
   gameplane.io/dns-credentials=zone
 ```
 
@@ -253,7 +253,7 @@ The keys are `name` (the TSIG key name), `algorithm` (only `hmac-sha256`) and
 Read the secret back once to give it to your secondary:
 
 ```sh
-kubectl -n <dns-namespace> get secret tsig-example \
+kubectl -n <tsig-namespace> get secret tsig-example \
   -o jsonpath='{.data.secret}' | base64 -d
 ```
 
