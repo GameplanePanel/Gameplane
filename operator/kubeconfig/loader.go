@@ -46,6 +46,9 @@ func RESTConfig(data []byte) (*rest.Config, error) {
 	// Ignore HTTPS_PROXY and friends from the process environment as well:
 	// a proxy would make the guarded dial reach the proxy, not the server.
 	result.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	// client-go follows redirects and sets the bearer token again on every
+	// hop, so a redirect to plain http is refused before it is sent.
+	result.WrapTransport = netguard.HTTPSOnly
 	return result, nil
 }
 
