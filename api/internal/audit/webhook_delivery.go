@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -106,6 +107,23 @@ func ensureWebhookCursorTx(ctx context.Context, tx *sql.Tx, newID int64) error {
 		return fmt.Errorf("write audit webhook position: %w", err)
 	}
 	return nil
+}
+
+// webhookDeliveredID returns the id of the last row the webhook delivered,
+// or math.MaxInt64 when no delivery position exists (nothing is waiting).
+func webhookDeliveredID(ctx context.Context, tx *sql.Tx) (int64, error) {
+	raw, ok, err := db.ConfigValueTx(ctx, tx, webhookCursorKey)
+	if err != nil {
+		return 0, fmt.Errorf("read audit webhook position: %w", err)
+	}
+	if !ok {
+		return math.MaxInt64, nil
+	}
+	var cur webhookCursor
+	if err := json.Unmarshal([]byte(raw), &cur); err != nil {
+		return 0, fmt.Errorf("decode audit webhook position: %w", err)
+	}
+	return cur.LastID, nil
 }
 
 // countUndeliveredBefore returns how many rows a retention sweep with this

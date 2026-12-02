@@ -485,6 +485,13 @@ Per-user themes from admin-managed sources. Contract: `specs/043-theme-marketpla
 
 **Audit:** `theme_source.create|update|delete|refresh` and `theme.install|update|remove`. Reads are not audited.
 
+### DNS zone writes (spec 046)
+
+Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Handlers in `api/internal/handlers/dns_zones.go` and `dns_zone_model.go`.
+
+- **Multi-cluster create rollback.** A create that fails on one cluster deletes only the DNSZone and credential Secret objects this request created, each delete bound to the object's UID (`metav1.Preconditions`), so an object made by someone else under the same name is never removed. NotFound and UID conflicts count as already gone. The failure audit event's target ends in `rollback=complete`, or `rollback=incomplete left=<cluster>/zone/<name>,<cluster>/secret/<ns>/<name>` for objects it could not delete.
+- **Update with new credentials.** The zone fields are written first, then the credential Secret. If the Secret write fails, the handler puts the zone's `spec` back with an `Update` bound to the resourceVersion of the write it undoes, so a concurrent edit is never overwritten. If that works the request fails with the credential error and the audit target records `credentials=not_saved undone=<fields>`. If the restore fails too (for example after a concurrent edit), the request fails with 500 `server.dns.zone_saved_credentials_not_saved` (`{fields}` names the fields that stayed saved; the ID survives 5xx masking through `httperr.keepsIDOn5xx`) and the audit target records `fields=<fields> credentials=not_saved`. A credentials-only update that fails records `credentials=not_saved`.
+
 ### Capture operation auditing
 
 **Scope — which operations are audited** (per T010, specs/done_003-network-capture-sidecar/research.md):
@@ -791,7 +798,7 @@ Foreign keys are enforced only on Postgres (modernc-sqlite runs with FK OFF); th
 - **Scope:** every routed mutating request (POST/PUT/PATCH/DELETE); reads and requests no route matched (404/405 from the router's NotFound/MethodNotAllowed handlers, including unknown paths under mounted subrouters) are excluded, while an unauthenticated request under an authenticated group is answered 401 by `Authenticate` before routing and is still recorded as an anonymous attempt; the stored path and target are truncated to 512 bytes on a UTF-8 boundary
 - **Sinks:** database (table audit_events) + webhook (POST JSON) + S3 (object storage) + syslog bridge (HTTP->syslog relay) + stdout (structured logs)
 - **Hash-chain:** prev_hash + hash computed at insert time; Verify tool detects tampering
-- **Retention:** optional daily prune (--audit-retention-days)
+- **Retention:** optional daily prune (--audit-retention-days). With `--audit-retention-keep-undelivered` (env `GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED`, chart `api.audit.retentionKeepUndelivered`, off by default) and a durable webhook sink, a sweep deletes only rows at or below the webhook delivery position (`audit.webhook.cursor` `lastID`); older undelivered rows stay until delivered and are counted as `gameplane_audit_webhook_events_total{result="retained"}` instead of `dropped`. Without a durable webhook the option changes nothing.
 - **Database stalls.** One insert or prune runs per API process. Up to 16 callers can wait for 250 ms. Excess callers fail immediately. Connection acquisition, SQL and commit share a 2 s budget for an insert or 30 s for a retention sweep. The PostgreSQL pool allows 16 connections per store and bounds connection attempts to 5 s.
 - **Request outcomes.** Required capture audit writes honor request cancellation and deadlines and return a generic HTTP 500 on failure. Post-handler middleware keeps the completed mutation's response and still forwards to configured mirrors. It can record a disconnected client up to the original deadline. OIDC role changes and configuration writes retain their committed outcome. Failed attempts leave a gap and are never replayed. The next successful append continues the persisted chain and a later sweep can retry retention.
 - **Observability.** `gameplane_audit_store_operations_total{operation,result}` counts insert and prune outcomes as `committed`, `rejected`, `timeout`, `canceled` or `failed`. Failure logs contain the operation and result only. A timeout during commit can leave the caller uncertain whether PostgreSQL committed the transaction.
