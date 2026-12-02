@@ -1742,30 +1742,82 @@
                           "texts": ["admin"]
                         },
                         {
-                          "id": "1:3230",
                           "name": "Table Cell",
-                          "type": "INSTANCE",
+                          "type": "FRAME",
                           "x": 300,
                           "y": 0,
                           "width": 450,
                           "height": 100,
-                          "component": "Table Cell",
-                          "componentId": "1:824",
                           "fills": [{"type": "SOLID", "color": "#1C1A20"}],
                           "strokes": [{"type": "SOLID", "color": "#232227"}],
                           "strokeWeight": 1,
                           "layout": {
-                            "mode": "HORIZONTAL",
-                            "gap": 0,
+                            "mode": "VERTICAL",
+                            "gap": 4,
                             "padding": [12, 16, 12, 16],
-                            "primary": "MIN",
-                            "counter": "CENTER",
+                            "primary": "CENTER",
+                            "counter": "MIN",
                             "sizing": ["FIXED", "FIXED"]
                           },
                           "layoutGrow": 1,
                           "layoutAlignSelf": "STRETCH",
+                          "clips": true,
                           "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "separator/separator"},
-                          "texts": ["Started server"]
+                          "children": [
+                            {
+                              "name": "Action Line",
+                              "type": "FRAME",
+                              "x": 16,
+                              "y": 41,
+                              "width": 195,
+                              "height": 18,
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 8,
+                                "padding": [0, 0, 0, 0],
+                                "primary": "MIN",
+                                "counter": "CENTER",
+                                "sizing": ["HUG", "HUG"]
+                              },
+                              "clips": true,
+                              "children": [
+                                {
+                                  "name": "action",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 151,
+                                  "height": 18,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "text": "Updated server survival",
+                                  "font": ["Geist", 400, 14],
+                                  "variables": {"fills/0/color": "foreground/foreground"}
+                                },
+                                {
+                                  "name": "Source Chip",
+                                  "type": "INSTANCE",
+                                  "x": 159,
+                                  "y": 0.5,
+                                  "width": 36,
+                                  "height": 17,
+                                  "component": "Chip/Soft/Default/SM",
+                                  "componentId": "1:1002",
+                                  "fills": [{"type": "SOLID", "color": "#232128"}],
+                                  "cornerRadius": 16,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 2,
+                                    "padding": [2, 4, 2, 4],
+                                    "primary": "MIN",
+                                    "counter": "CENTER",
+                                    "sizing": ["HUG", "HUG"]
+                                  },
+                                  "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "default/default"},
+                                  "texts": ["SFTP"]
+                                }
+                              ]
+                            }
+                          ]
                         },
                         {
                           "id": "1:3231",
@@ -1791,14 +1843,14 @@
                           "children": [
                             {
                               "id": "1:3232",
-                              "name": "Chip/Soft/Success/SM",
+                              "name": "Chip/Soft/Warning/SM",
                               "type": "INSTANCE",
                               "x": 16,
                               "y": 41.5,
-                              "width": 38,
+                              "width": 31,
                               "height": 17,
-                              "component": "Chip/Soft/Success/SM",
-                              "componentId": "1:1790",
+                              "component": "Chip/Soft/Warning/SM",
+                              "componentId": "1:3082",
                               "fills": [{"type": "SOLID", "color": "#17C96426", "opacity": 0.15}],
                               "cornerRadius": 16,
                               "layout": {
@@ -1810,7 +1862,7 @@
                                 "sizing": ["HUG", "HUG"]
                               },
                               "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "success/soft"},
-                              "texts": ["POST"]
+                              "texts": ["PUT"]
                             }
                           ]
                         },
@@ -2128,30 +2180,73 @@
                           "texts": ["admin"]
                         },
                         {
-                          "id": "1:3246",
                           "name": "Table Cell",
-                          "type": "INSTANCE",
+                          "type": "FRAME",
                           "x": 300,
                           "y": 0,
                           "width": 450,
                           "height": 100,
-                          "component": "Table Cell",
-                          "componentId": "1:824",
                           "fills": [{"type": "SOLID", "color": "#1C1A20"}],
                           "strokes": [{"type": "SOLID", "color": "#232227"}],
                           "strokeWeight": 1,
                           "layout": {
-                            "mode": "HORIZONTAL",
-                            "gap": 0,
+                            "mode": "VERTICAL",
+                            "gap": 4,
                             "padding": [12, 16, 12, 16],
-                            "primary": "MIN",
-                            "counter": "CENTER",
+                            "primary": "CENTER",
+                            "counter": "MIN",
                             "sizing": ["FIXED", "FIXED"]
                           },
                           "layoutGrow": 1,
                           "layoutAlignSelf": "STRETCH",
+                          "clips": true,
                           "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "separator/separator"},
-                          "texts": ["Updated server"]
+                          "children": [
+                            {
+                              "name": "Action Line",
+                              "type": "FRAME",
+                              "x": 16,
+                              "y": 31,
+                              "width": 151,
+                              "height": 18,
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 8,
+                                "padding": [0, 0, 0, 0],
+                                "primary": "MIN",
+                                "counter": "CENTER",
+                                "sizing": ["HUG", "HUG"]
+                              },
+                              "clips": true,
+                              "children": [
+                                {
+                                  "name": "action",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 151,
+                                  "height": 18,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "text": "Updated server survival",
+                                  "font": ["Geist", 400, 14],
+                                  "variables": {"fills/0/color": "foreground/foreground"}
+                                }
+                              ]
+                            },
+                            {
+                              "name": "reason",
+                              "type": "TEXT",
+                              "x": 16,
+                              "y": 53,
+                              "width": 418,
+                              "height": 16,
+                              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                              "layoutAlignSelf": "STRETCH",
+                              "text": "security:{\"before\":{\"runAsUser\":null},\"after\":{\"runAsUser\":2000},\"risky\":[\"runAsUser\"]}",
+                              "font": ["JetBrains Mono", 400, 12],
+                              "variables": {"fills/0/color": "muted"}
+                            }
+                          ]
                         },
                         {
                           "id": "1:3247",
