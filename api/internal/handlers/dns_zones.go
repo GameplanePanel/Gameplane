@@ -242,12 +242,29 @@ func dnsTargetFor(req *http.Request, reg *kube.Registry, cl string) (dnsTarget, 
 	return dnsTarget{id: cl, client: c, ns: ns, secretNS: dnsSecretNamespace(ns)}, nil
 }
 
-// writeDNSErr maps a DNS error to its response. A missing DNS CRD reads as 404.
+// dnsZonesDenied reports a Kubernetes 403 on DNSZone objects. The chart grants
+// the API its DNSZone rules only with dns.enabled=true, while the DNS CRDs ship
+// with every install, so on a cluster with the DNS layer off the API's own
+// service account is refused: that is "no DNS layer", not the caller's fault.
+func dnsZonesDenied(err error) bool {
+	if !apierrors.IsForbidden(err) {
+		return false
+	}
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return false
+	}
+	d := status.Status().Details
+	return d != nil && d.Group == kube.GVRDNSZone.Group && d.Kind == kube.GVRDNSZone.Resource
+}
+
+// writeDNSErr maps a DNS error to its response. A missing DNS CRD, or a cluster
+// whose chart grants the API no DNSZone access (DNS layer off), reads as 404.
 func writeDNSErr(w http.ResponseWriter, req *http.Request, err error) {
 	switch {
 	case errors.Is(err, errDNSUnavailable):
 		httperr.WriteCode(w, req, http.StatusBadGateway, err)
-	case meta.IsNoMatchError(err):
+	case meta.IsNoMatchError(err), dnsZonesDenied(err):
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRDNSZone.GroupResource(), ""))
 	default:
 		httperr.Write(w, req, err)
