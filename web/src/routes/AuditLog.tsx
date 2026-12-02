@@ -178,7 +178,7 @@ export function AuditLogPage() {
                       <Table.Cell>
                         <div className="flex max-w-[480px] items-center gap-2">
                           <span
-                            className="truncate"
+                            className="min-w-0 truncate"
                             title={intl.formatMessage({ id: "web.routes.audit_log.method_and_path", defaultMessage: "{method} {path}", description: "Audit log: tooltip with the raw HTTP method and request path; {method} is the method, {path} the path" }, { method: e.method, path: e.path })}
                           >
                             {auditAction(e, intl)}
