@@ -1,0 +1,52 @@
+// BIND 9 configuration of the spec 046 e2e fixture (TestDNS_*), rendered by
+// dns_e2e_test.go with text/template. Two roles in one server:
+//
+//   - test.lan: RFC 2136 primary. The Gameplane rfc2136 manager writes records
+//     with dynamic updates signed by the key gp-update, and reads the zone with
+//     an AXFR signed by the same key (dns/internal/providers/rfc2136).
+//   - hosted.lan and join.lan: secondary of the Gameplane zone manager (hidden
+//     primary). It transfers each zone over the zone-dns Service, signed with gp-xfr, and
+//     accepts NOTIFY only when signed with gp-xfr (the zone manager signs each
+//     NOTIFY with the secondary's key and sends it from its pod address).
+//
+// The zone file lives on an emptyDir so named can write its journal.
+options {
+	directory "/var/cache/bind";
+	listen-on port 53 { any; };
+	listen-on-v6 { none; };
+	recursion no;
+	allow-query { any; };
+	allow-transfer { none; };
+	notify no;
+	dnssec-validation no;
+	// A secondary whose primary has no content yet retries quickly instead of
+	// the 500 s default. The SOA refresh (3600 s) stays as published, so after
+	// the first load only a NOTIFY brings changes within the test deadlines.
+	min-retry-time 10;
+	max-retry-time 30;
+};
+
+key "{{.UpdateKey}}" {
+	algorithm hmac-sha256;
+	secret "{{.UpdateSecret}}";
+};
+
+key "{{.XfrKey}}" {
+	algorithm hmac-sha256;
+	secret "{{.XfrSecret}}";
+};
+
+zone "{{.RFCZone}}" {
+	type primary;
+	file "/var/lib/bind-e2e/{{.RFCZone}}.zone";
+	allow-transfer { key {{.UpdateKey}}; };
+	update-policy { grant {{.UpdateKey}} zonesub ANY; };
+};
+
+{{range .HostedZones}}
+zone "{{.}}" {
+	type secondary;
+	primaries { {{$.ZoneManagerIP}} port 53 key {{$.XfrKey}}; };
+	allow-notify { key {{$.XfrKey}}; };
+};
+{{end}}

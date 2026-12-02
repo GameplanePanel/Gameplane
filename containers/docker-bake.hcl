@@ -1,10 +1,10 @@
 # Bake definition for the e2e images (used by .github/actions/e2e-images).
-# `docker buildx bake --load e2e` builds all ten concurrently —
+# `docker buildx bake --load e2e` builds them all concurrently —
 # compile steps are independent, so this cuts image-build wall time versus
 # sequential `docker build`s. Tags match what `make e2e-images` produces
 # and what deploy/kind/e2e.sh loads.
 group "e2e" {
-  targets = ["e2e-operator", "e2e-api", "e2e-agent", "e2e-sentinel", "e2e-capture-sidecar", "e2e-telemetry-receiver", "e2e-fakeoidc", "e2e-mcp-server", "e2e-sftp", "e2e-audit-syslog-bridge", "e2e-tunnel-frp"]
+  targets = ["e2e-operator", "e2e-api", "e2e-agent", "e2e-sentinel", "e2e-capture-sidecar", "e2e-telemetry-receiver", "e2e-fakeoidc", "e2e-mcp-server", "e2e-sftp", "e2e-audit-syslog-bridge", "e2e-tunnel-frp", "e2e-dns-hub", "e2e-dns-manager"]
 }
 
 target "e2e-operator" {
@@ -82,6 +82,20 @@ target "e2e-tunnel-frp" {
   context    = "."
   dockerfile = "tunnel/Dockerfile.frp"
   tags       = ["gameplane-test/tunnel-frp:e2e"]
+}
+
+# The DNS hub and the manager image (spec 046). Base "e2e" group so the dns
+# e2e bucket finds them loaded in the cluster.
+target "e2e-dns-hub" {
+  context    = "."
+  dockerfile = "dns/Dockerfile.hub"
+  tags       = ["gameplane-test/dns-hub:e2e"]
+}
+
+target "e2e-dns-manager" {
+  context    = "."
+  dockerfile = "dns/Dockerfile.manager"
+  tags       = ["gameplane-test/dns-manager:e2e"]
 }
 
 # The headless protocol bot the game-bot job runs inside the cluster. It is
