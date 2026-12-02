@@ -114,12 +114,12 @@ func runDNSProviderCase(t *testing.T, c dnsProviderCase) {
 		resp, body, err := admin.DoContext(context.Background(), http.MethodDelete,
 			"/dns/zones/"+zoneObj+"?keep_records=false", nil)
 		if err != nil {
-			t.Logf("disconnect %s: %v", zone, err)
+			t.Errorf("disconnect %s: %v", zone, err)
 			return
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
-			t.Logf("disconnect %s: status %d, body %s", zone, resp.StatusCode, body)
+			t.Errorf("disconnect %s: status %d, body %s", zone, resp.StatusCode, body)
 		}
 	})
 	// US2 scenario 1: Connected after the write test at the provider.

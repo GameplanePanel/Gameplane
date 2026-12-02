@@ -1006,7 +1006,7 @@ func digIn(t *testing.T, pod string, args ...string) (string, error) {
 	return envInstance.Kubectl(t.Context(), all...)
 }
 
-// answerLines returns the non-comment lines of a dig +short answer.
+// answerLines returns the non-comment, non-blank lines of dig output, sorted.
 func answerLines(out string) []string {
 	var lines []string
 	for _, line := range strings.Split(out, "\n") {
@@ -1024,15 +1024,38 @@ func (fx dnsFixture) tsigArg() string {
 	return "hmac-sha256:" + dnsXfrKey + ":" + fx.xfrSecret
 }
 
-// bindAnswer is the answer of the BIND server for name and type, sorted; nil
-// when dig could not run.
+// bindAnswer is the answer data of the BIND server for name and type, sorted,
+// as dig +short prints it. Only a NOERROR or NXDOMAIN response is an answer: a
+// SERVFAIL or REFUSED response is an error, so a server that does not serve
+// the zone never passes for an absent record.
 func (fx dnsFixture) bindAnswer(t *testing.T, qtype, name string) ([]string, error) {
 	t.Helper()
-	out, err := digIn(t, dnsProbePod, "+short", "+tcp", "+time=3", "+tries=2", "@"+fx.bindIP, name, qtype)
+	out, err := digIn(t, dnsProbePod, "+noall", "+comments", "+answer", "+tcp", "+time=3", "+tries=2", "@"+fx.bindIP, name, qtype)
 	if err != nil {
 		return nil, fmt.Errorf("dig %s %s: %w: %s", qtype, name, err, out)
 	}
-	return answerLines(out), nil
+	if status := digStatus(out); status != "NOERROR" && status != "NXDOMAIN" {
+		return nil, fmt.Errorf("dig %s %s: status %q, want NOERROR or NXDOMAIN:\n%s", qtype, name, status, out)
+	}
+	var data []string
+	for _, line := range answerLines(out) {
+		// "name ttl class type data...": keep the data, as +short does.
+		if fields := strings.Fields(line); len(fields) >= 5 {
+			data = append(data, strings.Join(fields[4:], " "))
+		}
+	}
+	slices.Sort(data)
+	return data, nil
+}
+
+// digStatus is the response status in dig's header comment, such as NOERROR.
+func digStatus(out string) string {
+	_, rest, ok := strings.Cut(out, "status: ")
+	if !ok {
+		return ""
+	}
+	status, _, _ := strings.Cut(rest, ",")
+	return strings.TrimSpace(status)
 }
 
 // waitBindAnswer waits until BIND answers exactly want (no answer when want is empty).
