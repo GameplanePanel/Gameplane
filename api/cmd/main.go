@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -183,6 +184,13 @@ func main() {
 		logger.Error("invalid --telemetry-interval (minimum 1m)", "value", cfg.telemetryInterval.String())
 		os.Exit(1)
 	}
+	// The chart's BUNDLED markers only exempt the URL of the bundled service
+	// in this namespace, so setting a marker by hand is never a plain-http
+	// opt-in for any other receiver.
+	cfg.telemetryBundled = cfg.telemetryBundled &&
+		bundledServiceURL(cfg.telemetryEndpoint, "gameplane-telemetry-receiver", cfg.namespace)
+	cfg.auditWebhookBundled = cfg.auditWebhookBundled &&
+		bundledServiceURL(cfg.auditWebhookURL, "gameplane-audit-syslog-bridge", cfg.namespace)
 	telemetryDest, err := telemetry.ResolveDestination(cfg.telemetryDisabled, cfg.telemetryEndpoint, cfg.telemetryBundled)
 	if err != nil {
 		logger.Error("resolve telemetry destination", "err", err)
@@ -903,6 +911,15 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 
 // resolveTrustedProxies derives trustedProxies from the parsed --trusted-proxies value. serve calls it right after fs.Parse.
 func (c *config) resolveTrustedProxies() { c.trustedProxies = strings.Split(c.trustedProxiesRaw, ",") }
+
+// bundledServiceURL reports whether raw is a plain-http URL to the chart's
+// bundled in-cluster Service svc in namespace ns (svc.ns.svc), the only URL a
+// GAMEPLANE_*_BUNDLED marker may exempt from the https rule.
+func bundledServiceURL(raw, svc, ns string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && u.Scheme == "http" && u.User == nil && ns != "" &&
+		u.Hostname() == svc+"."+ns+".svc"
+}
 
 // splitCommaList splits a comma-separated env value into trimmed, non-empty items.
 func splitCommaList(v string) []string {

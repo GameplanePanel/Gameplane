@@ -1059,7 +1059,11 @@ covered yet (see the end of this section). The rule covers:
 The chart's bundled audit syslog bridge and bundled telemetry receiver are
 exempt: the chart wires them itself (and sets `GAMEPLANE_AUDIT_WEBHOOK_BUNDLED`
 or `GAMEPLANE_TELEMETRY_BUNDLED`), and they stay in-cluster plain HTTP until
-the links between Gameplane's own components get TLS.
+the links between Gameplane's own components get TLS. A marker only exempts
+the bundled Service's own URL in the API's namespace
+(`gameplane-audit-syslog-bridge.<namespace>.svc`,
+`gameplane-telemetry-receiver.<namespace>.svc`), so it is not an opt-in for
+any other receiver.
 
 The rule is checked twice: by the validator that accepts the setting (the
 dashboard API, the chart render) and by the client that uses it
