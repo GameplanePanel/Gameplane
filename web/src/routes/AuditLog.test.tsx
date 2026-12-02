@@ -57,6 +57,29 @@ describe("AuditLogPage", () => {
     expect(screen.getByText("Error")).toBeInTheDocument(); // status 500
   });
 
+  it("shows the reason under the action and an SFTP chip for SFTP rows", async () => {
+    const verifyResult: AuditVerifyResult = { ok: true, checked: 100, message: "audit chain intact" };
+    const reason = 'security:{"before":{"runAsUser":null},"after":{"runAsUser":2000},"risky":["runAsUser"]}';
+    const events = [
+      event(1, { method: "PUT", path: "/servers/survival", target: "survival", reason }),
+      event(2, { method: "PUT", path: "/servers/survival/files/stream", target: "survival", source: "sftp" }),
+      event(3, { method: "DELETE", path: "/backups/b1" }),
+    ];
+
+    fetchMock.mockImplementation((url) => {
+      const u = url.toString();
+      if (u.includes("/admin/audit/verify")) return Promise.resolve(jsonRes(verifyResult));
+      return Promise.resolve(jsonRes(events));
+    });
+
+    renderWithQuery(<AuditLogPage />);
+    const reasonCell = await screen.findByText(reason);
+    expect(reasonCell).toHaveAttribute("title", reason);
+    expect(screen.getAllByText("Updated server survival")).toHaveLength(2);
+    expect(screen.getAllByText("SFTP")).toHaveLength(1);
+    expect(screen.getByText("Deleted backup")).toBeInTheDocument();
+  });
+
   it("filters rows by status class", async () => {
     const verifyResult: AuditVerifyResult = { ok: true, checked: 100, message: "audit chain intact" };
     const events = [
