@@ -124,6 +124,12 @@ with a new key.
 WinSCP and FileZilla upload to a temporary `*.filepart` name and rename the
 file when it is complete. That works.
 
+If the connection drops during an upload, nothing is saved and an existing
+file keeps its old content. Stopping an upload with Ctrl-C in the OpenSSH
+`sftp` command is different: the client closes the file normally, and the
+server cannot tell that from a finished upload, so the part already sent is
+saved. Send the file again with `put`.
+
 ## Usernames and what you see
 
 The username chooses where the session starts.

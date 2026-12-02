@@ -46,7 +46,7 @@ A user with write access to a server uploads a mod jar, edits a config file in p
 **Acceptance Scenarios**:
 
 1. **Given** write access to A, **When** the user uploads a 2 GiB file, **Then** it lands in A complete, and a client that uploads to a temporary name and renames it at the end (WinSCP default) also succeeds.
-2. **Given** write access to A, **When** an upload is interrupted, **Then** no partial file is left (an existing file keeps its old content), and when the client sends the file again the finished file matches the source. Uploads are atomic (amended 2026-11-23, valgul).
+2. **Given** write access to A, **When** an upload is interrupted (the connection is lost before the client closes the file), **Then** no partial file is left (an existing file keeps its old content), and when the client sends the file again the finished file matches the source. Uploads are atomic (amended 2026-11-23, valgul). A client that stops sending and closes the file normally (OpenSSH `sftp` on Ctrl-C) ends a complete upload as far as the protocol shows, so what it sent is kept (clarified 2026-12-01, valgul).
 3. **Given** read-only access to B, **When** the user tries to upload, rename, delete or make a folder in B, **Then** the client gets "permission denied" and B is unchanged.
 4. **Given** any user, **When** they try to create, rename or delete a top-level server folder, or reach a path outside the server's data root (`..`, symlinks, dotfiles), **Then** the request is refused.
 5. **Given** any write through SFTP, **When** an admin opens the audit log, **Then** the entry names the user, the server, the operation, the path and that it came from SFTP.
@@ -160,7 +160,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 
 - **FR-014**: The SFTP endpoint MUST support listing a folder, stat of one path, download with resume from an offset, upload, upload resume (write at an offset or append) onto a file that is already stored, overwrite, rename/move within one server, mkdir, delete of files and of empty folders, and recursive delete as the client requests it.
 - **FR-015**: The agent sidecar's file API MUST gain the operations FR-014 needs that it lacks today: stat, rename/move, read from an offset, and write at an offset or append. The new operations MUST keep the existing guarantees: rooted at the data root, no dotfiles, no symlink following, and safe against a path changing between check and use.
-- **FR-016**: An upload that fails or is cancelled MUST NOT leave a partly written file in place of an existing file of the same name.
+- **FR-016**: An upload that fails or is cancelled MUST NOT leave a partly written file in place of an existing file of the same name. An SFTP client that closes the file normally after every write succeeded has not cancelled, as far as the protocol shows: that upload completes with what was sent. Once any write has failed, the close commits nothing and an existing file keeps its old content (US2 scenario 2; clarified 2026-12-01, valgul).
 - **FR-017**: Changing file modes, owners and timestamps (`chmod`, `chown`, `utime`) MUST either be accepted as a no-op or refused consistently; it MUST NOT change ownership inside the volume.
 - **FR-018**: Transfers MUST NOT be cut off by the short per-request timeouts used for small file operations; they MUST be limited only by the file upload size limit (OD-6), the volume's free space and an idle timeout.
 - **FR-018a**: One upload size limit MUST apply to SFTP and the dashboard Files tab alike, configurable in Helm with a default of 20 GiB, and an upload that would not fit in the volume's free space MUST be refused before writing (OD-6).
@@ -191,7 +191,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 
 - **SC-001**: A user can go from "SFTP enabled" to browsing a server's files in a desktop SFTP client in under 3 minutes, following only the dashboard profile page.
 - **SC-002**: Listing the root for a user with 200 servers answers in under 2 seconds; listing a folder of 1,000 files answers in under 2 seconds.
-- **SC-003**: A 2 GiB upload and download each complete with matching checksums. A download resumes correctly after a forced disconnect at 50%; an upload cut at 50% leaves no partial file (an existing file keeps its old content), and sending it again completes with a matching checksum (amended 2026-11-23, valgul: uploads stay atomic).
+- **SC-003**: A 2 GiB upload and download each complete with matching checksums. A download resumes correctly after a forced disconnect at 50%; an upload whose connection is cut at 50% leaves no partial file (an existing file keeps its old content), and sending it again completes with a matching checksum (amended 2026-11-23, valgul: uploads stay atomic).
 - **SC-004**: In a permission test matrix (read-only, write, owner, collaborator, no access, remote cluster), 100% of operations are allowed or refused exactly as the dashboard Files tab allows or refuses them, and a code search finds no permission key tested outside the file-access check.
 - **SC-005**: 100% of SFTP changes in the test run appear in the audit log with source `sftp`.
 - **SC-006**: A revoked credential or disabled user loses an open session within 60 seconds.
