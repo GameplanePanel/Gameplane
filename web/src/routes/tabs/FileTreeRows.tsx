@@ -20,14 +20,19 @@ interface TreeProps {
 }
 
 export function FileTreeRows({ entries, ...tree }: TreeProps & {entries: FileEntry[]}) {
-  const requests:Record<string,ActionRequest>={};
-  for(const e of entries) {
-    requests["open"+e.path]=fileRequest(e.dir?"list":"read", e.path,e.dir?"directory":"file");
-    if(e.dir) requests["delete"+e.path]=fileRequest("delete",e.path,"directory");
+  const requests: Record<string, ActionRequest> = {};
+  for (const entry of entries) {
+    const kind = entry.dir ? "directory" : "file";
+    requests["list" + entry.path] = fileRequest("list", entry.path, kind);
+    if (entry.dir) requests["delete" + entry.path] = fileRequest("delete", entry.path, kind);
+    else requests["read" + entry.path] = fileRequest("read", entry.path, kind);
   }
-  const allow=useServerActionDecisions(tree.target,requests);
-  return entries.map((entry) => <FileRow key={entry.path} entry={entry} {...tree}
-    mayOpen={allow("open"+entry.path,true)} mayDelete={allow("delete"+entry.path,tree.canControl)} />);
+  const allow = useServerActionDecisions(tree.target, requests);
+  return entries.filter((entry) => allow("list" + entry.path, true)).map((entry) => (
+    <FileRow key={entry.path} entry={entry} {...tree}
+      mayOpen={entry.dir || allow("read" + entry.path, true)}
+      mayDelete={allow("delete" + entry.path, tree.canControl)} />
+  ));
 }
 
 function FileRow({ entry, mayOpen, mayDelete, ...tree }: TreeProps & {entry: FileEntry;mayOpen:boolean;mayDelete:boolean}) {
@@ -67,6 +72,6 @@ function FolderChildren({ entry, ...tree }: TreeProps & {entry: FileEntry}) {
   });
   return <ul className="ml-3 border-l border-divider">
     {children.error && <li><ErrorBanner err={children.error} /></li>}
-    <FileTreeRows entries={children.data ?? []} {...tree} />
+    <FileTreeRows entries={children.error ? [] : children.data ?? []} {...tree} />
   </ul>;
 }

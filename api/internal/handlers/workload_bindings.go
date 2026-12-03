@@ -216,10 +216,11 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 	if change.PriorScope != nil && *change.PriorScope != scopeID {
 		prior = nil
 	}
+	proposal := change
 	change.scopeImpact, err = applyScopePreview(req.Context(), tx, a, inventory, prior, change.Add,
-		[]scopeAssignee{{UserID: subject, Scope: scopeID}}, change.apply)
+		[]scopeAssignee{{UserID: subject, Scope: scopeID}}, previewOnly, change.apply)
 	if err == nil {
-		change.Preview, err = policyDigest(change)
+		change.Preview, err = scopeReview(req.Context(), tx, a.user.ID, []any{"binding", proposal}, inventory, change.scopeImpact, previewOnly, body.Preview)
 	}
 	if err != nil {
 		workloadError(w, req, err)
@@ -227,10 +228,6 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 	}
 	if previewOnly {
 		writeJSON(w, change)
-		return
-	}
-	if body.Preview == "" || body.Preview != change.Preview {
-		workloadError(w, req, errScopeChanged)
 		return
 	}
 	audit.Attribute(req.Context(), scopeID, "bindings:"+body.Operation, body.RoleName)

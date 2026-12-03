@@ -58,7 +58,12 @@ func (h serverRolesHandler) library(w http.ResponseWriter, r *http.Request) {
 		httperr.Write(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"roles": roles, "actions": serveraccess.Catalog()})
+	grants, err := db.PublishedTemplateGrants(r.Context(), h.store.DB)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"roles": roles, "actions": serveraccess.Catalog(), "templateGrants": grants})
 }
 
 // decodeAccessRequest enforces the same payload boundary for preview and save.

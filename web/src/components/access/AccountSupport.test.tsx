@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
@@ -12,8 +12,8 @@ function identity(keys:string[]) {
 }
 function support(directory:typeof alex[] = []) {
   const callbacks = {onPassword:vi.fn(),onSftp:vi.fn(),onTokens:vi.fn(),onDelete:vi.fn()};
-  renderWithQuery(<AccountSupport directory={directory} {...callbacks}/>);
-  return callbacks;
+  const {client} = renderWithQuery(<AccountSupport directory={directory} {...callbacks}/>);
+  return {...callbacks,client};
 }
 
 it("can inspect a single credential by account number without reading a profile or the directory", async () => {
@@ -73,4 +73,21 @@ it("edits contact fields, assigns only transferable roles, and rechecks both sig
   await user.type(screen.getByRole("textbox",{name:"Exact username"}),"alex");
   await user.click(screen.getByRole("button",{name:"Find account"}));
   await waitFor(()=>expect(lookup).toHaveBeenCalledWith("alex"));
+});
+
+it("shows a protected account read-only and drops cached contact fields when profile access ends", async () => {
+  const user = userEvent.setup();
+  identity(["users:profile:read","users:edit","users:disable","users:delete","users:resetPassword","userTokens:read"]);
+  server.use(http.get("/users/7/profile",()=>HttpResponse.json({...alex,editable:false,displayName:"Protected account",email:"protected@example.test",suspended:false,localCredential:true})));
+  const {client,onTokens} = support([alex]);
+  await user.click(screen.getByRole("button",{name:"alex"}));
+  await screen.findByText(/protected@example\.test/);
+  for (const name of ["Save profile","Suspend account","Delete account","Reset password"])
+    expect(screen.queryByRole("button",{name})).toBeNull();
+  await user.click(screen.getByRole("button",{name:"MCP tokens"}));
+  expect(onTokens).toHaveBeenCalledWith(expect.objectContaining({id:7,editable:false}));
+  identity(["userTokens:read"]);
+  await act(async()=>{await client.invalidateQueries({queryKey:["me"]});});
+  await waitFor(()=>expect(screen.queryByText(/protected@example\.test/)).toBeNull());
+  expect(screen.getByRole("button",{name:"MCP tokens"})).toBeEnabled();
 });

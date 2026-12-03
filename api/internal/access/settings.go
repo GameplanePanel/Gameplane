@@ -1,6 +1,7 @@
 package access
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,6 +96,46 @@ func (s Server) ValidSettingValue(section, id string, val any) bool {
 		return err == nil && slices.Contains(choices, str)
 	}
 	return false
+}
+
+// CanCopySetting checks a field that a server clone will persist under its new
+// owner. Legacy config without a verified definition retains broad source
+// read, subject to applicable holds on that exact key in either presentation.
+func (s Snapshot) CanCopySetting(ctx context.Context, srv Server, action, field string, requireView bool) bool {
+	gates := srv.Gates(ctx)
+	req := srv.Request(action, sa.Selector{Field: field}, Projection(action))
+	readable := func() bool {
+		if requireView {
+			return s.Decide(req, gates).Status == Permitted
+		}
+		return len(s.blockSources(req)) == 0
+	}
+	if action != "settings.game.view" {
+		return readable()
+	}
+	if s.SettingBlocked(srv, field, false) {
+		return false
+	}
+	if req.Selector.Definition != "" {
+		return readable()
+	}
+	if requireView && !s.HasFleet("servers:read") && !s.OwnerAuthority(gates) {
+		return false
+	}
+	for _, b := range s.blocks {
+		if (b.action != "settings.game.view" && b.action != "settings.environment.view") || (b.role != "" && !s.roles[b.role]) {
+			continue
+		}
+		if len(b.selectors) == 0 {
+			return false
+		}
+		for _, sel := range b.selectors {
+			if sel.Field == field && (b.stale || srv.Target.Template == "" || sel.Template == "" || sel.Template == srv.Target.Template) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // SettingBlocked detects a Block on another presentation of the same schema

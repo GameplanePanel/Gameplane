@@ -30,6 +30,11 @@ func TestSFTPCredentialRevocationDuties(t *testing.T) {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	admin := bindingTestAdmin(t, e.store)
+	view := sftpSelfDo(t, h, http.MethodGet, fmt.Sprintf("/%d/sftp", admin), "")
+	var projected map[string]any
+	if err := json.Unmarshal(view.Body.Bytes(), &projected); err != nil || view.Code != 200 || projected["editable"] != false {
+		t.Fatalf("protected SFTP view: %d %s", view.Code, view.Body)
+	}
 	adminKey, err := e.sessions.AddSFTPKey(t.Context(), admin, "privileged", sftpTestEd25519Line(t))
 	if err != nil {
 		t.Fatal(err)

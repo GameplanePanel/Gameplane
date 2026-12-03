@@ -146,9 +146,10 @@ func detailActions(ctx context.Context, b access.Binding) []string {
 		}
 	}
 	for _, rq := range access.PreviewRequests(b.Snapshot, b.Snapshot) {
-		if !strings.HasPrefix(rq.Action, "files.") && !(strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".view")) {
-			check(rq.Action, rq.Selector, rq.Operation)
+		if strings.HasPrefix(rq.Action, "files.") || (strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".view")) {
+			continue
 		}
+		check(rq.Action, rq.Selector, rq.Operation)
 	}
 	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement", "game", "environment"} {
 		id := "settings." + section + ".view"

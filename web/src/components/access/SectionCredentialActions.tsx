@@ -131,14 +131,27 @@ export function SectionCredentialActions({
 }
 
 function TargetActions({ target }: { target: Target }) {
-  const intl = useOptionalIntl(),
-    { data: me } = useMe(),
-    client = useQueryClient();
+  const { data: me } = useMe();
+  const section = "sink" in target ? "notifications" : "modRegistries";
+  const able = (action: string) => can(me, "config:" + section + ":" + action);
+  const replace = able("replaceCredential");
+  const remove = able("removeCredential");
+  const test = "sink" in target && able("test");
+  if (!replace && !remove && !test) return null;
+  const kind = "sink" in target ? target.sink.kind : target.registry.provider;
+  return <CredentialForm key={[kind, replace, remove, test].join("/")} target={target} replace={replace} remove={remove} test={test} />;
+}
+
+function CredentialForm({ target, replace, remove, test }: {
+  target: Target;
+  replace: boolean;
+  remove: boolean;
+  test: boolean;
+}) {
+  const intl = useOptionalIntl();
+  const client = useQueryClient();
   const [form, setForm] = useState<"replace" | "remove">(),
     [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
-  const sink = "sink" in target ? target.sink : undefined;
-  const section = sink ? "notifications" : "modRegistries";
-  const able = (action: string) => can(me, "config:" + section + ":" + action);
   const mutation = useMutation({
     mutationFn: async (op: "replace" | "remove" | "test") => {
       if ("sink" in target) {
@@ -168,10 +181,6 @@ function TargetActions({ target }: { target: Target }) {
       await client.invalidateQueries({ queryKey: ["config"] });
     },
   });
-  const replace = able("replaceCredential"),
-    remove = able("removeCredential"),
-    test = !!sink && able("test");
-  if (!replace && !remove && !test) return null;
   const begin = (op: "replace" | "remove" | undefined) => {
     mutation.reset();
     setDraft({});

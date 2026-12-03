@@ -140,6 +140,7 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	router.Use(sessions.Authenticate)
 	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg, OperatorNamespace: publicationOperatorNS}, rbac.NewFileAccess(reg, reg)))
 	MountTemplateReview(router, store, auditor)
+	MountServerRoles(router, store, auditor)
 	call := func(token, csrf, method, path string, body any, status int, out any) {
 		t.Helper()
 		raw, err := json.Marshal(body)
@@ -259,6 +260,37 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	if read.Candidate.Identity != publicationIdentity || read.Policy.LastDecision != "approve" || len(read.Policy.Permissions) != 2 {
 		t.Fatalf("verified alias did not share publication: %+v", read)
 	}
+	var library struct{ TemplateGrants []sa.Grant }
+	call(authorToken, authorCSRF, "GET", "/access/roles", nil, 403, nil)
+	call(adminToken, adminCSRF, "GET", "/access/roles", nil, 200, &library)
+	if len(library.TemplateGrants) != 2 {
+		t.Fatalf("reusable role choices: %+v", library.TemplateGrants)
+	}
+	pause := library.TemplateGrants[1]
+	if pause.TemplatePermission == nil || pause.TemplatePermission.ID != "pause" ||
+		pause.TemplatePermission.Template != publicationIdentity || len(pause.Selectors) != 1 || pause.Selectors[0].ActionID != "pause-match" {
+		t.Fatalf("published command missing its reviewed definition: %+v", pause)
+	}
+	const rolePath = "/access/roles/arena-lead"
+	roleChange := db.ServerRoleChange{Operation: "create", Name: "Arena lead"}
+	var reviewed struct{ Preview string }
+	writeRole := func() {
+		t.Helper()
+		call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 200, &reviewed)
+		call(adminToken, adminCSRF, "PUT", rolePath, struct {
+			db.ServerRoleChange
+			Preview string `json:"preview"`
+		}{roleChange, reviewed.Preview}, 200, nil)
+	}
+	wrong := pause
+	wrong.Selectors = []sa.Selector{pause.Selectors[0]}
+	wrong.Selectors[0].ActionID = "other-command"
+	roleChange.Grants = []sa.Grant{wrong}
+	call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 400, nil)
+	roleChange.Grants = []sa.Grant{pause, pause}
+	call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 400, nil)
+	roleChange.Grants = []sa.Grant{pause, {Action: pause.Action, Selectors: pause.Selectors}}
+	writeRole()
 	var copied struct {
 		Candidate sa.Candidate
 		Policy    access.Publication
@@ -283,6 +315,17 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	call(adminToken, adminCSRF, "POST", "/access/templates/renamed-release/preview?cluster=away", withdraw, 200, &preview)
 	withdraw["preview"] = preview.Preview
 	call(adminToken, adminCSRF, "PUT", alias, withdraw, 204, nil)
+	call(adminToken, adminCSRF, "GET", "/access/roles", nil, 200, &library)
+	if len(library.TemplateGrants) != 0 {
+		t.Fatal("withdrawn definitions offered to new roles")
+	}
+	call(adminToken, adminCSRF, "POST", "/access/roles/new-lead/preview", roleChange, 400, nil)
+	roleChange.Operation, roleChange.Name = "edit", "Renamed lead"
+	writeRole() // Retain a dormant selection during an unrelated edit.
+	roleChange.Grants = roleChange.Grants[1:]
+	writeRole()
+	roleChange.Grants = append(roleChange.Grants, pause)
+	call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 400, nil)
 	for _, route := range []string{alias, path} {
 		var state struct{ Policy access.Publication }
 		call(adminToken, adminCSRF, "GET", route, nil, 200, &state)

@@ -500,7 +500,7 @@ func main() {
 			registry.StaticKeys(map[string]string{"curseforge": cfg.curseforgeAPIKey}),
 		))
 		handlers.MountResourcesWithContent(p, reg, store, auditor, regSet, credentialsNS)
-		handlers.MountServerSettings(p, reg, auditor, regSet)
+		handlers.MountServerSettingsWithContent(p, reg, auditor, regSet, handlers.RegistryOptions{Home: k8s, ControlNS: credentialsNS})
 		handlers.MountFleet(p, reg, store)
 		handlers.MountNamespaces(p, reg)
 		handlers.MountPodEvents(p, reg)

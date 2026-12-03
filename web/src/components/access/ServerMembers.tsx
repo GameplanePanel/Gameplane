@@ -4,7 +4,7 @@ import { Card, Button, Input } from "@heroui/react";
 import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
-import { type Grant, describeGrant } from "@/lib/serverAccess";
+import { type Grant, describeGrant, grantKey } from "@/lib/serverAccess";
 import { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 export { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 import { GrantList } from "./GrantEditor";
@@ -43,8 +43,6 @@ interface MemberImpact {
   preview: string;
 }
 type Op = "invite" | "edit" | "remove";
-const groupKey = (g: Grant) =>
-  JSON.stringify([g.action, g.templatePermission ?? null]);
 function choices(grants: Grant[]) {
   return grants.flatMap((g) =>
     g.selectors?.length
@@ -55,7 +53,7 @@ function choices(grants: Grant[]) {
 export function groupGrants(items: Grant[]) {
   const merged = new Map<string, Grant>();
   for (const g of items) {
-    const key = groupKey(g),
+    const key = grantKey(g),
       prior = merged.get(key);
     if (!prior)
       merged.set(key, { ...g, selectors: g.selectors && [...g.selectors] });

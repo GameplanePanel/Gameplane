@@ -62,7 +62,20 @@ func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 	if _, err := store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES ('responder','users:profile:read')"); err != nil {
 		t.Fatal(err)
 	}
-	call("GET", path+"/profile", actorCookie, false, 200)
+	profileEditable := func(id int64, want bool) {
+		t.Helper()
+		path := "/users/" + strconv.FormatInt(id, 10)
+		rr := call(http.MethodGet, path+"/profile", actorCookie, false, http.StatusOK)
+		var profile map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &profile); err != nil || profile["editable"] != want {
+			t.Fatalf("editable=%v, want %v: %s", profile["editable"], want, rr.Body)
+		}
+	}
+	profileEditable(target, true)
+	admin := seedUser(t, store, "protected-admin", "admin", "password-for-admin")
+	pgBind(t, store, admin, "admin")
+	profileEditable(admin, false)
+	call(http.MethodPost, "/users/"+strconv.FormatInt(admin, 10)+"/disable", actorCookie, false, http.StatusForbidden)
 	call("GET", "/users", actorCookie, false, 403)
 	call("POST", path+"/disable", actorCookie, false, 204)
 	call("GET", "/users/me", targetCookie, false, 401)

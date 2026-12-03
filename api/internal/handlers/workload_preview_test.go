@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -9,6 +10,9 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -84,6 +88,14 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 	if !created.Future || created.Partial || len(created.Coverage) != 0 || created.Assignments != 0 {
 		t.Fatalf("invalid empty inventory: %+v", created)
 	}
+	checkCount := func(c scopeCount, n int) {
+		t.Helper()
+		if c.State != "exact" || c.Count == nil || *c.Count != n {
+			t.Fatalf("count %+v, want %d exact", c, n)
+		}
+	}
+	checkCount(created.Counts.Servers, 0)
+	checkCount(created.Counts.After.Matches, 0)
 	createServer(remote, "a", "cs2-a", "cs2")
 	createServer(remote, "b", "valheim-b", "valheim")
 	path := "/users/" + strconv.FormatInt(person, 10) + "/bindings"
@@ -98,8 +110,44 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 		return p
 	}
 	p := preview()
+	offline := true
+	remote.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(_ ktesting.Action) (bool, runtime.Object, error) {
+		if offline {
+			return true, nil, errors.New("inventory unavailable")
+		}
+		return false, nil, nil
+	})
+	unknown := preview()
+	if !unknown.Partial || unknown.Counts.Servers.State != "unknown" || unknown.Counts.Servers.Count != nil || unknown.Counts.After.Matches.State != "unknown" || len(unknown.Coverage) != 0 {
+		t.Fatalf("unavailable inventory disclosed as a verified count: %+v", unknown)
+	}
+	for _, role := range unknown.Counts.After.Roles {
+		if role.Matches.State != "unknown" || role.Matches.Count != nil {
+			t.Fatal(role)
+		}
+	}
+	offline = false
 	if p.Partial || len(p.Coverage) != 2 || len(p.Targets) != 2 {
 		t.Fatalf("initial scope coverage: %+v", p)
+	}
+	checkCount(p.Counts.Servers, 2)
+	checkCount(p.Counts.After.Matches, 2)
+	checkCount(p.Counts.NewlyVisible, 2)
+	if len(p.Counts.After.Roles) != 2 || len(p.Counts.After.Templates) != 2 {
+		t.Fatalf("missing role/template totals: %+v", p.Counts)
+	}
+	for _, role := range p.Counts.After.Roles {
+		if role.ID == referee {
+			checkCount(role.Matches, 1)
+			if role.Template != candidate.Identity || len(role.Templates) != 1 {
+				t.Fatal(role)
+			}
+		} else {
+			checkCount(role.Matches, 2)
+			if len(role.Templates) != 2 {
+				t.Fatal(role)
+			}
+		}
 	}
 	for _, c := range p.Coverage {
 		if c.Cluster != "remote" || c.Namespace != ns || !slices.Contains(c.AfterRoles, "observer") || slices.Contains(c.AfterRoles, referee) != (c.UID == "cs2-a") {
@@ -107,13 +155,24 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 		}
 	}
 	body.Preview = p.Preview
-	createServer(remote, "c", "cs2-c", "cs2")
-	if res := rawBindingRequest(t, router, "POST", path, body); res.Code != 409 {
-		t.Fatalf("accepted stale inventory: %d %s", res.Code, res.Body)
+	worlds:=remote.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	changeTemplate:=func(name string){
+		t.Helper()
+		obj,err:=worlds.Get(t.Context(),"b",metav1.GetOptions{})
+		if err!=nil{t.Fatal(err)}
+		obj.Object["spec"]=map[string]any{"templateRef":map[string]any{"name":name}}
+		if _,err=worlds.Update(t.Context(),obj,metav1.UpdateOptions{});err!=nil{t.Fatal(err)}
 	}
-	body.Preview = preview().Preview
+	changeTemplate("cs2")
+	if res:=rawBindingRequest(t,router,"POST",path,body);res.Code!=409{t.Fatalf("changed effective template accepted: %d %s",res.Code,res.Body)}
+	changeTemplate("valheim")
+	var active int
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM user_role_bindings WHERE user_id=? AND binding_kind='workload'", person).Scan(&active); err != nil || active != 0 {
+		t.Fatalf("preview persisted an assignment: %d (%v)", active, err)
+	}
+	createServer(remote, "c", "cs2-c", "cs2")
 	if res := rawBindingRequest(t, router, "POST", path, body); res.Code != 201 {
-		t.Fatalf("assignment: %d %s", res.Code, res.Body)
+		t.Fatalf("future match invalidated the reviewed inheritance rule: %d %s", res.Code, res.Body)
 	}
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants) VALUES(?,'remote',?,'b','remote-generation',?,'valheim-b','[{"action":"server.view"}]')`, person, ns, "uid-"+ns); err != nil {
 		t.Fatal(err)
@@ -137,6 +196,9 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 		t.Fatalf("missing effective view change on %s to %s", uid, after)
 	}
 	checkView("valheim-b", access.Permitted, edited.Targets)
+	checkCount(edited.Counts.After.Matches, 2)
+	checkCount(edited.Counts.NewlyVisible, 0)
+	checkCount(edited.Counts.LosingVisibility, 0)
 	for _, c := range edited.Coverage {
 		if len(c.AfterRoles) != 0 && c.UID == "valheim-b" || (c.UID != "valheim-b" && !slices.Equal(c.AfterRoles, []string{referee})) {
 			t.Fatalf("sole template match: %+v", c)
@@ -148,9 +210,10 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 	}
 	checkView("cs2-a", access.Denied, cleared.Targets)
 	checkView("cs2-c", access.Denied, cleared.Targets)
+	checkCount(cleared.Counts.After.Matches, 0)
+	checkCount(cleared.Counts.LosingVisibility, 2)
 
-	// One authoritative event for the assignment and each live edit. The
-	// stale confirmation records a 409 and contributes no successful row.
+	// One authoritative event for the assignment and each live edit.
 	readEvents := func(method, route string, count int) map[string][]policyTarget {
 		t.Helper()
 		rows, err := store.DB.QueryContext(t.Context(), `SELECT e.actor,e.reason,s.registration_uid,s.namespace_uid

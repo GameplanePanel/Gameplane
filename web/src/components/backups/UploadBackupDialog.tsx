@@ -225,7 +225,7 @@ export function UploadBackupDialog({ serverName, stagedRestore, target: explicit
 
   const phase = restore?.status?.phase;
   const uploadStatus = restore?.status?.upload;
-  const fileName = restore?.spec.upload?.fileName ?? "";
+  const fileName = restore?.spec?.upload?.fileName ?? "";
   const nothingChanged = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.nothing_changed", defaultMessage: "Nothing was changed", description: "Upload dialog: subtitle of an outcome screen saying the server was not touched" });
 
   if (upload.kind === "rejected") {
@@ -259,7 +259,7 @@ export function UploadBackupDialog({ serverName, stagedRestore, target: explicit
     );
     footer = <Button variant="ghost" onPress={close}>{cancelLabel}</Button>;
   } else if (upload.kind === "sent" || stagedRestore) {
-    const serverLabel = restore?.spec.serverRef.name ?? serverName;
+    const serverLabel = restore?.spec?.serverRef?.name ?? serverName;
     if (restoreError && !restore) {
       outcome({
         title: uploadTitle,
@@ -283,7 +283,7 @@ export function UploadBackupDialog({ serverName, stagedRestore, target: explicit
           heading: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.timed_out", defaultMessage: "Confirmation timed out", description: "Upload dialog: subtitle when the user did not confirm in time" }),
           text: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.timed_out_hint", defaultMessage: "Nothing was restored. The partial upload was deleted and the server is running as before.", description: "Upload dialog: text under the timed-out heading" }),
         });
-      } else if (restore?.spec.upload?.confirmed) {
+      } else if (restore?.spec?.upload?.confirmed) {
         outcome({
           title: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed", defaultMessage: "Restore failed", description: "Upload dialog: title of the screen shown when the restore failed after it started" }),
           subtitle: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_subtitle", defaultMessage: "Data may be partly replaced", description: "Upload dialog: subtitle saying the server's data may have been partly overwritten" }),
@@ -306,7 +306,7 @@ export function UploadBackupDialog({ serverName, stagedRestore, target: explicit
       const rows: Array<[string, string]> = isPlain
         ? [
             [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.source", defaultMessage: "Source", description: "Upload dialog: review row label for where the archive came from" }), intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.source_plain", defaultMessage: "Plain archive, no Gameplane manifest", description: "Upload dialog: review value for an archive without a Gameplane manifest" })],
-            [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.game", defaultMessage: "Game", description: "Upload dialog: review row label for the game the archive is for" }), templateLabel(restore?.spec.upload?.confirmedTemplate)],
+            [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.game", defaultMessage: "Game", description: "Upload dialog: review row label for the game the archive is for" }), templateLabel(restore?.spec?.upload?.confirmedTemplate)],
             [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.restores_onto", defaultMessage: "Restores onto", description: "Upload dialog: review row label for where the archive is written" }), intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.primary_volume", defaultMessage: "Primary data volume", description: "Upload dialog: review value, the server's main data volume" })],
           ]
         : [

@@ -972,6 +972,7 @@ export type UserRoleSource = "sso" | "sso_pending" | "manual";
 
 export interface User {
   id: number;
+  editable?: boolean;
   username: string;
   displayName: string;
   email: string;

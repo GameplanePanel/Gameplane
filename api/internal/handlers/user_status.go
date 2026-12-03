@@ -14,6 +14,23 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
 
+func accountMutationDuty(actor *auth.User) bool {
+	return panelCan(actor, "users:manage", "users:edit", "users:assignRole", "users:disable", "users:enable", "users:delete", "users:resetPassword", "userTokens:revoke", "userSftp:revokeKey", "userSftp:revokePassword")
+}
+
+func credentialEditability(req *http.Request, reader db.Reader, subject int64, result map[string]any, duties ...string) error {
+	actor := auth.UserFromContext(req.Context())
+	if !panelCan(actor, duties...) {
+		return nil
+	}
+	protected, err := userIsPrivileged(req.Context(), reader, subject)
+	if err != nil {
+		return err
+	}
+	result["editable"] = targetEditable(actor, subject, protected)
+	return nil
+}
+
 // profile returns the account-level projection needed for a help-desk change.
 func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 	if !panelCan(auth.UserFromContext(req.Context()), "users:profile:read", "users:read") {
@@ -27,9 +44,10 @@ func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 	}
 	var username, displayName, email, role string
 	var suspended, local int
+	var protected bool
 	err = h.db.DB.QueryRowContext(req.Context(), `
-		SELECT username, COALESCE(display_name, ''), COALESCE(email, ''), suspended,CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END,role FROM users WHERE id = ?`, id).
-		Scan(&username, &displayName, &email, &suspended, &local, &role)
+		SELECT username, COALESCE(display_name, ''), COALESCE(email, ''), suspended,CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END,role, `+privilegedPrimaryRole+` FROM users u WHERE id = ?`, id).
+		Scan(&username, &displayName, &email, &suspended, &local, &role, &protected)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
@@ -40,6 +58,9 @@ func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 	}
 	out := map[string]any{"id": id, "username": username, "displayName": displayName, "email": email, "suspended": suspended != 0}
 	actor := auth.UserFromContext(req.Context())
+	if accountMutationDuty(actor) {
+		out["editable"] = targetEditable(actor, id, protected)
+	}
 	if panelCan(actor, "users:assignRole", "users:manage") && panelCan(actor, "roles:read") {
 		out["primaryRole"] = role
 	}

@@ -18,8 +18,8 @@ type settingControl struct {
 // passed. Actual values go through settingDecision on preview and write.
 func describeSetting(r *http.Request, b access.Binding, section, field string, secret bool) settingControl {
 	c := settingControl{Kind: "string"}
-	switch {
-	case section == "game" || section == "environment":
+	switch section {
+	case "game", "environment":
 		kind, label, choices := b.Server.ConfigInput(section, field)
 		c.Label, c.Choices = label, choices
 		switch {
@@ -30,7 +30,7 @@ func describeSetting(r *http.Request, b access.Binding, section, field string, s
 		case kind == "int":
 			c.Kind = "numeric-string"
 		}
-	case section == "security":
+	case "security":
 		if field == "volumeOwnershipCheck" {
 			c.Choices = []string{"EveryStart", "OnlyWhenWrong"}
 		} else {

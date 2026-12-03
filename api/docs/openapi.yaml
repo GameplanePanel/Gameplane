@@ -723,7 +723,7 @@ paths:
       summary: "Read the server role library and action catalog"
       responses:
         "200":
-          description: "Live role definitions and canonical actions"
+          description: "Live role definitions, canonical actions and individually selectable published GameTemplate permissions"
           content:
             "application/json":
               schema:
@@ -735,6 +735,9 @@ paths:
                   actions:
                     type: "array"
                     items: { type: "object", additionalProperties: true }
+                  templateGrants:
+                    type: "array"
+                    items: { "$ref": "#/components/schemas/ServerGrant" }
         "403": { description: "Protected policy management requires a primary administrator" }
   '/access/roles/{id}':
     parameters:
@@ -2708,11 +2711,41 @@ paths:
       responses:
         '200':
           description: OK
-  '/servers/{name}:clone':
-    post:
+  '/servers/{name}/access/clone':
+    get:
+      summary: Preview a same-namespace clone of the current server
+      parameters:
+        - { name: newName, in: query, required: true, schema: { type: string } }
       responses:
         '200':
-          description: OK
+          description: Source visibility, copied fields and destination provisioning decision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [permitted, sourceGeneration]
+                properties:
+                  permitted: { type: boolean }
+                  sourceGeneration: { type: integer, format: int64 }
+        '404': { description: Hidden or unavailable source }
+  '/servers/{name}:clone':
+    post:
+      summary: Clone the checked source configuration into the same namespace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newName]
+              properties:
+                newName: { type: string }
+                sourceGeneration: { type: integer, format: int64 }
+      responses:
+        '200': { description: Created server with caller ownership and redacted configuration }
+        '403': { description: Insufficient source or destination authority }
+        '404': { description: Hidden or unavailable source }
+        '409': { description: Changed source or conflicting destination }
   '/servers/{name}:collaborators':
     parameters:
       -

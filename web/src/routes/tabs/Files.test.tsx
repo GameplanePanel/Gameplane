@@ -98,6 +98,56 @@ function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: 
 }
 
 describe("FilesTab", () => {
+  it("withdraws cached file names, contents and pending saves after a path-specific Block", async () => {
+    let blocked = false;
+    const writes: string[] = [];
+    const { client, unmount } = renderProjectedFiles(({ action, selector }) => {
+      if (blocked && selector.path === "server.properties") return false;
+      return ["files.list", "files.read", "files.write"].includes(action);
+    }, writes);
+    const row = await screen.findByRole("button", { name: "server.properties" });
+    fireEvent.click(row);
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, { target: { value: "pending edit" } });
+    await waitFor(() => expect(screen.getByRole("button", {name:/Save/})).toBeEnabled());
+    blocked = true;
+    await act(async () => { await client.invalidateQueries({ predicate: (q) => q.queryKey.includes("decisions") }); });
+    await waitFor(() => expect(screen.queryByTestId("monaco")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", {name:"server.properties"})).not.toBeInTheDocument();
+    expect(screen.getByRole("button", {name:"config.yaml"})).toBeInTheDocument();
+    unmount();
+    expect(writes).toEqual([]);
+  });
+
+  it("rechecks a failed upload at its original path before offering a retry", async () => {
+    let permitted = true;
+    const writes: string[] = [];
+    FakeXHR.instances = [];
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    const { client } = renderProjectedFiles(({action, selector, value}) =>
+      action === "files.list" || (action === "files.upload" && (value === "browse-targets" || (permitted && selector.path === "allowed.txt"))),
+    writes);
+    const upload = screen.getByRole("button", {name:"Upload"});
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.change(screen.getByTestId("files-upload-input"), {target:{files:[new File(["x"], "allowed.txt")]}});
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(1));
+    expect(FakeXHR.instances[0].headers["X-Gameplane-Server-UID"]).toBe("alpha-uid");
+    await act(async () => { FakeXHR.instances[0].finish(503, "offline"); });
+    const retry = await screen.findByRole("button", {name:/retry/i});
+    await waitFor(() => expect(retry).toBeEnabled());
+    permitted = false;
+    await act(async () => { await client.invalidateQueries({predicate:(q) => q.queryKey.includes("decisions")}); });
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(FakeXHR.instances).toHaveLength(1);
+    permitted = true;
+    await act(async () => { await client.invalidateQueries({predicate:(q) => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(2));
+    await act(async () => { FakeXHR.instances[1].finish(200); });
+  });
+
   it("checks all selected files before offering bulk actions and uploads", async () => {
     const writes: string[] = [];
     const checked: FileIntent[] = [];

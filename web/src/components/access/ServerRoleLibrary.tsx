@@ -34,6 +34,7 @@ export function ServerRoleLibrary() {
         key={selected.role?.id ?? "new"}
         {...selected}
         actions={query.data.actions}
+        templateGrants={query.data.templateGrants ?? []}
         onDone={() => setSelected(undefined)}
       />
     );
@@ -115,11 +116,13 @@ function RoleForm({
   role,
   operation,
   actions,
+  templateGrants,
   onDone,
 }: {
   role?: ServerRole;
   operation: RoleOperation;
   actions: ServerAction[];
+  templateGrants: Grant[];
   onDone: () => void;
 }) {
   const intl = useOptionalIntl(),
@@ -167,7 +170,7 @@ function RoleForm({
               onChange={(e) => setName(e.target.value)}
             />
           </label>
-          <GrantEditor grants={grants} actions={actions} onChange={setGrants} />
+          <GrantEditor grants={grants} actions={actions} templateGrants={templateGrants} onChange={setGrants} />
         </fieldset>
       )}
       {current && (

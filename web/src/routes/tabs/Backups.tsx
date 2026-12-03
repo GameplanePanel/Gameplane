@@ -315,7 +315,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
                 key={r.metadata.name}
                 className="flex justify-between rounded border border-border bg-surface/30 px-4 py-2 text-sm"
               >
-                <span className="font-mono">{restoreSourceName(r)}</span>
+                <span className="font-mono">{restoreSourceName(r) || r.metadata.name}</span>
                 <span className="text-foreground/60">
                   <PhaseChip phase={r.status?.phase} />
                   {r.status?.phase === "AwaitingConfirmation" && hasServerAction(access, "restores.applyExisting") && <Button size="sm" variant="outline" onPress={() => setStagedRestore(r.metadata.name)}>{intl.formatMessage({id:"web.components.backups.upload_backup_dialog.confirm",defaultMessage:"Confirm restore",description:"Upload dialog: button that confirms and starts the restore; keep it short"})}</Button>}

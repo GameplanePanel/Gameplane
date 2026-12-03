@@ -101,6 +101,12 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 	f.direct(explicit, "", sa.Grant{Action: "server.view"}, qualified("pause"), qualified("resume"))
 	for _, id := range []string{"see", "pause", "resume"} {
 		save(propose("publish-permission", id, ""))
+		if id == "pause" {
+			d := f.snap(explicit).Decide(request("pause"), gates)
+			if len(d.Grants) != 1 || d.Grants[0].Template != origin || d.Grants[0].Permission != id || d.Grants[0].Definition != defs[id] {
+				t.Fatalf("missing explicit permission provenance: %+v", d.Grants)
+			}
+		}
 		if id == "pause" && (f.snap(explicit).Decide(request("pause"), gates).Status != Permitted || f.snap(explicit).Decide(request("resume"), gates).Status == Permitted) {
 			t.Fatal("publication failed to distinguish the two explicit custom selections")
 		}

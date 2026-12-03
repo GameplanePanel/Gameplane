@@ -27,6 +27,7 @@ var errScopeRoleMissing = errors.New("workload role is unavailable")
 
 type inheritedRole struct {
 	ID       string               `json:"id"`
+	Name     string               `json:"name"`
 	Template string               `json:"templateIdentity,omitempty"`
 	Revision int64                `json:"revision"`
 	Retired  bool                 `json:"retired"`
@@ -46,8 +47,8 @@ func readInheritedRole(ctx context.Context, q db.Reader, id string) (inheritedRo
 	var r inheritedRole
 	var raw string
 	var retired int
-	err := q.QueryRowContext(ctx, `SELECT id,template_identity,revision,retired,grants
-		FROM server_access_roles WHERE id=?`, id).Scan(&r.ID, &r.Template, &r.Revision, &retired, &raw)
+	err := q.QueryRowContext(ctx, `SELECT id,name,template_identity,revision,retired,grants
+		FROM server_access_roles WHERE id=?`, id).Scan(&r.ID, &r.Name, &r.Template, &r.Revision, &retired, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errScopeRoleMissing
 	}

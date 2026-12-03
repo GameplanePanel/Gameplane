@@ -555,7 +555,7 @@ export const revokeMcpToken = (id: number) =>
 
 // GET /users/{id}/mcp-tokens (users:read) — another user's tokens.
 export const listUserMcpTokens = (userId: number) =>
-  api<{ items: McpToken[] }>(`/users/${encodeURIComponent(String(userId))}/mcp-tokens`);
+  api<{ items: McpToken[]; editable?: boolean }>(`/users/${encodeURIComponent(String(userId))}/mcp-tokens`);
 
 // DELETE /users/{id}/mcp-tokens/{tokenId} (users:manage) — 204.
 export const revokeUserMcpToken = (userId: number, tokenId: number) =>
@@ -605,6 +605,7 @@ export interface SftpSelf {
 
 // GET /users/{id}/sftp (users:manage) — another user's keys and password metadata.
 export interface SftpAdminView {
+  editable?: boolean;
   userId: number;
   username: string;
   keys: Array<Omit<SftpKey, "publicKey"> & { type: string }>;

@@ -46,15 +46,21 @@ func roleIsPrivileged(ctx context.Context, q db.Reader, role string) (bool, erro
 	return n > 0, nil
 }
 
-// userIsPrivileged reports whether any role binding of the user grants a
-// privileged permission.
+// SELECTs using this predicate alias the target users row as u.
+const privilegedPrimaryRole = `EXISTS (
+	SELECT 1 FROM user_role_bindings b JOIN role_permissions rp ON rp.role_name = b.role_name
+	WHERE b.user_id = u.id AND b.role_name = u.role AND b.binding_kind='primary'
+	  AND b.cluster='local' AND b.namespace='*'
+	  AND rp.permission IN ('*', 'users:manage', 'roles:manage', 'config:manage', 'cluster:manage')
+)`
+
+func targetEditable(actor *auth.User, id int64, protected bool) bool {
+	return actor != nil && (actor.ID == id || isFullAdmin(actor) || !protected)
+}
 func userIsPrivileged(ctx context.Context, q db.Reader, userID int64) (bool, error) {
 	var n int
 	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM user_role_bindings b JOIN users u ON u.id=b.user_id AND u.role=b.role_name
-		 JOIN role_permissions rp ON rp.role_name = b.role_name
-		 WHERE b.user_id = ? AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'
-		   AND rp.permission IN ('*', 'users:manage', 'roles:manage', 'config:manage', 'cluster:manage')`,
+		`SELECT COUNT(*) FROM users u WHERE u.id=? AND `+privilegedPrimaryRole,
 		userID).Scan(&n); err != nil {
 		return false, fmt.Errorf("check privileged user %d: %w", userID, err)
 	}

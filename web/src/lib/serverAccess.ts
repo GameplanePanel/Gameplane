@@ -60,7 +60,7 @@ export const permanentRoles = new Set([
 ]);
 export const serverRoles = {
   list: () =>
-    api<{ roles: ServerRole[]; actions: ServerAction[] }>("/access/roles", {
+    api<{ roles: ServerRole[]; actions: ServerAction[]; templateGrants?: Grant[] }>("/access/roles", {
       cluster: "local",
     }),
   preview: (id: string, body: RoleChange) =>
@@ -76,6 +76,11 @@ export const serverRoles = {
     }),
 };
 
+export function grantKey(g: Grant): string {
+  const ref = g.templatePermission;
+  return JSON.stringify([g.action, ref?.template, ref?.id, ref?.definition]);
+}
+
 export function describeGrant(grant: Grant): string {
   const selections = (grant.selectors ?? []).map((s) =>
     [s.template, s.definition, s.field ?? s.actionId ?? s.path, s.mode]
@@ -84,7 +89,7 @@ export function describeGrant(grant: Grant): string {
   );
   if (grant.templatePermission)
     selections.unshift(
-      grant.templatePermission.template + " / " + grant.templatePermission.id,
+      [grant.templatePermission.template, grant.templatePermission.id, grant.templatePermission.definition].join(" / "),
     );
   return [grant.action, ...selections].join(" · ");
 }

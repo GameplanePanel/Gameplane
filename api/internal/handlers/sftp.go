@@ -384,12 +384,12 @@ func (h *sftpAdminHandler) get(w http.ResponseWriter, req *http.Request) {
 	if found {
 		password = info
 	}
-	writeJSON(w, map[string]any{
-		"userId":   userID,
-		"username": username,
-		"keys":     out,
-		"password": password,
-	})
+	view := map[string]any{"userId": userID, "username": username, "keys": out, "password": password}
+	if err := credentialEditability(req, h.store.DB, userID, view, "users:manage", "userSftp:revokeKey", "userSftp:revokePassword"); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	writeJSON(w, view)
 }
 
 // deleteKey removes one of the user's keys and revokes the sessions that used it.

@@ -119,7 +119,11 @@ func (h settingsAccess) previewContent(r *http.Request, b access.Binding, rq acc
 			return decide(false, restart), true
 		}
 		target := &modTarget{server: b.Server.Object, template: b.Server.ContentTemplate(), cluster: b.Server.Target.Cluster, namespace: b.Server.Target.Namespace, k: k}
-		rh := registryHandler{reg: h.providers}
+		removeRetry := id == "content.packRemove" && b.Server.Object.GetAnnotations()[modpackRemoveAnnotation] != "" && modpackPhase(b.Server.Object) == modpackPhaseBackupFailed
+		if modpackChangeInProgress(b.Server.Object) && !removeRetry {
+			return decide(false, restart), true
+		}
+		rh := registryHandler{reg: h.providers, home: h.registryOptions.Home, controlNS: h.registryOptions.ControlNS}
 		_, ok = rh.admitPack(r, target, id, body.BackupFirst, rq.Operation)
 		if ok && id != "content.packRemove" {
 			prov, found := pickProvider(target.template, body.Provider)
@@ -140,7 +144,7 @@ func (h settingsAccess) previewContent(r *http.Request, b access.Binding, rq acc
 					return decide(false, restart), true
 				}
 			}
-			ok = rh.admitPackVersion(r, prov, &body, entry)
+			ok = rh.blockedReasonFor(ctx, target, prov, entry) == "" && rh.admitPackVersion(r, prov, &body, entry)
 		}
 		return decide(ok, restart), true
 	}

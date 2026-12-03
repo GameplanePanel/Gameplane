@@ -160,11 +160,13 @@ export function UsersPage() {
   const [sftpUser, setSftpUser] = useState<AccountIdentity | null>(null);
   const [tokensOf, setTokensOf] = useState<AccountIdentity | null>(null);
 
-  const { data: users = [], error } = useQuery({
+  const readDirectory = fullDirectory || can(me,"users:list");
+  const { data: directory, error } = useQuery({
     queryKey: ["users",fullDirectory ? "full":"directory"],
     queryFn: () => UsersAPI.list(),
-    enabled: fullDirectory || can(me,"users:list"),
+    enabled: readDirectory,
   });
+  const users = readDirectory && !error ? directory ?? [] : [];
   const { data: roles = [] } = useRolesQuery(can(me, "roles:read"));
 
   const counts = useMemo(
@@ -363,7 +365,7 @@ export function UsersPage() {
                           <DropdownMenu aria-label={intl.formatMessage({ id: "web.routes.users.actions_for_user", defaultMessage: "Actions for {name}", description: "Users: aria-label of the row actions menu; {name} is the username" }, { name: u.username })}>
                             <DropdownItem
                               key="edit"
-                              isDisabled={!canEditProfile&&!canAssignRole}
+                              isDisabled={u.editable === false || !canEditProfile&&!canAssignRole}
                               onPress={() => setEditing(u)}
                             >
                               <div className="flex items-center gap-2">
@@ -376,7 +378,7 @@ export function UsersPage() {
                               <div className="flex items-center gap-2">
                                 <LinkIcon className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.mcp_tokens", defaultMessage: "MCP tokens", description: "Users: row menu item that opens the dialog listing a user's MCP tokens; keep it short" })}</div>
                             </DropdownItem>
-                            {canAssignRole && canReturnToSso(u) && (
+                            {u.editable !== false && canAssignRole && canReturnToSso(u) && (
                               <DropdownItem
                                 key="return-sso"
                                 onPress={() => setReturning(u)}
@@ -395,7 +397,7 @@ export function UsersPage() {
                             </DropdownItem>
                             <DropdownItem
                               key="reset"
-                              isDisabled={u.provider==="oidc"||u.provider==="pending"||!manages&&!can(me,"users:resetPassword")}
+                              isDisabled={u.editable === false || u.provider==="oidc"||u.provider==="pending"||!manages&&!can(me,"users:resetPassword")}
                               onPress={() => setResetting(u)}
                               aria-label={u.provider === "oidc"
                                 ? intl.formatMessage({ id: "web.routes.users.reset_password_oidc_label", defaultMessage: "Reset password: Account is OIDC-managed", description: "Users: aria-label of the disabled reset-password item on an OIDC account" })
@@ -408,7 +410,7 @@ export function UsersPage() {
                               <DropdownItem
                                 key="delete"
                                 variant="danger"
-                                isDisabled={!canDeleteAccount||Boolean(me && me.id === u.id)}
+                                isDisabled={u.editable === false || !canDeleteAccount||Boolean(me && me.id === u.id)}
                                 onPress={() => setDeleting(u)}
                               >
                                 <div className="flex items-center gap-2">
@@ -524,8 +526,8 @@ export function UsersPage() {
       {sftpUser && (
         <SftpAccessDrawer
           userId={sftpUser.id}
-          canRemoveKey={manages||can(me,"userSftp:revokeKey")}
-          canRevokePassword={manages||can(me,"userSftp:revokePassword")}
+          canRemoveKey={sftpUser.editable !== false && (manages||can(me,"userSftp:revokeKey"))}
+          canRevokePassword={sftpUser.editable !== false && (manages||can(me,"userSftp:revokePassword"))}
           username={sftpUser.username}
           onClose={() => setSftpUser(null)}
         />
@@ -550,7 +552,7 @@ export function UsersPage() {
       {tokensOf && (
         <UserMcpTokensDialog
           user={tokensOf}
-          canRevoke={manages||can(me,"userTokens:revoke")}
+          canRevoke={tokensOf.editable !== false && (manages||can(me,"userTokens:revoke"))}
           onClose={() => setTokensOf(null)}
         />
       )}
@@ -609,7 +611,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
       void qc.invalidateQueries({ queryKey });
     },
   });
-  const tokens = data?.items ?? [];
+  const tokens = error ? [] : data?.items ?? [];
   // Advances once a minute so a token that expires while the dialog is open turns Expired.
   // Lazy init and the interval callback keep render pure (react-hooks/purity).
   const [now, setNow] = useState(() => Date.now());
@@ -628,7 +630,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
             </ModalHeader>
             <ModalBody className="space-y-1">
               <ErrorLine error={error} />
-              {!isPending && tokens.length === 0 && (
+              {!error && !isPending && tokens.length === 0 && (
                 <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.users.mcp_tokens_none", defaultMessage: "No MCP tokens.", description: "Users: text in the MCP tokens dialog when the user has no tokens" })}</p>
               )}
               {tokens.map((t: McpToken) => {
@@ -647,7 +649,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
                       <div>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_last_used", defaultMessage: "Last used {when}", description: "Users: MCP tokens dialog, last-used line of a token; {when} is a relative time or Never" }, { when: t.lastUsedAt ? formatRelative(t.lastUsedAt, intl) : intl.formatMessage({ id: "web.routes.users.mcp_tokens_never", defaultMessage: "never", description: "Users: MCP tokens dialog, shown after Last used when the token was never used; lower case" }) })}</div>
                     </div>
                     <div>
-                      {active && canRevoke && (
+                      {active && canRevoke && data?.editable !== false && (
                         <Button size="sm" variant="ghost" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
                           {intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoke", defaultMessage: "Revoke", description: "Users: MCP tokens dialog, button that revokes one token; keep it short" })}
                         </Button>

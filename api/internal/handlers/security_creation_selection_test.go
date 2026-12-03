@@ -69,6 +69,19 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 		}
 		return rec
 	}
+	previewClone := func(source, name string, allowed bool) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(actorCtx, http.MethodGet, "/servers/"+source+"/access/clone"+query+"&newName="+name, nil)
+		response := httptest.NewRecorder()
+		r.ServeHTTP(response, req)
+		var decision struct {
+			Permitted  bool  `json:"permitted"`
+			Generation int64 `json:"sourceGeneration"`
+		}
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &decision) != nil || decision.Permitted != allowed || decision.Generation != 4 {
+			t.Fatalf("clone preview for %s: %d %s (want permitted %t)", source, response.Code, response.Body, allowed)
+		}
+	}
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
 	for _, tc := range []struct {
 		name          string
@@ -98,8 +111,79 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 			t.Fatal(err)
 		}
 		clone := tc.name + "-clone"
-		post("/servers/"+src.GetName()+":clone", map[string]string{"newName": clone}, tc.clone)
+		previewClone(src.GetName(), clone, !tc.mixed)
+		post("/servers/"+src.GetName()+":clone", map[string]any{"newName": clone, "sourceGeneration": 4}, tc.clone)
+		if !tc.mixed {
+			post("/servers/"+src.GetName()+":clone", map[string]any{"newName": clone + "-new", "sourceGeneration": 3}, http.StatusConflict)
+			_, err := store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+				VALUES('source-field',?,'remote','remote-generation',?,?,?,?,'settings.security.view','[{"field":"runAsGroup"}]')`, user, ns, "uid-"+ns, src.GetName(), string(src.GetUID()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			previewClone(src.GetName(), clone+"-other", true)
+			post("/servers/"+src.GetName()+":clone", map[string]string{"newName": clone + "-other"}, http.StatusOK)
+			if _, err = store.DB.ExecContext(ctx, `UPDATE access_blocks SET selectors='[{"field":"volumeOwnershipCheck"}]' WHERE id='source-field'`); err != nil {
+				t.Fatal(err)
+			}
+			previewClone(src.GetName(), clone+"-hold", false)
+			post("/servers/"+src.GetName()+":clone", map[string]string{"newName": clone + "-hold"}, http.StatusForbidden)
+			if _, err = store.DB.ExecContext(ctx, `DELETE FROM access_blocks WHERE id='source-field'`); err != nil {
+				t.Fatal(err)
+			}
+		}
 		checkScopedCSIRecovery(t, store, k, user, src, post, tc.mixed)
+		if !tc.mixed {
+			// Placement and direct source reads alone do not authorize a clone.
+			const placement = "clone-placement"
+			commitScopeRole(t, roles, "create", placement, query, map[string]any{
+				"permissions": []string{"servers:create", "templates:use", "servers:security"},
+				"selections":  map[string][]string{"templates:use": {"selected-uid"}, "servers:security": {"volumeOwnershipCheck"}},
+			})
+			owner := seedUser(t, store, placement, "", "")
+			ownerPath := "/users/" + strconv.FormatInt(owner, 10) + "/bindings"
+			if response := remoteBindingRequest(t, roles, http.MethodPost, ownerPath, addBindingReq{RoleName: placement, Cluster: "remote", Namespace: ns}); response.Code != http.StatusCreated {
+				t.Fatalf("assign clone placement: %s", response.Body)
+			}
+			if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,grants)
+				VALUES(?,'remote','remote-generation',?,?,?,?,'[{"action":"server.view"},{"action":"settings.security.view","selectors":[{"field":"volumeOwnershipCheck"}]}]')`,
+				owner, ns, "uid-"+ns, src.GetName(), string(src.GetUID())); err != nil {
+				t.Fatal(err)
+			}
+			ownerPerms, err := sessions.LoadPerms(ctx, owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			originalActor := actorCtx
+			actorCtx = auth.WithUser(ctx, &auth.User{ID: owner, Username: placement, Perms: ownerPerms})
+			freshName := clone + "-owned"
+			previewClone(src.GetName(), freshName, false)
+			post("/servers/"+src.GetName()+":clone", map[string]string{"newName": freshName}, http.StatusForbidden)
+			src.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(owner, 10)})
+			if _, err = servers.Update(ctx, src, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			previewClone(src.GetName(), freshName, true)
+			post("/servers/"+src.GetName()+":clone", map[string]string{"newName": freshName}, http.StatusOK)
+			fresh, err := servers.Get(ctx, freshName, metav1.GetOptions{})
+			if err != nil || fresh.GetAnnotations()[ownerIDAnnotation] != strconv.FormatInt(owner, 10) {
+				t.Fatalf("caller ownership not stamped: %v, %v", fresh, err)
+			}
+			// The same owner cannot clone a template outside the reviewed placement.
+			otherTemplate := newTemplateObj("unselected", nil, nil)
+			otherTemplate.SetUID("other-template")
+			if _, err = k.Dynamic.Resource(kube.GVRs["templates"]).Create(ctx, otherTemplate, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if err = unstructured.SetNestedField(src.Object, "unselected", "spec", "templateRef", "name"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = servers.Update(ctx, src, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			previewClone(src.GetName(), freshName+"-other", false)
+			post("/servers/"+src.GetName()+":clone", map[string]string{"newName": freshName + "-other"}, http.StatusForbidden)
+			actorCtx = originalActor
+		}
 		cloned, err := servers.Get(ctx, clone, metav1.GetOptions{})
 		if tc.mixed {
 			if !apierrors.IsNotFound(err) {

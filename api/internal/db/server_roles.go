@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -92,6 +93,95 @@ func ServerRoles(ctx context.Context, q Reader) ([]LiveServerRole, error) {
 	return out, rows.Err()
 }
 
+// PublishedTemplateGrants lists the panel's reviewed definitions. Dispatch
+// additionally checks the effective definition on each matching installation.
+func PublishedTemplateGrants(ctx context.Context, q Reader) ([]serveraccess.Grant, error) {
+	rows, err := q.QueryContext(ctx, `SELECT template_identity,permission_id,definition,grant_json
+		FROM access_template_permissions ORDER BY template_identity,permission_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list published permissions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	grants := []serveraccess.Grant{}
+	for rows.Next() {
+		var ref serveraccess.PermissionReference
+		var raw string
+		if err := rows.Scan(&ref.Template, &ref.ID, &ref.Definition, &raw); err != nil {
+			return nil, err
+		}
+		g, err := DecodePublishedGrant(ref, raw)
+		if err != nil {
+			return nil, err
+		}
+		grants = append(grants, g)
+	}
+	return grants, rows.Err()
+}
+
+// DecodePublishedGrant restores the trusted publication identity from SQL.
+func DecodePublishedGrant(ref serveraccess.PermissionReference, raw string) (serveraccess.Grant, error) {
+	var g serveraccess.Grant
+	if err := json.Unmarshal([]byte(raw), &g); err != nil {
+		return g, fmt.Errorf("decode published permission: %w", err)
+	}
+	if g.TemplatePermission != nil {
+		return g, fmt.Errorf("nested permission reference in approval %s", ref.ID)
+	}
+	g.TemplatePermission = &ref
+	return g, serveraccess.ValidateGrant(g)
+}
+
+func validateRoleGrants(ctx context.Context, q Reader, before, grants []serveraccess.Grant) error {
+	seenActions := map[string]bool{}
+	seenPermissions := map[[2]string]bool{}
+	previous := make(map[serveraccess.PermissionReference]serveraccess.Grant)
+	for _, old := range before {
+		if old.TemplatePermission != nil {
+			previous[*old.TemplatePermission] = old
+		}
+	}
+	var approved map[serveraccess.PermissionReference]serveraccess.Grant
+	for _, g := range grants {
+		if err := serveraccess.ValidateGrant(g); err != nil {
+			return fmt.Errorf("%w: %w", ErrAccessChange, err)
+		}
+		ref := g.TemplatePermission
+		if ref == nil {
+			if seenActions[g.Action] {
+				return ErrAccessChange
+			}
+			seenActions[g.Action] = true
+			continue
+		}
+		key := [2]string{ref.Template, ref.ID}
+		if seenPermissions[key] {
+			return ErrAccessChange
+		}
+		seenPermissions[key] = true
+		// A withdrawn reference can stay dormant on an unrelated role edit.
+		if old, ok := previous[*ref]; ok && old.Action == g.Action && slices.Equal(old.Selectors, g.Selectors) {
+			continue
+		}
+		if approved == nil {
+			definitions, err := PublishedTemplateGrants(ctx, q)
+			if err != nil {
+				return err
+			}
+			approved = make(map[serveraccess.PermissionReference]serveraccess.Grant, len(definitions))
+			for _, d := range definitions {
+				approved[*d.TemplatePermission] = d
+			}
+		}
+		published, ok := approved[*ref]
+		if !ok || published.Action != g.Action || slices.ContainsFunc(g.Selectors, func(s serveraccess.Selector) bool {
+			return !published.Covers(s)
+		}) {
+			return ErrAccessChange
+		}
+	}
+	return nil
+}
+
 func roleReferences(ctx context.Context, q Reader, id string) ([]RoleReference, error) {
 	rows, err := q.QueryContext(ctx, `SELECT m.user_id,'',m.cluster,m.namespace,m.server_name,m.registration_uid,m.namespace_uid,m.server_uid
 		FROM server_access_member_roles r JOIN server_access_memberships m ON m.user_id=r.user_id
@@ -154,15 +244,11 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 			}
 		}
 		if (change.Operation == "create" && serveraccess.IsBaseRole(id)) || next.Retired ||
-			strings.TrimSpace(change.Name) == "" || len([]rune(change.Name)) > 128 || len(change.Grants) > len(serveraccess.Catalog()) {
+			strings.TrimSpace(change.Name) == "" || len([]rune(change.Name)) > 128 {
 			return impact, ErrAccessChange
 		}
-		seen := make(map[string]bool, len(change.Grants))
-		for _, g := range change.Grants {
-			if err := serveraccess.ValidateGrant(g); err != nil || seen[g.Action] {
-				return impact, fmt.Errorf("%w: invalid or duplicate grant %s", ErrAccessChange, g.Action)
-			}
-			seen[g.Action] = true
+		if err := validateRoleGrants(ctx, q, next.Grants, change.Grants); err != nil {
+			return impact, err
 		}
 		next.Name = change.Name
 		next.Grants = change.Grants

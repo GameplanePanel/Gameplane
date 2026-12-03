@@ -122,7 +122,14 @@ func (h *mcpTokenHandler) list(w http.ResponseWriter, req *http.Request, userID 
 		httperr.Write(w, req, err)
 		return
 	}
-	writeJSON(w, map[string]any{"items": items})
+	out := map[string]any{"items": items}
+	if u := auth.UserFromContext(req.Context()); u != nil && u.ID != userID {
+		if err := credentialEditability(req, h.store.DB, userID, out, "users:manage", "userTokens:revoke"); err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+	}
+	writeJSON(w, out)
 }
 
 func (h *mcpTokenHandler) createSelf(w http.ResponseWriter, req *http.Request) {

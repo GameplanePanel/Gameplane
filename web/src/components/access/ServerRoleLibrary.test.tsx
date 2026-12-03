@@ -10,6 +10,38 @@ const observer={id:"observer",name:"Observer",grants:[{action:"server.view"}],re
 const base={...observer,id:"viewer",name:"Viewer"};
 const referee={...observer,id:"referee",name:"Match referee",templateIdentity:"trusted-cs2"};
 
+it("keeps two published permissions independent of each other and their canonical action", async () => {
+  const user = userEvent.setup();
+  const grant = (id: string) => ({
+    action: "actions.run",
+    selectors: [{actionId: id, template: "trusted-cs2", definition: id + "-v1"}],
+    templatePermission: {template: "trusted-cs2", id, definition: id + "-v1"},
+  });
+  const pause = grant("pause"), resume = grant("resume"), withdrawn = grant("old");
+  const role = {...observer, grants: [pause, withdrawn]};
+  let proposed: unknown;
+  server.use(
+    http.get("/access/roles", () => HttpResponse.json({roles: [role], actions: [{id: "actions.run"}], templateGrants: [pause, resume]})),
+    http.post("/access/roles/observer/preview", async ({request}) => {
+      proposed = await request.json();
+      return HttpResponse.json({preview: "reviewed", impact: {before: role, after: role, references: [], targets: []}});
+    }),
+  );
+  renderWithQuery(<ServerRoleLibrary />);
+  await user.click(await screen.findByRole("button", {name: "Edit"}));
+  const common = screen.getByRole("checkbox", {name: "actions.run"});
+  expect(common).not.toBeChecked();
+  await user.click(common);
+  await user.click(screen.getByRole("checkbox", {name: /trusted-cs2 \/ resume/}));
+  await user.click(screen.getByRole("checkbox", {name: /trusted-cs2 \/ pause/}));
+  await user.click(screen.getByRole("checkbox", {name: /This definition is no longer published/}));
+  expect(common).toBeChecked();
+  expect(screen.getByRole("checkbox", {name: /trusted-cs2 \/ resume/})).toBeChecked();
+  await user.click(screen.getByRole("button", {name: "Preview impact"}));
+  await screen.findByRole("button", {name: "Confirm change"});
+  expect(proposed).toEqual({operation: "edit", name: role.name, grants: [{action: "actions.run"}, resume]});
+});
+
 it("saves an exact field and a named game command after previewing a new reusable role", async () => {
   const user = userEvent.setup();
   const saved = vi.fn();

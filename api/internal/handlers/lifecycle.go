@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"time"
@@ -11,11 +12,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // wipeRequestedAnnotation matches the operator's
@@ -47,6 +48,7 @@ func MountLifecycle(r chi.Router, reg *kube.Registry, auditor ...*audit.Auditor)
 	r.Post("/servers/{name}:restart", restartHandler(reg))
 	r.Post("/servers/{name}:wake", wakeHandler(reg))
 	r.Post("/servers/{name}:clone", cloneHandler(reg, firstAuditor(auditor)))
+	r.Get("/servers/{name}/access/clone", previewClone(reg))
 	r.Post("/servers/{name}:wipe-data", wipeDataHandler(reg))
 }
 
@@ -194,7 +196,8 @@ func wakeHandler(reg *kube.Registry) http.HandlerFunc {
 }
 
 type cloneReq struct {
-	NewName string `json:"newName"`
+	NewName          string `json:"newName"`
+	SourceGeneration *int64 `json:"sourceGeneration,omitempty"`
 }
 
 func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
@@ -223,45 +226,22 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		clone := src.DeepCopy()
-		clone.SetName(body.NewName)
-		clone.SetResourceVersion("")
-		clone.SetUID("")
-		unstructured.RemoveNestedField(clone.Object, "status")
-		// A clone is a brand-new object, not a copy of the source's
-		// server-managed metadata. Drop everything the apiserver/operator
-		// owns so the source's lifecycle/request annotations, finalizers,
-		// ownerReferences, and managedFields don't leak into the clone, then
-		// stamp the caller as owner (mirrors createHandler) so ownership and
-		// audit reflect who cloned rather than who owns the source.
-		clone.SetAnnotations(nil)
-		clone.SetOwnerReferences(nil)
-		clone.SetFinalizers(nil)
-		clone.SetManagedFields(nil)
-		clone.SetCreationTimestamp(metav1.Time{})
-		// A node diagnostic exception belongs to one server identity. Cloning
-		// never grants host-level diagnostic privileges to the new server.
-		unstructured.RemoveNestedField(clone.Object, "spec", "capture", "nodeDiagnostic")
-		stampOwner(clone, req)
-		if err := checkProvisionTemplate(req, k, ns, clone); err != nil {
-			workloadError(w, req, err)
+		if b, bound := access.ServerFrom(req.Context()); bound {
+			// Use the same immutable source snapshot that supplied the field decisions.
+			if src.GetUID() != b.Server.Object.GetUID() || src.GetGeneration() != b.Server.Object.GetGeneration() || !maps.Equal(src.GetAnnotations(), b.Server.Object.GetAnnotations()) {
+				http.Error(w, "source changed", http.StatusConflict)
+				return
+			}
+			src = b.Server.Object
+		}
+		if body.SourceGeneration != nil && *body.SourceGeneration != src.GetGeneration() {
+			http.Error(w, "source changed", http.StatusConflict)
 			return
 		}
 		configRules := newConfigRuleCache(k)
-		if err := configRules.validateCloneConfig(req.Context(), src, clone); err != nil {
-			httperr.WriteCode(w, req, http.StatusConflict, err)
-			return
-		}
-
-		cl := scope.RequestedCluster(req)
-		if err := validateAndProtectGameServer(req.Context(), k, cl, ns, body.NewName, clone, nil); err != nil {
-			writeSecurityRefusal(req, auditor, body.NewName, err)
-			writeServerValidationError(w, req, err)
-			return
-		}
-		if err := validateSecurityRootRule(req.Context(), reg, cl, clone, nil); err != nil {
-			writeSecurityRefusal(req, auditor, body.NewName, err)
-			writeServerValidationError(w, req, err)
+		clone, refusal := prepareClone(req, reg, k, src, body.NewName, configRules)
+		if refusal != nil {
+			refusal.write(w, req, auditor, body.NewName)
 			return
 		}
 		// A clone reads as a create: its security row has an empty before.

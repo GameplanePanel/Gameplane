@@ -658,13 +658,14 @@ filters in their granular view. The default retention window is 24 hours.
 
 A module sets default run-as ids, the filesystem group and the ownership check in
 `spec.security` of its `GameTemplate` (see [`module-authoring.md`](module-authoring.md#security-context)).
-A server owner can override these per server in `GameServer.spec.security`. An
-override never changes a running pod: the new values apply at the server's next
-start, and the dashboard shows the value as pending until then.
+A server editor with access to the relevant security fields can override these
+defaults in `GameServer.spec.security`. The new values apply at the server's next
+start. The dashboard shows the override as pending until then.
 
-**Who may override.** Writing `spec.security` needs the `servers:security`
-permission, which the admin role holds by default. A user without it gets 403 on
-create and update.
+**Who may override.** Changing an existing field requires its
+`settings.security.view` and `settings.security.edit` selectors. Creating,
+updating or cloning a server with protected overrides also requires the
+`servers:security` fleet permission for the selected fields at the destination.
 
 **The root rule.** A root value is `runAsUser` or `runAsGroup` set to `0` or to
 the image default, or `fsGroup` set to `0`. Root values are refused unless the

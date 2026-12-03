@@ -74,6 +74,7 @@ type userHandler struct {
 }
 
 type userDTO struct {
+	Editable    *bool  `json:"editable,omitempty"`
 	ID          int64  `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"displayName"`
@@ -118,7 +119,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 		         WHEN EXISTS (SELECT 1 FROM oidc_links l WHERE l.user_id = u.id) THEN 'oidc'
 		         WHEN u.pw_hash IS NOT NULL AND u.pw_hash <> ''               THEN 'local'
 		         ELSE 'pending'
-		       END AS provider
+		       END AS provider, `+privilegedPrimaryRole+`
 		FROM users u
 		ORDER BY u.id`)
 	if err != nil {
@@ -129,9 +130,14 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	out := []userDTO{}
 	for rows.Next() {
 		var u userDTO
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider); err != nil {
+		var protected bool
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider, &protected); err != nil {
 			httperr.Write(w, req, err)
 			return
+		}
+		if accountMutationDuty(actor) {
+			editable := targetEditable(actor, u.ID, protected)
+			u.Editable = &editable
 		}
 		u.CreatedAt = db.NormalizeTimestamp(u.CreatedAt)
 		out = append(out, u)

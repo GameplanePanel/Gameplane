@@ -1907,6 +1907,10 @@
     "defaultMessage": "Pause schedule",
     "description": "Pause future runs of this backup schedule"
   },
+  "web.access.permission_withdrawn": {
+    "defaultMessage": "This definition is no longer published.",
+    "description": "A saved role selection whose reviewed definition is unavailable"
+  },
   "web.access.person": {
     "defaultMessage": "Access",
     "description": "View a person's three layers of access"
@@ -1914,6 +1918,10 @@
   "web.access.prerequisites": {
     "defaultMessage": "Required views",
     "description": "Views that an action requires"
+  },
+  "web.access.raw_console_effect": {
+    "defaultMessage": "Raw console commands can change game settings and moderate players when the game accepts those commands.",
+    "description": "Access review notice when a role grants raw console input"
   },
   "web.access.preview": {
     "defaultMessage": "Preview impact",
@@ -2019,6 +2027,46 @@
     "defaultMessage": "Save profile",
     "description": "Save the selected person's ordinary contact fields"
   },
+  "web.access.scope_counts.all_games": {
+    "defaultMessage": "All future servers in this scope inherit this role.",
+    "description": "The selected server role has no game restriction."
+  },
+  "web.access.scope_counts.future_match": {
+    "defaultMessage": "Future servers inherit this role only when their effective template matches {template}.",
+    "description": "The server role requires a verified effective template identity."
+  },
+  "web.access.scope_counts.gained": {
+    "defaultMessage": "Servers newly visible to an assignee",
+    "description": "Distinct servers gaining basic visibility for at least one affected member."
+  },
+  "web.access.scope_counts.lost": {
+    "defaultMessage": "Servers losing visibility for an assignee",
+    "description": "Distinct servers losing basic visibility for at least one affected member."
+  },
+  "web.access.scope_counts.matched": {
+    "defaultMessage": "Distinct matching servers",
+    "description": "Each observed server that matches one or more selected roles is counted once."
+  },
+  "web.access.scope_counts.no_roles": {
+    "defaultMessage": "No inherited server roles",
+    "description": "An infrastructure-only definition or an absent assignment contributes no server roles."
+  },
+  "web.access.scope_counts.other_games": {
+    "defaultMessage": "Other games receive no access from this role.",
+    "description": "A template role contributes no permissions outside its declared game."
+  },
+  "web.access.scope_counts.partial": {
+    "defaultMessage": "At least {count, number}",
+    "description": "Only authorized matching servers that were verified are counted."
+  },
+  "web.access.scope_counts.servers": {
+    "defaultMessage": "Servers in the reviewed scope",
+    "description": "Authorized inventory count for the selected cluster or namespace."
+  },
+  "web.access.scope_counts.unknown": {
+    "defaultMessage": "Unknown",
+    "description": "Current server count cannot be verified."
+  },
   "web.access.scope_roles": {
     "defaultMessage": "Role definitions",
     "description": "Definitions available for a workload scope"
@@ -2074,6 +2122,10 @@
   "web.access.template": {
     "defaultMessage": "Template identity",
     "description": "Trusted template identifier qualifying a selector"
+  },
+  "web.access.template_permissions": {
+    "defaultMessage": "GameTemplate permissions",
+    "description": "Reviewed template permissions selectable in a reusable server role"
   },
   "web.access.template_review": {
     "defaultMessage": "GameTemplate permission proposals",
@@ -6094,10 +6146,6 @@
   "web.components.server.server_actions_menu.delete_server": {
     "defaultMessage": "Delete server",
     "description": "Server actions menu: destructive menu item that opens the delete server dialog; keep it short"
-  },
-  "web.components.server.server_actions_menu.requires_operator_role": {
-    "defaultMessage": "Requires operator role",
-    "description": "Server actions menu: hint shown on a disabled item when the user lacks the operator role"
   },
   "web.components.server.server_actions_menu.requires_owner_or_operator_role": {
     "defaultMessage": "Requires owner or operator role",
@@ -14099,6 +14147,10 @@
     "defaultMessage": "Saving…",
     "description": "Settings: label of the save button while the save is running"
   },
+  "web.routes.tabs.settings.scoped.choose_provider": {
+    "defaultMessage": "Select a provider",
+    "description": "Prompt before choosing the tunnel provider that will receive a credential."
+  },
   "web.routes.tabs.settings.scoped.configured": {
     "defaultMessage": "Configured",
     "description": "Server tunnel credential is present."
@@ -14118,6 +14170,10 @@
   "web.routes.tabs.settings.scoped.inherit": {
     "defaultMessage": "Use default",
     "description": "Server setting: remove the field override and use the configured default."
+  },
+  "web.routes.tabs.settings.scoped.password_set": {
+    "defaultMessage": "Password set",
+    "description": "A password setting already has a saved value. Only a replacement can be entered."
   },
   "web.routes.tabs.settings.scoped.provider": {
     "defaultMessage": "Provider",

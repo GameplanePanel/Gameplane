@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"testing"
@@ -57,6 +58,16 @@ func TestTokenAdministrationRequiresIndependentReadAndRevoke(t *testing.T) {
 	if _, err := env.store.DB.ExecContext(t.Context(), "INSERT INTO role_permissions(role_name,permission) VALUES ('token-reviewer','userTokens:revoke')"); err != nil {
 		t.Fatal(err)
 	}
+	pgBind(t, env.store, env.bob, "admin")
+	list := mcpTokenDo(t, admin, http.MethodGet, base, nil)
+	var view map[string]any
+	if err := json.Unmarshal(list.Body.Bytes(), &view); err != nil || list.Code != 200 || view["editable"] != false {
+		t.Fatalf("protected token view=%s, code=%d", list.Body, list.Code)
+	}
+	if got := revoke(); got != 403 {
+		t.Fatalf("protected revoke = %d", got)
+	}
+	pgBind(t, env.store, env.bob, "viewer")
 	if got := revoke(); got != 204 {
 		t.Fatalf("delegated revoke = %d", got)
 	}

@@ -35,10 +35,25 @@ const descriptors = defineMessages({
     defaultMessage: "Server actions",
     description: "Selectable action grants on a server",
   },
+  templatePermissions: {
+    id: "web.access.template_permissions",
+    defaultMessage: "GameTemplate permissions",
+    description: "Reviewed template permissions selectable in a reusable server role",
+  },
+  permissionWithdrawn: {
+    id: "web.access.permission_withdrawn",
+    defaultMessage: "This definition is no longer published.",
+    description: "A saved role selection whose reviewed definition is unavailable",
+  },
   prerequisites: {
     id: "web.access.prerequisites",
     defaultMessage: "Required views",
     description: "Views that an action requires",
+  },
+  rawConsoleEffect: {
+    id: "web.access.raw_console_effect",
+    defaultMessage: "Raw console commands can change game settings and moderate players when the game accepts those commands.",
+    description: "Access review notice when a role grants raw console input",
   },
   addSelector: {
     id: "web.access.add_selector",

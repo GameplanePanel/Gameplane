@@ -39,6 +39,11 @@ const messages = defineMessages({
     defaultMessage: "Use default",
     description: "Server setting: remove the field override and use the configured default.",
   },
+  passwordSet: {
+    id: "web.routes.tabs.settings.scoped.password_set",
+    defaultMessage: "Password set",
+    description: "A password setting already has a saved value. Only a replacement can be entered.",
+  },
   image: {
     id: "web.routes.tabs.settings.scoped.image",
     defaultMessage: "Use image default",
@@ -324,7 +329,7 @@ function FieldEditor({
                     kind === "security-id" && text === "image"
                       ? intl.formatMessage(messages.image)
                       : val === CONFIG_REDACTED_MARKER
-                      ? "••••••"
+                      ? intl.formatMessage(messages.passwordSet)
                       : undefined
                   }
                   onChange={(e) => change(key, e.target.value)}

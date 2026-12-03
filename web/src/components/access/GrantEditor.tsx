@@ -3,6 +3,7 @@ import { Button, Input } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import {
   describeGrant,
+  grantKey,
   type Grant,
   type Selector,
   type ServerAction,
@@ -14,7 +15,9 @@ export function GrantList({ grants }: { grants?: Grant[] | null }) {
   return grants?.length ? (
     <ul className="space-y-1 break-words font-mono text-xs">
       {grants.map((g) => (
-        <li key={g.action}>{describeGrant(g)}</li>
+        <li key={grantKey(g)}>{describeGrant(g)}
+          {g.action === "console.send" && <p className="font-sans text-muted">{intl.formatMessage(m.rawConsoleEffect)}</p>}
+        </li>
       ))}
     </ul>
   ) : (
@@ -25,16 +28,23 @@ export function GrantList({ grants }: { grants?: Grant[] | null }) {
 export function GrantEditor({
   actions,
   grants,
+  templateGrants,
   onChange,
 }: {
   actions: ServerAction[];
   grants: Grant[];
+  templateGrants?: Grant[];
   onChange: (grants: Grant[]) => void;
 }) {
   const intl = useOptionalIntl();
   const [search, setSearch] = useState("");
   function update(item: Grant) {
-    onChange(grants.map((g) => (g.action === item.action ? item : g)));
+    onChange(grants.map((g) => (grantKey(g) === grantKey(item) ? item : g)));
+  }
+  const published = new Map(templateGrants?.map(g => [grantKey(g), g]));
+  const qualified = new Map(published);
+  for (const selected of grants) {
+    if (selected.templatePermission) qualified.set(grantKey(selected), selected);
   }
   return (
     <fieldset className="space-y-2">
@@ -51,7 +61,7 @@ export function GrantEditor({
             a.id.toLowerCase().includes(search.trim().toLowerCase()),
           )
           .map((a) => {
-            const current = grants.find((g) => g.action === a.id);
+            const current = grants.find((g) => !g.templatePermission && g.action === a.id);
             const selectors = current?.selectors ?? [];
             function changeSelector(i: number, patch: Partial<Selector>) {
               if (current)
@@ -75,7 +85,7 @@ export function GrantEditor({
                       onChange(
                         e.target.checked
                           ? [...grants, { action: a.id }]
-                          : grants.filter((g) => g.action !== a.id),
+                          : grants.filter((g) => g !== current),
                       )
                     }
                   />
@@ -193,6 +203,24 @@ export function GrantEditor({
               </div>
             );
           })}
+        {templateGrants && qualified.size > 0 && (
+          <fieldset className="mt-3 space-y-2">
+            <legend className="font-medium">{intl.formatMessage(m.templatePermissions)}</legend>
+            {[...qualified].filter(([, g]) => describeGrant(g).toLowerCase().includes(search.trim().toLowerCase())).map(([key, g]) => {
+              const ref = g.templatePermission!;
+              const selected = grants.some(item => grantKey(item) === key);
+              return (
+                <label key={key} className="flex items-start gap-2 break-words font-mono text-sm">
+                  <input type="checkbox" checked={selected} onChange={e => {
+                    const others = grants.filter(item => item.templatePermission?.template !== ref.template || item.templatePermission.id !== ref.id);
+                    onChange(e.target.checked ? [...others, g] : others);
+                  }} />
+                  <span>{describeGrant(g)}{!published.has(key) && <small className="block text-muted">{intl.formatMessage(m.permissionWithdrawn)}</small>}</span>
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
       </div>
     </fieldset>
   );

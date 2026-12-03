@@ -7,7 +7,7 @@ import type { Role } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 
-export type AccountIdentity = { id: number; username: string };
+export type AccountIdentity = { id: number; username: string; editable?: boolean };
 interface Profile extends AccountIdentity {
   email: string;
   displayName: string;
@@ -51,7 +51,8 @@ export function AccountSupport({
       api<Profile>("/users/" + account!.id + "/profile", { cluster: "local" }),
     enabled: !!account && profile,
   });
-  const visible = details.data ?? account;
+  const currentProfile = profile && !details.error ? details.data : undefined;
+  const visible = currentProfile ?? account;
   return (
     <Card className="space-y-3 p-4">
       {directory.length > 0 && (
@@ -119,22 +120,22 @@ export function AccountSupport({
       {visible && (
         <section className="space-y-2">
           <strong>{visible.username}</strong>
-          {details.data && (
+          {currentProfile && (
             <p>
-              {[details.data.displayName, details.data.email]
+              {[currentProfile.displayName, currentProfile.email]
                 .filter(Boolean)
                 .join(" · ")}
             </p>
           )}
-          {details.data && (
+          {currentProfile && currentProfile.editable !== false && (
             <ProfileControls
-              key={details.data.id}
-              profile={details.data}
+              key={currentProfile.id}
+              profile={currentProfile}
               onDelete={onDelete}
             />
           )}
           <div className="flex flex-wrap gap-2">
-            {details.data?.localCredential &&
+            {currentProfile?.localCredential && currentProfile.editable !== false &&
               can(me, "users:resetPassword") && (
                 <Button size="sm" onPress={() => onPassword(visible)}>
                   {intl.formatMessage({

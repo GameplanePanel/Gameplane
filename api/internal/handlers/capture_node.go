@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -75,7 +76,12 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if !enabled {
-		if err := h.stopActiveCaptures(req.Context(), k, ns, name); err != nil {
+		target := access.Target{UID: string(gs.GetUID()), Name: name, Namespace: ns}
+		active, err := activeCapturesForDisable(req.Context(), k, target, nil, true)
+		if err == nil {
+			err = stopActiveCaptures(req.Context(), k, active)
+		}
+		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}

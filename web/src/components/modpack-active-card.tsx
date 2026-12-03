@@ -73,7 +73,7 @@ export function ModpackActiveCard({
     ? intl.formatMessage({ id: "web.components.modpack_active_card.retry_remove", defaultMessage: "Retry remove", description: "Modpack active card: button that retries removing the modpack after its backup failed" })
     : intl.formatMessage({ id: "web.components.modpack_active_card.remove", defaultMessage: "Remove", description: "Modpack active card: button that removes the active modpack" });
 
-  const tooltip = canManage ? undefined : intl.formatMessage({ id: "web.routes.tabs.modpacks.requires_operator_role", defaultMessage: "Requires operator role", description: "Modpacks: tooltip on a disabled install control for users without the operator role" });
+  const permissionHint = intl.formatMessage({ id: "web.routes.tabs.modpacks.requires_operator_role", defaultMessage: "Requires operator role", description: "Modpacks: tooltip on a disabled install control for users without the operator role" });
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4">
@@ -95,13 +95,13 @@ export function ModpackActiveCard({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span title={tooltip} tabIndex={tooltip ? 0 : undefined}>
+        <span title={canManage ? undefined : permissionHint} tabIndex={canManage ? undefined : 0}>
           <Button variant="outline" size="sm" isDisabled={actionsDisabled} onPress={onChangeVersion}>
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             {changeLabel}
           </Button>
         </span>
-        <span title={tooltip} tabIndex={tooltip ? 0 : undefined}>
+        <span title={canRemove ? undefined : permissionHint} tabIndex={canRemove ? undefined : 0}>
           <Button variant="danger" size="sm" isDisabled={!canRemove || transitional || removalBlocksActions} onPress={onRemove}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {removeLabel}

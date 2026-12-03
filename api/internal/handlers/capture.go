@@ -32,6 +32,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
@@ -473,7 +474,22 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 	// clearing the capability, reusing kube.StopNetworkCapture
 	// (kube/capture.go). That only sets the stop-requested annotation; the
 	// operator stops the sidecar and completes each capture (F-259).
-	if err := h.stopActiveCaptures(req.Context(), k, ns, name); err != nil {
+	target := access.Target{Name: name, Namespace: ns, UID: string(u.GetUID())}
+	var duty *rbac.CaptureDuty
+	if d, ok := rbac.CaptureFrom(req.Context()); ok {
+		duty = &d
+	}
+	active, err := activeCapturesForDisable(req.Context(), k, target, duty, false)
+	if errors.Is(err, errScopeDenied) {
+		if h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "capture_backend_forbidden", http.StatusForbidden) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+		}
+		return
+	}
+	if err == nil {
+		err = stopActiveCaptures(req.Context(), k, active)
+	}
+	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "stop_failed", http.StatusInternalServerError) {
 			return
 		}
@@ -509,28 +525,10 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// stopActiveCaptures requests a stop (kube.StopNetworkCapture's
-// stop-requested annotation) of every Pending/Running NetworkCapture for
-// the named server; the operator completes them asynchronously. It scans
-// live captures rather than trusting status.capture.activeCapture alone,
-// for the same eventual-consistency reason hasActiveCapture does below:
-// that status field is maintained by the operator's reconciler and can
-// lag behind the true CR state.
-func (h *captureHandler) stopActiveCaptures(ctx context.Context, k *kube.Client, ns, name string) error {
-	captures, err := k.ListNetworkCaptures(ctx, ns, name)
-	if err != nil {
-		return fmt.Errorf("list network captures for %s: %w", name, err)
-	}
+// stopActiveCaptures requests an asynchronous stop for each verified UID.
+func stopActiveCaptures(ctx context.Context, k *kube.Client, captures []kube.NetworkCapture) error {
 	for _, c := range captures {
-		if (c.Status.Phase == "" || c.Status.Phase == kube.CapturePhasePending || c.Status.Phase == kube.CapturePhaseRunning) && !permittedCapture(ctx, &c) {
-			return errScopeDenied
-		}
-	}
-	for _, c := range captures {
-		if c.Status.Phase != kube.CapturePhasePending && c.Status.Phase != kube.CapturePhaseRunning {
-			continue
-		}
-		if _, err := k.StopNetworkCapture(ctx, ns, c.Name, c.UID); err != nil {
+		if _, err := k.StopNetworkCapture(ctx, c.Namespace, c.Name, c.UID); err != nil {
 			return fmt.Errorf("stop network capture %s: %w", c.Name, err)
 		}
 	}

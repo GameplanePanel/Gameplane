@@ -2,7 +2,6 @@ package access
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -102,16 +101,10 @@ func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[st
 			s.Mismatches = append(s.Mismatches, Suspension{Permission: id, Epoch: epoch})
 			continue
 		}
-		if err := json.Unmarshal([]byte(raw), &p.grant); err != nil {
-			return nil, fmt.Errorf("decode approved permission: %w", err)
+		p.grant, err = db.DecodePublishedGrant(sa.PermissionReference{Template: t.Template, ID: id, Definition: p.definition}, raw)
+		if err != nil {
+			return nil, err
 		}
-		if err := sa.ValidateGrant(p.grant); err != nil {
-			return nil, fmt.Errorf("invalid approved permission: %w", err)
-		}
-		if p.grant.TemplatePermission != nil {
-			return nil, fmt.Errorf("nested permission reference in approval %s", id)
-		}
-		p.grant.TemplatePermission = &sa.PermissionReference{Template: t.Template, ID: id, Definition: p.definition}
 		current[id] = p
 	}
 	if err := rows.Err(); err != nil {

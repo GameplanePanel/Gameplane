@@ -285,6 +285,9 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 	stampRecovery(obj, access.RecoveryBackupUID, string(backup.GetUID()))
 	stampRecovery(obj, access.RecoverySourceUID, src.Server.Target.UID)
 	if strAt(backup, "spec", "strategy") == "volume-snapshot" {
+		if !copySettingsVisible(ctx, src, src.Server.Object, true) {
+			return false
+		}
 		_, err := k.GetServer(ctx, ns, target)
 		if !apierrors.IsNotFound(err) {
 			return false

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@heroui/react";
 import { defineMessages } from "react-intl";
-import { api } from "@/lib/api";
+import { api, APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
@@ -39,6 +39,7 @@ export function ScopedTunnelCredentials({
   const allowed = useServerActionDecisions(target, requests);
   const [provider, setProvider] = useState<keyof typeof keys | "">("");
   const [secret, setSecret] = useState("");
+  const [editVersion, setEditVersion] = useState("");
   const params = new URLSearchParams({ namespace: target.namespace ?? "", expectedUid: target.uid ?? "" });
   const path = "/servers/" + encodeURIComponent(target.name) + ":tunnel-credentials?" + params;
   const credentials = useQuery({
@@ -50,15 +51,29 @@ export function ScopedTunnelCredentials({
   });
   const save = useMutation({
     mutationFn: (mode: "replace" | "remove") =>
-      api<void>(path + "&resourceVersion=" + encodeURIComponent(resourceVersion), {
-        method: mode === "replace" ? "PUT" : "DELETE",
-        cluster: target.cluster,
-        body: mode === "replace" && provider ? { provider, values: { [keys[provider]]: secret } } : undefined,
-      }),
+      api<void>(
+        path + "&resourceVersion=" + encodeURIComponent(mode === "replace" ? editVersion : resourceVersion),
+        {
+          method: mode === "replace" ? "PUT" : "DELETE",
+          cluster: target.cluster,
+          body:
+            mode === "replace" && provider ? { provider, values: { [keys[provider]]: secret } } : undefined,
+        },
+      ),
     onSuccess: () => {
       setSecret("");
+      setProvider("");
+      setEditVersion("");
       void credentials.refetch();
       refresh();
+    },
+    onError: (err) => {
+      if (err instanceof APIError && err.status === 409) {
+        setSecret("");
+        setProvider("");
+        setEditVersion("");
+        refresh();
+      }
     },
   });
   const label = intl.formatMessage({
@@ -85,12 +100,20 @@ export function ScopedTunnelCredentials({
             <select
               value={provider}
               onChange={(e) => {
+                save.reset();
+                setEditVersion(resourceVersion);
                 setProvider(e.target.value as keyof typeof keys);
                 setSecret("");
               }}
               className="block min-h-9 rounded-md border border-border bg-surface px-2"
             >
-              <option value="" disabled>—</option>
+              <option value="" disabled>
+                {intl.formatMessage({
+                  id: "web.routes.tabs.settings.scoped.choose_provider",
+                  defaultMessage: "Select a provider",
+                  description: "Prompt before choosing the tunnel provider that will receive a credential.",
+                })}
+              </option>
               {Object.keys(keys).map((id) => (
                 <option key={id} value={id}>
                   {id}
@@ -108,7 +131,7 @@ export function ScopedTunnelCredentials({
           />
           <Button
             size="sm"
-            isDisabled={!provider || !secret || !resourceVersion || save.isPending}
+            isDisabled={!provider || !secret || !editVersion || save.isPending}
             onPress={() => save.mutate("replace")}
           >
             {intl.formatMessage({

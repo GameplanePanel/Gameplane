@@ -820,8 +820,10 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
       api<void>(withNS(`/servers/${name}`, ns), { method: "DELETE" }),
     lifecycle: (name: string, verb: LifecycleVerb, ns?: string, cluster?: string) =>
       api<void>(withNS(`/servers/${name}:${verb}`, ns), { method: "POST", cluster }),
-    clone: (name: string, newName: string, ns?: string) =>
-      api<GameServer>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: { newName } }),
+    clonePreview: (name: string, newName: string, ns?: string) =>
+      api<{permitted: boolean; sourceGeneration: number}>(withNS(`/servers/${encodeURIComponent(name)}/access/clone?newName=${encodeURIComponent(newName)}`, ns)),
+    clone: (name: string, newName: string, ns?: string, sourceGeneration?: number) =>
+      api<GameServer>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: {newName, sourceGeneration} }),
     // Suspends the server and asks the operator to wipe its data volume.
     // `confirm` must equal the server name.
     wipeData: (name: string, confirm: string, ns?: string) =>

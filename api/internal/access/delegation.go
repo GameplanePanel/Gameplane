@@ -207,6 +207,8 @@ func DelegatePreview(actor Snapshot, changes []Change) []Change {
 		}
 		for _, d := range []*Decision{&change.Before, &change.After} {
 			d.Needed = nil
+			d.Grants = slices.Clone(d.Grants)
+			d.Blocks = slices.Clone(d.Blocks)
 			for i := range d.Grants {
 				d.Grants[i] = Source{Kind: d.Grants[i].Kind}
 			}

@@ -324,7 +324,9 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		return []access.Request{{Action: "server.view", Operation: op}}, "dispatch"
 	case method == "GET" && tail == "/events":
 		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
-	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/") || tail == ":clone":
+	case method == http.MethodPost && tail == ":clone":
+		return nil, "typed"
+	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/"):
 		return nil, "fleet"
 	case strings.HasPrefix(tail, "/files/"):
 		return nil, "fleet"

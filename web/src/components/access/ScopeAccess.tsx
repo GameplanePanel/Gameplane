@@ -7,6 +7,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { DecisionChanges, type Change } from "./DecisionChanges";
 import { CredentialImpact, type IssuanceEffect } from "./CredentialImpact";
+import { ScopeCoverageTotals, type ScopeCounts } from "./ScopeCoverageTotals";
 
 interface Scope {
   cluster: string;
@@ -39,6 +40,7 @@ interface ScopeOptions {
   serverRoles: { id: string; name: string; templateIdentity?: string }[];
 }
 interface ScopeCoverage {
+  counts?: ScopeCounts;
   credentials?: IssuanceEffect[];
   coverage?: {
     cluster: string;
@@ -47,6 +49,7 @@ interface ScopeCoverage {
     uid: string;
     beforeRoleIds: string[];
     afterRoleIds: string[];
+    visibility?: {userId:number; change:Change}[];
   }[];
   targets?: {
     cluster: string;
@@ -81,6 +84,7 @@ function Coverage({ impact }: { impact: ScopeCoverage }) {
   return (
     <section className="space-y-2">
       {!!impact.credentials?.length && <CredentialImpact effects={impact.credentials}/>}
+      {impact.counts && <ScopeCoverageTotals counts={impact.counts}/>}
       {impact.targets && (
         <p>
           {intl.formatMessage(
@@ -106,6 +110,10 @@ function Coverage({ impact }: { impact: ScopeCoverage }) {
           <p>
             {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.after),detail:t.afterRoleIds?.join(", ") || intl.formatMessage(m.none)})}
           </p>
+          {t.visibility?.map(view=><div key={view.userId}>
+            <strong className="text-xs">{String(view.userId)}</strong>
+            <DecisionChanges changes={[view.change]}/>
+          </div>)}
         </div>
       ))}
       {impact.targets?.map((t) => (
@@ -131,7 +139,7 @@ function Coverage({ impact }: { impact: ScopeCoverage }) {
           })}
         </p>
       )}
-      {impact.future && (
+      {impact.future && !impact.counts && (
         <p className="text-sm text-muted">{intl.formatMessage(m.future)}</p>
       )}
     </section>

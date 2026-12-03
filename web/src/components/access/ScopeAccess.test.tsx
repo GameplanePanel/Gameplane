@@ -13,6 +13,30 @@ const scopeKeys = ["scopeRoles:read", "scopeRoles:create", "scopeRoles:edit", "s
 const coverage = {partial: true, future: true, targets: [{...scope, server: "arena", uid: "arena-uid", userId: 39, decisions: []}],
   coverage: [{...scope, server: "arena", uid: "arena-uid", beforeRoleIds: [], afterRoleIds: ["referee"]}]};
 
+it("reviews exact totals, deduplicated role and template matches, future roles and unknown visibility",async()=>{
+  fixtures();
+  const exact=(count:number)=>({state:"exact",count});
+  const matched={templateIdentity:"verified-cs2",installations:["cs2-east","cs2-west"],matches:exact(2)};
+  const summary={servers:{state:"partial",count:3},newlyVisible:{state:"unknown"},losingVisibility:exact(0),
+    before:{matches:exact(0),roles:[],templates:[]},after:{matches:{state:"partial",count:3},templates:[matched],roles:[
+      {id:"observer",name:"Match observer",matches:{state:"partial",count:3},templates:[matched]},
+      {id:"referee",name:"Match referee",templateIdentity:"verified-cs2",matches:exact(2),templates:[matched]}]}};
+  server.use(http.post("/users/39/bindings/preview",()=>HttpResponse.json({scope,add:role,...coverage,counts:summary,preview:"review"})));
+  renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games"/>);
+  const user=userEvent.setup();
+  await user.click(await screen.findByRole("button",{name:"Rebind"}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  expect(await screen.findByText(/Servers in the reviewed scope.*At least 3/)).toBeVisible();
+  expect(screen.getByText(/Servers newly visible to an assignee.*Unknown/)).toBeVisible();
+  expect(screen.getByText(/Distinct matching servers.*At least 3/)).toBeVisible();
+  expect(screen.getByText(/Match referee.*2$/)).toBeVisible();
+  expect(screen.getAllByText(/cs2-east, cs2-west.*verified-cs2.*2$/).length).toBeGreaterThan(0);
+  expect(screen.getByText("No inherited server roles")).toBeVisible();
+  expect(screen.getByText(/All future servers in this scope/)).toBeVisible();
+  expect(screen.getByText(/Future servers inherit this role only when their effective template matches verified-cs2/)).toBeVisible();
+  expect(screen.getByText(/Other games receive no access from this role/)).toBeVisible();
+});
+
 function fixtures(keys = scopeKeys) {
   server.use(
     http.get("/users/me", () => HttpResponse.json({id: 22, role: "lead", permissionsByCluster: {west: {games: keys}}})),

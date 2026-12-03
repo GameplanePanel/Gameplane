@@ -1,131 +1,298 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { resourceKey, ResourceTargetProvider } from "@/lib/resourceTarget";
 import { renderWithQuery } from "@/test/render";
 import { SettingsTab } from "../Settings";
 
-const target={name:"arena",cluster:"remote",namespace:"games",uid:"arena-uid"};
-type Control={kind:string;label?:string;choices?:string[];editable:boolean};
-type View={fields:Record<string,unknown>;controls:Record<string,Control>;securityStatus?:Record<string,unknown>};
-function mount(views: Record<string,View>, duties: string[] = [], absent=false) {
-  const writes: {path:string;method:string;body?:Record<string,unknown>;version:string|null}[]=[];
-  const previews: {action:string;value?:unknown}[]=[];
-  let configured=!absent;
-  const denied=new Set<string>();
-  vi.stubGlobal("fetch",vi.fn(async(input:string,init:RequestInit={})=>{
-    const url=new URL(input,"http://panel");
-    if(url.searchParams.get("cluster")!==target.cluster || url.searchParams.get("namespace")!==target.namespace) throw new Error("wrong scope");
-    const path=url.pathname;
-    const body=init.body ? JSON.parse(String(init.body)) : undefined;
-    if(path.endsWith("/access/preview")) {
-      expect(body.expectedUid).toBe(target.uid);
-      previews.push(...body.requests);
-      return Response.json(body.requests.map((r:{action:string;value?:unknown})=>({status:!denied.has(r.action) && (!r.action.startsWith("tunnelCredentials.") || duties.includes(r.action)) ? "permitted":"denied"})));
-    }
-    if(url.searchParams.get("expectedUid")!==target.uid) throw new Error("missing selected UID");
-    if(path.endsWith(":tunnel-credentials")) {
-      if(init.method==="GET") return Response.json({configured});
-      writes.push({path,method:init.method!,body,version:url.searchParams.get("resourceVersion")});
-      configured=init.method==="PUT";
-      return new Response(null,{status:204});
-    }
-    const section=path.split("/").at(-1)!;
-    if(!views[section]) throw new Error("unexpected unfiltered request "+path);
-    if(init.method==="PUT") writes.push({path,method:"PUT",body,version:null});
-    return Response.json({uid:target.uid,resourceVersion:"41",...views[section]});
-  }));
-  const render = renderWithQuery(<ResourceTargetProvider target={target} access={{availableActions:[...Object.keys(views).map(section=>"settings."+section+".view"),...duties],fullSettings:false,canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false}}><SettingsTab name={target.name} ns={target.namespace}/></ResourceTargetProvider>);
-  return {writes,previews,denied,client:render.client};
+const target = { name: "arena", cluster: "remote", namespace: "games", uid: "arena-uid" };
+type Control = { kind: string; label?: string; choices?: string[]; editable: boolean };
+type View = {
+  fields: Record<string, unknown>;
+  controls: Record<string, Control>;
+  securityStatus?: Record<string, unknown>;
+};
+function mount(views: Record<string, View>, duties: string[] = [], absent = false) {
+  const writes: { path: string; method: string; body?: Record<string, unknown>; version: string | null }[] =
+    [];
+  const previews: { action: string; value?: unknown }[] = [];
+  let configured = !absent;
+  let version = "41";
+  const denied = new Set<string>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input, "http://panel");
+      if (
+        url.searchParams.get("cluster") !== target.cluster ||
+        url.searchParams.get("namespace") !== target.namespace
+      )
+        throw new Error("wrong scope");
+      const path = url.pathname;
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (path.endsWith("/access/preview")) {
+        expect(body.expectedUid).toBe(target.uid);
+        previews.push(...body.requests);
+        return Response.json(
+          body.requests.map((r: { action: string; value?: unknown }) => ({
+            status:
+              !denied.has(r.action) &&
+              (!r.action.startsWith("tunnelCredentials.") || duties.includes(r.action))
+                ? "permitted"
+                : "denied",
+          })),
+        );
+      }
+      if (url.searchParams.get("expectedUid") !== target.uid) throw new Error("missing selected UID");
+      if (path.endsWith(":tunnel-credentials")) {
+        if (init.method === "GET") return Response.json({ configured });
+        writes.push({ path, method: init.method!, body, version: url.searchParams.get("resourceVersion") });
+        if (url.searchParams.get("resourceVersion") !== version) return new Response(null, { status: 409 });
+        configured = init.method === "PUT";
+        return new Response(null, { status: 204 });
+      }
+      const section = path.split("/").at(-1)!;
+      if (!views[section]) throw new Error("unexpected unfiltered request " + path);
+      if (init.method === "PUT") writes.push({ path, method: "PUT", body, version: null });
+      return Response.json({ uid: target.uid, resourceVersion: version, ...views[section] });
+    }),
+  );
+  const render = renderWithQuery(
+    <ResourceTargetProvider
+      target={target}
+      access={{
+        availableActions: [
+          ...Object.keys(views).map((section) => "settings." + section + ".view"),
+          ...duties,
+        ],
+        fullSettings: false,
+        canWrite: false,
+        canControl: false,
+        canConsole: false,
+        canDelete: false,
+        isOwner: false,
+        isCollaborator: false,
+      }}
+    >
+      <SettingsTab name={target.name} ns={target.namespace} />
+    </ResourceTargetProvider>,
+  );
+  const refetch = async (section: string, nextVersion: string) => {
+    version = nextVersion;
+    await act(async () => {
+      await render.client.invalidateQueries({ queryKey: resourceKey(target, "typed-settings", section) });
+    });
+  };
+  return { writes, previews, client: render.client, refetch };
 }
-afterEach(()=>vi.unstubAllGlobals());
-const control=(kind:string,label:string,choices?:string[]):Control=>({kind,label,choices,editable:true});
+afterEach(() => vi.unstubAllGlobals());
+const control = (kind: string, label: string, choices?: string[]): Control => ({
+  kind,
+  label,
+  choices,
+  editable: true,
+});
 
-it("edits JSON, native booleans and integers while retaining an unsaved field across section changes",async()=>{
-  const {writes}=mount({
-    lifecycle:{fields:{suspend:false,stopGracePeriodSeconds:12},controls:{suspend:control("boolean","Suspend"),stopGracePeriodSeconds:control("integer","Stop timeout")}},
-    placement:{fields:{nodeSelector:{zone:"west"}},controls:{nodeSelector:control("json","Node selector")}},
+it("withdraws a pending field edit when the field disappears on refresh", async () => {
+  const views: Record<string, View> = {
+    networking: {
+      fields: { hostname: "initial.example", address: "before" },
+      controls: { hostname: control("string", "Hostname"), address: control("string", "Address") },
+    },
+  };
+  const { writes, refetch } = mount(views);
+  const name = await screen.findByRole("textbox", { name: "Hostname" });
+  fireEvent.change(name, { target: { value: "changed.example" } });
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => expect(save).toBeEnabled());
+  views.networking = {
+    fields: { address: "refreshed" },
+    controls: { address: control("string", "Address") },
+  };
+  await refetch("networking", "42");
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Hostname" })).toBeNull());
+  expect(save).toBeDisabled();
+  fireEvent.click(save);
+  expect(writes).toHaveLength(0);
+});
+
+it("discards a conflicting tunnel replacement without sending it against a refreshed resource version", async () => {
+  const { writes, refetch } = mount(
+    {
+      networking: {
+        fields: { "tunnel.credentials": null },
+        controls: { "tunnel.credentials": { kind: "credentials", editable: false } },
+      },
+    },
+    ["tunnelCredentials.replace"],
+  );
+  const select = await screen.findByRole("combobox", { name: "Provider" });
+  fireEvent.change(select, { target: { value: "frp" } });
+  const password = screen.getByLabelText("Tunnel credentials", { selector: "input" });
+  fireEvent.change(password, { target: { value: "retired-version-key" } });
+  await refetch("networking", "42");
+  const save = screen.getByRole("button", { name: "Save credential" });
+  await userEvent.click(save);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(password).toHaveValue("");
+  expect(save).toBeDisabled();
+  expect(writes.map((w) => w.version)).toEqual(["41"]);
+  fireEvent.change(select, { target: { value: "playit" } });
+  fireEvent.change(password, { target: { value: "reviewed-again" } });
+  await userEvent.click(save);
+  await waitFor(() =>
+    expect(writes[1]).toMatchObject({
+      version: "42",
+      body: { provider: "playit", values: { secretKey: "reviewed-again" } },
+    }),
+  );
+});
+
+it("edits JSON, native booleans and integers while retaining an unsaved field across section changes", async () => {
+  const { writes } = mount({
+    lifecycle: {
+      fields: { suspend: false, stopGracePeriodSeconds: 12 },
+      controls: {
+        suspend: control("boolean", "Suspend"),
+        stopGracePeriodSeconds: control("integer", "Stop timeout"),
+      },
+    },
+    placement: {
+      fields: { nodeSelector: { zone: "west" } },
+      controls: { nodeSelector: control("json", "Node selector") },
+    },
   });
-  const save=()=>screen.getByRole("button",{name:"Save changes"});
-  const timeout=await screen.findByRole("textbox",{name:"Stop timeout"});
-  fireEvent.change(timeout,{target:{value:"invalid"}});
+  const save = () => screen.getByRole("button", { name: "Save changes" });
+  const timeout = await screen.findByRole("textbox", { name: "Stop timeout" });
+  fireEvent.change(timeout, { target: { value: "invalid" } });
   expect(save()).toBeDisabled();
-  fireEvent.change(timeout,{target:{value:"30"}});
-  fireEvent.change(screen.getByRole("combobox",{name:"Suspend"}),{target:{value:"true"}});
-  await userEvent.click(screen.getByRole("tab",{name:"Placement"}));
-  const selector=await screen.findByRole("textbox",{name:"Node selector"});
-  fireEvent.change(selector,{target:{value:"{"}});
+  fireEvent.change(timeout, { target: { value: "30" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Suspend" }), { target: { value: "true" } });
+  await userEvent.click(screen.getByRole("tab", { name: "Placement" }));
+  const selector = await screen.findByRole("textbox", { name: "Node selector" });
+  fireEvent.change(selector, { target: { value: "{" } });
   expect(save()).toBeDisabled();
-  fireEvent.change(selector,{target:{value:'{"zone":"east"}'}});
-  await waitFor(()=>expect(save()).toBeEnabled());
+  fireEvent.change(selector, { target: { value: '{"zone":"east"}' } });
+  await waitFor(() => expect(save()).toBeEnabled());
   await userEvent.click(save());
-  await waitFor(()=>expect(writes[0]?.body).toEqual({uid:target.uid,resourceVersion:"41",fields:{nodeSelector:{zone:"east"}}}));
-  await userEvent.click(screen.getByRole("tab",{name:"Lifecycle"}));
-  expect(await screen.findByRole("textbox",{name:"Stop timeout"})).toHaveValue("30");
-  await waitFor(()=>expect(save()).toBeEnabled());
+  await waitFor(() =>
+    expect(writes[0]?.body).toEqual({
+      uid: target.uid,
+      resourceVersion: "41",
+      fields: { nodeSelector: { zone: "east" } },
+    }),
+  );
+  await userEvent.click(screen.getByRole("tab", { name: "Lifecycle" }));
+  expect(await screen.findByRole("textbox", { name: "Stop timeout" })).toHaveValue("30");
+  await waitFor(() => expect(save()).toBeEnabled());
   await userEvent.click(save());
-  await waitFor(()=>expect(writes[1]?.body?.fields).toEqual({suspend:true,stopGracePeriodSeconds:30}));
+  await waitFor(() => expect(writes[1]?.body?.fields).toEqual({ suspend: true, stopGracePeriodSeconds: 30 }));
 });
 
-it("preserves module string and enum types and keeps password replacements out of preview cache keys",async()=>{
-  const {writes,previews,client}=mount({game:{
-    fields:{PLAYERS:"8",MODE:"casual",TOKEN:"__gameplane_redacted__"},
-    controls:{PLAYERS:control("numeric-string","Max players"),MODE:control("string","Mode",["casual","pro"]),TOKEN:control("password","Token")}
-  }});
-  const token=await screen.findByLabelText("Token");
-  expect(token).toHaveAttribute("type","password");
+it("preserves module string and enum types and keeps password replacements out of preview cache keys", async () => {
+  const { writes, previews, client } = mount({
+    game: {
+      fields: { PLAYERS: "8", MODE: "casual", TOKEN: "__gameplane_redacted__" },
+      controls: {
+        PLAYERS: control("numeric-string", "Max players"),
+        MODE: control("string", "Mode", ["casual", "pro"]),
+        TOKEN: control("password", "Token"),
+      },
+    },
+  });
+  const token = await screen.findByLabelText("Token");
+  expect(token).toHaveAttribute("type", "password");
   expect(token).toHaveValue("");
-  fireEvent.change(token,{target:{value:"new-private-value"}});
-  fireEvent.change(screen.getByRole("textbox",{name:"Max players"}),{target:{value:"12"}});
-  fireEvent.change(screen.getByRole("combobox",{name:"Mode"}),{target:{value:"pro"}});
-  const save=screen.getByRole("button",{name:"Save changes"});
-  await waitFor(()=>expect(save).toBeEnabled());
+  fireEvent.change(token, { target: { value: "new-private-value" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Max players" }), { target: { value: "12" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Mode" }), { target: { value: "pro" } });
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => expect(save).toBeEnabled());
   expect(JSON.stringify(previews)).not.toContain("new-private-value");
-  expect(JSON.stringify(client.getQueryCache().getAll().map(q=>q.queryKey))).not.toContain("new-private-value");
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey),
+    ),
+  ).not.toContain("new-private-value");
   await userEvent.click(save);
-  await waitFor(()=>expect(writes[0]?.body?.fields).toEqual({TOKEN:"new-private-value",PLAYERS:"12",MODE:"pro"}));
-  await waitFor(()=>expect(save).toBeDisabled());
-  await userEvent.click(screen.getByRole("button",{name:"Use default"}));
-  await waitFor(()=>expect(save).toBeEnabled());
+  await waitFor(() =>
+    expect(writes[0]?.body?.fields).toEqual({ TOKEN: "new-private-value", PLAYERS: "12", MODE: "pro" }),
+  );
+  await waitFor(() => expect(save).toBeDisabled());
+  await userEvent.click(screen.getByRole("button", { name: "Use default" }));
+  await waitFor(() => expect(save).toBeEnabled());
   await userEvent.click(save);
-  await waitFor(()=>expect(writes[1]?.body?.fields).toEqual({TOKEN:null}));
+  await waitFor(() => expect(writes[1]?.body?.fields).toEqual({ TOKEN: null }));
 });
 
-it("represents security ID overrides separately from image defaults and effective field status", async()=>{
-  const {writes}=mount({security:{
-    fields:{runAsUser:{value:1000},fsGroup:{useImageDefault:true}},
-    controls:{runAsUser:control("security-id","Run as user"),fsGroup:control("security-id","Filesystem group")},
-    securityStatus:{runAsUser:{desired:{value:1000},applied:{value:999}}}
-  }});
-  const user=await screen.findByRole("textbox",{name:"Run as user"});
+it("represents security ID overrides separately from image defaults and effective field status", async () => {
+  const { writes } = mount({
+    security: {
+      fields: { runAsUser: { value: 1000 }, fsGroup: { useImageDefault: true } },
+      controls: {
+        runAsUser: control("security-id", "Run as user"),
+        fsGroup: control("security-id", "Filesystem group"),
+      },
+      securityStatus: { runAsUser: { desired: { value: 1000 }, applied: { value: 999 } } },
+    },
+  });
+  const user = await screen.findByRole("textbox", { name: "Run as user" });
   expect(user).toHaveValue("1000");
   expect(screen.getByText(/Desired: 1000 · Applied: 999/)).toBeVisible();
-  expect(screen.getByLabelText("Filesystem group")).toHaveAttribute("placeholder","Use image default");
-  await userEvent.click(screen.getAllByRole("button",{name:"Use image default"})[0]);
-  fireEvent.change(screen.getByLabelText("Filesystem group"),{target:{value:"2000"}});
-  const save=screen.getByRole("button",{name:"Save changes"});
-  await waitFor(()=>expect(save).toBeEnabled());
+  expect(screen.getByLabelText("Filesystem group")).toHaveAttribute("placeholder", "Use image default");
+  await userEvent.click(screen.getAllByRole("button", { name: "Use image default" })[0]);
+  fireEvent.change(screen.getByLabelText("Filesystem group"), { target: { value: "2000" } });
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => expect(save).toBeEnabled());
   await userEvent.click(save);
-  await waitFor(()=>expect(writes[0]?.body?.fields).toEqual({runAsUser:{useImageDefault:true},fsGroup:{value:2000}}));
+  await waitFor(() =>
+    expect(writes[0]?.body?.fields).toEqual({
+      runAsUser: { useImageDefault: true },
+      fsGroup: { value: 2000 },
+    }),
+  );
 });
 
-it.each(["replace","remove"] as const)("separates the tunnel %s duty from its sibling and pins the mutation",async(duty)=>{
-  const {writes,previews}=mount({networking:{fields:{"tunnel.credentials":null},controls:{"tunnel.credentials":{kind:"credentials",editable:false}}}},["tunnelCredentials."+duty]);
-  expect(await screen.findByText("Configured")).toBeVisible();
-  if(duty==="replace") {
-    const save=await screen.findByRole("button",{name:"Save credential"});
-    expect(save).toBeDisabled();
-    expect(screen.queryByRole("button",{name:"Remove tunnel credentials"})).toBeNull();
-    fireEvent.change(screen.getByRole("combobox",{name:"Provider"}),{target:{value:"tailscale"}});
-    fireEvent.change(screen.getByLabelText("Tunnel credentials",{selector:"input"}),{target:{value:"new-key"}});
-    await userEvent.click(save);
-  } else {
-    const remove=await screen.findByRole("button",{name:"Remove tunnel credentials"});
-    expect(screen.queryByRole("button",{name:"Save credential"})).toBeNull();
-    await userEvent.click(remove);
-    expect(await screen.findByText("Not configured")).toBeVisible();
-  }
-  await waitFor(()=>expect(writes).toHaveLength(1));
-  expect(writes[0]).toEqual({method:duty==="replace"?"PUT":"DELETE",path:"/servers/arena:tunnel-credentials",version:"41",body:duty==="replace"?{provider:"tailscale",values:{authKey:"new-key"}}:undefined});
-  expect(JSON.stringify(previews)).not.toContain("new-key");
-});
+it.each(["replace", "remove"] as const)(
+  "separates the tunnel %s duty from its sibling and pins the mutation",
+  async (duty) => {
+    const { writes, previews } = mount(
+      {
+        networking: {
+          fields: { "tunnel.credentials": null },
+          controls: { "tunnel.credentials": { kind: "credentials", editable: false } },
+        },
+      },
+      ["tunnelCredentials." + duty],
+    );
+    expect(await screen.findByText("Configured")).toBeVisible();
+    if (duty === "replace") {
+      const save = await screen.findByRole("button", { name: "Save credential" });
+      expect(save).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Remove tunnel credentials" })).toBeNull();
+      fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), {
+        target: { value: "tailscale" },
+      });
+      fireEvent.change(screen.getByLabelText("Tunnel credentials", { selector: "input" }), {
+        target: { value: "new-key" },
+      });
+      await userEvent.click(save);
+    } else {
+      const remove = await screen.findByRole("button", { name: "Remove tunnel credentials" });
+      expect(screen.queryByRole("button", { name: "Save credential" })).toBeNull();
+      await userEvent.click(remove);
+      expect(await screen.findByText("Not configured")).toBeVisible();
+    }
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toEqual({
+      method: duty === "replace" ? "PUT" : "DELETE",
+      path: "/servers/arena:tunnel-credentials",
+      version: "41",
+      body: duty === "replace" ? { provider: "tailscale", values: { authKey: "new-key" } } : undefined,
+    });
+    expect(JSON.stringify(previews)).not.toContain("new-key");
+  },
+);

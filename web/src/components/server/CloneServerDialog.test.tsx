@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { server } from "@/test/server";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CloneServerDialog } from "./CloneServerDialog";
@@ -190,6 +192,30 @@ describe("CloneServerDialog", () => {
       { wrapper: Wrapper },
     );
     expect(screen.getByText("New name")).toBeInTheDocument();
+  });
+
+  it("enables a reviewed destination and sends the displayed source generation", async () => {
+    const { Servers } = await import("@/lib/endpoints");
+    const target = { name: "source", uid:"source-uid", namespace:"team-a", cluster:"remote" };
+    const inspected: string[] = [];
+    server.use(http.get("/servers/source/access/clone", ({request}) => {
+      const query = new URL(request.url).searchParams;
+      expect(query.get("cluster")).toBe("remote");
+      expect(query.get("namespace")).toBe("team-a");
+      expect(request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid);
+      const name = query.get("newName") ?? "";
+      inspected.push(name);
+      return HttpResponse.json({ permitted: name === "reviewed", sourceGeneration: 8 });
+    }));
+    vi.mocked(Servers.clone).mockResolvedValue({metadata:{name:"reviewed",namespace:"team-a"}} as never);
+    render(<CloneServerDialog target={target} open sourceName="source" ns="team-a" onOpenChange={() => {}} />, {wrapper:Wrapper});
+    const submit = screen.getByRole("button", {name:"Clone server"});
+    await waitFor(() => expect(inspected).toContain("source-copy"));
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox"), {target:{value:"reviewed"}});
+    await waitFor(() => expect(submit).toBeEnabled());
+    await userEvent.click(submit);
+    expect(Servers.clone).toHaveBeenCalledWith("source","reviewed","team-a",8);
   });
 
   it("accepts namespace prop", () => {

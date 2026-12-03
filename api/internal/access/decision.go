@@ -53,10 +53,13 @@ type Gates struct {
 // Source identifies a single reason for a grant or Block. Only authorized
 // administrative projections may disclose these IDs or blocked target details.
 type Source struct {
-	Kind  string `json:"kind"`
-	ID    string `json:"id"`
-	Role  string `json:"role,omitempty"`
-	Scope string `json:"scope,omitempty"`
+	Kind       string `json:"kind"`
+	ID         string `json:"id"`
+	Role       string `json:"role,omitempty"`
+	Scope      string `json:"scope,omitempty"`
+	Template   string `json:"template,omitempty"`
+	Permission string `json:"permission,omitempty"`
+	Definition string `json:"definition,omitempty"`
 }
 
 type assignment struct {
@@ -198,8 +201,13 @@ func (s Snapshot) sources(r Request) []Source {
 	for _, a := range s.allows {
 		for _, g := range a.grants {
 			if g.Action == r.Action && s.covers(g, r.Selector) {
-				out = append(out, a.source)
-				break
+				source := a.source
+				if ref := g.TemplatePermission; ref != nil {
+					source.Template, source.Permission, source.Definition = ref.Template, ref.ID, ref.Definition
+				}
+				if !slices.Contains(out, source) {
+					out = append(out, source)
+				}
 			}
 		}
 	}

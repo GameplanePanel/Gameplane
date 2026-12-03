@@ -21,11 +21,12 @@ import (
 
 // MountServerSettings registers typed field reads and writes. The middleware
 // binds the caller and the live UID; each handler still checks its selectors.
-func MountServerSettings(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, providers ...registrySet) {
-	h := settingsAccess{reg: reg, auditor: auditor}
-	if len(providers) > 0 {
-		h.providers = providers[0]
-	}
+func MountServerSettings(r chi.Router, reg *kube.Registry, auditor *audit.Auditor) {
+	MountServerSettingsWithContent(r, reg, auditor, nil, RegistryOptions{})
+}
+
+func MountServerSettingsWithContent(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, providers registrySet, opts RegistryOptions) {
+	h := settingsAccess{reg: reg, auditor: auditor, providers: providers, registryOptions: opts}
 	r.Get("/servers/{name}/settings/{section}", h.get)
 	r.Put("/servers/{name}/settings/{section}", h.put)
 	r.Post("/servers/{name}/access/preview", h.preview)
@@ -34,9 +35,10 @@ func MountServerSettings(r chi.Router, reg *kube.Registry, auditor *audit.Audito
 }
 
 type settingsAccess struct {
-	providers registrySet
-	reg       *kube.Registry
-	auditor   *audit.Auditor
+	providers       registrySet
+	registryOptions RegistryOptions
+	reg             *kube.Registry
+	auditor         *audit.Auditor
 }
 type sectionData struct {
 	UID             string                    `json:"uid"`

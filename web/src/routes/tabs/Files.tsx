@@ -145,6 +145,11 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const uploadsRef = useRef<UploadItem[]>([]);
   const uploadIdRef = useRef(0);
   const uploadControllers = useRef(new Map<number, AbortController>());
+  const failedIntents = Object.fromEntries(uploads.filter((item) => item.status === "failed").map((item) => [
+    String(item.id), fileRequest("upload", joinPath(item.dir, item.file.name), item.existingFile ? "file" : "new"),
+  ]));
+  const retryDecision = useServerActionDecisions(resourceTarget, failedIntents);
+  const canRetry = (id: number) => retryDecision(String(id), canControl);
 
   const dirty = serverContent !== null && editorValue !== serverContent;
 
@@ -338,7 +343,10 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   }, []);
 
   function enqueueUploads(files: File[]) {
-    const items: UploadItem[] = files.map((file) => ({ id: ++uploadIdRef.current, file, dir: cwd, status: "waiting", loaded: 0 }));
+    const items: UploadItem[] = files.map((file) => ({
+      id: ++uploadIdRef.current, file, dir: cwd, status: "waiting", loaded: 0,
+      existingFile: entries?.some((entry) => entry.path === joinPath(cwd, file.name) && !entry.dir),
+    }));
     // A new batch replaces the finished rows; cancelled rows stay until then.
     setUploads((current) => [...current.filter((item) => item.status !== "done" && item.status !== "cancelled"), ...items]);
     pumpUploads();
@@ -386,6 +394,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   }
 
   function retryUpload(id: number) {
+    if (!canRetry(id)) return;
     setUploads((current) => current.map((item) => (item.id === id && item.status === "failed" ? { ...item, status: "waiting", loaded: 0, error: undefined } : item)));
     pumpUploads();
   }
@@ -595,6 +604,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
           onCancel={cancelUpload}
           onCancelAll={cancelAllUploads}
           onRetry={retryUpload}
+          canRetry={canRetry}
         />
       )}
 

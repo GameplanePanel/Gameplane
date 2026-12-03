@@ -206,11 +206,12 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 		return
 	}
 	change, err := prepareScopeRole(ctx, tx, actor, scopeID, body, checked, assignments)
+	proposal := change
 	if err == nil {
-		change.scopeImpact, err = applyScopePreview(ctx, tx, actor, inventory, change.Before, change.After, assignments, change.apply)
+		change.scopeImpact, err = applyScopePreview(ctx, tx, actor, inventory, change.Before, change.After, assignments, previewOnly, change.apply)
 	}
 	if err == nil {
-		change.Preview, err = policyDigest(change)
+		change.Preview, err = scopeReview(ctx, tx, actor.user.ID, []any{"role", proposal, assignments}, inventory, change.scopeImpact, previewOnly, body.Preview)
 	}
 	if err != nil {
 		workloadError(w, req, err)
@@ -218,10 +219,6 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 	}
 	if previewOnly {
 		writeJSON(w, change)
-		return
-	}
-	if body.Preview == "" || body.Preview != change.Preview {
-		workloadError(w, req, errScopeChanged)
 		return
 	}
 	status := http.StatusOK

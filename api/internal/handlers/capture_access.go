@@ -20,6 +20,36 @@ func permittedCapture(ctx context.Context, nc *kube.NetworkCapture) bool {
 	return ok && d.Allows(b.Server.Target, nc)
 }
 
+// activeCapturesForDisable preflights every child before any stop request.
+// Revoking the host exception affects only workers owned by this server UID.
+func activeCapturesForDisable(ctx context.Context, k *kube.Client, target access.Target, duty *rbac.CaptureDuty, nodeOnly bool) ([]kube.NetworkCapture, error) {
+	captures, err := k.ListNetworkCaptures(ctx, target.Namespace, target.Name)
+	if err != nil {
+		return nil, err
+	}
+	active := captures[:0]
+	anyBackend := rbac.CaptureDuty{Node: true, Server: true}
+	nodeBackend := rbac.CaptureDuty{Node: true}
+	for _, c := range captures {
+		if c.Status.Phase != "" && c.Status.Phase != kube.CapturePhasePending && c.Status.Phase != kube.CapturePhaseRunning {
+			continue
+		}
+		if nodeOnly && !nodeBackend.Allows(target, &c) {
+			continue
+		}
+		if duty != nil {
+			if !anyBackend.Allows(target, &c) {
+				continue
+			}
+			if !duty.Allows(target, &c) {
+				return nil, errScopeDenied
+			}
+		}
+		active = append(active, c)
+	}
+	return active, nil
+}
+
 func captureWorkloadBackend(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) (string, bool) {
 	d, checked := rbac.CaptureFrom(ctx)
 	if !checked {
@@ -83,6 +113,13 @@ func workloadCaptureControls(ctx context.Context, k *kube.Client, u *auth.User, 
 		c.Enabled = &enabled
 	}
 	c.Enable, c.Disable, c.Start = allows(duty("enable")), allows(duty("disable")), allows(duty("start"))
+	if c.Disable && c.Enabled != nil && *c.Enabled {
+		disable := duty("disable")
+		if disable.Server != disable.Node {
+			_, err := activeCapturesForDisable(ctx, k, t, &disable, false)
+			c.Disable = err == nil
+		}
+	}
 	return c
 }
 
