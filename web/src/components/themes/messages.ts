@@ -71,6 +71,7 @@ export const themePreviewBannerMessages = defineMessages({
 
 export const installedThemesMessages = defineMessages({
   title: { id: "web.components.themes.installed_themes_card.title", defaultMessage: "Installed themes", description: "Settings theme: heading of the installed themes card" },
+  none: { id: "web.components.themes.installed_themes_card.none", defaultMessage: "No themes installed yet", description: "Settings theme: summary of the installed themes card when the user has installed none" },
   installedCount: { id: "web.components.themes.installed_themes_card.installed_count", defaultMessage: "{count, plural, one {# theme installed} other {# themes installed}}", description: "Settings theme: summary of installed themes" },
   updateCount: { id: "web.components.themes.installed_themes_card.update_count", defaultMessage: "{count, plural, one {# update available} other {# updates available}}", description: "Settings theme: summary of installed themes with an update" },
   removedCount: { id: "web.components.themes.installed_themes_card.removed_count", defaultMessage: "{count, plural, one {# source removed} other {# sources removed}}", description: "Settings theme: summary of installed themes whose source was removed" },

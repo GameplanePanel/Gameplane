@@ -1,7 +1,8 @@
 // Installed themes card on the Theme settings page (spec 043, T038, design
 // 385085606-1). Lists the themes the signed-in user installed from the
-// catalog, with Update and Remove actions. Rendered only when the user has
-// at least one installed theme; the parent owns the mutations and dialogs.
+// catalog, with Update and Remove actions. Rendered once the installed list
+// has loaded, also when it is empty (design 1195196220-1): its Browse themes
+// button is the way into the catalog. The parent owns the mutations and dialogs.
 import { Button, Card, Chip } from "@heroui/react";
 import { Link } from "@tanstack/react-router";
 import { Search } from "lucide-react";
@@ -32,13 +33,15 @@ export function InstalledThemesCard({ installed, busy, onUpdate, onRemove }: Ins
       <Card.Content className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-muted" data-testid="installed-themes-summary">
-            {[
-              formatThemeMessage(intl, M.installedCount, { count: String(installed.length) }),
-              updates > 0 ? formatThemeMessage(intl, M.updateCount, { count: String(updates) }) : null,
-              removed > 0 ? formatThemeMessage(intl, M.removedCount, { count: String(removed) }) : null,
-            ]
-              .filter((part): part is string => part !== null)
-              .join(" · ")}
+            {installed.length === 0
+              ? intl.formatMessage(M.none)
+              : [
+                  formatThemeMessage(intl, M.installedCount, { count: String(installed.length) }),
+                  updates > 0 ? formatThemeMessage(intl, M.updateCount, { count: String(updates) }) : null,
+                  removed > 0 ? formatThemeMessage(intl, M.removedCount, { count: String(removed) }) : null,
+                ]
+                  .filter((part): part is string => part !== null)
+                  .join(" · ")}
           </div>
           <Link to="/settings/theme/catalog" className="inline-flex">
             <Button variant="primary" size="sm" className="text-xs">
@@ -48,6 +51,7 @@ export function InstalledThemesCard({ installed, busy, onUpdate, onRemove }: Ins
           </Link>
         </div>
 
+        {installed.length > 0 && (
         <ul className="space-y-2">
           {installed.map((theme) => (
             <li
@@ -106,6 +110,7 @@ export function InstalledThemesCard({ installed, busy, onUpdate, onRemove }: Ins
             </li>
           ))}
         </ul>
+        )}
       </Card.Content>
     </Card>
   );
