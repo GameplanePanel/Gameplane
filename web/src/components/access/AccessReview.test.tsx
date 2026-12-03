@@ -88,3 +88,39 @@ it("shows a changed registration and requires confirmation before recording a re
     expect(observed).toHaveBeenCalledWith({ preview: "specific-revision" }),
   );
 });
+it("keeps former access removed through an explicit current review and permits another preview after a stale decision", async () => {
+  const user = userEvent.setup();
+  const replace = vi.fn(), saves = vi.fn();
+  const item = {id:"former",source:"collaborator",subjectId:21,cluster:"west",registrationUid:"registered",namespace:"games",namespaceUid:"namespace",server:"match",serverUid:"former-server",currentServers:1,futureServers:false,unknown:false,missingViews:["server.view"],retainsOwner:true};
+  let revision=0, done=false;
+  server.use(
+    http.get("/access/review",()=>HttpResponse.json({items:done?[]:[item],people:1,servers:1,scopes:0,unknown:0,observations:0})),
+    http.post("/access/review/former/preview",async({request})=>{
+      expect(await request.json()).toEqual({operation:"keep-removed"});
+      return HttpResponse.json({preview:"review-"+(++revision),grantsAdded:0});
+    }),
+    http.put("/access/review/former",async({request})=>{
+      saves(await request.json());
+      if(revision===1) return HttpResponse.text("Review has changed",{status:409});
+      done=true;
+      return HttpResponse.json({});
+    }),
+  );
+  renderWithQuery(<AccessReview onReplace={replace}/>);
+  await user.click(await screen.findByRole("button",{name:"Review assignments"}));
+  expect(screen.getByText(/Required views.*server.view/)).toBeInTheDocument();
+  expect(screen.getByText("Ownership is retained.")).toBeInTheDocument();
+  expect(replace).not.toHaveBeenCalled();
+  expect(revision).toBe(0);
+  await user.click(screen.getByRole("button",{name:"Review target"}));
+  expect(replace).toHaveBeenCalledWith(item);
+  for (let n=1;n<=2;n++) {
+    await user.click(screen.getByRole("button",{name:"Keep access removed"}));
+    expect(await screen.findByText("No grants will be added.")).toBeInTheDocument();
+    expect(saves).toHaveBeenCalledTimes(n-1);
+    await user.click(screen.getByRole("button",{name:"Confirm change"}));
+    await waitFor(()=>expect(saves).toHaveBeenLastCalledWith({operation:"keep-removed",preview:"review-"+n}));
+    if(n===1) await screen.findByRole("alert");
+  }
+  await waitFor(()=>expect(screen.queryByText("Review assignments")).not.toBeInTheDocument());
+});

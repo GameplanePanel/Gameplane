@@ -61,26 +61,6 @@ func userIsPrivileged(ctx context.Context, q db.Reader, userID int64) (bool, err
 	return n > 0, nil
 }
 
-// addsPrivileged reports whether perms contains a privileged permission that
-// role does not grant yet.
-func addsPrivileged(ctx context.Context, q db.Reader, role string, perms []string) (bool, error) {
-	for _, p := range perms {
-		if !isPrivilegedPermission(p) {
-			continue
-		}
-		var n int
-		if err := q.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM role_permissions WHERE role_name = ? AND permission = ?`,
-			role, p).Scan(&n); err != nil {
-			return false, fmt.Errorf("check permission %q on role %q: %w", p, role, err)
-		}
-		if n == 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // allowRoleGrant answers 403 and returns false when a caller who is not a
 // full administrator tries to give someone a privileged role.
 func allowRoleGrant(w http.ResponseWriter, req *http.Request, q db.Reader, role string) bool {

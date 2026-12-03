@@ -154,7 +154,7 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	busy, err := h.serverBusy(req.Context(), k, ns, gs)
+	busy, err := serverBusy(req.Context(), k, ns, gs)
 	if err != nil {
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
@@ -398,7 +398,7 @@ func (h *backupArchiveHandler) sendRemoteUpload(req *http.Request, ns string, gs
 // serverBusy reports whether a wipe, a backup or a restore owns the
 // GameServer (spec 041 FR-014). Non-terminal Backups and Restores count, and
 // so does a wipe that has been requested and not completed.
-func (h *backupArchiveHandler) serverBusy(ctx context.Context, k *kube.Client, ns string, gs *kube.GameServer) (bool, error) {
+func serverBusy(ctx context.Context, k *kube.Client, ns string, gs *kube.GameServer) (bool, error) {
 	if requested := gs.Annotations[wipeRequestedAnnotation]; requested != "" && requested != gs.Annotations[restoreWipeCompletedAnnotation] {
 		return true, nil
 	}
@@ -458,6 +458,10 @@ type confirmRestoreRequest struct {
 	DropTopFolder *bool `json:"dropTopFolder,omitempty"`
 }
 
+func awaitingArchiveConfirmation(r *kube.Restore, generation int64) bool {
+	return generation > 0 && r.Spec.Upload != nil && r.Status.Phase == kube.RestorePhaseAwaitingConfirmation && r.Generation == generation
+}
+
 // confirm handles POST /restores/{name}:confirm with {"generation": N} and,
 // for an archive with a top folder, {"dropTopFolder": true|false}. It succeeds
 // only while the upload Restore waits in AwaitingConfirmation at that
@@ -492,7 +496,7 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 		http.NotFound(w, req)
 		return
 	}
-	if r.Spec.Upload == nil || r.Status.Phase != kube.RestorePhaseAwaitingConfirmation || r.Generation != body.Generation {
+	if !awaitingArchiveConfirmation(r, body.Generation) {
 		h.refuseMessage(w, req, auditPath, name, "not_ready", messages.New("server.restore.confirm.not_ready", nil))
 		return
 	}

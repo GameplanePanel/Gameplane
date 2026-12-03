@@ -8,7 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// ServerIdentity is the exact resource that granted owner/collaborator access.
+// ServerIdentity identifies the concrete resource that supplied access.
 type ServerIdentity struct {
 	Cluster   string
 	Namespace string

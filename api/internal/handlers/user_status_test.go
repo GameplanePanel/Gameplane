@@ -16,7 +16,7 @@ import (
 func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 	store := newTestStore(t)
 	ctx := t.Context()
-	seedRole(t, store, "responder", "users:disable", "users:enable")
+	seedRole(t, store, "responder", "users:disable")
 	actor := seedUser(t, store, "responder", "responder", "password-for-responder")
 	target := seedUser(t, store, "alex", "viewer", "password-for-alex")
 	for id, role := range map[int64]string{actor: "responder", target: "viewer"} {
@@ -78,7 +78,12 @@ func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 		}
 	}
 	login(401)
+	call("POST", path+"/enable", actorCookie, false, 403)
+	if _, err := store.DB.ExecContext(ctx, "UPDATE role_permissions SET permission='users:enable' WHERE role_name='responder' AND permission='users:disable'"); err != nil {
+		t.Fatal(err)
+	}
 	call("POST", path+"/enable", actorCookie, false, 204)
+	call("POST", path+"/disable", actorCookie, false, 403)
 	call("GET", "/users/me", targetCookie, false, 401)
 	call("GET", "/users/me", mcp, true, 401)
 	login(200)

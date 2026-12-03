@@ -209,6 +209,23 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		}
 		return string(data)
 	}
+	previewSchedule := func(cron, want string) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"requests": []previewRequest{{
+			Action: "schedules.resume", Operation: recoveryOp("PUT", "/schedules/{name}"),
+			Resource: &previewResource{Name: "nightly", UID: "schedule-uid"}, Value: json.RawMessage(scheduleBody(cron)),
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := call("POST", "/servers/staging/access/preview", string(raw), http.StatusOK)
+		var decisions []access.Decision
+		if json.Unmarshal([]byte(result), &decisions) != nil || len(decisions) != 1 || decisions[0].Status != want {
+			t.Fatalf("schedule preview: %s, want %s", result, want)
+		}
+	}
+	previewSchedule("0 3 * * *", access.Denied)
+	previewSchedule("0 2 * * *", access.Permitted)
 	call("GET", "/schedules/nightly", "", 200)
 	call("PUT", "/schedules/nightly", scheduleBody("0 3 * * *"), 403)
 	call("PUT", "/schedules/nightly", scheduleBody("0 2 * * *"), 200)
@@ -235,4 +252,59 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("active stream survived revocation for five seconds")
 	}
+
+	exec("INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES(39,'cluster-live','ns-live','uid-survival','operator')")
+	live, err = k.GetServer(ctx, ns, "survival")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", "/servers/survival/settings/general", `{"uid":"uid-survival","resourceVersion":"`+live.GetResourceVersion()+`","fields":{"description":"reviewed description"}}`, 200)
+	live, err = k.GetServer(ctx, ns, "survival")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposed := live.DeepCopy()
+	anno := proposed.GetAnnotations()
+	anno["gameplane.local/description"] = "unapproved mixed write"
+	proposed.SetAnnotations(anno)
+	if err := unstructured.SetNestedField(proposed.Object, "example.invalid/game:changed", "spec", "image"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := proposed.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", "/servers/survival", string(raw), 403)
+	live, err = k.GetServer(ctx, ns, "survival")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image, found, _ := unstructured.NestedString(live.Object, "spec", "image"); found || image != "" || live.GetAnnotations()["gameplane.local/description"] != "reviewed description" {
+		t.Fatal("mixed description and image update changed the server")
+	}
+
+	for _, name := range []string{"survival", "staging"} {
+		server, err := k.GetServer(ctx, ns, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := server.GetAnnotations()
+		if a == nil {
+			a = map[string]string{}
+		}
+		a["gameplane.local/owner-id"] = "39"
+		server.SetAnnotations(a)
+		if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Update(ctx, server, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('owner-block',39,'local','cluster-live',?,'ns-live','survival','uid-survival','server.view','[]')`, ns)
+	call("DELETE", "/servers/survival", "", 404)
+	call("POST", "/servers/survival:wipe-data", "", 404)
+	call("POST", "/servers/survival:transfer", "", 404)
+	call("POST", "/servers/staging:restart", "", 202)
+	exec("DELETE FROM access_blocks WHERE id='owner-block'")
+	call("GET", "/servers/survival", "", 200)
+	call("GET", "/servers/production", "", 404)
 }

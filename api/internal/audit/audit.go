@@ -456,20 +456,36 @@ func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
 // CommitChange appends one policy event and commits it with the change.
 // The external sinks and the HTTP middleware see it only after commit.
 func (a *Auditor) CommitChange(ctx context.Context, tx *sql.Tx, e Event) error {
+	e.IP = middleware.GetClientIP(ctx)
+	if err := a.commitEvent(ctx, tx, e); err != nil {
+		return err
+	}
+	MarkRecorded(ctx)
+	return nil
+}
+
+// CommitReceipt emits a previously journaled Kubernetes decision with its
+// original actor, network origin and target. A recovery request may have its
+// own outcome, so recording the receipt leaves its middleware flag alone.
+func (a *Auditor) CommitReceipt(ctx context.Context, tx *sql.Tx, e Event, target Attribution) error {
+	ctx = withAttribution(ctx)
+	attribute(ctx, target)
+	return a.commitEvent(ctx, tx, e)
+}
+
+func (a *Auditor) commitEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 	if a.db.Driver == "postgres" {
 		if _, err := tx.ExecContext(ctx, "LOCK TABLE audit_events IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return fmt.Errorf("lock audit chain: %w", err)
 		}
 	}
 	e.TS = time.Now().UTC().Format(time.RFC3339Nano)
-	e.IP = middleware.GetClientIP(ctx)
 	if err := a.appendEvent(ctx, tx, e); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	MarkRecorded(ctx)
 	a.deliverCommitted(e)
 	return nil
 }
@@ -943,6 +959,23 @@ func (a *Auditor) WriteSync(ctx context.Context, method, path, target, reason st
 		actor = u.Username
 	}
 	return a.writeSync(ctx, actor, method, path, target, reason, status)
+}
+
+// CommitRoleDecision persists the OIDC decision with the user's primary role.
+func (a *Auditor) CommitRoleDecision(ctx context.Context, tx *sql.Tx, method, path, target, reason string, status int) error {
+	p, ok := auth.RoleAuditFromContext(ctx)
+	if !ok || p.OperationID == "" {
+		return errors.New("missing OIDC role decision provenance")
+	}
+	provenance, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	actor := "anonymous"
+	if u := auth.UserFromContext(ctx); u != nil && u.Username != "" {
+		actor = u.Username
+	}
+	return a.CommitChange(ctx, tx, Event{Actor: actor, Method: method, Path: path, Target: target, Reason: reason + " provenance=" + string(provenance), Status: status})
 }
 
 // WriteSyncAs is WriteSync with an explicit actor, for unauthenticated routes that still know who

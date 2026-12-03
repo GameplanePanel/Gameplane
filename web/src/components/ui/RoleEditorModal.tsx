@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation,useQuery } from "@tanstack/react-query";
-import {api} from "@/lib/api";
+import { api } from "@/lib/api";
+import { CredentialImpact, type IssuanceEffect } from "@/components/access/CredentialImpact";
+import { accessMessages } from "@/components/access/accessMessages";
 import {
   Modal,
   ModalBackdrop,
@@ -50,13 +52,21 @@ export function RoleEditorModal({
   const [choices,setChoices]=useState<Record<string,string[]>>(role?.selections??{});
   const targeted=Array.from(selectedPerms).filter(k=>selectedTargetKeys.has(k));
   const options=useQuery({queryKey:["roles","target-options",...targeted],queryFn:()=>api<TargetOptions>("/roles/permissions/options?"+new URLSearchParams(targeted.map(k=>["key",k])).toString(),{cluster:"local"}),enabled:open&&targeted.length>0});
+  const permissions = Array.from(selectedPerms);
+  const selected = Object.fromEntries(Object.entries(choices).filter(([key]) => selectedPerms.has(key)));
+  const proposal = { name, operation: creating ? "create" : "edit", permissions, selections: selected };
+  const needsPreview = [...permissions, ...(role?.permissions ?? [])].some(key =>
+    ["cluster:manage", "cluster:joinNode", "cluster:issueKubeconfig", "sftp:tokens:issue"].includes(key));
+  const preview = useMutation({
+    mutationFn: (draft: typeof proposal) => api<{credentials: IssuanceEffect[];preview:string}>("/roles/permissions/issuance-preview", {method:"POST",cluster:"local",body:draft}),
+  });
+  const reviewed = JSON.stringify(proposal) === JSON.stringify(preview.variables) ? preview.data : undefined;
   const save = useMutation({
     mutationFn: () => {
-      const permissions = Array.from(selectedPerms);
-      const selected = Object.fromEntries(Object.entries(choices).filter(([k])=>selectedPerms.has(k)));
-      const body={description,permissions,...(Object.keys(selected).length?{selections:selected}:{})};
+      const body = {description,permissions,...(Object.keys(selected).length?{selections:selected}:{}),...(reviewed ? {issuancePreview:reviewed.preview} : {})};
       return role ? Roles.update(role.name,body) : Roles.create({name,...body});
     },
+    onError: () => preview.reset(),
     onSuccess: () => {
       onOpenChange(false);
       onSaved?.();
@@ -93,6 +103,8 @@ export function RoleEditorModal({
 
             {save.error && <ErrorBanner err={save.error} onDismiss={() => save.reset()} />}
 
+            {preview.error && <ErrorBanner err={preview.error} onDismiss={() => preview.reset()} />}
+            {reviewed ? <CredentialImpact effects={reviewed.credentials}/> : <>
             {creating && (
               <div className="space-y-2">
                 <Label htmlFor="role-name" className="text-xs">{intl.formatMessage({ id: "web.components.ui.role_editor_modal.name", defaultMessage: "Name", description: "Role editor dialog: label above the role name field; shown only when creating a new role, not when editing" })}</Label>
@@ -153,6 +165,7 @@ export function RoleEditorModal({
                 const item=options.data?.[k]?.find(v=>v.id===uid);
                 return <label key={uid} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={(choices[k]??[]).includes(uid)} onChange={ev=>setChoices({...choices,[k]:ev.target.checked?[...(choices[k]??[]),uid]:(choices[k]??[]).filter(v=>v!==uid)})}/>{[item?.namespace,item?.name,uid].filter(Boolean).join(" / ")}</label>;
               })}</fieldset>)}
+            </>}
           </ModalBody>
 
           <ModalFooter className="flex items-center justify-end gap-2">
@@ -167,11 +180,12 @@ export function RoleEditorModal({
               size="sm"
               variant="primary"
               className="h-9 px-4"
-              isDisabled={submitDisabled}
-              onPress={() => save.mutate()}
+              isDisabled={submitDisabled || preview.isPending}
+              onPress={() => { if (needsPreview && !reviewed) { save.reset(); preview.mutate(proposal); } else { save.mutate(); } }}
             >
               {save.isPending
                 ? intl.formatMessage({ id: "web.components.ui.role_editor_modal.saving", defaultMessage: "Saving…", description: "Role editor modal: save button label while the role is being saved" })
+                : needsPreview && !reviewed ? intl.formatMessage(accessMessages.preview)
                 : creating
                   ? intl.formatMessage({ id: "web.components.ui.role_editor_modal.create_role", defaultMessage: "Create role", description: "Role editor modal: save button label when creating a role" })
                   : intl.formatMessage({ id: "web.components.ui.role_editor_modal.save_role", defaultMessage: "Save role", description: "Role editor modal: save button label when editing a role" })}

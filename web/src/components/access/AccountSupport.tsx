@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
 import { api } from "@/lib/api";
-import { can, useMe } from "@/lib/auth";
+import { can, useMe, canTransferPanelRole } from "@/lib/auth";
+import type { Role } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 
@@ -198,7 +199,7 @@ function ProfileControls({
     can(me, "roles:read");
   const roles = useQuery({
     queryKey: ["roles"],
-    queryFn: () => api<{ name: string }[]>("/roles", { cluster: "local" }),
+    queryFn: () => api<Role[]>("/roles", { cluster: "local" }),
     enabled: assigns,
   });
   const mutation = useMutation({
@@ -266,7 +267,7 @@ function ProfileControls({
         <label className="flex items-center gap-2">
           {intl.formatMessage(m.panel)}
           <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {roles.data?.map((r) => <option key={r.name}>{r.name}</option>)}
+            {roles.data?.filter(r => r.name===profile.primaryRole || canTransferPanelRole(me,r)).map((r) => <option key={r.name}>{r.name}</option>)}
           </select>
           <Button
             size="sm"

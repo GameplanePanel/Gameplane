@@ -150,3 +150,39 @@ func TestWorkloadAssignmentInventoryAndRoleOptions(t *testing.T) {
 		t.Fatal("exact assignment enumerated whole cluster", rr.Code)
 	}
 }
+
+func TestRetiredServerRoleRejectsNewIndirectAssignees(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	r, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
+	const custom = "match-observer"
+	const scoped = "observers"
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO server_access_roles(id,name,grants) SELECT ?,'Match observer',grants FROM server_access_roles WHERE id='viewer'", custom); err != nil {
+		t.Fatal(err)
+	}
+	query := "?cluster=remote&namespace=" + scope.DefaultNamespace
+	commitScopeRole(t, r, "create", scoped, query, map[string]any{"serverRoleIds": []string{custom}})
+	assign := func(name string) int {
+		t.Helper()
+		subject := seedUser(t, store, name, "", "")
+		path := "/users/" + strconv.FormatInt(subject, 10) + "/bindings"
+		return remoteBindingRequest(t, r, http.MethodPost, path, addBindingReq{RoleName: scoped, Cluster: "remote", Namespace: scope.DefaultNamespace}).Code
+	}
+	if got := assign("earlier"); got != http.StatusCreated {
+		t.Fatalf("assign before retirement: %d", got)
+	}
+	if _, err := store.DB.ExecContext(ctx, "UPDATE server_access_roles SET retired=1 WHERE id=?", custom); err != nil {
+		t.Fatal(err)
+	}
+	if got := assign("later"); got != http.StatusNotFound {
+		t.Fatalf("assign via retired reference: %d", got)
+	}
+	proposed := map[string]any{"operation": "create", "name": "new-observers", "serverRoleIds": []string{custom}}
+	if rr := rawBindingRequest(t, r, http.MethodPost, "/scope-roles/preview"+query, proposed); rr.Code != http.StatusNotFound {
+		t.Fatalf("add retired reference to another role: %d %s", rr.Code, rr.Body)
+	}
+	var count int
+	if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_role_bindings WHERE role_name=? AND binding_kind='workload'", scoped).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected the original binding to survive: %d %v", count, err)
+	}
+}

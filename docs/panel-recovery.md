@@ -22,7 +22,7 @@ backup completion time. Keep the following inventory outside the failed panel:
 | Kubernetes | Cluster/etcd recovery procedure, CRDs, GameServer/Module/ModuleSource/Backup/Restore resources, namespaces/RBAC, management/config/agent/registry Secrets, certificates and external provider credentials. Combined mode stores management resources and remote credentials here, rather than in standalone SQL. |
 | Workload data | Primary, extra and mod PVCs, PV identities, storage classes/topology, retention policies, Restic repositories/passwords, CSI snapshot classes/content and backend access. Include game-specific save/restore consistency requirements. |
 | Key custody | The exact standalone 32-byte management key, separately protected from database archives, plus keys needed by retained older backups after rotation. Preserve relevant certificate/private-key and secret-manager recovery procedures. |
-| Authorization evidence | Intended users, roles, per-cluster/namespace grants, owner/collaborator associations, credentials revoked since the recovery point and audit exports. Record Kubernetes UIDs as well as names. |
+| Authorization evidence | Keep the independent access checkpoint and audit exports, including account and owner IDs, scope and direct assignments, Blocks, role revisions, template decisions and subsequent credential revocations. Record registration, namespace and server UIDs. |
 
 Set targets for each deployment before a drill. Fill in the maximum acceptable
 age of restored management state (**RPO**), maximum time from loss until verified
@@ -126,8 +126,10 @@ flowchart TD
    to replace the key or discard encrypted rows.
 6. Reconcile the panel's inventory against each target cluster. Check the actual
    registered cluster endpoint/identity and credential-backed API operations.
-   Compare GameServer, PVC and Pod UIDs with the recorded inventory; validate
-   owner/collaborator user IDs against intended accounts. Names alone do not
+   Compare GameServer, PVC and Pod UIDs with the recorded inventory. Verify
+   each owner and direct membership against the intended account. Follow the
+   [access recovery procedure](upgrades/per-server-access.md#restore-under-a-fence)
+   to verify the boundary and later decisions before reopening. Names alone do not
    establish identity or ownership. Resolve deleted/recreated resources, dangling
    references and reused numeric user IDs before granting access. Do not recreate
    live workloads merely to make stale panel records appear consistent.

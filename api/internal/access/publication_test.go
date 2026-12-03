@@ -1,6 +1,7 @@
 package access
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -92,8 +93,17 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 	if _, err := p.Propose(c, PublicationChange{Operation: "publish-role", ID: "referee"}, epoch); !errors.Is(err, db.ErrAccessChange) {
 		t.Fatal("published role containing unpublished rights", err)
 	}
+	explicit := first
+	explicit.Name, explicit.UID = "custom-moderation", "custom-uid"
+	qualified := func(id string) sa.Grant {
+		return sa.Grant{Action: "actions.run", TemplatePermission: &sa.PermissionReference{Template: origin, ID: id, Definition: defs[id]}}
+	}
+	f.direct(explicit, "", sa.Grant{Action: "server.view"}, qualified("pause"), qualified("resume"))
 	for _, id := range []string{"see", "pause", "resume"} {
 		save(propose("publish-permission", id, ""))
+		if id == "pause" && (f.snap(explicit).Decide(request("pause"), gates).Status != Permitted || f.snap(explicit).Decide(request("resume"), gates).Status == Permitted) {
+			t.Fatal("publication failed to distinguish the two explicit custom selections")
+		}
 	}
 	save(propose("publish-role", "referee", ""))
 	if f.snap(first).Decide(request("pause"), gates).Status == Permitted {
@@ -101,13 +111,37 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 	}
 	f.direct(first, "administrator")
 	f.direct(alias, "power-user")
+	inherited := first
+	inherited.Name, inherited.UID, inherited.Namespace, inherited.NamespaceUID = "inherited", "inherit-uid", "division", "division-uid"
+	f.binding(inherited, "inherited-admin", inherited.Namespace, inherited.NamespaceUID, "administrator")
+	copyRole := first
+	copyRole.Name, copyRole.UID = "same-display-name", "same-name-uid"
+	f.exec("INSERT INTO server_access_roles(id,name,grants) SELECT 'local-admin-copy',name,grants FROM server_access_roles WHERE id='administrator'")
+	f.direct(copyRole, "local-admin-copy")
 	compare(first, propose("approve", "", ""), request("pause"), Permitted)
+	for _, id := range []string{"pause", "resume"} {
+		if f.snap(first).Decide(request(id), gates).Status != Permitted || f.snap(inherited).Decide(request(id), gates).Status != Permitted || f.snap(copyRole).Decide(request(id), gates).Status == Permitted {
+			t.Fatalf("%s lost a base contribution or reached its same-named custom copy", id)
+		}
+	}
+	mask, err := json.Marshal([]sa.Selector{request("pause").Selector})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('pause-hold',?,?,?,?,?,?,?,'actions.run',?)`, alex, first.Cluster, first.RegistrationUID, first.Namespace, first.NamespaceUID, first.Name, first.UID, string(mask))
+	if d := f.snap(first).Decide(request("pause"), gates); d.Status != Denied || len(d.Blocks) != 1 || f.snap(first).Decide(request("resume"), gates).Status != Permitted {
+		t.Fatal("matching Block lost its selection", d)
+	}
+	f.exec("DELETE FROM access_blocks WHERE id='pause-hold'")
 	if f.snap(alias).Decide(request("pause"), gates).Status == Permitted {
 		t.Fatal("automatically activated recommendation")
 	}
 	compare(alias, propose("activate-recommendation", "", "power-user"), request("pause"), Permitted)
 	compare(alias, propose("withdraw-recommendation", "", "power-user"), request("pause"), Denied)
 	f.binding(alias, "tournament", alias.Namespace, alias.NamespaceUID, role)
+	save(propose("activate-recommendation", "", "power-user"))
+	compare(alias, propose("withdraw-recommendation", "", "power-user"), request("pause"), Permitted)
 	if f.snap(alias).Decide(request("resume"), gates).Status != Permitted {
 		t.Fatal("named role did not supply its independent grant")
 	}
@@ -118,6 +152,11 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 	}
 	changed := alias
 	changed.Definitions = map[string]string{"see": "v1", "pause": "pause-v2", "resume": "resume-v1"}
+	changedExplicit := explicit
+	changedExplicit.Definitions = changed.Definitions
+	if f.snap(changedExplicit).Decide(request("pause"), gates).Status == Permitted || f.snap(changedExplicit).Decide(request("resume"), gates).Status != Permitted {
+		t.Fatal("changed semantics reused an explicit selection or removed its independent sibling")
+	}
 	if f.snap(changed).Decide(request("pause"), gates).Status == Permitted || f.snap(changed).Decide(request("resume"), gates).Status != Permitted {
 		t.Fatal("change affected wrong permission")
 	}
@@ -146,6 +185,18 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 	}
 	c.BaseRoleAdditions = nil
 	compare(first, propose("approve", "", ""), request("pause"), Denied)
+	// A release retargeting declarations to Viewer can be observed, but its
+	// proposed effect has no authority until another protected approval.
+	c.BaseRoleAdditions = []sa.BaseContribution{{BaseRole: "viewer", Permissions: []string{"pause"}}}
+	viewer := first
+	viewer.Name, viewer.UID = "untargeted-viewer", "viewer-uid"
+	f.direct(viewer, "viewer")
+	if f.snap(viewer).Decide(request("pause"), gates).Status == Permitted {
+		t.Fatal("an unseen base retarget became active without approval")
+	}
+	if f.snap(alias).Decide(request("resume"), gates).Status != Permitted {
+		t.Fatal("accepted removal erased the independently inherited Match referee control")
+	}
 	save(propose("withdraw", "", ""))
 	if f.snap(alias).Decide(request("resume"), gates).Status == Permitted {
 		t.Fatal("withdrawn source survived on alias")

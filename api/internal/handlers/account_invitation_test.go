@@ -55,9 +55,13 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/users/invitations", bytes.NewReader(raw))
+		path := "/users/invitations"
+		if preview {
+			path += "/preview"
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(raw))
 		w := httptest.NewRecorder()
-		h.invitation(preview, resolve).ServeHTTP(w, req.WithContext(auth.WithUser(ctx, caller)))
+		audit.Middleware(h.auditor)(h.invitation(preview, resolve)).ServeHTTP(w, req.WithContext(auth.WithUser(ctx, caller)))
 		return w
 	}
 	count := func(query string, want int) {
@@ -115,4 +119,26 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 	}
 	count(users, 1)
 	count(members, 2)
+	count("SELECT COUNT(*) FROM audit_events WHERE path='/users/invitations' AND status=200", 1)
+	var raw string
+	if err := store.DB.QueryRowContext(ctx, "SELECT reason FROM audit_events WHERE path='/users/invitations' AND status=200").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var entry struct {
+		Subject int64 `json:"subjectId"`
+		Targets []struct {
+			Scope scope.WorkloadIdentity
+			UID   string `json:"serverUid"`
+			After access.DirectAssignment
+		}
+		OperationID string `json:"operationId"`
+	}
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil || entry.Subject <= 0 || len(entry.Targets) != 2 || entry.OperationID != body.Preview {
+		t.Fatalf("atomic invitation audit omitted one of its targets: %s", raw)
+	}
+	for _, target := range entry.Targets {
+		if !target.Scope.Verified() || target.UID == "" || len(target.After.RoleIDs)+len(target.After.Grants) == 0 {
+			t.Fatalf("unqualified invitation target: %+v", target)
+		}
+	}
 }

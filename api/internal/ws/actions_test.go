@@ -112,6 +112,21 @@ func postAction(t *testing.T, r *chi.Mux, payload map[string]any) *httptest.Resp
 
 // --- resolveTransport (pure function) -------------------------------------
 
+func TestScopedActionReplyFiltersMinecraftSaveAcknowledgement(t *testing.T) {
+	for _, tc := range []struct{ command, body, want string }{
+		{"save-all flush", `{"ok":true,"raw":"Saving the game (this may take a moment!)\nSaved the game"}`, "Saved the game"},
+		{"save-all flush", `{"ok":true,"raw":"Saving the game (this may take a moment!)Saved the game"}`, "Saved the game"},
+		{"save-all flush", `{"ok":true,"raw":"unrecognized status: Saved the game"}`, ""},
+		{"save-all flush", `{"ok":true,"raw":"internal detail"}`, ""},
+		{"save-all flush", `{"ok":false,"raw":"Saved the game"}`, ""},
+		{"other", `{"ok":true,"raw":"Saved the game"}`, ""},
+	} {
+		if got := scopedActionReply(tc.command, []byte(tc.body)); got.Raw != tc.want {
+			t.Fatalf("projected %q, want %q", got.Raw, tc.want)
+		}
+	}
+}
+
 func TestResolveTransport(t *testing.T) {
 	cases := []struct {
 		name            string

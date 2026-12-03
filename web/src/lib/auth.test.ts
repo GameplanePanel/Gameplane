@@ -50,8 +50,10 @@ describe("can", () => {
     const clusterAdmin = withPermsByCluster({
       local: { "*": ["*"] },
     });
-    expect(can(clusterAdmin, "users:manage")).toBe(true);
-    expect(can(clusterAdmin, "servers:write")).toBe(true);
+    expect(can(clusterAdmin, "users:manage")).toBe(false);
+    expect(can(clusterAdmin, "*")).toBe(false);
+    expect(can(clusterAdmin, "servers:write", "*", "local")).toBe(true);
+    expect(can(clusterAdmin, "servers:write", "*", "remote")).toBe(false);
   });
 
   it("denies namespace-scoped perms when granted on different cluster", () => {

@@ -20,11 +20,15 @@ import (
 
 // decisionRecorder captures each audit reason and its HTTP status.
 type decisionRecorder struct {
-	reasons  []string
-	statuses []int
+	reasons    []string
+	statuses   []int
+	provenance []RoleAuditProvenance
 }
 
-func (r *decisionRecorder) write(_ context.Context, _, _, _, reason string, status int) error {
+func (r *decisionRecorder) write(ctx context.Context, _, _, _, reason string, status int) error {
+	if p, ok := RoleAuditFromContext(ctx); ok {
+		r.provenance = append(r.provenance, p)
+	}
 	r.reasons = append(r.reasons, reason)
 	r.statuses = append(r.statuses, status)
 	return nil
@@ -400,6 +404,36 @@ func TestSignIn_FinalPrimaryAdminDemotionAudited(t *testing.T) {
 	f.wantStored("viewer", db.RoleSourceSSO)
 	f.wantEvents(2)
 	f.wantLastEvent("oidc role decision: provider=corp rule=default group=- role=viewer source=sso result=applied", http.StatusOK)
+	events := f.rec.provenance
+	if len(events) != 2 || events[0].SubjectID == 0 || events[0].SubjectID != events[1].SubjectID ||
+		events[0].BeforeRole != "new_user" || events[0].AfterRole != "admin" ||
+		events[1].BeforeRole != "admin" || events[1].AfterRole != "viewer" || events[1].OperationID == "" || events[1].OperationID == events[0].OperationID {
+		t.Fatalf("SSO admin grant provenance %+v", events)
+	}
+}
+
+func TestSignInAuditFailureRollsBackPrimaryRole(t *testing.T) {
+	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{{Group: "adm", Role: "admin"}}})
+	f.mustLogin("unmapped")
+	f.o.AttachRoleDecisionCommitter(func(ctx context.Context, tx *sql.Tx, _, _, _, _ string, _ int) error {
+		var role string
+		p, ok := RoleAuditFromContext(ctx)
+		if !ok || p.BeforeRole != "viewer" || p.AfterRole != "admin" || p.SubjectID == 0 {
+			t.Fatal("missing audited promotion", p)
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT role_name FROM user_role_bindings WHERE user_id=? AND binding_kind='primary'", p.SubjectID).Scan(&role); err != nil || role != "admin" {
+			t.Fatalf("role in audit transaction = %q: %v", role, err)
+		}
+		return errors.New("audit unavailable")
+	})
+	if w := f.login("adm"); w.Code != http.StatusInternalServerError {
+		t.Fatalf("failed audit returned %d", w.Code)
+	}
+	f.wantStored("viewer", db.RoleSourceSSO)
+	if f.bindingRole() != "viewer" {
+		t.Fatal("failed audited sign-in changed the primary binding")
+	}
+	f.wantEvents(1)
 }
 
 // --- Users returned to SSO control (T041) ---

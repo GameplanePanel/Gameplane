@@ -286,7 +286,7 @@ describe("UsersPage audit quick-link", () => {
 
   it("hides the Audit log link from users without audit:read", async () => {
     useMeMock.mockReturnValue({
-      data: { ...ME, permissions: { "*": ["users:manage"] } },
+      data: { ...ME, permissions: { "*": ["users:manage","users:lookup"] } },
       error: null,
       isLoading: false,
     });
@@ -567,7 +567,7 @@ describe("EditUserModal", () => {
     const meAsOperator = {
       ...ME,
       role: "operator",
-      permissions: { "*": ["users:manage"] },
+      permissions: { "*": ["users:manage","users:read","roles:read","servers:read"] },
     };
     useMeMock.mockReturnValue({
       data: meAsOperator,

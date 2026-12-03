@@ -22,6 +22,8 @@ type Target struct {
 	Definitions map[string]string
 	// Departures records the last time each now-effective meaning was lost.
 	Departures map[string]string
+	// Unverified identifies individual definitions with an unreadable history page.
+	Unverified map[string]bool
 }
 
 func (t Target) verified() bool {

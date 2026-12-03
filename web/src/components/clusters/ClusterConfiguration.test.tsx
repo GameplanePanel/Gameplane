@@ -19,7 +19,7 @@ describe("ClusterConfiguration", () => {
     server.use(http.get("/users/me",()=>HttpResponse.json(makeUser({role:"policy-reader",permissionsByCluster:{local:{"*":["security:rootOverrides:read"]}}}))),
       http.get("/security-settings",()=>HttpResponse.json({allowRootOverrides:false,canEnable:false,canDisable:false})));
     renderWithQuery(<ClusterConfiguration cluster={{...local,canViewInventory:false}}/>);
-    expect(await screen.findByRole("heading",{name:"Security"})).toBeInTheDocument();
+    expect(await screen.findByRole("region",{name:"Security"})).toBeInTheDocument();
     expect(screen.queryByRole("button",{name:/download kubeconfig/i})).toBeNull();
     expect(screen.queryByText(/backup destinations/i)).toBeNull();
   });

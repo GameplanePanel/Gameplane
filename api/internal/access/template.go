@@ -95,6 +95,9 @@ func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[st
 		if err := rows.Scan(&id, &p.definition, &raw, &epoch, &reviewed); err != nil {
 			return nil, fmt.Errorf("scan permission approval: %w", err)
 		}
+		if t.Unverified[id] {
+			continue
+		}
 		if p.definition == "" || t.Definitions[id] != p.definition || t.Departures[id] != reviewed {
 			s.Mismatches = append(s.Mismatches, Suspension{Permission: id, Epoch: epoch})
 			continue

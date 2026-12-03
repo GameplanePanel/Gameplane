@@ -55,6 +55,10 @@ Review the outstanding assignments in the dashboard or through `GET /access/revi
 
 Open ingress only after verifying the deployment is using the reset-aware API, authorization projections and UID-aware SFTP daemon. Retain an independently protected decision checkpoint and audit trail with each policy backup. Refresh the independent evidence after later assignments, revocations, ownership transfers, Blocks, role edits and template decisions.
 
+Update archive automation to stage uploads and confirm the reviewed Restore separately. Confirmation sends the Restore UID and generation. Operators can delegate staging and overwrite to different accounts. [Archive procedure](../operator-operations.md#backup-archives-download-and-upload)
+
+Removing a cluster issuance permission stops future issuance. A previously issued node bootstrap token expires after 24 hours unless revoked earlier. The read kubeconfig requests a one-hour client certificate and the cluster controls its actual expiry and access. Revoke outstanding SFTP service tokens separately on their registration.
+
 ## Reviewing a returning cluster
 
 In **Users → Review assignments**, expand the outstanding inventory for the cluster and select **Inspect returning inventory**. Compare the registration and namespace UIDs from activation with the observed UIDs. A changed registration or namespace stays in the queue for an explicit decision. A partial list shows how many servers the panel could inspect. An empty complete list describes the present inventory only.
@@ -67,7 +71,7 @@ The API accepts `POST /access/review/{inventoryItemId}/returning/preview` with `
 
 Restore the SQL backup and corresponding workload authorization metadata with all readers, sign-ins and writers fenced. For a pre-reset backup, repeat the fenced dry run and activation before starting an API. For a post-reset backup, verify the boundary, policy fingerprint, workload identities and audit position against independently retained evidence.
 
-Include the GameServer annotations, server-owned immutable template and permission-history ConfigMaps, and operator-managed module provenance records in the workload backup. The checkpoint covers each observed server’s history reference and SQL approvals. A restored server needs its history pages to verify previously changed controls. After an offline rollout or rollback, review each suspended permission before granting it again.
+Include the GameServer annotations, server-owned immutable template and permission-history ConfigMaps, and operator-managed module provenance records in the workload backup. The checkpoint covers each observed server’s history reference, the SQL approval and reapproval records, exact role selections, and the subject, target and disposition of each reset review. A restored server needs its history pages to verify previously changed controls. After an offline rollout or rollback, review each suspended permission before granting it again.
 
 If the backup's session has expired, use the existing password of a built-in primary administrator with local login enabled in that backup. All four reset commands accept `--local-admin USERNAME` and read the password from standard input. The command verifies the stored account, logical primary binding, provider and password inside the recovered database without creating a session. The following example reads a private recovery secret.
 

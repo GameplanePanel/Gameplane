@@ -66,6 +66,8 @@ func TestInfrastructureRoutesRequireExactViewAndTarget(t *testing.T) {
 		{provisioner, "POST", "/servers?cluster=west", false},
 		{infrastructureUser("east", ns, "servers:create"), "POST", "/servers?cluster=east", false},
 		{infrastructureUser("east", ns, "destinations:read", "destinations:delete"), "DELETE", "/backup-destinations/backups?cluster=east", true},
+		{infrastructureUser("east", ns, "destinations:read", "destinations:edit"), "DELETE", "/backup-destinations/backups?cluster=east", false},
+		{infrastructureUser("east", ns, "destinations:delete"), "DELETE", "/backup-destinations/backups?cluster=east", false},
 		{infrastructureUser("east", ns, "destinations:replaceCredential"), "POST", "/backup-destinations?cluster=east", false},
 	} {
 		matched, allowed := InfrastructureRoute(tt.u, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))

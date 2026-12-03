@@ -94,6 +94,10 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	if !strings.Contains(call("POST", "/cluster/kubeconfig", 200), "client-certificate-data:") {
 		t.Fatal("authorized issuer did not return a kubeconfig")
 	}
+	exec("DELETE FROM workload_permission_targets WHERE role_name='registrar' AND permission='cluster:issueKubeconfig' AND target_uid='home'")
+	call("POST", "/cluster/kubeconfig", 403)
+	exec("DELETE FROM workload_permission_targets WHERE role_name='registrar' AND permission='cluster:joinNode' AND target_uid='home'")
+	call("POST", "/cluster/nodes:join", 403)
 	if strings.Contains(call("GET", "/clusters", 200), `"canRegister":true`) {
 		t.Fatal("collection registration was enabled without the collection view")
 	}

@@ -159,8 +159,12 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	role := roles + "/match-observer"
 	call(first, reader, "GET", roles, nil, 403)
 	call(first, admin, "GET", roles, nil, 200)
-	for _, op := range []string{"retire", "delete"} {
-		call(first, admin, "POST", roles+"/viewer/preview", map[string]string{"operation": op}, 400)
+	for _, id := range []string{"viewer", "power-user", "operator", "administrator"} {
+		for _, op := range []string{"retire", "delete"} {
+			mutation := map[string]string{"operation": op}
+			call(first, admin, "POST", roles+"/"+id+"/preview", mutation, 400)
+			call(second, admin, "PUT", roles+"/"+id, mutation, 400)
+		}
 	}
 	grant := func(action string) map[string]string { return map[string]string{"action": action} }
 	create := map[string]any{"operation": "create", "name": "Match observer", "grants": []any{grant("server.view")}}
@@ -195,6 +199,13 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	preview(role, edit)
 	call(first, admin, "PUT", role, edit, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	readOnly := map[string]any{"operation": "edit", "name": "Match observer", "grants": []any{grant("server.view")}}
+	preview(role, readOnly)
+	call(second, admin, "PUT", role, readOnly, 200)
+	call(first, reader, "POST", "/servers/survival:restart", nil, 403)
+	call(first, reader, "GET", "/servers/survival", nil, 200)
+	preview(role, edit)
+	call(first, admin, "PUT", role, edit, 200)
 	retire := map[string]any{"operation": "retire"}
 	preview(role, retire)
 	call(first, admin, "PUT", role, retire, 200)

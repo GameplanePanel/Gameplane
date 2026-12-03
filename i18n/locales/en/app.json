@@ -1715,6 +1715,18 @@
     "defaultMessage": "Create Block",
     "description": "Open the protected Block editor"
   },
+  "web.access.credential_grant": {
+    "defaultMessage": "{phase} · {status, select, granted {Issuance and its required view are granted} missing {Issuance selected; requires {view}} other {Issuance unavailable from this role}}",
+    "description": "Credential impact from the current or proposed role and its matching view prerequisite"
+  },
+  "web.access.credential_historical_scope": {
+    "defaultMessage": "The cluster management grant permits issuance on every registered cluster.",
+    "description": "Trust scope of the historical cluster:manage service-token permission"
+  },
+  "web.access.credential_impact": {
+    "defaultMessage": "Credential issuance by this role",
+    "description": "Before and after credential issuance rights provided by the edited role or assignment"
+  },
   "web.access.credential_token": {
     "defaultMessage": "Token",
     "description": "Optional notification service token"
@@ -1799,9 +1811,17 @@
     "defaultMessage": "Invite member",
     "description": "Start an explicit direct server assignment"
   },
+  "web.access.join_token_lifetime": {
+    "defaultMessage": "Joining a node requires cluster operations to be enabled. A previously issued bootstrap token stays valid until cluster-side revocation or expiry after {hours} hours.",
+    "description": "Impact and lifetime of an issued Kubernetes bootstrap token"
+  },
   "web.access.keep_removed": {
     "defaultMessage": "Keep access removed",
     "description": "Preview acknowledging this legacy access without adding a grant"
+  },
+  "web.access.kubeconfig_lifetime": {
+    "defaultMessage": "Issuance requires cluster operations to be enabled. The requested client certificate lifetime is {hours, plural, one {# hour} other {# hours}}. The cluster controls its actual expiry and access after issuance.",
+    "description": "Cluster-side lifetime and authorization of a minted reader kubeconfig"
   },
   "web.access.label_detail": {
     "defaultMessage": "{label} · {detail}",
@@ -2006,6 +2026,10 @@
   "web.access.servers": {
     "defaultMessage": "Server access",
     "description": "Exact per-server assignments for a person"
+  },
+  "web.access.service_token_trust": {
+    "defaultMessage": "An issued token authenticates a trusted SFTP service for this registration. Removing issuance rights leaves existing tokens valid until separately revoked.",
+    "description": "Trust scope and independent revocation of SFTP service credentials"
   },
   "web.access.smtp_from": {
     "defaultMessage": "Sender address",

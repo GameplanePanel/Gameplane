@@ -1096,15 +1096,17 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
       ),
     whitelist: (server: string, ns?: string) =>
       api<string[]>(withNS(`/servers/${server}/players/whitelist`, ns)),
+    whitelistEntries: (server:string, ns?:string) =>
+      api<{name:string;displayName:string;targets?:Record<string,string>}[]>(withNS(`/servers/${server}/players/whitelist?projection=entries`,ns)),
     whitelistAdd: (server: string, name: string, ns?: string) =>
       api<{ ok: boolean; raw?: string }>(
         withNS(`/servers/${server}/players/whitelist/add`, ns),
         { method: "POST", body: { name } },
       ),
-    whitelistRemove: (server: string, name: string, ns?: string) =>
+    whitelistRemove: (server: string, name: string, ns?: string,target?:string) =>
       api<{ ok: boolean; raw?: string }>(
         withNS(`/servers/${server}/players/whitelist/remove`, ns),
-        { method: "POST", body: { name } },
+        { method: "POST", body: target?{target}:{name} },
       ),
   };
 

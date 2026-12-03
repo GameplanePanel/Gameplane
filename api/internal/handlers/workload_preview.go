@@ -24,10 +24,11 @@ type scopeCoverage struct {
 
 type scopeImpact struct {
 	auditTargets []policyTarget
-	Coverage     []scopeCoverage `json:"coverage"`
-	Targets      []policyTarget  `json:"targets"`
-	Partial      bool            `json:"partial"`
-	Future       bool            `json:"future"`
+	Credentials  []credentialImpact `json:"credentials,omitempty"`
+	Coverage     []scopeCoverage    `json:"coverage"`
+	Targets      []policyTarget     `json:"targets"`
+	Partial      bool               `json:"partial"`
+	Future       bool               `json:"future"`
 }
 
 type scopeInventory struct {
@@ -106,7 +107,8 @@ type scopePreviewSubject struct {
 // preview or stale confirmation rolls back the uncommitted replacement.
 func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, inventory scopeInventory,
 	beforeRole, afterRole *workloadRole, assignments []scopeAssignee, apply func(context.Context, *sql.Tx) error) (scopeImpact, error) {
-	impact := scopeImpact{Coverage: []scopeCoverage{}, Targets: []policyTarget{}, Partial: inventory.partial, Future: true}
+	impact := scopeImpact{Coverage: []scopeCoverage{}, Targets: []policyTarget{}, Partial: inventory.partial, Future: true,
+		Credentials: credentialEffects(inventory.scope, beforeRole, afterRole, false)}
 	if !actor.user.IsPrimaryAdmin() && !actor.can(inventory.scope, "servers:inventory") && !actor.can(inventory.scope, "servers:read") {
 		impact.Partial = true
 	}

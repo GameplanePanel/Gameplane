@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -40,6 +41,13 @@ func TestPolicyAuditFailureRollsBackScopeChange(t *testing.T) {
 func TestPrimaryRoleAuditRecordsProvenanceWithoutCredentials(t *testing.T) {
 	store := newTestStore(t)
 	actor := bindingTestAdmin(t, store)
+	hash, err := auth.HashPassword(t.Context(), "persistent-fixture-admin-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET pw_hash=? WHERE id=?", hash, actor); err != nil {
+		t.Fatal(err)
+	}
 	router, _ := bindingTestRouter(t, store, actor, bindingTestRegistry())
 	router = audit.Middleware(audit.New(store))(router)
 	send := func(method, path string, body any, status int) []byte {

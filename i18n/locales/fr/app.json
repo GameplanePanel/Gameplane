@@ -1131,6 +1131,18 @@
     "defaultMessage": "Créer un blocage",
     "description": "Open the protected Block editor"
   },
+  "web.access.credential_grant": {
+    "defaultMessage": "{phase} · {status, select, granted {L’émission et la consultation requise sont autorisées} missing {Émission sélectionnée, nécessite {view}} other {Ce rôle ne permet pas l’émission}}",
+    "description": "Credential impact from the current or proposed role and its matching view prerequisite"
+  },
+  "web.access.credential_historical_scope": {
+    "defaultMessage": "Le droit de gestion des clusters permet l’émission sur tous les clusters enregistrés.",
+    "description": "Trust scope of the historical cluster:manage service-token permission"
+  },
+  "web.access.credential_impact": {
+    "defaultMessage": "Émission d’identifiants par ce rôle",
+    "description": "Before and after credential issuance rights provided by the edited role or assignment"
+  },
   "web.access.credential_token": {
     "defaultMessage": "Jeton",
     "description": "Optional notification service token"
@@ -1215,9 +1227,17 @@
     "defaultMessage": "Inviter un membre",
     "description": "Start an explicit direct server assignment"
   },
+  "web.access.join_token_lifetime": {
+    "defaultMessage": "L’ajout d’un nœud exige l’activation des opérations de cluster. Un jeton d’amorçage déjà émis reste valide jusqu’à sa révocation côté cluster ou son expiration après {hours} heures.",
+    "description": "Impact and lifetime of an issued Kubernetes bootstrap token"
+  },
   "web.access.keep_removed": {
     "defaultMessage": "Maintenir le retrait de l’accès",
     "description": "Preview acknowledging this legacy access without adding a grant"
+  },
+  "web.access.kubeconfig_lifetime": {
+    "defaultMessage": "L’émission exige l’activation des opérations de cluster. La durée demandée pour le certificat client est de {hours, plural, one {# heure} other {# heures}}. Le cluster contrôle son expiration effective et les droits d’accès après l’émission.",
+    "description": "Cluster-side lifetime and authorization of a minted reader kubeconfig"
   },
   "web.access.label_detail": {
     "defaultMessage": "{label} · {detail}",
@@ -1454,6 +1474,10 @@
   "web.access.subtree": {
     "defaultMessage": "Sous-arborescence",
     "description": "Access includes descendants of the selected path"
+  },
+  "web.access.service_token_trust": {
+    "defaultMessage": "Le jeton émis authentifie un service SFTP de confiance pour cet enregistrement. Le retrait du droit d’émission laisse les jetons existants valides jusqu’à leur révocation individuelle.",
+    "description": "Trust scope and independent revocation of SFTP service credentials"
   },
   "web.access.template": {
     "defaultMessage": "Identité du modèle",

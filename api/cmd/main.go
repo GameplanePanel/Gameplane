@@ -333,12 +333,12 @@ func main() {
 	// the Helm-flag provider directly, and the dashboard-managed providers through the
 	// registry, which attaches the func to each provider it builds.
 	// auth must not import audit (audit imports auth), so the dependency is inverted here
-	// via the concrete auditor's WriteSync method value.
+	// via a committer that records the decision in the provider's SQL transaction.
 	if oidcAuth != nil {
-		oidcAuth.AttachAuditWriteSyncFunc(auditor.WriteSync)
+		oidcAuth.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
 		oidcAuth.SetProviderName(auth.HelmProviderName)
 	}
-	authRegistry.AttachAuditWriteSyncFunc(auditor.WriteSync)
+	authRegistry.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
 	sessions.AttachMCPAudit(auditor.WriteSync)
 	sessions.AttachSFTPAudit(auditor.WriteSync)
 	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
@@ -507,7 +507,7 @@ func main() {
 		handlers.MountPods(p, reg, cfg.namespace)
 		handlers.MountLifecycle(p, reg, auditor)
 		handlers.MountShareLinks(p, reg, store)
-		handlers.MountOwnership(p, reg, store)
+		handlers.MountOwnership(p, reg, store, auditor)
 		handlers.MountUsers(p, store, sessions, reg, auditor)
 		handlers.MountThemes(p, store, themeSvc)
 		handlers.MountInstalledThemes(p, store, themeSvc)

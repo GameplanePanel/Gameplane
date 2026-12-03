@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -210,7 +211,7 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			details["primaryRole"] = account.Role
 			details["roleSource"] = "manual"
 		}
-		if err := commitPolicyChange(r, tx, h.auditor, u, body.Username, http.StatusOK, "invite", token, details); err != nil {
+		if err := commitPolicyChange(r, tx, h.auditor, u, strconv.FormatInt(subject, 10), http.StatusOK, "invite", token, details); err != nil {
 			writeAccessError(w, r, err)
 			return
 		}

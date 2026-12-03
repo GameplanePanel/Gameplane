@@ -195,12 +195,29 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if err := stable.Verify(stable); err != nil {
 		t.Fatal(err)
 	}
-	input[0].Servers[0].HistoryDigest = "different-rollout-history"
-	replayed, err := reset.Checkpoint(ctx, s, cookie, input)
-	if err != nil || replayed.Verify(stable) == nil {
-		t.Fatalf("workload history replacement passed independent recovery verification: %v", err)
+	checkMismatch := func(change string) {
+		t.Helper()
+		current, err := reset.Checkpoint(ctx, s, cookie, input)
+		if err != nil || current.Verify(stable) == nil {
+			t.Fatalf("%s passed recovery verification: %v", change, err)
+		}
 	}
+	exec("UPDATE access_reset_review SET server_uid='replacement' WHERE id=?", reviewID)
+	checkMismatch("same review decision attached to a replacement server")
+	exec("UPDATE access_reset_review SET server_uid='server1' WHERE id=?", reviewID)
+	exec("INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES ('write-only','servers:write','reg2')")
+	checkMismatch("changed registration selection")
+	exec("DELETE FROM workload_permission_targets WHERE role_name='write-only' AND permission='servers:write' AND target_uid='reg2'")
+	exec("INSERT INTO access_template_observations(registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch,departure) VALUES ('cluster1','ns1','server1','installation','save',1,'changed-rollout')")
+	checkMismatch("changed template reapproval for a workload")
+	exec("DELETE FROM access_template_observations WHERE server_uid='server1' AND template_identity='installation'")
+	input[0].Servers[0].HistoryDigest = "different-rollout-history"
+	checkMismatch("workload history replacement")
 	input[0].Servers[0].HistoryDigest = ""
+	reconciled, err := reset.Checkpoint(ctx, s, cookie, input)
+	if err != nil || reconciled.Verify(stable) != nil {
+		t.Fatalf("restoring the original review and policy failed verification: %v", err)
+	}
 	restoreReconciled := backup()
 	// Restore the actual pre-upgrade image under the maintenance fence. Both
 	// sources are excluded again and independently recorded later grants are

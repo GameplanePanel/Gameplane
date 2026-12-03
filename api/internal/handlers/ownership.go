@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -30,6 +32,7 @@ import (
 const (
 	ownerIDAnnotation           = "gameplane.local/owner-id"
 	ownerAnnotation             = "gameplane.local/owner"
+	transferReceiptAnnotation   = "access.gameplane.local/last-transfer"
 	collaboratorsAnnotation     = "gameplane.local/collaborators"
 	collaboratorNamesAnnotation = "gameplane.local/collaborator-names"
 )
@@ -52,6 +55,7 @@ func stampOwner(obj *unstructured.Unstructured, req *http.Request) {
 	// Strip client-supplied collaborator annotations.
 	delete(ann, collaboratorsAnnotation)
 	delete(ann, collaboratorNamesAnnotation)
+	delete(ann, transferReceiptAnnotation)
 	obj.SetAnnotations(ann)
 }
 
@@ -100,19 +104,31 @@ const ownerOnlyPatchAttempts = 3
 // fixtures) is patched unconditionally. ok=false means a response was
 // already written.
 func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Registry, k *kube.Client, ns, name string,
-	obj *unstructured.Unstructured, build func(obj *unstructured.Unstructured) map[string]any,
+	obj *unstructured.Unstructured, build func(obj *unstructured.Unstructured) (map[string]any, error),
+	result func(*unstructured.Unstructured, error),
 ) bool {
 	uid := obj.GetUID()
 	for attempt := 1; ; attempt++ {
-		patch := conditionObjectPatch(build(obj), obj)
+		change, err := build(obj)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return false
+		}
+		if change == nil {
+			return true
+		}
+		patch := conditionObjectPatch(change, obj)
 		body, err := json.Marshal(patch)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return false
 		}
-		_, err = k.Dynamic.Resource(kube.GVRs["servers"]).
+		updated, err := k.Dynamic.Resource(kube.GVRs["servers"]).
 			Namespace(ns).
 			Patch(req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{})
+		if result != nil {
+			result(updated, err)
+		}
 		if err == nil {
 			return true
 		}
@@ -132,16 +148,17 @@ func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Regi
 }
 
 // MountOwnership wires the server ownership and collaborator endpoints.
-func MountOwnership(r chi.Router, reg *kube.Registry, store *db.Store) {
-	h := &ownershipHandler{reg: reg, db: store}
+func MountOwnership(r chi.Router, reg *kube.Registry, store *db.Store, auditors ...*audit.Auditor) {
+	h := &ownershipHandler{reg: reg, db: store, auditor: firstAuditor(auditors)}
 	r.Post("/servers/{name}:transfer", h.transfer)
 	r.Put("/servers/{name}:collaborators", h.setCollaborators)
 	r.Get("/users/me/servers", h.getOwnedServers)
 }
 
 type ownershipHandler struct {
-	reg *kube.Registry
-	db  *db.Store
+	auditor *audit.Auditor
+	reg     *kube.Registry
+	db      *db.Store
 }
 
 type transferReq struct {
@@ -180,14 +197,35 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	if !patchServerAsOwner(w, req, h.reg, k, ns, name, obj, func(*unstructured.Unstructured) map[string]any {
+	operationID := rand.Text()
+	var previous string
+	var target scope.WorkloadIdentity
+	var updated *unstructured.Unstructured
+	if !patchServerAsOwner(w, req, h.reg, k, ns, name, obj, func(live *unstructured.Unstructured) (map[string]any, error) {
+		previous = live.GetAnnotations()[ownerIDAnnotation]
+		annotations := map[string]any{ownerIDAnnotation: strconv.FormatInt(body.UserID, 10), ownerAnnotation: username}
+		if h.auditor != nil {
+			receipt, id, err := h.reviewTransfer(req, live, body.UserID, operationID)
+			if err != nil {
+				return nil, err
+			}
+			if receipt == "" {
+				return nil, nil
+			}
+			annotations[transferReceiptAnnotation] = receipt
+			target = id
+		}
 		return map[string]any{
 			"metadata": map[string]any{
-				"annotations": map[string]any{
-					ownerIDAnnotation: strconv.FormatInt(body.UserID, 10),
-					ownerAnnotation:   username,
-				},
+				"annotations": annotations,
 			},
+		}, nil
+	}, func(obj *unstructured.Unstructured, patchErr error) {
+		updated = obj
+		if h.auditor != nil && (apierrors.IsConflict(patchErr) || apierrors.IsInvalid(patchErr) || apierrors.IsForbidden(patchErr) || apierrors.IsNotFound(patchErr)) {
+			if _, err := h.db.DB.ExecContext(req.Context(), "DELETE FROM access_owner_transfer_journal WHERE operation_id=?", operationID); err != nil {
+				slog.Warn("retain uncommitted ownership review", "operation", operationID, "err", err)
+			}
 		}
 	}) {
 		return
@@ -195,11 +233,20 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 	// Links minted by the previous owner must not outlive their ownership:
 	// the old owner would keep the address, status and wake access. A
 	// failure is logged, not surfaced: the transfer already happened.
-	if prev := obj.GetAnnotations()[ownerIDAnnotation]; prev != strconv.FormatInt(body.UserID, 10) && h.db != nil {
+	if previous != strconv.FormatInt(body.UserID, 10) && h.db != nil {
 		clusterID, _ := scope.ResolveCluster(req, h.reg) // validated by resolveCluster above
 		if rerr := h.db.RevokeShareLinksForServer(req.Context(), clusterID, ns, name); rerr != nil {
 			slog.Warn("revoke share links after ownership transfer", "server", name, "namespace", ns, "err", rerr)
 		}
+	}
+	if h.auditor != nil {
+		if updated != nil {
+			if err := h.finishTransfer(req.Context(), updated, target, operationID); err != nil {
+				httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("ownership audit could not be finalized"))
+				return
+			}
+		}
+		audit.MarkRecorded(req.Context())
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

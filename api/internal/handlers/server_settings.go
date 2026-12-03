@@ -272,10 +272,11 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 }
 
 type previewRequest struct {
-	Action    string       `json:"action"`
-	Selector  sa.Selector  `json:"selector,omitempty"`
-	Operation sa.Operation `json:"operation"`
-	Value     any          `json:"value,omitempty"`
+	Action    string           `json:"action"`
+	Selector  sa.Selector      `json:"selector,omitempty"`
+	Operation sa.Operation     `json:"operation"`
+	Value     any              `json:"value,omitempty"`
+	Resource  *previewResource `json:"resource,omitempty"`
 }
 
 func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
@@ -286,10 +287,12 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Requests []previewRequest `json:"requests"`
+		ExpectedUID string `json:"expectedUid,omitempty"`
 	}
 	if !readTyped(w, r, &in) {
 		return
 	}
+	if in.ExpectedUID!="" && b.Server.Target.UID!=in.ExpectedUID {http.NotFound(w,r);return}
 	if len(in.Requests) == 0 || len(in.Requests) > 256 {
 		http.Error(w, "invalid number of requests", http.StatusBadRequest)
 		return
@@ -298,6 +301,9 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 	for _, item := range in.Requests {
 		rq := b.Server.Request(item.Action, item.Selector, item.Operation)
 		d := b.Snapshot.Decide(rq, b.Server.Gates(r.Context()))
+		if decision, ok := previewRecovery(r, b, rq, item); ok {
+			d = decision
+		}
 		if strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".edit") {
 			d = settingDecision(r, b, rq, item.Value)
 		}

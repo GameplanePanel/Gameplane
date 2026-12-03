@@ -233,7 +233,11 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 			return false
 		}
 		up["confirmed"] = true
-		if choice, ok := update["dropTopFolder"].(bool); ok && strAt(live, "status", "upload", "topFolder") != "" {
+		if strAt(live, "status", "upload", "topFolder") != "" {
+			choice, ok := update["dropTopFolder"].(bool)
+			if !ok {
+				return false
+			}
 			up["dropTopFolder"] = choice
 		}
 		return reflect.DeepEqual(before, after) && obj.GetGeneration() == live.GetGeneration() && recoveryAllowed(ctx, b, "restores.applyExisting", recoveryOp("PUT", "/restores/{name}"), nil)

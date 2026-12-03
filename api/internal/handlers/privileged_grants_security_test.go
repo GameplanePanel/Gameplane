@@ -135,31 +135,6 @@ func TestPrivGrant_UserIsPrivileged(t *testing.T) {
 	}
 }
 
-func TestPrivGrant_AddsPrivileged(t *testing.T) {
-	store := newTestStore(t)
-	seedRole(t, store, "pg-add-role", "servers:read", "roles:manage")
-	ctx := t.Context()
-
-	// config:manage is not on the role yet, so it is an addition.
-	if ok, err := addsPrivileged(ctx, store.DB, "pg-add-role", []string{"servers:read", "config:manage"}); err != nil || !ok {
-		t.Fatalf("new privileged perm: ok=%v err=%v, want true", ok, err)
-	}
-	// roles:manage is already granted, so keeping it is not an addition.
-	if ok, err := addsPrivileged(ctx, store.DB, "pg-add-role", []string{"roles:manage"}); err != nil || ok {
-		t.Fatalf("already granted privileged perm: ok=%v err=%v, want false", ok, err)
-	}
-	// Non-privileged permissions never count.
-	if ok, err := addsPrivileged(ctx, store.DB, "pg-add-role", []string{"servers:write"}); err != nil || ok {
-		t.Fatalf("non-privileged perm: ok=%v err=%v, want false", ok, err)
-	}
-
-	closed := newTestStore(t)
-	_ = closed.Close()
-	if _, err := addsPrivileged(ctx, closed.DB, "pg-add-role", []string{"users:manage"}); err == nil {
-		t.Fatal("closed store with privileged perm: want error")
-	}
-}
-
 func TestPrivGrant_AllowRoleGrant(t *testing.T) {
 	store := newTestStore(t)
 	seedRole(t, store, "pg-grant-priv", "users:manage")

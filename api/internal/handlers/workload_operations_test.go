@@ -97,6 +97,51 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	ctx = access.WithRuntime(ctx, rt)
 	obj := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "new"}, "spec": map[string]any{"templateRef": map[string]any{"name": "approved"}}}}
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers"+query, nil)
+	existing := fleetObject("GameServer", ns, "existing", "unchanged-uid")
+	existing.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": "approved"}, "env": []any{map[string]any{"name": "PRIVATE", "value": "private-value"}}}
+	existing.Object["status"] = map[string]any{"phase": "Running", "hidden": "private-status"}
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, existing, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mounted := chi.NewRouter()
+	mounted.Use(rbac.MiddlewareWithServerAccess(rt, rbac.NewFileAccess(reg, reg)))
+	MountResources(mounted, reg, store)
+	MountFleet(mounted, reg, store)
+	callMounted := func(actor *auth.User, method, path string, body any, want int) string {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(auth.WithUser(ctx, actor), method, path+query, bytes.NewReader(raw))
+		mounted.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	provisioner := auth.UserFromContext(ctx)
+	if strings.Contains(callMounted(provisioner, "GET", "/fleet/servers", nil, 200), "unchanged-uid") {
+		t.Fatal("provisioner discovered another server")
+	}
+	callMounted(provisioner, "GET", "/servers/existing", nil, 404)
+	callMounted(provisioner, "POST", "/servers", obj.Object, 201)
+	commitScopeRole(t, router, "create", "inventory-only", query, map[string]any{"permissions": []string{"servers:inventory"}})
+	reader := seedUser(t, store, "inventory-user", assignedServersOnly, "")
+	if rr := remoteBindingRequest(t, router, "POST", "/users/"+strconv.FormatInt(reader, 10)+"/bindings", addBindingReq{RoleName: "inventory-only", Namespace: ns, Cluster: "remote"}); rr.Code != 201 {
+		t.Fatal(rr.Code, rr.Body.String())
+	}
+	readerPerms, err := sessions.LoadPerms(ctx, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventoryUser := &auth.User{ID: reader, Perms: readerPerms}
+	view := callMounted(inventoryUser, "GET", "/fleet/servers", nil, 200)
+	if !strings.Contains(view, "unchanged-uid") || !strings.Contains(view, "Running") || strings.Contains(view, "private-value") || strings.Contains(view, "private-status") {
+		t.Fatalf("basic inventory projection: %s", view)
+	}
+	callMounted(inventoryUser, "GET", "/servers/existing/files/list", nil, 403)
 	if err := permitProvision(req, k, ns, obj); err != nil {
 		t.Fatal(err)
 	}

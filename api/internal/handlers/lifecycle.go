@@ -85,14 +85,14 @@ func wipeDataHandler(reg *kube.Registry) http.HandlerFunc {
 		token := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
 		// Conditional on the server the ownership check read, so a caller
 		// who loses ownership before the patch lands is refused.
-		if !patchServerAsOwner(w, req, reg, k, ns, name, obj, func(*unstructured.Unstructured) map[string]any {
+		if !patchServerAsOwner(w, req, reg, k, ns, name, obj, func(*unstructured.Unstructured) (map[string]any, error) {
 			return map[string]any{
 				"metadata": map[string]any{
 					"annotations": map[string]any{wipeRequestedAnnotation: token},
 				},
 				"spec": map[string]any{"suspend": true},
-			}
-		}) {
+			}, nil
+		}, nil) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)

@@ -155,6 +155,9 @@ func registrationActions(policy rbac.RegistrationPolicy, uid string, local bool)
 		keys = []string{"cluster:joinNode", "cluster:issueKubeconfig"}
 	}
 	allowed := make([]string, 0, len(keys))
+	if uid == "" {
+		return allowed
+	}
 	for _, key := range keys {
 		if policy.Allows(key, uid) {
 			allowed = append(allowed, key)
@@ -181,6 +184,8 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		out.CanRegister = policy.Allows("cluster:register", rbac.RegistrationCollection)
+	} else {
+		out.CanRegister = u.Can("cluster:manage", false, "", "")
 	}
 	localInventory := u.InventoryOn(local)
 	localView := clusterRegistryView{Name: local, CanViewInventory: localInventory.Nodes, CanViewHealth: localInventory.Health}

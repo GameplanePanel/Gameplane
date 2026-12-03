@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { server } from "@/test/server";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Role, PermissionGroup } from "@/types";
@@ -59,6 +61,74 @@ describe("RoleEditorModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     queryClient.clear();
+  });
+
+  it.each([
+    ["templates:use", "approved-template-uid"],
+    ["destinations:use", "approved-destination-uid"],
+    ["servers:security", "runAsUser"],
+    ["cluster:remove", "reviewed-registration-uid"],
+  ])("requires an explicit server-approved target on creation for %s", async (key, uid) => {
+    const user=userEvent.setup();
+    server.use(http.get("/roles/permissions/options", ({request})=>{
+      expect(new URL(request.url).searchParams.getAll("key")).toEqual([key]);
+      return HttpResponse.json({[key]:[{id:uid,name:"Approved target"}]});
+    }));
+    vi.mocked(Roles.create).mockResolvedValue(mockRole);
+    render(<RoleEditorModal open onOpenChange={()=>{}} role={null} groups={[{resource:"scope",label:"Scope",permissions:[{key,label:key,namespaced:false}]}]}/>,{wrapper:Wrapper});
+    await user.type(screen.getByLabelText("Name"),"ordinary");
+    await user.click(screen.getByRole("checkbox",{name:key}));
+    const save=screen.getByRole("button",{name:"Create role"});
+    expect(save).toBeDisabled();
+    await user.click(await screen.findByRole("checkbox",{name:new RegExp(uid)}));
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await waitFor(()=>expect(Roles.create).toHaveBeenCalledWith(expect.objectContaining({name:"ordinary",permissions:[key],selections:{[key]:[uid]}})));
+  });
+
+  it("edits selected registration generations without expanding a selection into collection access", async () => {
+    const user=userEvent.setup(),key="cluster:configureGateway";
+    server.use(http.get("/roles/permissions/options",()=>HttpResponse.json({[key]:[{id:"east-uid",name:"East"},{id:"west-uid",name:"West"}]})));
+    vi.mocked(Roles.update).mockResolvedValue(mockRole);
+    const role={...mockRole,name:"gateway-helper",permissions:[key],selections:{[key]:["east-uid"]}};
+    render(<RoleEditorModal open onOpenChange={()=>{}} role={role} groups={[{resource:"cluster",label:"Registrations",permissions:[{key,label:key,namespaced:false}]}]}/>, {wrapper:Wrapper});
+    const old=await screen.findByRole("checkbox",{name:/East.*east-uid/});
+    expect(old).toBeChecked();
+    await user.click(old);
+    expect(screen.getByRole("button",{name:"Save role"})).toBeDisabled();
+    await user.click(screen.getByRole("checkbox",{name:/West.*west-uid/}));
+    await user.click(screen.getByRole("button",{name:"Save role"}));
+    await waitFor(()=>expect(Roles.update).toHaveBeenCalledWith("gateway-helper",expect.objectContaining({permissions:[key],selections:{[key]:["west-uid"]}})));
+  });
+
+  it("requires a current credential-impact preview when removing a local issuer", async () => {
+    const user = userEvent.setup(), key="cluster:joinNode", uid="registered-local";
+    const seen=vi.fn();
+    const grant={selected:true,view:true,selections:[uid],viewSelections:[uid]};
+    server.use(
+      http.get("/roles/permissions/options",()=>HttpResponse.json({[key]:[{id:uid,name:"Local"}]})),
+      http.post("/roles/permissions/issuance-preview",async({request})=>{
+        seen(await request.json());
+        return HttpResponse.json({preview:"reviewed-policy",credentials:[
+          {duty:key,viewDuty:"cluster:registrations:read",scope:{cluster:"local",registrationUid:uid},before:grant,after:{selected:false,view:true},lifetimeHours:24},
+          {duty:"cluster:issueKubeconfig",viewDuty:"cluster:registrations:read",scope:{cluster:"local",registrationUid:uid},before:{selected:false,view:true},after:{selected:false,view:true},lifetimeHours:1},
+          {duty:"sftp:tokens:issue",viewDuty:"sftp:tokens:read",scope:{cluster:"local",registrationUid:uid},before:{selected:false,view:false},after:{selected:false,view:false}}
+        ]});
+      }),
+    );
+    render(<RoleEditorModal open onOpenChange={()=>{}} role={{...mockRole,name:"node-issuer",permissions:[key],selections:{[key]:[uid]}}} groups={[{resource:"cluster",label:"Registrations",permissions:[{key,label:key,namespaced:false}]}]}/>,{wrapper:Wrapper});
+    await user.click(screen.getByRole("checkbox",{name:key}));
+    await user.click(screen.getByRole("button",{name:"Preview impact"}));
+    expect(await screen.findByText(/24 hours/)).toBeInTheDocument();
+    expect(screen.getByText(/1 hour/)).toBeInTheDocument();
+    expect(screen.getByText(/until separately revoked/)).toBeInTheDocument();
+    expect(screen.getAllByText(/local \/ registered-local/)).toHaveLength(3);
+    expect(screen.getByText(/Before.*Issuance and its required view are granted/)).toBeInTheDocument();
+    expect(screen.getAllByText(/After.*Issuance unavailable/)).toHaveLength(3);
+    expect(seen).toHaveBeenCalledWith(expect.objectContaining({name:"node-issuer",operation:"edit",permissions:[],selections:{}}));
+    expect(Roles.update).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button",{name:"Save role"}));
+    await waitFor(()=>expect(Roles.update).toHaveBeenCalledWith("node-issuer",expect.objectContaining({permissions:[],issuancePreview:"reviewed-policy"})));
   });
 
   it("renders when open with role and groups", () => {

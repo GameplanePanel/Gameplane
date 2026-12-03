@@ -61,13 +61,14 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 		if s.image != "" && s.dataRoot != "" {
 			def, verifyErr := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, id.RegistrationUID, tmpl, s.image, s.dataRoot)
 			if verifyErr == nil {
-				markers, err := k.AccessDepartures(ctx, obj, string(tmpl.GetUID()), def.Definitions)
+				markers, unverified, err := k.AccessDepartures(ctx, obj, string(tmpl.GetUID()), def.Definitions)
 				if err == nil {
-					if def.Reviewable {
+					if def.Reviewable && len(unverified) == 0 {
 						s.Candidate = def.Candidate
 					}
 					s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
 					s.Target.Departures = markers
+					s.Target.Unverified = unverified
 				}
 			}
 		}

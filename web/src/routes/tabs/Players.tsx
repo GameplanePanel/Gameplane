@@ -1,4 +1,4 @@
-import { useResourceClient, useResourceAccess, useResourceTarget, useResourcePermissions, resourceCan, resourceKey } from "@/lib/resourceTarget";
+import { useResourceClient, useResourceAccess, useResourceTarget, useResourcePermissions, resourceCan, resourceKey, hasServerAction } from "@/lib/resourceTarget";
 import { useId, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -49,7 +49,10 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const intl = useOptionalIntl();
   const access = useResourceAccess();
   const canControl = access?.canControl === true;
-  const canReadOperators = resourceCan(useResourcePermissions(), "servers:read") || access?.isOwner === true || access?.isCollaborator === true;
+  const canReadOperators = hasServerAction(access,"players.operators",resourceCan(useResourcePermissions(),"servers:read") || access?.isOwner===true || access?.isCollaborator===true);
+  const projected=access?.availableActions!==undefined;
+  const mayAdd=hasServerAction(access,"allowlist.add",canControl);
+  const mayRemove=hasServerAction(access,"allowlist.remove",canControl);
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
   const { Players: PlayersAPI } = resourceClient;
@@ -66,9 +69,15 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const { data, error: snapshotError, refetch, isFetching } = useQuery({
     queryKey: resourceKey(resourceTarget, "players", name, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.snapshot(name, ns),
+    enabled: !projected || hasServerAction(access,"players.count",false) || hasServerAction(access,"players.roster",false),
     refetchInterval: 5_000,
   });
-  const caps = data?.capabilities;
+  const caps=projected ? {
+    ...data?.capabilities,
+    kick:hasServerAction(access,"players.kick",false),ban:hasServerAction(access,"players.ban",false),
+    unban:hasServerAction(access,"players.bans",false),whitelist:hasServerAction(access,"allowlist.view",false),
+    operators:canReadOperators,
+  } : data?.capabilities;
   const rows = playerRows(data);
 
   // Banned + whitelist are fetched whenever the game supports them so the
@@ -80,8 +89,11 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
     enabled: caps?.unban ?? false,
   });
   const { data: whitelist, isFetching: whitelistFetching, refetch: refetchWhitelist } = useQuery({
-    queryKey: resourceKey(resourceTarget, "whitelist", name, ns),
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.whitelist(name, ns),
+    queryKey: resourceKey(resourceTarget, "whitelist", name, ns, projected),
+    queryFn: async ({ signal }) => {
+      const client=resourceClient.withSignal(signal).Players;
+      return projected ? client.whitelistEntries(name,ns) : (await client.whitelist(name,ns)).map(value=>({name:value,displayName:value,targets:undefined}));
+    },
     enabled: caps?.whitelist ?? false,
   });
 
@@ -103,7 +115,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const refreshing = isFetching || bannedFetching || whitelistFetching || operatorsFetching;
   const refreshPlayers = () => {
     void Promise.all([
-      refetch(),
+      ...(!projected || hasServerAction(access,"players.count",false) || hasServerAction(access,"players.roster",false) ? [refetch()] : []),
       ...(caps?.unban ? [refetchBanned()] : []),
       ...(caps?.whitelist ? [refetchWhitelist()] : []),
       ...(readOperators ? [refetchOperators()] : []),
@@ -132,11 +144,11 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
     onError: (err) => setStatus({ kind: "err", text: errMsg(err, intl) }),
   });
 
-  const whitelistMut = useMutation<ModResp, unknown, { op: "add" | "remove"; player: string }>({
+  const whitelistMut = useMutation<ModResp, unknown, { op: "add" | "remove"; player: string; target?:string }>({
     mutationFn: (vars) =>
       vars.op === "add"
         ? PlayersAPI.whitelistAdd(name, vars.player, ns)
-        : PlayersAPI.whitelistRemove(name, vars.player, ns),
+        : PlayersAPI.whitelistRemove(name, vars.player, ns, vars.target),
     onSuccess: (resp, vars) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
       setWlName("");
@@ -234,7 +246,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     isIconOnly
                     variant="ghost"
                     size="sm"
-                    isDisabled={!canControl && !r.targets?.["players.kick"]} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.kick", defaultMessage: "Kick", description: "Players: verb for kicking a player (button label and confirm dialog)" })}
+                    isDisabled={projected ? !r.targets?.["players.kick"] : !canControl && !r.targets?.["players.kick"]} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.kick", defaultMessage: "Kick", description: "Players: verb for kicking a player (button label and confirm dialog)" })}
                     onClick={() => {
                       setPending({ player: r.id, label: r.label, target:r.targets?.["players.kick"],action: "kick" });
                       setReason("");
@@ -250,7 +262,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     isIconOnly
                     variant="ghost"
                     size="sm"
-                    isDisabled={!canControl && !r.targets?.["players.ban"]} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.ban_player_aria", defaultMessage: "Ban {player}", description: "Players: aria-label of the ban button on a player row; {player} is the player name" }, { player: r.label })}
+                    isDisabled={projected ? !r.targets?.["players.ban"] : !canControl && !r.targets?.["players.ban"]} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.ban_player_aria", defaultMessage: "Ban {player}", description: "Players: aria-label of the ban button on a player row; {player} is the player name" }, { player: r.label })}
                     onClick={() => {
                       setPending({ player: r.id, label: r.label, target:r.targets?.["players.ban"],action: "ban" });
                       setReason("");
@@ -342,7 +354,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const n = wlName.trim();
-                  if (canControl && n) whitelistMut.mutate({ op: "add", player: n });
+                  if (mayAdd && n) whitelistMut.mutate({ op: "add", player: n });
                 }}
               >
                 <Input
@@ -355,7 +367,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                 <Button
                   size="sm"
                   type="submit"
-                  isDisabled={!canControl || !wlName.trim() || whitelistMut.isPending}
+                  isDisabled={!mayAdd || !wlName.trim() || whitelistMut.isPending}
                   variant="primary"
                 >
                   <UserPlus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.tabs.players.add", defaultMessage: "Add", description: "Players tab: button that adds the typed player name to the whitelist; keep it short" })}</Button>
@@ -363,17 +375,17 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
               {whitelistFetching && !whitelist && <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.players.loading", defaultMessage: "Loading…", description: "Players: shown while the player list is loading" })}</p>}
               {whitelist?.map((w) => (
                 <div
-                  key={w}
+                  key={w.targets?.["allowlist.remove"] ?? w.name}
                   className="flex items-center justify-between gap-2 rounded border border-border bg-surface/30 px-3 py-2 font-mono text-sm"
                 >
-                  <span className="truncate">{w}</span>
+                  <span className="truncate">{w.displayName}</span>
                   <Button
                     isIconOnly
                     variant="ghost"
                     size="sm"
-                    aria-label={intl.formatMessage({ id: "web.routes.tabs.players.remove_from_whitelist_aria", defaultMessage: "Remove {player} from whitelist", description: "Players: aria-label of the button removing a player from the whitelist; {player} is the player name" }, { player: w })}
-                    isDisabled={!canControl || whitelistMut.isPending}
-                    onClick={() => whitelistMut.mutate({ op: "remove", player: w })}
+                    aria-label={intl.formatMessage({ id: "web.routes.tabs.players.remove_from_whitelist_aria", defaultMessage: "Remove {player} from whitelist", description: "Players: aria-label of the button removing a player from the whitelist; {player} is the player name" }, { player: w.displayName })}
+                    isDisabled={!mayRemove || (projected && !w.targets?.["allowlist.remove"]) || whitelistMut.isPending}
+                    onClick={() => whitelistMut.mutate({ op: "remove", player: w.name, target:w.targets?.["allowlist.remove"] })}
                   >
                     <span title={intl.formatMessage({ id: "web.routes.tabs.players.remove_from_whitelist", defaultMessage: "Remove from whitelist", description: "Players tab: tooltip on the icon button that removes a player from the whitelist; the same action is named in the button's accessible label" })}>
                       <UserMinus className="h-4 w-4" />
@@ -417,7 +429,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     size="sm"
                     variant="ghost"
                     aria-label={intl.formatMessage({ id: "web.routes.tabs.players.unban_player_aria", defaultMessage: "Unban {player}", description: "Players: aria-label of the unban button on a banned player row; {player} is the player name" }, { player: b.name })}
-                    isDisabled={(!canControl && !b.targets?.["players.unban"]) || moderate.isPending}
+                    isDisabled={((projected || !canControl) && !b.targets?.["players.unban"]) || moderate.isPending}
                     onClick={() => moderate.mutate({ action: "unban", player: b.name,target:b.targets?.["players.unban"] })}
                   >
                     <span title={intl.formatMessage({ id: "web.routes.tabs.players.unban", defaultMessage: "Unban", description: "Players tab: row button that lifts a ban on one player; the text is also its accessible label with the player name; keep it short" })}>

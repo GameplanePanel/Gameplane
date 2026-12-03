@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -62,9 +63,25 @@ func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reade
 		httperr.Write(w, req, err)
 		return false
 	}
+	allowed, err := canConveyPanelGrants(req.Context(), q, actor, grants, choices)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	if !allowed {
+		return accountDenied(w, req)
+	}
+	return true
+}
+
+// canConveyPanelGrants also drives the dashboard role picker. Writes recheck it under their policy lock.
+func canConveyPanelGrants(ctx context.Context, q db.Reader, actor *auth.User, grants []string, choices panelChoiceSet) (bool, error) {
+	if actor.IsPrimaryAdmin() {
+		return true, nil
+	}
 	for _, grant := range grants {
 		if isPrivilegedPermission(grant) || !panelCan(actor, grant) {
-			return accountDenied(w, req)
+			return false, nil
 		}
 		if panelWorkloadChoice(grant) || registrationSelectionKey(grant) || grant == "cluster:register" {
 			values := choices[grant]
@@ -72,17 +89,16 @@ func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reade
 				def, _ := rbac.LookupFleetPermission(grant)
 				values = def.Selection.Fields
 			}
-			ok, err := panelChoiceCeiling(req.Context(), q, actor, grant, values)
+			ok, err := panelChoiceCeiling(ctx, q, actor, grant, values)
 			if err != nil {
-				httperr.Write(w, req, err)
-				return false
+				return false, err
 			}
 			if !ok {
-				return accountDenied(w, req)
+				return false, nil
 			}
 		}
 	}
-	return true
+	return true, nil
 }
 
 // Accept exactly one explicit primary choice. JSON decoders normally collapse

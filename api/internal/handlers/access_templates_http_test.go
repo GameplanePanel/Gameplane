@@ -75,6 +75,7 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	store := newTestStore(t)
 	admin := bindingTestAdmin(t, store)
 	member := seedUser(t, store, "member", "@assigned-servers-only", "")
+	serverAdmin := seedUser(t, store, "server-admin", "@assigned-servers-only", "")
 	author := seedUser(t, store, "author", "@assigned-servers-only", "")
 	seedRole(t, store, "template-author", "templates:write")
 	local, installed := publicationClient(t, "local", "local-release")
@@ -106,6 +107,14 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := auth.NewSessionStore(store)
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES (?,'local',?,'arena','reg-local','ns-local','server-local','[]')`, serverAdmin, scope.DefaultNamespace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id)
+		VALUES (?,'reg-local','ns-local','server-local','administrator')`, serverAdmin); err != nil {
+		t.Fatal(err)
+	}
 	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
 	perms, err := sessions.LoadPerms(t.Context(), author)
 	if err != nil || !(&auth.User{Perms: perms}).Can("templates:write", false, "local", "") {
@@ -120,9 +129,15 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := chi.NewRouter()
+	serverAdminToken, serverAdminCSRF, err := sessions.Create(t.Context(), serverAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditor := audit.New(store)
+	router.Use(audit.Middleware(auditor))
 	router.Use(sessions.Authenticate)
 	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg, OperatorNamespace: publicationOperatorNS}, rbac.NewFileAccess(reg, reg)))
-	MountTemplateReview(router, store, audit.New(store))
+	MountTemplateReview(router, store, auditor)
 	call := func(token, csrf, method, path string, body any, status int, out any) {
 		t.Helper()
 		raw, err := json.Marshal(body)
@@ -197,6 +212,8 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	call(authorToken, authorCSRF, "GET", path, nil, 403, nil)
 	call(authorToken, authorCSRF, "POST", path+"/preview", change, 403, nil)
 	call(authorToken, authorCSRF, "PUT", path, change, 403, nil)
+	call(serverAdminToken, serverAdminCSRF, "POST", path+"/preview", change, 403, nil)
+	call(serverAdminToken, serverAdminCSRF, "PUT", path, change, 403, nil)
 	changed := installed.DeepCopy()
 	if err := unstructured.SetNestedField(changed.Object, "registry.example/arena:changed", "spec", "image"); err != nil {
 		t.Fatal(err)
@@ -221,6 +238,21 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
 	change["preview"] = preview.Preview
 	call(adminToken, adminCSRF, "PUT", path, change, 204, nil)
+	var records int
+	var reason string
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*),MIN(reason) FROM audit_events WHERE method='PUT' AND path=? AND status=204", path).Scan(&records, &reason); err != nil || records != 1 {
+		t.Fatalf("publication audit records=%d err=%v", records, err)
+	}
+	var event struct {
+		Reviewer    int64              `json:"reviewerId"`
+		OperationID string             `json:"operationId"`
+		After       access.Publication `json:"after"`
+		Changes     []policyTarget     `json:"changes"`
+	}
+	if json.Unmarshal([]byte(reason), &event) != nil || event.Reviewer != admin || event.OperationID != preview.Preview ||
+		event.After.Identity != publicationIdentity || len(event.After.Permissions) != 2 || len(event.Changes) != len(preview.Targets) {
+		t.Fatal("publication audit omitted the confirmed qualified semantics or effective action changes")
+	}
 	call(adminToken, adminCSRF, "GET", alias, nil, 200, &read)
 	if read.Candidate.Identity != publicationIdentity || read.Policy.LastDecision != "approve" || len(read.Policy.Permissions) != 2 {
 		t.Fatalf("verified alias did not share publication: %+v", read)
@@ -232,5 +264,20 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	call(adminToken, adminCSRF, "GET", "/access/templates/copied", nil, 200, &copied)
 	if copied.Candidate.Identity != "installation:reg-local/copy-uid" || len(copied.Policy.Permissions) != 0 {
 		t.Fatalf("copied template shared provenance: %+v", copied)
+	}
+	otherPanel, err := access.ReadPublication(t.Context(), newTestStore(t).DB, publicationIdentity)
+	if err != nil || len(otherPanel.Permissions) != 0 || len(otherPanel.Declared) != 0 {
+		t.Fatal("independent panel reused this panel's approval", err)
+	}
+	withdraw := map[string]string{"operation": "withdraw"}
+	call(adminToken, adminCSRF, "POST", "/access/templates/renamed-release/preview?cluster=away", withdraw, 200, &preview)
+	withdraw["preview"] = preview.Preview
+	call(adminToken, adminCSRF, "PUT", alias, withdraw, 204, nil)
+	for _, route := range []string{alias, path} {
+		var state struct{ Policy access.Publication }
+		call(adminToken, adminCSRF, "GET", route, nil, 200, &state)
+		if len(state.Policy.Permissions) != 0 || state.Policy.LastDecision != "withdraw" {
+			t.Fatalf("withdrawal did not reach %s: %+v", route, state.Policy)
+		}
 	}
 }

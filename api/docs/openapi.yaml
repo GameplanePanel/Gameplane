@@ -388,7 +388,16 @@ components:
               action: { type: "string" }
               selector: { "$ref": "#/components/schemas/AccessSelector" }
               operation: { "$ref": "#/components/schemas/ServerOperation" }
-              value: {}
+              value: { description: "Proposed setting value, or complete proposed recovery object for create and update operations." }
+              resource:
+                type: "object"
+                description: "For recovery actions, identify the existing Backup, Restore or Schedule. Archive confirmation also takes the reviewed generation and any required top-folder choice. Staging uses the server in the URL."
+                required: ["name","uid"]
+                properties:
+                  name: { type: "string" }
+                  uid: { type: "string" }
+                  generation: { type: "integer", format: "int64", minimum: 1 }
+                  dropTopFolder: { type: "boolean" }
     ServerActivity:
       type: "object"
       required: ["id","ts","actor","operation","status"]

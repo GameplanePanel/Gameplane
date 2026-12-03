@@ -65,7 +65,7 @@ import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
 import { APIError, listUserMcpTokens, revokeUserMcpToken, type McpToken } from "@/lib/api";
-import { useMe, can } from "@/lib/auth";
+import { useMe, can, canTransferPanelRole } from "@/lib/auth";
 import {
   Users as UsersAPI,
   Roles as RolesAPI,
@@ -451,8 +451,7 @@ export function UsersPage() {
           }
         }}
         key={String(inviting)}
-        roles={[ASSIGNED_SERVERS_ONLY, ...roles.filter((r) => r.name !== ASSIGNED_SERVERS_ONLY && canAssignRole &&
-          (can(me, "*") || r.permissions.every((key) => can(me, key) && !["*", "users:manage", "roles:manage", "config:manage", "cluster:manage"].includes(key)))).map((r) => r.name)]}
+        roles={[ASSIGNED_SERVERS_ONLY, ...roles.filter(r => r.name !== ASSIGNED_SERVERS_ONLY && canAssignRole && canTransferPanelRole(me,r)).map(r=>r.name)]}
         canInvitePending={canInvite}
         canSetInitialPassword={canCreate}
         contactFieldsOptional
@@ -487,7 +486,7 @@ export function UsersPage() {
           displayName={editing.displayName ?? ""}
           email={editing.email ?? ""}
           role={editing.role}
-          roles={roles.map((r) => r.name)}
+          roles={roles.filter(r => r.name === editing.role || canTransferPanelRole(me,r)).map(r => r.name)}
           isMe={!!me && me.id === editing.id}
           roleGrantsUserManagement={(r) => roleGrantsUserManagement(roles, r)}
           isLoading={save.isPending}
@@ -796,7 +795,7 @@ function RolesTab() {
                 ? intl.formatMessage({ id: "web.routes.users.all_permissions", defaultMessage: "all permissions", description: "Users: role card summary when the role grants every permission" })
                 : intl.formatMessage({ id: "web.routes.users.permission_count", defaultMessage: "{count, plural, one {{count} permission} other {{count} permissions}}", description: "Users: role card summary of the number of permissions; {count} is the number of permissions" }, { count: r.permissions.length })}
             </div>
-            {r.permissions.every(canConvey) && (canAuthor("roles:edit") || canAuthor("roles:delete")) && (
+            {canTransferPanelRole(me,r) && (canAuthor("roles:edit") || canAuthor("roles:delete")) && (
               <div className="flex gap-2 pt-1">
                 {canAuthor("roles:edit") && (!r.builtin || canManage) && r.name !== "admin" && r.name !== ASSIGNED_SERVERS_ONLY && (
                   <Button variant="ghost" className="h-7 px-2 text-xs" onPress={() => setEditing(r)}>

@@ -90,7 +90,9 @@ func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *
 	store, home, reg, keyPath := standaloneHandlerStore(t)
 	router := standaloneClustersRouter(home, reg)
 	empty := doClusters(t, router, http.MethodGet, "/clusters/", nil)
-	if empty.Code != http.StatusOK || strings.TrimSpace(empty.Body.String()) != `{"items":[]}` {
+	var collection clustersListResp
+	if empty.Code != http.StatusOK || json.Unmarshal(empty.Body.Bytes(), &collection) != nil ||
+		collection.Items == nil || len(collection.Items) != 0 || !collection.CanRegister {
 		t.Fatalf("new standalone discovery: %d %s", empty.Code, empty.Body)
 	}
 	created := doClusters(t, router, http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", DisplayName: "Remote cluster", Kubeconfig: standaloneTestKubeconfig})

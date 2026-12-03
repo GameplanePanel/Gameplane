@@ -1,12 +1,45 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 )
+
+func TestPanelRoleListUsesExactTransferableSelections(t *testing.T) {
+	ctx, store := t.Context(), newTestStore(t)
+	seedRole(t, store, "author", "roles:read", "roles:edit", "templates:use")
+	subject := seedUser(t, store, "author", "author", "")
+	pgBind(t, store, subject, "author")
+	for _, name := range []string{"provider", "outside"} {
+		seedRole(t, store, name, "templates:use")
+	}
+	for name, uid := range map[string]string{"author": "selected", "provider": "selected", "outside": "sibling"} {
+		if _, err := store.DB.ExecContext(ctx, "INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES (?,'templates:use',?)", name, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _ := bindingTestRouter(t, store, subject, bindingTestRegistry())
+	response := rawBindingRequest(t, r, "GET", "/roles", nil)
+	var roles []roleDTO
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &roles) != nil {
+		t.Fatalf("roles: %d %s", response.Code, response.Body)
+	}
+	got := map[string]bool{}
+	for _, role := range roles {
+		if role.Transferable != nil {
+			got[role.Name] = *role.Transferable
+		}
+	}
+	for name, want := range map[string]bool{"provider": true, "outside": false, "admin": false} {
+		if actual, ok := got[name]; !ok || actual != want {
+			t.Errorf("%s: transferable %v present %v, want %v", name, actual, ok, want)
+		}
+	}
+}
 
 func TestPanelSelectionCeilingAndReplacement(t *testing.T) {
 	ctx := t.Context()

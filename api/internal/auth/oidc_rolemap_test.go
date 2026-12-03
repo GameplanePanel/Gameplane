@@ -1362,7 +1362,9 @@ func TestHandleCallback_AuditEventRecordsCorrectPath(t *testing.T) {
 	// Test emitRoleDecisionAudit directly with a per-provider path.
 	rec2 := &auditWriteRecorder{}
 	o.AttachAuditWriteSyncFunc(rec2.write)
-	o.emitRoleDecisionAudit(context.Background(), user, perProviderPath, "testuser@example.com", outcome)
+	if err := o.emitRoleDecisionAudit(t.Context(), user, perProviderPath, "testuser@example.com", outcome, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(rec2.paths) != 1 {
 		t.Fatalf("direct call paths=%v, want 1", rec2.paths)
@@ -1375,7 +1377,9 @@ func TestHandleCallback_AuditEventRecordsCorrectPath(t *testing.T) {
 	legacyPath := "/auth/oidc/callback"
 	rec3 := &auditWriteRecorder{}
 	o.AttachAuditWriteSyncFunc(rec3.write)
-	o.emitRoleDecisionAudit(context.Background(), user, legacyPath, "testuser@example.com", outcome)
+	if err := o.emitRoleDecisionAudit(t.Context(), user, legacyPath, "testuser@example.com", outcome, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(rec3.paths) != 1 {
 		t.Fatalf("legacy paths=%v, want 1", rec3.paths)

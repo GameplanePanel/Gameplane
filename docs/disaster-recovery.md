@@ -334,16 +334,20 @@ An old database backup brings back users, grants and sessions that were
 removed after it was taken. Before the API serves traffic, follow steps 3 and
 4 of [database loss and recovery order](panel-recovery.md#database-loss-and-recovery-order):
 remove stale accounts and grants, and invalidate restored sessions and share
-links. Then start the API:
+links. On reset-aware releases, verify the independently retained access
+checkpoint while ingress is fenced. Reapply the reset if the backup predates
+activation. [Access recovery procedure](upgrades/per-server-access.md#restore-under-a-fence)
+
+Start the reset-aware API behind the fence:
 
 ```sh
 kubectl -n gameplane-system scale deployment gameplane-api --replicas=1
 kubectl -n gameplane-system rollout status deployment/gameplane-api
 ```
 
-The panel links servers to owners and collaborators by user ID. Check each
-server's owner in the dashboard after the objects and the database are both
-back.
+Check each server's owner and memberships against the recorded account and
+server UIDs in the dashboard. Reconcile any subsequent Blocks, revocations
+and template decisions before opening ingress.
 
 ### 6. Restore the worlds
 

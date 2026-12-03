@@ -11,6 +11,8 @@ export interface ResourceTarget extends ResourceScope {
 }
 
 export interface ServerAccess {
+  availableActions?: string[];
+  fullSettings?: boolean;
   canViewMembers?: boolean;
   canWrite: boolean;
   canControl: boolean;
@@ -23,6 +25,10 @@ export interface ServerAccess {
 
 export interface ServerAccessResponse extends ServerAccess {
   target: ResourceTarget;
+}
+
+export function hasServerAction(access: ServerAccess | undefined, action: string, legacyFallback = false): boolean {
+  return access?.availableActions?.includes(action) ?? legacyFallback;
 }
 
 export function serverLink(target: ResourceTarget) {

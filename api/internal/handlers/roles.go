@@ -46,6 +46,7 @@ func MountAuditedRoles(r chi.Router, store *db.Store, helmPolicy *auth.ProviderP
 		// captured as a role named "permissions".
 		r.Get("/permissions", h.catalog)
 		r.Get("/permissions/options", h.selectionOptions)
+		r.Post("/permissions/issuance-preview", h.previewIssuance)
 		r.Post("/", h.create)
 		r.Patch("/{name}", h.update)
 		r.Delete("/{name}", h.del)
@@ -60,11 +61,12 @@ type roleHandler struct {
 }
 
 type roleDTO struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Builtin     bool           `json:"builtin"`
-	Permissions []string       `json:"permissions"`
-	Selections  panelChoiceSet `json:"selections,omitempty"`
+	Transferable *bool          `json:"transferable,omitempty"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description"`
+	Builtin      bool           `json:"builtin"`
+	Permissions  []string       `json:"permissions"`
+	Selections   panelChoiceSet `json:"selections,omitempty"`
 }
 
 func (h *roleHandler) catalog(w http.ResponseWriter, _ *http.Request) {
@@ -82,7 +84,25 @@ func (h *roleHandler) list(w http.ResponseWriter, req *http.Request) {
 
 // loadRoles returns every role with its permission set, in name order.
 func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
-	rows, err := h.db.DB.QueryContext(req.Context(),
+	ctx := req.Context()
+	opts := &sql.TxOptions{ReadOnly: true}
+	if h.db.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := h.db.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var actor *auth.User
+	if user := auth.UserFromContext(ctx); user != nil {
+		perms, err := auth.LoadPrimaryPerms(ctx, tx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		actor = &auth.User{ID: user.ID, Perms: perms}
+	}
+	rows, err := tx.QueryContext(ctx,
 		`SELECT name, description, builtin FROM roles r WHERE NOT EXISTS (
 			SELECT 1 FROM workload_role_scopes s WHERE s.role_name=r.name) ORDER BY name`)
 	if err != nil {
@@ -108,7 +128,7 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 		byName[out[i].Name] = &out[i]
 	}
 
-	pRows, err := h.db.DB.QueryContext(req.Context(),
+	pRows, err := tx.QueryContext(ctx,
 		`SELECT role_name, permission FROM role_permissions`)
 	if err != nil {
 		return nil, err
@@ -128,9 +148,16 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 	}
 	for i := range out {
 		sort.Strings(out[i].Permissions)
-		out[i].Selections, err = readTargetSelections(req.Context(), h.db.DB, out[i].Name)
+		out[i].Selections, err = readTargetSelections(ctx, tx, out[i].Name)
 		if err != nil {
 			return nil, err
+		}
+		if actor != nil {
+			ok, err := canConveyPanelGrants(ctx, tx, actor, out[i].Permissions, out[i].Selections)
+			if err != nil {
+				return nil, err
+			}
+			out[i].Transferable = &ok
 		}
 	}
 	return out, nil
@@ -176,10 +203,11 @@ func roleWriter(w http.ResponseWriter, req *http.Request, tx *sql.Tx, duty, name
 }
 
 type roleCreateReq struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Permissions []string        `json:"permissions"`
-	Selections  *panelChoiceSet `json:"selections,omitempty"`
+	Name            string          `json:"name"`
+	Description     string          `json:"description"`
+	Permissions     []string        `json:"permissions"`
+	Selections      *panelChoiceSet `json:"selections,omitempty"`
+	IssuancePreview string          `json:"issuancePreview,omitempty"`
 }
 
 func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
@@ -194,6 +222,11 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 	}
 	if msg, ok := validatePermissions(body.Permissions); !ok {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New(msg))
+		return
+	}
+	id, err := h.issuanceScope(req.Context(), body.IssuancePreview != "")
+	if err != nil {
+		workloadError(w, req, err)
 		return
 	}
 	live, err := h.selectionInputs(req.Context(), body.Name, body.Selections)
@@ -224,6 +257,10 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		workloadError(w, req, err)
 		return
 	}
+	if err := checkIssuancePreview(id, actor.ID, body.Name, body.IssuancePreview, nil, &workloadRole{Permissions: body.Permissions, Selections: choices}); err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	if err := insertPermissions(req, tx, body.Name, body.Permissions); err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -244,9 +281,10 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 }
 
 type roleUpdateReq struct {
-	Description *string         `json:"description,omitempty"`
-	Permissions *[]string       `json:"permissions,omitempty"`
-	Selections  *panelChoiceSet `json:"selections,omitempty"`
+	Description     *string         `json:"description,omitempty"`
+	Permissions     *[]string       `json:"permissions,omitempty"`
+	Selections      *panelChoiceSet `json:"selections,omitempty"`
+	IssuancePreview string          `json:"issuancePreview,omitempty"`
 }
 
 func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
@@ -256,12 +294,16 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
-	if body.Selections != nil && body.Permissions == nil {
+	if (body.Selections != nil || body.IssuancePreview != "") && body.Permissions == nil {
 		workloadError(w, req, errScopeEligibility)
 		return
 	}
+	id, err := h.issuanceScope(req.Context(), body.IssuancePreview != "")
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	var options panelOptions
-	var err error
 	if body.Permissions != nil {
 		options, err = h.selectionInputs(req.Context(), name, body.Selections)
 		if err != nil {
@@ -320,6 +362,10 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 	if body.Permissions != nil {
 		choices, err = preparePanelSelections(req.Context(), tx, actor, name, *body.Permissions, body.Selections, options)
 		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		if err := checkIssuancePreview(id, actor.ID, name, body.IssuancePreview, &before, &workloadRole{Permissions: *body.Permissions, Selections: choices}); err != nil {
 			workloadError(w, req, err)
 			return
 		}

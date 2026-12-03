@@ -33,6 +33,13 @@ func TestTemplateOnlyFutureInheritanceAndDurableWithdrawal(t *testing.T) {
 	alias.Name = "another-install"
 	alias.UID = "another-install-uid"
 	status(t, f.snap(alias), req("server.view"), Permitted)
+	unreadable := cs
+	unreadable.Definitions = map[string]string{}
+	unreadable.Unverified = map[string]bool{"status": true}
+	status(t, f.snap(unreadable), req("server.view"), Denied)
+	// An unavailable page cannot authorize access or manufacture evidence of
+	// a change. Restoring the unchanged page restores the reviewed permission.
+	status(t, f.snap(cs), req("server.view"), Permitted)
 	cs.Definitions = map[string]string{"status": "changed"}
 	s := f.snap(cs)
 	status(t, s, req("server.view"), Denied)

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -611,13 +612,17 @@ func (c *APIClient) DoContext(ctx context.Context, method, path string, body any
 	defer cancel()
 	for {
 		resp, data, err := c.doOnce(deadline, method, path, body)
-		if err != nil || resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "1" {
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+			return resp, data, err
+		}
+		seconds, parseErr := strconv.Atoi(resp.Header.Get("Retry-After"))
+		if parseErr != nil || seconds < 1 || seconds > 90 {
 			return resp, data, err
 		}
 		select {
 		case <-deadline.Done():
 			return resp, data, deadline.Err()
-		case <-time.After(time.Second):
+		case <-time.After(time.Duration(seconds) * time.Second):
 		}
 	}
 }

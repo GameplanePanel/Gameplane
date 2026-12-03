@@ -29,7 +29,7 @@ func TestScopePreviewWithControllerStatusBetweenListAndGet(t *testing.T) {
 	}
 	readVersion, uid := 1, obj.GetUID()
 	advance := false
-	remote.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "gameservers", func(a ktesting.Action) (bool, runtime.Object, error) {
+	remote.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "gameservers", func(_ ktesting.Action) (bool, runtime.Object, error) {
 		if !advance {
 			return false, nil, nil
 		}

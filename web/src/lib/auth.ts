@@ -1,6 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
-import type { User } from "@/types";
+import type { User, Role } from "@/types";
+
+// Older API responses omit the server's selector-aware ceiling. Only offer ordinary
+// unqualified roles in that case; the write endpoint rechecks every selection.
+export function canTransferPanelRole(me: User | undefined, role: Role) {
+  if (!me) return false;
+  if (role.transferable !== undefined) return role.transferable;
+  if (can(me, "*")) return true;
+  const protectedKeys = ["*", "users:manage", "roles:manage", "config:manage", "cluster:manage"];
+  return role.permissions?.every(key => !protectedKeys.includes(key) && can(me,key) &&
+    !role.selections?.[key]?.length && key !== "servers:security");
+}
 
 // Total attempts for /users/me before the route guards give up and show a
 // retry card. Three covers a rolling API restart without stalling the UI.

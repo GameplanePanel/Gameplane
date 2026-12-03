@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -56,6 +57,7 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 		annotations := obj.GetAnnotations()
 		delete(annotations, collaboratorsAnnotation)
 		delete(annotations, collaboratorNamesAnnotation)
+		delete(annotations, transferReceiptAnnotation)
 		obj.SetAnnotations(annotations)
 		return obj
 	}
@@ -124,6 +126,49 @@ func effectiveFleetAccess(ctx context.Context, b access.Binding) fleetServerAcce
 		CanConsole: can("console.send") || b.Snapshot.Decide(access.Request{Action: "console.send", Operation: sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"}}, g).Status == access.Permitted, CanDelete: b.Snapshot.OwnerAuthority(g), IsOwner: b.Server.Target.OwnerID == b.Snapshot.UserID,
 		CanViewMembers: can("members.view"),
 	}
+}
+
+// detailActions supplies navigation and immediate controls for one verified
+// target. The decision for a particular file, child or proposed setting still
+// depends on the request's selectors, resource identity and proposed values.
+func detailActions(ctx context.Context, b access.Binding) []string {
+	gates := b.Server.Gates(ctx)
+	permitted := map[string]bool{}
+	check := func(id string, sel sa.Selector, op sa.Operation) {
+		if !permitted[id] && b.Snapshot.Decide(b.Server.Request(id, sel, op), gates).Status == access.Permitted {
+			permitted[id] = true
+		}
+	}
+	for _, rq := range access.PreviewRequests(b.Snapshot, b.Snapshot) {
+		if !strings.HasPrefix(rq.Action, "files.") {
+			check(rq.Action, rq.Selector, rq.Operation)
+		}
+	}
+	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement", "game", "environment"} {
+		id := "settings." + section + ".view"
+		for _, field := range b.Server.SettingsFields(id) {
+			if !b.Snapshot.SettingBlocked(b.Server, field, false) || (section != "environment" && section != "game") {
+				check(id, sa.Selector{Field: field}, access.Projection(id))
+			}
+		}
+	}
+	check("console.send", sa.Selector{}, sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"})
+	policy, ok := b.Snapshot.FilePolicy(ctx, b.Server, false)
+	if ok && policy.Reachable("files.list", ".") {
+		permitted["files.list"] = true
+	}
+	for _, kind := range []string{"backups", "restores", "schedules"} {
+		id := kind + ".view"
+		if access.RecoveryDecision(ctx, b, id, access.Projection(id), nil, true).Status == access.Permitted {
+			permitted[id] = true
+		}
+	}
+	out := make([]string, 0, len(permitted))
+	for id := range permitted {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func fieldPath(section, id string) []string {

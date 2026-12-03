@@ -124,6 +124,9 @@ func policyInventory(ctx context.Context, rt *access.Runtime, identity string) (
 				}
 				if identity == "" || s.Target.Template == identity {
 					out = append(out, s)
+					if len(s.Target.Unverified) > 0 {
+						partial = true
+					}
 				} else if s.Target.Template == "" {
 					partial = true
 				}

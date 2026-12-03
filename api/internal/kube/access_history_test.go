@@ -27,7 +27,11 @@ func TestEffectiveAccessHistoryRejectsStaleOrForeignEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := sa.HistoryPageName(string(gs.GetUID()), string(entries))
-	history, err := json.Marshal(sa.DefinitionHistory{Active: map[string]string{"control": key}, Pages: map[string]string{key[:2]: name}})
+	other := sa.DefinitionKey(installation, "view", "unchanged")
+	if other[:2] == key[:2] {
+		t.Fatal("fixture must exercise two history shards")
+	}
+	history, err := json.Marshal(sa.DefinitionHistory{Active: map[string]string{"control": key, "view": other}, Pages: map[string]string{key[:2]: name}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,18 +42,22 @@ func TestEffectiveAccessHistoryRejectsStaleOrForeignEvidence(t *testing.T) {
 		Immutable: &fixed, Data: map[string]string{"departures": string(entries)}}
 	c := &Client{Typed: fake.NewClientset(cm)}
 	defs := map[string]string{"control": "reviewed", "pending": "unobserved"}
-	markers, err := c.AccessDepartures(ctx, gs, installation, defs)
-	if err != nil || markers["control"] != "departure-1" || len(defs) != 1 || defs["control"] != "reviewed" {
+	markers, unknown, err := c.AccessDepartures(ctx, gs, installation, defs)
+	if err != nil || len(unknown) != 0 || markers["control"] != "departure-1" || len(defs) != 1 || defs["control"] != "reviewed" {
 		t.Fatalf("effective rollout markers %v, definitions %v, err %v", markers, defs, err)
 	}
 	gs.SetUID("new-server")
-	if _, err := c.AccessDepartures(ctx, gs, installation, defs); err == nil {
-		t.Fatal("replacement accepted another server's page")
+	checkIndependent := func() {
+		t.Helper()
+		current := map[string]string{"control": "reviewed", "view": "unchanged"}
+		_, unavailable, err := c.AccessDepartures(ctx, gs, installation, current)
+		if err != nil || len(unavailable) != 1 || !unavailable["control"] || len(current) != 1 || current["view"] != "unchanged" {
+			t.Fatalf("invalid page failed to isolate its dependent definition: %v %v %v", current, unavailable, err)
+		}
 	}
+	checkIndependent()
 	gs.SetUID("server-uid")
 	fixed = false
 	c = &Client{Typed: fake.NewClientset(cm)}
-	if _, err := c.AccessDepartures(ctx, gs, installation, defs); err == nil {
-		t.Fatal("mutable page supplied an approval witness")
-	}
+	checkIndependent()
 }

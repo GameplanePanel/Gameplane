@@ -27,10 +27,9 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// ServerFetcher fetches a GameServer so the middleware can evaluate
-// owner/collaborator access, and lists the registered cluster IDs so the
-// middleware can validate the `?cluster=` selector. nil disables the
-// fallback (and cluster validation defaults to scope.DefaultCluster).
+// ServerFetcher resolves the live owner of a GameServer and lists registered
+// cluster IDs for the request's cluster selector. Without a fetcher, cluster
+// validation uses scope.DefaultCluster and no owner grant is available.
 // *kube.Registry satisfies this.
 type ServerFetcher interface {
 	GetServer(ctx context.Context, cluster, ns, name string) (*unstructured.Unstructured, error)
@@ -50,25 +49,11 @@ const (
 	roleNone
 )
 
-// Middleware blocks requests the caller isn't permitted to make. It
-// finds the matching rule, resolves the target namespace for namespaced
-// permissions, and checks the caller's permission set. When that check
-// fails on a namespaced permission and a concrete GameServer is
-// extractable from the path, it fetches the server and allows the
-// request if the caller is owner or collaborator. Owner-only operations
-// (verb :transfer, :collaborators, :wipe-data, or DELETE on bare /servers/{name})
-// are denied to collaborators, and when the permission check passes they
-// still need the server's owner or an admin ("*" in the resolved cluster
-// and namespace). Invalid paths (trailing segments after a verb,
-// e.g. /servers/a:transfer/extra) fail closed — the fallback does not apply.
-// No matching rule means deny (fail-closed).
-//
-// For namespaced permissions, the `?cluster=` selector is also validated
-// against fetch.IDs() (when fetch is non-nil) so the owner/collaborator
-// fallback fetches from the right cluster; an unknown cluster is a 400.
-// The cluster selector ALSO gates the permission check (u.Can): a binding on
-// one cluster never grants access to another — this prevents cross-cluster
-// privilege escalation.
+// Middleware resolves the route, cluster and namespace before checking the
+// caller's permissions. Without a policy runtime, the adapter also recognizes
+// ownership on the concrete live server for eligible operations. Transfer,
+// wipe and deletion require ownership or administrative authority at that
+// target. An unmatched route or malformed server path is denied.
 func Middleware(fetch ServerFetcher) func(http.Handler) http.Handler {
 	return MiddlewareWithFiles(fetch, NewFileAccess(fetch, nil))
 }
@@ -142,13 +127,13 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 				}
 			}
 			if !allow(u, req.Method, req.URL.Path, cl, ns) {
-				// Try owner/collaborator fallback for namespaced server permissions.
+				// Check the live owner for eligible namespaced server permissions.
 				if Namespaced(r.perm) && fetch != nil &&
 					(r.perm == "servers:read" || r.perm == "servers:write" || r.perm == "servers:console") {
 					name, _, isExact, ok := parseServerPath(req.URL.Path)
 					if ok {
 						// Generic server mutations on the exact server object (e.g. PUT /servers/{name})
-						// are denied on ownership/collaborator fallback. Full-object server updates
+						// are denied on ownership fallback. Full-object server updates
 						// require explicit servers:write permission. Only GET (read) and DELETE
 						// (owner-only deletion) are permitted on the exact server path.
 						// Sub-resource writes (files, players, mods) continue through ownership fallback.
@@ -263,7 +248,7 @@ var rules = []rule{
 	{method: "PUT", segment: "access", prefix: "/access/roles/", perm: "*"},
 	{method: "POST", segment: "access", prefix: "/access/roles/", perm: "*"},
 	// Fleet handlers filter every scope and object themselves, including
-	// owner/collaborator-only servers. No collection-wide grant is inferred.
+	// individually assigned or owned servers. No collection-wide grant is inferred.
 	{method: "GET", segment: "fleet", suffix: "/fleet/servers", perm: ""},
 	{method: "GET", segment: "fleet", suffix: "/fleet/backups", perm: ""},
 	{method: "GET", segment: "fleet", suffix: "/fleet/schedules", perm: ""},
@@ -581,6 +566,9 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 		return true
 	}
 	p := strings.TrimSuffix(path, "/")
+	if method == http.MethodPost && p == "/roles/permissions/issuance-preview" {
+		return u.Can("roles:read", false, "", "") && (u.Can("roles:manage", false, "", "") || u.Can("roles:create", false, "", "") || u.Can("roles:edit", false, "", ""))
+	}
 	if r.perm == "roles:manage" && (p == "/roles" || strings.HasPrefix(p, "/roles/")) {
 		duty := map[string]string{http.MethodPost: "roles:create", http.MethodPatch: "roles:edit", http.MethodDelete: "roles:delete"}[method]
 		return duty != "" && u.Can("roles:read", false, "", "") && (u.Can("roles:manage", false, "", "") || u.Can(duty, false, "", ""))

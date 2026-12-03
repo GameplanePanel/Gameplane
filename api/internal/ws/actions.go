@@ -169,14 +169,8 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 				http.Error(w, "command unavailable", gameErrorStatus(result.status))
 				return
 			}
-			response := actionRunResp{OK: true}
-			if action["command"] == "save-all flush" {
-				var ack actionRunResp
-				if json.Unmarshal(result.body.Bytes(), &ack) == nil && strings.TrimSpace(ack.Raw) == "Saved the game" {
-					response.Raw = "Saved the game"
-				}
-			}
-			writeJSON(w, response)
+			command, _ := action["command"].(string)
+			writeJSON(w, scopedActionReply(command, result.body.Bytes()))
 			return
 		}
 		p.httpProxy("/actions/run")(w, req)
@@ -340,6 +334,19 @@ func (p *proxy) runStdinAction(w http.ResponseWriter, req *http.Request, ns, nam
 		return
 	}
 	writeJSON(w, actionRunResp{OK: true})
+}
+
+func scopedActionReply(command string, body []byte) actionRunResp {
+	response := actionRunResp{OK: true}
+	var ack actionRunResp
+	if command == "save-all flush" && json.Unmarshal(body, &ack) == nil && ack.OK {
+		reply := strings.TrimSpace(ack.Raw)
+		reply = strings.TrimSpace(strings.TrimPrefix(reply, "Saving the game (this may take a moment!)"))
+		if reply == "Saved the game" {
+			response.Raw = reply
+		}
+	}
+	return response
 }
 
 func writeJSON(w http.ResponseWriter, body any) {

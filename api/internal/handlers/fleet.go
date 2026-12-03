@@ -664,9 +664,12 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	if b, bound := serverpolicy.ServerFrom(req.Context()); bound {
 		writeJSON(w, struct {
 			fleetServerAccess
-			Target      fleetTarget `json:"target"`
-			Permissions []string    `json:"permissions"`
-		}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(u, cl, ns)})
+			Target           fleetTarget `json:"target"`
+			Permissions      []string    `json:"permissions"`
+			AvailableActions []string    `json:"availableActions"`
+			FullSettings     bool        `json:"fullSettings"`
+		}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(u, cl, ns),
+			detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write")})
 		return
 	}
 	obj, err := k.GetServer(req.Context(), ns, name)

@@ -38,7 +38,8 @@ func (h *clusterHandler) inventorySections(ctx context.Context, allowed auth.Clu
 			out.View["name"] = h.clusterName(ctx)
 		}
 	}
-	if !((view || stats) && allowed.Nodes || stats && (allowed.Usage || allowed.Storage)) {
+	needsNodeList := allowed.Nodes && (view || stats) || stats && (allowed.Usage || allowed.Storage)
+	if !needsNodeList {
 		return out, nil
 	}
 	opts := metav1.ListOptions{Limit: limit}

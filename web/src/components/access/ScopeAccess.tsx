@@ -6,6 +6,7 @@ import { can, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { DecisionChanges, type Change } from "./DecisionChanges";
+import { CredentialImpact, type IssuanceEffect } from "./CredentialImpact";
 
 interface Scope {
   cluster: string;
@@ -38,6 +39,7 @@ interface ScopeOptions {
   serverRoles: { id: string; name: string; templateIdentity?: string }[];
 }
 interface ScopeCoverage {
+  credentials?: IssuanceEffect[];
   coverage?: {
     cluster: string;
     namespace: string;
@@ -78,6 +80,7 @@ function Coverage({ impact }: { impact: ScopeCoverage }) {
   const visible = new Set(impact.targets?.map((t) => t.uid));
   return (
     <section className="space-y-2">
+      {!!impact.credentials?.length && <CredentialImpact effects={impact.credentials}/>}
       {impact.targets && (
         <p>
           {intl.formatMessage(
@@ -245,6 +248,7 @@ function ScopePanel({
     queryFn: () => api<Binding[]>("/scope-bindings" + query, { cluster }),
     enabled: allowed("bindings:read"),
   });
+  const visibleBindings = bindings.data?.filter((binding) => initialUser === undefined || binding.userId === initialUser);
   const [edit, setEdit] = useState<{
     role?: ScopeRole;
     operation: Operation;
@@ -315,7 +319,7 @@ function ScopePanel({
               </Button>
             )}
           </div>
-          {bindings.data?.map((b) => (
+          {visibleBindings?.map((b) => (
             <div
               className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
               key={[b.userId, b.roleName, b.namespace].join("/")}
@@ -368,7 +372,7 @@ function ScopePanel({
                 )}
             </div>
           ))}
-          {bindings.data?.length === 0 && <p>{intl.formatMessage(m.none)}</p>}
+          {visibleBindings?.length === 0 && <p>{intl.formatMessage(m.none)}</p>}
         </Card>
       )}
       {allowed("scopeRoles:read") && (

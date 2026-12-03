@@ -22,7 +22,7 @@ import { capitalize, formatUptime, ignoreRejection } from "@/lib/utils";
 import { ServerActionsMenu } from "@/components/server/ServerActionsMenu";
 import { CaptureWidget } from "@/components/CaptureWidget";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { ResourceTargetProvider, useResourceClient, useResourceTarget, useResourceAccess, resourceCan, resourceKey, serverLink, type ResourceTarget, type ServerAccessResponse } from "@/lib/resourceTarget";
+import { ResourceTargetProvider, useResourceClient, useResourceTarget, useResourceAccess, hasServerAction, resourceCan, resourceKey, serverLink, type ResourceTarget, type ServerAccessResponse } from "@/lib/resourceTarget";
 import { createRequestClient } from "@/lib/api";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import {ServerMembers} from "@/components/access/ServerMembers";
@@ -101,6 +101,7 @@ function ResolveServerDetail({ target, file, openMembers, expectedUid }: { targe
       `/servers/${encodeURIComponent(target.name)}/access`,
     ),
     enabled: !!server.data,
+    refetchInterval: 5_000,
   });
   useEffect(() => {
     if (!target.namespace && server.data?.metadata.namespace) {
@@ -134,7 +135,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   const access = useResourceAccess();
   const [localTab, setTab] = useState<TabKey>(openMembers?"access":"overview");
   const [openScheduledBackups, setOpenScheduledBackups] = useState(false);
-  const tab = file !== undefined ? "files" : localTab;
+  const requestedTab = file !== undefined ? "files" : localTab;
   const [settingsDirty, setSettingsDirty] = useState(false);
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -211,13 +212,8 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   const version = gs?.status?.agent?.gameVersion;
   const uptime = formatUptime(gs?.status?.startedAt, intl);
 
-  // Tab visibility is driven by the template: a game with no console
-  // (consoleMode none / no RCON) hides the Console tab. Logs is always
-  // available — the tab streams the container's stdout (install/startup
-  // output) via the pod-log API, which needs no logPath; the configured
-  // game-log file is just an extra source the tab offers when logPath is
-  // set. While the template is still loading we show everything.
-  const consoleAvailable = !!access?.canConsole && (!tmpl || resolveConsoleMode(tmpl) !== "none");
+  const can = (action: string, fallback = true) => hasServerAction(access, action, fallback);
+  const consoleAvailable = can("console.send", !!access?.canConsole) && (!tmpl || resolveConsoleMode(tmpl) !== "none");
   // Mods only appears when this server actually has a mod directory — the
   // template declares the capability AND (for the per-loader model) the
   // active version's loader maps to one. Hidden for e.g. vanilla servers.
@@ -230,21 +226,26 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   // after it failed, permissions are unknown: keep the tab reachable so the
   // widget can show its checking / identity-unavailable (retry) state, with
   // the capture controls still closed.
-  const captureTabVisible = !me || resourceCan(access?.permissions ?? [], "captures:manage");
+  const captureTabVisible = !me || ["captures:manage", "captures:server:read", "captures:node:read"].some((key) => resourceCan(access?.permissions ?? [], key));
   const visibleTabs = tabs.filter((t) => {
     if (t.key === "console") return consoleAvailable;
-    if (t.key === "mods") return modsAvailable;
-    if (t.key === "modpacks") return modpacksAvailable;
+    if (t.key === "events") return can("events.view");
+    if (t.key === "logs") return can("logs.live") || can("logs.history");
+    if (t.key === "files") return can("files.list");
+    if (t.key === "players") return can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
+    if (t.key === "backups") return can("backups.view") || can("restores.view") || can("schedules.view");
+    if (t.key === "mods") return modsAvailable && (can("content.view") || can("content.browse"));
+    if (t.key === "modpacks") return modpacksAvailable && can("content.view");
     if (t.key === "capture") return captureTabVisible;
-    if(t.key==="access")return access?.canViewMembers===true;
+    if (t.key === "access") return can("members.view", access?.canViewMembers === true);
+    if (t.key === "settings" && access?.availableActions) {
+      return access.fullSettings || access.canDelete || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
+    }
     return true;
   });
 
-  // If the active tab gets hidden once the template resolves, fall back
-  // to Overview so the content area never goes blank. Adjusted directly
-  // during render (not in an effect) — "overview" is always visible, so
-  // this can't loop.
-  if (!visibleTabs.some((t) => t.key === tab)) setTab("overview");
+  // A stale deep link or a role change can hide the selected tab.
+  const tab = visibleTabs.some((t) => t.key === requestedTab) ? requestedTab : "overview";
 
   // A freshly-created server is provisioning — land the user on Logs so
   // they can watch the install stream, rather than an empty Overview.
@@ -256,7 +257,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   if (!autoTabApplied && gs) {
     setAutoTabApplied(true);
     const st = gs.status;
-    if ((st?.phase === "Pending" || st?.phase === "Starting") && !st.startedAt) {
+    if (can("logs.live") && (st?.phase === "Pending" || st?.phase === "Starting") && !st.startedAt) {
       setTab("logs");
     }
   }
@@ -306,14 +307,14 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
               variant="outline"
               className="rounded-full"
               onPress={() => act.mutate("restart")}
-              isDisabled={!access?.canControl || !running || act.isPending}
+              isDisabled={!can("power.restart", !!access?.canControl) || !running || act.isPending}
             >
               <RotateCw className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.restart", defaultMessage: "Restart", description: "Server detail: header button that restarts the running server; disabled without control access; keep it short" })}</Button>
             <Button
               variant="outline"
               className="rounded-full"
               onPress={() => act.mutate("stop")}
-              isDisabled={!access?.canControl || (!running && !asleep && !provisioning) || act.isPending}
+              isDisabled={!can("power.stop", !!access?.canControl) || (!running && !asleep && !provisioning) || act.isPending}
             >
               <Square className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.stop", defaultMessage: "Stop", description: "Server detail: header button that stops the running server, or puts a sleeping server to sleep fully; keep it short" })}</Button>
             {asleep && (
@@ -321,7 +322,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
                 variant="primary"
                 className="rounded-full"
                 onPress={() => act.mutate("wake")}
-                isDisabled={!access?.canControl || act.isPending}
+                isDisabled={!can("power.wake", !!access?.canControl) || act.isPending}
               >
                 <Sunrise className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.wake", defaultMessage: "Wake", description: "Server detail: header button that wakes a sleeping server; disabled without control access; keep it short" })}</Button>
             )}
@@ -330,7 +331,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
                 variant="outline"
                 className="rounded-full"
                 onPress={() => act.mutate("start")}
-                isDisabled={act.isPending}
+                isDisabled={!can("power.start", !!access?.canControl) || act.isPending}
               >
                 <Play className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.start", defaultMessage: "Start", description: "Server detail: header button that starts a stopped server; keep it short" })}</Button>
             )}

@@ -89,7 +89,7 @@ function ReturningInventory({ row }: { row: ReviewItem }) {
       </Button>
       {result && <div className="space-y-2 text-sm">
         <ul>{result.review.scopes.map(s => <li key={s.namespace}>
-          <span>{s.namespace}</span> <span className="mx-2"><IdentityStatus value={s.status} /></span> <span>{[s.registrationUid, s.namespaceUid].filter(Boolean).join(" / ")}</span>
+          <span>{s.namespace}</span><span className="mx-2"><IdentityStatus value={s.status} /></span><span>{[s.registrationUid, s.namespaceUid].filter(Boolean).join(" / ")}</span>
           <span className="ml-2">{intl.formatMessage({
             id: "web.access.returning_count",
             defaultMessage: "{partial, select, yes {Partial inventory} other {Inventory}} · {count, plural, one {# server observed} other {# servers observed}}",
@@ -145,6 +145,7 @@ export function AccessReview({
         body: { operation, preview: preview.data!.preview },
         cluster: "local",
       }),
+    onError: () => preview.reset(),
     onSuccess: async () => {
       setItem(undefined);
       preview.reset();
