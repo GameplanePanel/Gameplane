@@ -348,7 +348,7 @@
         },
         {
           "id": "1:10299",
-          "name": "Role field",
+          "name": "Panel access field",
           "type": "FRAME",
           "x": 0,
           "y": 296,
@@ -370,10 +370,10 @@
               "type": "TEXT",
               "x": 0,
               "y": 0,
-              "width": 26,
+              "width": 75,
               "height": 16,
               "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-              "text": "Role",
+              "text": "Panel access",
               "font": ["Geist", 500, 12],
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
             },
@@ -406,7 +406,7 @@
                 "fills/0/color": "field/background",
                 "strokes/0/color": "field/border"
               },
-              "texts": ["viewer"]
+              "texts": ["Choose access"]
             }
           ]
         }
@@ -467,7 +467,7 @@
           "y": 20,
           "width": 91,
           "height": 32,
-          "opacity": 0.5,
+          "opacity": 0.45,
           "fills": [{"type": "SOLID", "color": "#DB2777"}],
           "cornerRadius": 6,
           "layout": {
