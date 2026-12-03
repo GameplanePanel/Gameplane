@@ -123,6 +123,31 @@ describe("FilesTab", () => {
     expect(writes).toEqual([]);
   });
 
+  it("reuses a current directory review and stops offering its actions when the policy check fails", async () => {
+    let unavailable = false;
+    const seen: (string | null)[] = [];
+    const writes: string[] = [];
+    const { client } = renderProjectedFiles(intent => intent.action === "files.list", writes, url => {
+      const tag = url.searchParams.get("policyTag");
+      seen.push(tag);
+      if (unavailable) return textRes("server identity changed", 409);
+      return jsonRes(tag ? {policyTag: "current"} : {policyTag: "current", actions: {delete: true}});
+    });
+    fireEvent.click(await screen.findByRole("checkbox", {name: "Select /config"}));
+    const remove = await screen.findByRole("button", {name: "Delete selected"});
+    await waitFor(() => expect(remove).toBeEnabled());
+    const recheck = () => act(async () => {
+      await client.refetchQueries({predicate: query => query.queryKey.includes("directory-review")});
+    });
+    await recheck();
+    expect(seen).toContain("current");
+    expect(remove).toBeEnabled();
+    unavailable = true;
+    await recheck();
+    await waitFor(() => expect(remove).toBeDisabled());
+    expect(writes).toEqual([]);
+  });
+
   it("withdraws cached file names, contents and pending saves after a path-specific Block", async () => {
     let blocked = false;
     const writes: string[] = [];
