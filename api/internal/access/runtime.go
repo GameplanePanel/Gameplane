@@ -11,6 +11,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -24,6 +25,7 @@ type Runtime struct {
 // Server pairs a live object with the verified runtime inputs for decisions.
 // An unavailable template disables only decisions that depend on it.
 type Server struct {
+	Candidate       sa.Candidate
 	Target          Target
 	Object          *unstructured.Unstructured
 	templateSpec    map[string]any
@@ -59,6 +61,7 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 		if s.image != "" && s.dataRoot != "" {
 			def, verifyErr := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, id.RegistrationUID, tmpl, s.image, s.dataRoot)
 			if verifyErr == nil {
+				s.Candidate = def.Candidate
 				s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
 			}
 		}
@@ -68,6 +71,45 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
 	return s, nil
+}
+
+// ReviewCandidate resolves installed declarations without requiring a running
+// server. A specific server selects its effective snapshot and runtime image.
+func (rt Runtime) ReviewCandidate(ctx context.Context, cluster, namespace, template, server string) (sa.Candidate, error) {
+	if server != "" {
+		s, err := rt.Resolve(ctx, cluster, namespace, server)
+		if err != nil {
+			return sa.Candidate{}, err
+		}
+		name, _, _ := unstructured.NestedString(s.Object.Object, "spec", "templateRef", "name")
+		if name != template || s.Candidate.Identity == "" {
+			return sa.Candidate{}, db.ErrAccessConflict
+		}
+		return s.Candidate, nil
+	}
+	scope, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
+	if err != nil {
+		return sa.Candidate{}, err
+	}
+	k, ok := rt.Registry.Get(cluster)
+	if !ok {
+		return sa.Candidate{}, db.ErrAccessConflict
+	}
+	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
+	if err != nil {
+		return sa.Candidate{}, err
+	}
+	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
+	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
+	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, scope.RegistrationUID, tmpl, image, path)
+	if err != nil {
+		return sa.Candidate{}, err
+	}
+	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
+	if err != nil || again != scope {
+		return sa.Candidate{}, db.ErrAccessConflict
+	}
+	return def.Candidate, nil
 }
 
 // Inspect rejects a stale inventory item instead of authorizing its replacement.
@@ -167,11 +209,15 @@ func (s Server) Gates(ctx context.Context) Gates {
 				enabled, _, _ := unstructured.NestedBool(s.Object.Object, "spec", "idle", "enabled")
 				return nil, enabled
 			case "console-transport":
-				if s.templateSpec==nil{return nil,false}
-				mode:=s.consoleMode()
-				if strings.HasSuffix(r.Operation.Name,"/console-pty"){return nil,mode=="pty"}
-				return nil,mode=="rcon" || mode=="pty" && r.Operation==Projection("console.send")
-			case "effective-module-metric","module-player-projection","visible-player-projection","supported-kick","supported-ban-and-roster-if-live","supported-unban","module-allowlist","reviewed-command-and-effects":
+				if s.templateSpec == nil {
+					return nil, false
+				}
+				mode := s.consoleMode()
+				if strings.HasSuffix(r.Operation.Name, "/console-pty") {
+					return nil, mode == "pty"
+				}
+				return nil, mode == "rcon" || mode == "pty" && r.Operation == Projection("console.send")
+			case "effective-module-metric", "module-player-projection", "visible-player-projection", "supported-kick", "supported-ban-and-roster-if-live", "supported-unban", "module-allowlist", "reviewed-command-and-effects":
 				return s.gameGate(r)
 			case "all-changed-fields-and-effects":
 				// These typed fields only change the resource named in the

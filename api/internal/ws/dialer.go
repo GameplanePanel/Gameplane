@@ -96,17 +96,15 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 		r.Delete("/delete", p.filesRoute("/files/delete", defaultBodyLimit))
 	})
 	r.Route("/servers/{name}/players", func(r chi.Router) {
-		// Hydrated with Steam display names when a resolver is configured;
-		// every other case is the agent's bytes verbatim (players_hydrate.go).
-		r.Get("/", p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.hydratedPlayers("/players") }))
-		r.Get("/banned", p.agentHTTP("/players/banned"))
-		r.Get("/operators", p.agentHTTP("/players/operators"))
-		r.Post("/kick", p.agentHTTP("/players/kick"))
-		r.Post("/ban", p.agentHTTP("/players/ban"))
-		r.Post("/unban", p.agentHTTP("/players/unban"))
-		r.Get("/whitelist", p.agentHTTP("/players/whitelist"))
-		r.Post("/whitelist/add", p.agentHTTP("/players/whitelist/add"))
-		r.Post("/whitelist/remove", p.agentHTTP("/players/whitelist/remove"))
+		r.Get("/", p.gameHTTP("/players"))
+		r.Get("/banned", p.gameHTTP("/players/banned"))
+		r.Get("/operators", p.gameHTTP("/players/operators"))
+		r.Post("/kick", p.gameHTTP("/players/kick"))
+		r.Post("/ban", p.gameHTTP("/players/ban"))
+		r.Post("/unban", p.gameHTTP("/players/unban"))
+		r.Get("/whitelist", p.gameHTTP("/players/whitelist"))
+		r.Post("/whitelist/add", p.gameHTTP("/players/whitelist/add"))
+		r.Post("/whitelist/remove", p.gameHTTP("/players/whitelist/remove"))
 	})
 	// Module-declared operator actions and live status metrics. RBAC
 	// (api/internal/rbac) gates these by the same method+segment rules as
@@ -116,7 +114,7 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	// the action's transport, and either proxies to the agent (rcon) or
 	// executes here via pods/attach (stdin) — see actions.go.
 	r.Post("/servers/{name}/actions/run", p.agentAction())
-	r.Get("/servers/{name}/status", p.agentHTTP("/status"))
+	r.Get("/servers/{name}/status", p.gameHTTP("/status"))
 	// Mod/plugin management. Listing is a GET → viewer+; install (POST)
 	// and remove (DELETE) are mutations → operator+, by the same rbac
 	// method+segment rules as the rest of /servers. Upload gets its own

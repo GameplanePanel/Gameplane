@@ -121,6 +121,12 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 			return ctrl.Result{}, err
 		}
+		if err := verifyRestoreSource(ctx, r.apiReader(), &rs, &src); err != nil {
+			if apierrors.IsTimeout(err) || apierrors.IsServiceUnavailable(err) {
+				return ctrl.Result{}, err
+			}
+			return r.fail(ctx, &rs, err.Error())
+		}
 		if src.Status.Phase == gameplanev1alpha1.BackupPhaseFailed || src.Annotations[backupSnapshotAbortAnnotation] == "true" || src.Annotations[backupCopyAbortAnnotation] != "" {
 			// Terminal: a Failed backup will never grow a snapshotID, so
 			// waiting would leave the Restore Pending forever.
@@ -195,6 +201,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 	// Binding the target does not change the restore strategy. CSI's own
+	if !matchesAccessPin(rs.Annotations, accessBackupUID, &src) {
+		return r.fail(ctx, &rs, "authorized source backup was replaced")
+	}
 	// preparation path checks that binding before awaiting startup, repairing
 	// references and enforcing the deadline on every subsequent reconcile.
 	all, err := recoveryCaptureMode(&src)
@@ -224,6 +233,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			return r.fail(ctx, &rs, fmt.Sprintf("target server %q not found", rs.Spec.ServerRef.Name))
 		}
 		return ctrl.Result{}, err
+	}
+	if !matchesAccessPin(rs.Annotations, accessServerUID, &gs) {
+		return r.fail(ctx, &rs, "authorized destination server was replaced")
 	}
 	if !gs.DeletionTimestamp.IsZero() {
 		return r.fail(ctx, &rs, "target server is being deleted")

@@ -28,7 +28,19 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
 				return
 			}
+			if matched, allowed := InfrastructureRoute(u, r); matched {
+				if !allowed {
+					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
 			if r.Method == "GET" && (r.URL.Path == "/servers" || r.URL.Path == "/servers/" || r.URL.Path == "/events") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if recoveryRoute(r.Method, r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -114,6 +126,29 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 	}
 }
 
+// Body-dependent child mutations are checked after decoding. Limit this
+// path to the exact resource handlers that perform UID authorization.
+func recoveryRoute(method, path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	if path == "/restores:upload" {
+		return method == "POST"
+	}
+	kind, name, detail := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if access.RecoveryKind(kind) != kind || kind == "" {
+		return false
+	}
+	if !detail {
+		return method == "GET" || method == "POST"
+	}
+	if name == "" || strings.Contains(name, "/") {
+		return false
+	}
+	if strings.Contains(name, ":") {
+		return kind == "backups" && method == "GET" && strings.HasSuffix(name, ":download") || kind == "restores" && method == "POST" && strings.HasSuffix(name, ":confirm")
+	}
+	return method == "GET" || method == "PUT" || method == "DELETE"
+}
+
 func writeHidden(w http.ResponseWriter, r *http.Request, name string) {
 	httperr.Write(w, r, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
 }
@@ -164,6 +199,9 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		return []access.Request{{Action: "logs.download", Operation: op}}, "dispatch"
 	case method == "GET" && (tail == "/logs/history" || tail == "/logs/pod/history" || tail == "/logs/pod/tail"):
 		return []access.Request{{Action: "logs.history", Operation: op}}, "dispatch"
+	case (method == "GET" && (tail == "/players" || tail == "/players/" || tail == "/players/banned" || tail == "/players/operators" || tail == "/players/whitelist" || tail == "/status")) ||
+		(method == "POST" && (tail == "/actions/run" || tail == "/players/kick" || tail == "/players/ban" || tail == "/players/unban" || tail == "/players/whitelist/add" || tail == "/players/whitelist/remove")):
+		return nil, "typed"
 	case method == "GET" && tail == "/events":
 		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
 	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/") || tail == ":clone":

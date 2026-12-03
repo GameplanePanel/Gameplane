@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -44,7 +46,7 @@ func Load(ctx context.Context, store *db.Store, userID int64, target Target) (Sn
 // LoadIn reads through the caller's repeatable-read or serialized management
 // transaction. It performs no writes and never consults a legacy grant.
 func LoadIn(ctx context.Context, q db.Reader, userID int64, target Target) (Snapshot, error) {
-	return loadWithDirect(ctx, q, userID, target, nil)
+	return loadWithDirect(ctx, q, userID, target, nil, nil)
 }
 
 // DirectAssignment is one explicit per-UID membership. An empty proposed
@@ -57,10 +59,10 @@ type DirectAssignment struct {
 // LoadWithMembership previews a replacement without writing any policy. The
 // inherited grants, template approvals and Blocks use the same snapshot as LoadIn.
 func LoadWithMembership(ctx context.Context, q db.Reader, userID int64, target Target, proposed DirectAssignment) (Snapshot, error) {
-	return loadWithDirect(ctx, q, userID, target, &proposed)
+	return loadWithDirect(ctx, q, userID, target, &proposed, nil)
 }
 
-func loadWithDirect(ctx context.Context, q db.Reader, userID int64, target Target, proposed *DirectAssignment) (Snapshot, error) {
+func loadWithDirect(ctx context.Context, q db.Reader, userID int64, target Target, proposed *DirectAssignment, publication *Publication) (Snapshot, error) {
 	s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}}
 	if !target.verified() || userID <= 0 {
 		return s, nil
@@ -85,7 +87,7 @@ func loadWithDirect(ctx context.Context, q db.Reader, userID int64, target Targe
 	}
 	principal := auth.User{ID: userID, Perms: perms}
 	s.PrimaryAdmin = principal.IsPrimaryAdmin()
-	for key := range perms[target.Cluster]["*"] {
+	for _, key := range slices.Sorted(maps.Keys(perms[target.Cluster]["*"])) {
 		if key != "*" {
 			s.fleet = append(s.fleet, fleetGrant{key: key, source: Source{Kind: "primary-fleet", ID: key, Role: primary.String, Scope: target.Cluster}})
 		}
@@ -122,7 +124,12 @@ func loadWithDirect(ctx context.Context, q db.Reader, userID int64, target Targe
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if err := s.readTemplate(ctx, q); err != nil {
+	if publication != nil && publication.Identity == target.Template {
+		err = s.applyPublication(ctx, q, *publication)
+	} else {
+		err = s.readTemplate(ctx, q)
+	}
+	if err != nil {
 		return Snapshot{}, err
 	}
 	if err := s.readBlocks(ctx, q); err != nil {

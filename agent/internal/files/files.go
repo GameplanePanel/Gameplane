@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // errPathOutOfRoot is the only "bad path" error safe to echo back to the

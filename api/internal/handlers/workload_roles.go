@@ -19,8 +19,10 @@ import (
 )
 
 func (h *userHandler) mountScopeRoles(r chi.Router) {
+	r.Get("/scope-bindings", h.scopeBindings)
 	r.Route("/scope-roles", func(r chi.Router) {
 		r.Get("/", h.listScopeRoles)
+		r.Get("/options", h.scopeRoleOptions)
 		r.Post("/preview", func(w http.ResponseWriter, req *http.Request) { h.changeScopeRole(w, req, true) })
 		r.Post("/", func(w http.ResponseWriter, req *http.Request) { h.changeScopeRole(w, req, false) })
 		r.Put("/{role}", func(w http.ResponseWriter, req *http.Request) { h.changeScopeRole(w, req, false) })
@@ -29,13 +31,17 @@ func (h *userHandler) mountScopeRoles(r chi.Router) {
 }
 
 func (h *userHandler) roleTarget(req *http.Request) (scope.WorkloadIdentity, error) {
+	return h.dutyTarget(req, "scopeRoles:read")
+}
+
+func (h *userHandler) dutyTarget(req *http.Request, key string) (scope.WorkloadIdentity, error) {
 	namespace := req.URL.Query().Get("namespace")
 	if namespace == "" {
 		namespace = "*"
 	}
 	cluster := scope.RequestedCluster(req)
 	u := auth.UserFromContext(req.Context())
-	if u == nil || !u.Can("scopeRoles:read", true, cluster, namespace) {
+	if u == nil || !u.Can(key, true, cluster, namespace) {
 		return scope.WorkloadIdentity{}, errScopeDenied
 	}
 	resolver, ok := h.clusters.(scope.WorkloadResolver)
@@ -75,6 +81,7 @@ type scopeRoleRequest struct {
 	Name          string    `json:"name"`
 	Description   *string   `json:"description"`
 	Permissions   *[]string `json:"permissions"`
+	Selections *map[string][]string `json:"selections"`
 	ServerRoleIDs *[]string `json:"serverRoleIds"`
 	Operation     string    `json:"operation"`
 	Preview       string    `json:"preview"`
@@ -251,6 +258,10 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 		if req.Permissions != nil {
 			next.Permissions = dedupSorted(*req.Permissions)
 		}
+		if req.Selections != nil {
+			next.Selections=*req.Selections
+		}
+		if err:=validateWorkloadSelections(next); err!=nil {return change,err}
 		if req.ServerRoleIDs != nil {
 			next.ServerRoles = []inheritedRole{}
 			for _, name := range dedupSorted(*req.ServerRoleIDs) {
@@ -319,6 +330,11 @@ func (c scopeRoleChange) apply(ctx context.Context, tx *sql.Tx) error {
 		for _, r := range c.After.ServerRoles {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES(?,?)", c.After.Name, r.ID); err != nil {
 				return fmt.Errorf("select inherited role: %w", err)
+			}
+		}
+		for key,uids:=range c.After.Selections {
+			for _,uid:=range uids {
+				if _,err:=tx.ExecContext(ctx,"INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES(?,?,?)",c.After.Name,key,uid);err!=nil {return err}
 			}
 		}
 	} else {

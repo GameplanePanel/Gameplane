@@ -1,0 +1,163 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+)
+
+type scopeRoleOption struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Template string `json:"templateIdentity,omitempty"`
+}
+type scopeOptions struct {
+	Permissions []string          `json:"permissions"`
+	ServerRoles []scopeRoleOption `json:"serverRoles"`
+}
+
+func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request) {
+	id, err := h.roleTarget(req)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	ctx := req.Context()
+	actorID := auth.UserFromContext(ctx).ID
+	verified, err := h.verifyCaller(ctx, actorID)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	tx, err := h.db.BeginUserManagement(ctx)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	actor, err := currentScopeActor(ctx, tx, actorID, verified)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	if !actor.can(id, "scopeRoles:read") || !actor.can(id, "scopeRoles:edit") && !actor.can(id, "scopeRoles:create") {
+		workloadError(w, req, errScopeDenied)
+		return
+	}
+	options, err := transferableOptions(ctx, tx, actor, id)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	writeJSON(w, options)
+}
+
+func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id scope.WorkloadIdentity) (scopeOptions, error) {
+	out := scopeOptions{Permissions: []string{}, ServerRoles: []scopeRoleOption{}}
+	for _, p := range rbac.FleetCatalog() {
+		if !rbac.ValidPermission(p.Key) || !rbac.WorkloadPermissionAllowed(p.Key, id.Namespace != "*") {
+			continue
+		}
+		allowed, err := actor.canConvey(ctx, tx, id, workloadRole{Permissions: []string{p.Key}})
+		if err != nil {
+			return out, err
+		}
+		if allowed {
+			out.Permissions = append(out.Permissions, p.Key)
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,name,template_identity FROM server_access_roles WHERE retired=0 ORDER BY name,id")
+	if err != nil {
+		return out, err
+	}
+	var candidates []scopeRoleOption
+	for rows.Next() {
+		var role scopeRoleOption
+		if err := rows.Scan(&role.ID, &role.Name, &role.Template); err != nil {
+			_ = rows.Close()
+			return out, err
+		}
+		candidates = append(candidates, role)
+	}
+	err = rows.Err()
+	if closeErr := rows.Close(); closeErr != nil {
+		return out, closeErr
+	}
+	if err != nil {
+		return out, err
+	}
+	for _, role := range candidates {
+		full, err := readInheritedRole(ctx, tx, role.ID)
+		if err != nil {
+			return out, err
+		}
+		allowed, err := actor.canConvey(ctx, tx, id, workloadRole{ServerRoles: []inheritedRole{full}})
+		if err != nil {
+			return out, err
+		}
+		if allowed {
+			out.ServerRoles = append(out.ServerRoles, role)
+		}
+	}
+	return out, nil
+}
+
+type scopeBindingRow struct {
+	bindingDTO
+	UserID   int64  `json:"userId"`
+	Username string `json:"username"`
+	Active   bool   `json:"active"`
+}
+
+func (h *userHandler) scopeBindings(w http.ResponseWriter, req *http.Request) {
+	id, err := h.dutyTarget(req, "bindings:read")
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	ctx := req.Context()
+	rows, err := h.db.DB.QueryContext(ctx, `SELECT u.id,u.username,b.role_name,b.cluster,b.namespace,b.registration_uid,b.namespace_uid
+ FROM user_role_bindings b JOIN users u ON u.id=b.user_id WHERE b.binding_kind='workload' AND b.cluster=? AND (?='*' OR b.namespace=?)
+ ORDER BY b.namespace,u.username,b.role_name`, id.Cluster, id.Namespace, id.Namespace)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	var candidates []scopeBindingRow
+	var identities []auth.WorkloadGrants
+	for rows.Next() {
+		var row scopeBindingRow
+		row.Kind = "workload"
+		if err := rows.Scan(&row.UserID, &row.Username, &row.RoleName, &row.Cluster, &row.Namespace, &row.RegistrationUID, &row.NamespaceUID); err != nil {
+			_ = rows.Close()
+			workloadError(w, req, err)
+			return
+		}
+		candidates = append(candidates, row)
+		identities = append(identities, auth.WorkloadGrants{Scope: row.identity()})
+	}
+	err = rows.Err()
+	if closeErr := rows.Close(); closeErr != nil {
+		workloadError(w, req, closeErr)
+		return
+	}
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	resolver, _ := h.clusters.(scope.WorkloadResolver)
+	verified := auth.VerifiedScopes(ctx, resolver, identities)
+	actor := auth.UserFromContext(ctx)
+	out := []scopeBindingRow{}
+	for _, row := range candidates {
+		row.Active = verified[row.identity()] && id.Covers(row.identity())
+		if row.Active || actor.IsPrimaryAdmin() {
+			out = append(out, row)
+		}
+	}
+	writeJSON(w, out)
+}

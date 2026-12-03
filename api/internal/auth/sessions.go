@@ -323,7 +323,7 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		expires string
 	)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, s.csrf_token, s.expires_at
+		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND u.suspended = 0`, digest,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires)

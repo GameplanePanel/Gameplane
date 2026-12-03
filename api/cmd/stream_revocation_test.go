@@ -79,7 +79,7 @@ func newStreamTestPanel(t *testing.T, store *db.Store, interval time.Duration, s
 	game.SetName("game")
 	game.SetNamespace(scope.DefaultNamespace)
 	game.SetUID("original")
-	game.SetAnnotations(map[string]string{"gameplane.local/collaborators": "42"})
+	game.SetAnnotations(map[string]string{"gameplane.local/owner-id": "42"})
 	p.servers.current.Store(game)
 
 	console := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +175,7 @@ func runStreamRevocation(t *testing.T, streamStore, revokeStore *db.Store) {
 		{name: "password reset", revoke: func(t *testing.T, _ *streamTestPanel, _, _ string) {
 			streamTestExec(t, revokeStore, `UPDATE users SET session_epoch = session_epoch + 1 WHERE id = 42`)
 		}},
-		{name: "collaborator removed", revoke: func(_ *testing.T, p *streamTestPanel, _, _ string) {
+		{name: "ownership removed", revoke: func(_ *testing.T, p *streamTestPanel, _, _ string) {
 			next := p.servers.current.Load().DeepCopy()
 			next.SetAnnotations(nil)
 			p.servers.current.Store(next)

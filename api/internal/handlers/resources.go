@@ -205,6 +205,17 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 				projectServers(req.Context(), rt, scope.RequestedCluster(req), ns, list)
 			}
 		}
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil && access.RuntimeFrom(req.Context()) != nil {
+			items := []unstructured.Unstructured{}
+			for i := range list.Items {
+				if obj, ok := childProjection(req, kind, &list.Items[i], true); ok {
+					items = append(items, *obj)
+				}
+			}
+			list.Items = items
+			list.SetRemainingItemCount(nil)
+			list.SetContinue("")
+		}
 		writeOrErr(w, req, list, err)
 	}
 }
@@ -243,6 +254,14 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 				obj = projectServer(req.Context(), binding, obj)
 			}
 		}
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && obj != nil {
+			var visible bool
+			obj, visible = childProjection(req, kind, obj, false)
+			if !visible {
+				http.NotFound(w, req)
+				return
+			}
+		}
 		writeOrErr(w, req, obj, err)
 	}
 }
@@ -257,6 +276,16 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
+		}
+		if gvr.Resource == "gameservers" {
+			ns, ok := resolveNS(w, req)
+			if !ok {
+				return
+			}
+			if err := permitProvision(req, k, ns, obj); err != nil {
+				workloadError(w, req, err)
+				return
+			}
 		}
 		// A client-set ownerReference can make the Kubernetes garbage collector
 		// delete the object, and client finalizers can block deletion. Neither
@@ -288,6 +317,10 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			obj.SetNamespace(ns)
+			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, nil) {
+				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
+				return
+			}
 			var changeReason string
 			if gvr.Resource == "gameservers" {
 				cl := scope.RequestedCluster(req)
@@ -325,6 +358,13 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
+			projected, visible := childProjection(req, kind, created, false)
+			if visible {
+				_ = json.NewEncoder(w).Encode(projected)
+			}
+			return
+		}
 		_ = json.NewEncoder(w).Encode(created)
 	}
 }
@@ -421,6 +461,10 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			}
 			protectOwnership(obj, liveOther)
 			protectBackupRestoreAnnotations(gvr.Resource, obj, liveOther)
+			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, liveOther) {
+				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
+				return
+			}
 		}
 		var updated *unstructured.Unstructured
 		if cluster(gvr) {
@@ -445,6 +489,14 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				if b, ok := access.ServerFrom(req.Context()); ok {
 					updated = projectServer(req.Context(), b, updated)
 				}
+			}
+		}
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && updated != nil {
+			var visible bool
+			updated, visible = childProjection(req, kind, updated, false)
+			if !visible {
+				http.NotFound(w, req)
+				return
 			}
 		}
 		writeOrErr(w, req, updated, err)
@@ -540,6 +592,18 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 					return
 				}
 				options.Preconditions = objectDeletePreconditions(obj)
+			}
+			if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
+				child, ok := childDelete(req, k, kind, ns, name)
+				if !ok {
+					http.NotFound(w, req)
+					return
+				}
+				if p := options.Preconditions; p != nil && (p.UID != nil && *p.UID != child.GetUID() || p.ResourceVersion != nil && *p.ResourceVersion != child.GetResourceVersion()) {
+					http.Error(w, "resource changed", http.StatusConflict)
+					return
+				}
+				options.Preconditions = objectDeletePreconditions(child)
 			}
 			err = k.Dynamic.Resource(gvr).Namespace(ns).Delete(req.Context(), name, options)
 		}

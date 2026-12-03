@@ -1,0 +1,63 @@
+# Upgrade to per-server access
+
+This breaking 0.x cutover retires GameServer collaborator annotations and supplemental cluster and namespace role bindings across the installation. A registration can be offline throughout the window. Its old grants still expire. Ownership, the account's primary panel role, manual role overrides and their logical primary binding survive. The built-in primary panel administrator gains coverage across current and future registrations. A retained write can become unusable when its corresponding view is missing.
+
+## Before the window
+
+1. Notify users when dashboard, REST, MCP, Files and SFTP access will stop. Running games can stay online. Notify automation owners that manual invites require an explicit primary role. Choose **Assigned servers only** for an account whose workload access comes entirely from assignments. Send its API role ID `@assigned-servers-only`.
+2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Provide a current, unexpired browser session for a built-in primary administrator through a protected input file or pipe. The commands below use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep the contents out of command arguments, logs and shell history.
+3. Collect the report. It identifies accounts, logical primary bindings, registered scopes, owners, revoked direct and supplemental access, missing views and incomplete inventory. The digest covers the inputs used by activation. Keep the report private.
+
+```sh
+/api access-reset dry-run < /run/secrets/panel-session > preflight.json
+```
+
+Arrange recovery for an admin account before draining sign-ins. Resolve accounts whose reported `hasPrimaryBinding` is false against the authoritative primary assignment and administrative records. An OIDC account with a manual override keeps the stored override. OIDC sign-ins using group-controlled assignments continue to synchronize the primary role. The operator can recover a usable local administrator through the documented bootstrap command. [Local administrator recovery](../security.md)
+
+## Fence and activate
+
+1. Close ingress to all panel replicas and gateways. Drain live WebSockets, MCP, Files and SFTP transfers. Stop old API replicas, bootstrap jobs, sign-ins, GitOps jobs and out-of-band writers that could change authorization or ownership. Isolate old database credentials and routes so an old binary cannot return after activation. Retain this fence until verification is complete. Capture the fleet authorization metadata available in this window.
+2. Take a consistent SQL backup. Use SQLite's online backup facility or `VACUUM INTO` on a quiescent installation. For PostgreSQL take a consistent `pg_dump -Fc` or use a restorable PITR point with a corresponding verification backup file. Record its SHA-256 and the independent audit head. Test restoration in an isolated destination.
+3. Rerun `access-reset dry-run` under the fence and save `fenced.json`. Compare registration and namespace UIDs, known-empty scopes, unavailable scopes, owners, both retired sources and the expected independent access. Verify the last audit event ID and hash against the independent record. Create a private `fence.json` for the window.
+
+```json
+{
+  "window": "change-ticket-or-maintenance-window-id",
+  "oldReadersDrained": true,
+  "writersIsolated": true,
+  "digest": "<digest from fenced.json>",
+  "backupSha256": "<SHA-256 of the verified backup>",
+  "auditId": 1234,
+  "auditHash": "<independently retained event hash>",
+  "confirmPrimary": []
+}
+```
+
+The drain and isolation fields are operator attestations. Verify them against your process inventory and database access controls. Add an account ID to `confirmPrimary` only after checking which primary role belongs to it. Activation recreates only that logical binding from the current authoritative primary role. Every supplemental row goes through the reset.
+
+```sh
+/api access-reset activate --fence-file fence.json --backup-file panel.backup \
+  < /run/secrets/panel-session
+/api access-reset checkpoint < /run/secrets/panel-session > activated.json
+```
+
+The command verifies the backup bytes and reruns the report before committing the review queue, reset boundary and audit event. An interrupted attempt may leave the upgraded schema inactive. Restart the same command with the original fenced inputs. A successful retry for the same boundary returns `active: true` and `activated: false`. It preserves decisions made since activation.
+
+## Verify and reopen
+
+Start reset-aware replicas behind the fence. Check the primary administrator, an owner, a collaborator-only account and a supplemental-only provisioner against the fenced report. Check the original and a same-named replacement server by UID. An authorized call to `PUT /servers/{name}:collaborators` returns HTTP 410 with a successor link. Hidden targets retain their hidden response. Move clients to `/servers/{name}/access/members` and obtain a current preview before writing.
+
+Review the outstanding assignments in the dashboard or through `GET /access/review`. A primary admin can select **Keep access removed**, choose an explicit direct role or custom grant on the verified UID, or assign an infrastructure role with optional inherited server roles on a verified scope. The direct and scope editors accept `reviewId` when replacing a matching pending assignment. Use a separate preview for a replacement UID. Keep offline or uncertain inventories open for investigation. There is no default replacement grant.
+
+Open ingress only after verifying the deployment is using the reset-aware API, authorization projections and UID-aware SFTP daemon. Retain an independently protected decision checkpoint and audit trail with each policy backup. Refresh the independent evidence after later assignments, revocations, ownership transfers, Blocks, role edits and template decisions.
+
+## Restore under a fence
+
+Restore the SQL backup and corresponding workload authorization metadata with all readers, sign-ins and writers fenced. For a pre-reset backup, repeat the fenced dry run and activation before starting an API. For a post-reset backup, verify the boundary, policy fingerprint, workload identities and audit position against independently retained evidence.
+
+```sh
+/api access-reset verify-recovery --checkpoint-file independently-retained.json \
+  < /run/secrets/panel-session
+```
+
+A mismatch keeps the recovery unverified. Restore later records or use PITR to the independently recorded decision point. Reconcile every intervening grant, removal, role change, ownership change, Block and template approval or withdrawal before reopening. Keep workloads with uncertain authorization isolated until the primary admin has reviewed the fresh decisions and the operator has recorded a new verified recovery point. Old annotations, installation names and an old copy of a role are insufficient evidence for restoring a permission.

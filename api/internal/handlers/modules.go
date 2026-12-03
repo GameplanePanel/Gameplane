@@ -29,6 +29,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -193,6 +196,10 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("name must be a DNS label (lowercase, digits, hyphens)"))
 		return
 	}
+	if u:=auth.UserFromContext(req.Context()); u!=nil && !u.Can("modules:manage",true,scope.RequestedCluster(req),"") && !h.catalogContains(req,in.Source,in.Module,in.Version) {
+		http.Error(w,"package is unavailable",http.StatusForbidden)
+		return
+	}
 
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
@@ -323,10 +330,10 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	mods, err := h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	mods:=&unstructured.UnstructuredList{}
+	if u:=auth.UserFromContext(req.Context());u==nil || rbac.InfrastructureAllowed(u,scope.RequestedCluster(req),"","modules:installed:read","modules:read"){
+		mods,err=h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
+		if err!=nil {httperr.Write(w,req,err);return}
 	}
 
 	merged := map[string]*CatalogEntry{}

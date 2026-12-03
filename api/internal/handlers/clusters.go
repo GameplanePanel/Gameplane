@@ -144,7 +144,7 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	out := clustersListResp{Items: make([]clusterRegistryView, 0)}
 	local := h.reg.DefaultID()
-	if h.reg.Default() != nil && u.CanDiscoverCluster(local) {
+	if h.reg.Default() != nil && visibleServerCluster(req.Context(), h.reg, u, local) {
 		out.Items = append(out.Items, clusterRegistryView{Name: local, Phase: "Healthy",
 			CanViewInventory: u.Can("cluster:read", true, local, "")})
 	}
@@ -171,7 +171,7 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	})
 	for _, registration := range registrations.Items {
 		id := registration.GetName()
-		if id == local || registration.GetDeletionTimestamp() != nil || !u.CanDiscoverCluster(id) {
+		if id == local || registration.GetDeletionTimestamp() != nil || !visibleServerCluster(req.Context(), h.reg, u, id) {
 			continue
 		}
 		item := clusterRegistryView{Name: id, CanViewInventory: u.Can("cluster:read", true, id, "")}

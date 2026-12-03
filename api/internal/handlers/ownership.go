@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -331,6 +332,27 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
+	if rt := access.RuntimeFrom(req.Context()); rt != nil {
+		out := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{}}
+		out.SetAPIVersion("gameplane.local/v1alpha1")
+		out.SetKind("GameServerList")
+		cl := scope.RequestedCluster(req)
+		for _, ns := range scope.AllowedNamespaces {
+			list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(req.Context(), metav1.ListOptions{})
+			if err != nil {
+				httperr.Write(w, req, err)
+				return
+			}
+			for i := range list.Items {
+				gateStaleAgent(&list.Items[i])
+			}
+			newConfigRuleCache(k).redactList(req.Context(), list)
+			projectServers(req.Context(), rt, cl, ns, list)
+			out.Items = append(out.Items, list.Items...)
+		}
+		writeJSON(w, out)
+		return
+	}
 	// List all servers across all namespaces within the resolved cluster.
 	list, err := k.Dynamic.Resource(kube.GVRs["servers"]).
 		Namespace("").

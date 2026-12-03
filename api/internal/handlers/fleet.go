@@ -65,6 +65,7 @@ type fleetServerAccess struct {
 	CanWrite       bool `json:"canWrite"`
 	CanControl     bool `json:"canControl"`
 	CanConsole     bool `json:"canConsole"`
+	CanViewMembers bool `json:"canViewMembers"`
 	CanDelete      bool `json:"canDelete"`
 	IsOwner        bool `json:"isOwner"`
 	IsCollaborator bool `json:"isCollaborator"`
@@ -302,7 +303,7 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 				}
 				// Ownership is a per-server read fallback, never a backup,
 				// schedule or restore grant. Scan only configured namespaces.
-				if kind == "servers" || granted {
+				if kind == "servers" || granted || serverpolicy.RuntimeFrom(ctx) != nil && serverpolicy.RecoveryKind(kind) != "" {
 					scopes = append(scopes, fleetScope{cluster: c, namespace: ns, granted: granted})
 				}
 			}
@@ -442,6 +443,13 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 					cfgRules.redact(ctx, &obj)
 				}
 				access = &permissions
+			}
+			if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && serverpolicy.RecoveryKind(kind) != "" {
+				projected, ok := projectRecovery(ctx, rt, u.ID, s.cluster.id, s.namespace, kind, &obj, recoveryOp("GET", "/fleet/"+kind))
+				if !ok {
+					continue
+				}
+				obj = *projected
 			}
 			out.items = append(out.items, fleetResource{Target: fleetTarget{
 				Cluster: s.cluster.id, Namespace: s.namespace, Name: obj.GetName(), UID: string(obj.GetUID()),
@@ -692,12 +700,9 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 	}
 	allowed := make([]eligible, 0)
 	for _, c := range clusters {
-		if !u.Can("templates:read", false, c.id, "") {
-			continue
-		}
 		namespaces := make([]string, 0)
 		for _, ns := range scope.AllowedNamespaces {
-			if (f.namespace == "" || ns == f.namespace) && u.Can("servers:write", true, c.id, ns) {
+			if (f.namespace == "" || ns == f.namespace) && rbac.InfrastructureAllowed(u, c.id, ns, "servers:create", "servers:write") {
 				namespaces = append(namespaces, ns)
 			}
 		}
@@ -735,6 +740,25 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		for _, ns := range placement.namespaces {
+			templates := result.templates
+			if !u.Can("templates:read", true, placement.cluster.id, "") {
+				ids, err := selectedUIDs(ctx, serverpolicy.RuntimeFrom(ctx), u, placement.cluster.id, ns, "templates:use")
+				if err != nil {
+					out.Partial = true
+					out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "unavailable"))
+					continue
+				}
+				visible := []unstructured.Unstructured{}
+				for _, obj := range templates {
+					if ids[string(obj.GetUID())] && obj.GetDeletionTimestamp() == nil {
+						visible = append(visible, placementTemplate(obj))
+					}
+				}
+				templates = visible
+				if len(templates) == 0 {
+					continue
+				}
+			}
 			if len(out.Items) >= f.limit || remaining == 0 {
 				out.Partial = true
 				out.Issues = append(out.Issues, *fleetSafeIssue("", "", "limit"))
@@ -742,7 +766,6 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 				writeJSON(w, out)
 				return
 			}
-			templates := result.templates
 			if len(templates) > remaining {
 				templates = templates[:remaining]
 				out.Partial = true

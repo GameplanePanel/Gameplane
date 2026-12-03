@@ -12,9 +12,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/gameaction"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // actionsBodyLimit caps the /actions/run request body — plenty for an
@@ -105,6 +107,32 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if b, scoped := access.ServerFrom(req.Context()); scoped {
+		if b.Server.Target.UID != string(server.GetUID()) || !b.Server.SameCommand(tmpl, body.ID) || !gameOperation(req.Context(), b, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID}) {
+			http.Error(w, "command unavailable", http.StatusForbidden)
+			return
+		}
+		if effect, _ := b.Server.NamedCommand(body.ID); effect != "" {
+			target, ok := p.currentTarget(req, b, effect, moderationRequest{Name: body.Params["player"], Target: body.Params["target"]})
+			if !ok {
+				http.Error(w, "target unavailable", http.StatusForbidden)
+				return
+			}
+			delete(body.Params, "target")
+			body.Params["player"] = target
+		}
+		if _, err := gameaction.Resolve(actionParams(action), body.Params); err != nil {
+			http.Error(w, "invalid command parameters", http.StatusBadRequest)
+			return
+		}
+		data, err := json.Marshal(body)
+		if err != nil {
+			http.Error(w, "invalid command", http.StatusBadRequest)
+			return
+		}
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		req.ContentLength = int64(len(data))
+	}
 	actionTransport, _ := action["transport"].(string)
 	rconProtocol, _, _ := unstructured.NestedString(tmpl.Object, "spec", "rcon", "protocol")
 	transport := resolveTransport(actionTransport, rconProtocol)
@@ -114,6 +142,15 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 		// resolution as every other /servers/{name}/... route. Nothing
 		// about the request other than its body-read state has changed,
 		// and that was restored above.
+		if _, scoped := access.ServerFrom(req.Context()); scoped {
+			result, ok := gameResult(req, p.httpProxy("/actions/run"))
+			if !ok {
+				http.Error(w, "command unavailable", gameErrorStatus(result.status))
+				return
+			}
+			writeJSON(w, http.StatusOK, actionRunResp{OK: true})
+			return
+		}
 		p.httpProxy("/actions/run")(w, req)
 		return
 	}

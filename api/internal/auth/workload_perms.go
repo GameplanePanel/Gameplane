@@ -14,21 +14,23 @@ type WorkloadGrants struct {
 	Scope       scope.WorkloadIdentity
 	Role        string
 	Permissions []string
+	Selections map[string][]string
 }
 
 // ReadWorkloadGrants loads candidates whose identities must still be verified.
 func ReadWorkloadGrants(ctx context.Context, q db.Reader, userID int64) ([]WorkloadGrants, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT b.role_name, b.cluster, b.namespace, b.registration_uid, b.namespace_uid,
-		       COALESCE(p.permission, '')
+		       COALESCE(p.permission, ''),COALESCE(t.target_uid,'')
 		FROM user_role_bindings b JOIN users u ON u.id = b.user_id
 		JOIN roles r ON r.name = b.role_name
 		LEFT JOIN role_permissions p ON p.role_name = r.name
+		LEFT JOIN workload_permission_targets t ON t.role_name=p.role_name AND t.permission=p.permission
 		LEFT JOIN workload_role_scopes s ON s.role_name = r.name
 		WHERE b.user_id = ? AND u.suspended = 0 AND b.binding_kind = 'workload'
 		  AND (s.role_name IS NULL OR (s.cluster = b.cluster AND s.registration_uid = b.registration_uid
 		       AND (s.namespace = '*' OR (s.namespace = b.namespace AND s.namespace_uid = b.namespace_uid))))
-		ORDER BY b.cluster, b.namespace, b.registration_uid, b.namespace_uid, b.role_name`, userID)
+		ORDER BY b.cluster, b.namespace, b.registration_uid, b.namespace_uid, b.role_name,p.permission,t.target_uid`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("read workload grants: %w", err)
 	}
@@ -36,9 +38,9 @@ func ReadWorkloadGrants(ctx context.Context, q db.Reader, userID int64) ([]Workl
 	var grants []WorkloadGrants
 	for rows.Next() {
 		var grant WorkloadGrants
-		var key string
+		var key, target string
 		s := &grant.Scope
-		if err := rows.Scan(&grant.Role, &s.Cluster, &s.Namespace, &s.RegistrationUID, &s.NamespaceUID, &key); err != nil {
+		if err := rows.Scan(&grant.Role, &s.Cluster, &s.Namespace, &s.RegistrationUID, &s.NamespaceUID, &key, &target); err != nil {
 			return nil, fmt.Errorf("scan workload grant: %w", err)
 		}
 		if len(grants) == 0 || grants[len(grants)-1].Scope != *s || grants[len(grants)-1].Role != grant.Role {
@@ -46,7 +48,14 @@ func ReadWorkloadGrants(ctx context.Context, q db.Reader, userID int64) ([]Workl
 		}
 		if key != "" {
 			i := len(grants) - 1
-			grants[i].Permissions = append(grants[i].Permissions, key)
+			g := &grants[i]
+			if len(g.Permissions)==0 || g.Permissions[len(g.Permissions)-1]!=key {
+				g.Permissions = append(g.Permissions, key)
+			}
+			if target!="" {
+				if g.Selections==nil {g.Selections=map[string][]string{}}
+				g.Selections[key]=append(g.Selections[key],target)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

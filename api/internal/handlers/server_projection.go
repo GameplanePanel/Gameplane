@@ -65,6 +65,12 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 	for _, p := range [][]string{{"status", "phase"}, {"spec", "templateRef", "name"}} {
 		copyProjection(obj, original, p)
 	}
+	count := access.Request{Action: "players.count", Operation: access.Projection("players.count")}
+	if b.Snapshot.Decide(count, b.Server.Gates(ctx)).Status == access.Permitted {
+		for _, key := range []string{"playersOnline", "playersMax"} {
+			copyProjection(obj, original, []string{"status", "agent", key})
+		}
+	}
 	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement"} {
 		action := "settings." + section + ".view"
 		for _, id := range sa.StaticFields(action) {
@@ -95,6 +101,7 @@ func effectiveFleetAccess(ctx context.Context, b access.Binding) fleetServerAcce
 	return fleetServerAccess{
 		CanWrite: b.Snapshot.HasFleet("servers:write"), CanControl: can("power.start") || can("power.stop") || can("power.restart"),
 		CanConsole: can("console.send"), CanDelete: b.Snapshot.OwnerAuthority(g), IsOwner: b.Server.Target.OwnerID == b.Snapshot.UserID,
+		CanViewMembers: can("members.view"),
 	}
 }
 

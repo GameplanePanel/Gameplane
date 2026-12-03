@@ -6,11 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 )
 
 // EffectiveTemplateRevisionAnnotation records the template admitted by the

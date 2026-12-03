@@ -115,7 +115,7 @@ func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[st
 }
 
 func (s *Snapshot) applyTemplate(current map[string]approved, links []contribution) {
-	s.approved=current
+	s.approved = current
 	initial := s.allows
 	s.allows = nil
 	for _, a := range initial {

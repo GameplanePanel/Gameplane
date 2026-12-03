@@ -80,7 +80,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		var wg sync.WaitGroup
 		for path, gvr := range kube.GVRs {
 			path, gvr := path, gvr
-			if !(path == "servers" && access.RuntimeFrom(ctx) != nil && caller != nil) && !canReadKind(caller, path, clusterID, ns) {
+			if !((path == "servers" || access.RecoveryKind(path) != "") && access.RuntimeFrom(ctx) != nil && caller != nil) && !canReadKind(caller, path, clusterID, ns) {
 				continue
 			}
 			ri := k.Dynamic.Resource(gvr)
@@ -158,6 +158,17 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 					}
 					u = projectServer(ctx, b, u)
 				}
+			}
+			if rt := access.RuntimeFrom(ctx); rt != nil && access.RecoveryKind(event.kind) != "" {
+				current, err := k.Dynamic.Resource(kube.GVRs[event.kind]).Namespace(ns).Get(ctx, u.GetName(), metav1.GetOptions{})
+				if err != nil || current.GetUID() != u.GetUID() || current.GetResourceVersion() != u.GetResourceVersion() {
+					continue
+				}
+				projected, visible := projectRecovery(ctx, rt, caller.ID, clusterID, ns, event.kind, current, sa.Operation{Transport: "SSE", Name: "GET /events"})
+				if !visible {
+					continue
+				}
+				u = projected
 			}
 			b, mErr := json.Marshal(map[string]any{"kind": event.kind, "eventType": event.typ, "object": u.Object})
 			if mErr != nil {

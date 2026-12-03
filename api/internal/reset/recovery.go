@@ -60,6 +60,7 @@ func Checkpoint(ctx context.Context, store *db.Store, cookie string, scopes []Sc
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
 	queries := []string{"SELECT id,role,role_source,suspended FROM users", "SELECT name,builtin FROM roles", "SELECT * FROM role_permissions", "SELECT * FROM user_role_bindings WHERE binding_kind<>'legacy'", "SELECT * FROM server_access_roles", "SELECT * FROM deleted_server_role_ids", "SELECT * FROM workload_role_scopes", "SELECT * FROM workload_role_inheritance", "SELECT * FROM server_access_memberships", "SELECT * FROM server_access_member_roles", "SELECT * FROM access_blocks", "SELECT * FROM access_template_permissions", "SELECT * FROM access_template_contributions", "SELECT * FROM access_template_role_permissions", "SELECT * FROM access_template_suspensions", "SELECT id,disposition,decided_by,decided_at FROM access_reset_review", "SELECT revision FROM access_reset_state"}
+	queries = append(queries, "SELECT * FROM access_template_reviews")
 	for _, query := range queries {
 		rows, err := tx.QueryContext(ctx, query)
 		if err != nil {

@@ -195,13 +195,12 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 // The caller appends the audit event and commits in the same transaction.
 func WriteServerRole(ctx context.Context, tx *sql.Tx, impact ServerRoleImpact) error {
 	var err error
-	switch {
-	case impact.After == nil:
+	if impact.After == nil {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO deleted_server_role_ids(id) VALUES (?)", impact.Before.ID); err != nil {
 			return fmt.Errorf("reserve deleted role ID: %w", err)
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM server_access_roles WHERE id=?", impact.Before.ID)
-	default:
+	} else {
 		r := impact.After
 		grants, encodeErr := json.Marshal(r.Grants)
 		if encodeErr != nil {

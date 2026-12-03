@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -117,5 +118,35 @@ func TestScopedRoleInheritanceAndStalePreview(t *testing.T) {
 	}
 	if loadedBindingUser(t, sessions, person).Can("servers:create", true, "remote", scope.DefaultNamespace) {
 		t.Fatal("same-name namespace replacement inherited exact binding")
+	}
+}
+
+func TestWorkloadAssignmentInventoryAndRoleOptions(t *testing.T) {
+	store := newTestStore(t)
+	reg := bindingTestRegistry()
+	admin, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	query := "?cluster=remote&namespace=" + scope.DefaultNamespace
+	actor := seedUser(t, store, "scope-delegate", "", "")
+	role := "namespace-maintainer"
+	commitScopeRole(t, admin, "create", role, query, map[string]any{"permissions": []string{"bindings:read", "scopeRoles:read", "scopeRoles:create", "servers:read"}, "serverRoleIds": []string{"power-user"}})
+	if rr := remoteBindingRequest(t, admin, http.MethodPost, "/users/"+strconv.FormatInt(actor, 10)+"/bindings", addBindingReq{RoleName: role, Cluster: "remote", Namespace: scope.DefaultNamespace}); rr.Code != 201 {
+		t.Fatal(rr.Code, rr.Body.String())
+	}
+	router, _ := bindingTestRouter(t, store, actor, reg)
+	rr := rawBindingRequest(t, router, http.MethodGet, "/scope-roles/options"+query, nil)
+	var opts scopeOptions
+	if err := json.Unmarshal(rr.Body.Bytes(), &opts); err != nil || rr.Code != 200 {
+		t.Fatal(rr.Code, rr.Body.String())
+	}
+	if !slices.Contains(opts.Permissions, "servers:read") || slices.Contains(opts.Permissions, "cluster:manage") || !slices.ContainsFunc(opts.ServerRoles, func(role scopeRoleOption) bool { return role.ID == "power-user" }) || slices.ContainsFunc(opts.ServerRoles, func(role scopeRoleOption) bool { return role.ID == "administrator" }) {
+		t.Fatalf("options %+v", opts)
+	}
+	rr = rawBindingRequest(t, router, http.MethodGet, "/scope-bindings"+query, nil)
+	var rows []scopeBindingRow
+	if err := json.Unmarshal(rr.Body.Bytes(), &rows); err != nil || rr.Code != 200 || len(rows) != 1 || !rows[0].Active || rows[0].Username != "scope-delegate" {
+		t.Fatal(rr.Code, rr.Body.String())
+	}
+	if rr := rawBindingRequest(t, router, http.MethodGet, "/scope-bindings?cluster=remote&namespace=*", nil); rr.Code != 403 {
+		t.Fatal("exact assignment enumerated whole cluster", rr.Code)
 	}
 }

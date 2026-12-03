@@ -20,23 +20,18 @@ type serverIdentityKey struct{}
 
 type serverGrant struct {
 	ServerIdentity
-	ownerOnly bool
 }
 
-func (g serverGrant) permits(obj *unstructured.Unstructured, userID int64) bool {
-	if obj == nil {
-		return false
-	}
-	role := ownershipRole(obj, userID)
-	return role == roleOwner || (!g.ownerOnly && role == roleCollaborator)
+func (serverGrant) permits(obj *unstructured.Unstructured, userID int64) bool {
+	return ownershipRole(obj, userID) == roleOwner
 }
 
-func bindServerGrant(ctx context.Context, fetch ServerFetcher, cluster, ns, name string, userID int64, ownerOnly bool) (context.Context, bool) {
+func bindServerGrant(ctx context.Context, fetch ServerFetcher, cluster, ns, name string, userID int64) (context.Context, bool) {
 	if fetch == nil {
 		return ctx, false
 	}
 	obj, err := fetch.GetServer(ctx, cluster, ns, name)
-	grant := serverGrant{ownerOnly: ownerOnly}
+	grant := serverGrant{}
 	if err != nil || !grant.permits(obj, userID) {
 		return ctx, false
 	}

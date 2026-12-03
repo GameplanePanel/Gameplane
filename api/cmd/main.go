@@ -507,6 +507,7 @@ func main() {
 		handlers.MountMemberOptions(p, store)
 		handlers.MountAccessBlocks(p, store, auditor)
 		handlers.MountAccessReview(p, store, auditor)
+		handlers.MountTemplateReview(p, store, auditor)
 		handlers.MountAudit(p, auditor)
 		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)

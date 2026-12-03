@@ -30,6 +30,24 @@ func testPubPEM(t *testing.T) []byte {
 // visible effect until a signature is actually rejected, so assert the
 // CheckOpts it produces directly.
 func TestNewKeyed_TransparencyLogPolicy(t *testing.T) {
+	t.Run("publisher follows the verified key", func(t *testing.T) {
+		key := testPubPEM(t)
+		first, err := newKeyed(t.Context(), key, authn.Anonymous, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same, err := newKeyed(t.Context(), key, authn.Anonymous, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, err := newKeyed(t.Context(), testPubPEM(t), authn.Anonymous, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if Publisher(first) == "" || Publisher(first) != Publisher(same) || Publisher(first) == Publisher(other) || Publisher(Nop{}) != "" {
+			t.Fatal("publisher did not identify the verified public key")
+		}
+	})
 	t.Run("default verifies offline and ignores the log", func(t *testing.T) {
 		v, err := newKeyed(context.Background(), testPubPEM(t), authn.Anonymous, false, false)
 		if err != nil {

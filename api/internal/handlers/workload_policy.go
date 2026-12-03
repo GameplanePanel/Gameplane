@@ -38,6 +38,7 @@ type workloadRole struct {
 	Description string                  `json:"description"`
 	Declared    *scope.WorkloadIdentity `json:"scope,omitempty"`
 	Permissions []string                `json:"permissions"`
+	Selections map[string][]string `json:"selections,omitempty"`
 	ServerRoles []inheritedRole         `json:"serverRoles"`
 }
 
@@ -97,6 +98,8 @@ func readWorkloadRole(ctx context.Context, q db.Reader, name string) (workloadRo
 	if err != nil {
 		return r, err
 	}
+	r.Selections,err=readTargetSelections(ctx,q,name)
+	if err!=nil {return r,err}
 	ids, err := roleColumn(ctx, q, "SELECT server_role_id FROM workload_role_inheritance WHERE role_name=? ORDER BY server_role_id", name)
 	if err != nil {
 		return r, err
@@ -170,6 +173,9 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 		if !a.can(target, p) {
 			return false, nil
 		}
+		for _, uid:=range proposed.Selections[p] {
+			if !hasSelectedTarget(a.grants,a.verified,target,p,uid) {return false,nil}
+		}
 	}
 	var effects []serveraccess.Grant
 	for _, inherited := range proposed.ServerRoles {
@@ -235,7 +241,15 @@ func canConveyServerRole(available []inheritedRole, want inheritedRole) bool {
 		for _, selector := range selectors {
 			if !slices.ContainsFunc(available, func(role inheritedRole) bool {
 				return (role.Template == "" || role.Template == want.Template) &&
-					slices.ContainsFunc(role.Grants, func(have serveraccess.Grant) bool { return have.Action == grant.Action && have.Covers(selector) })
+					slices.ContainsFunc(role.Grants, func(have serveraccess.Grant) bool {
+						// A template-local permission may stop matching when its
+						// approved mapping changes. It cannot supply an independent
+						// grant, including actions with no selector of their own.
+						if ref := have.TemplatePermission; ref != nil && (grant.TemplatePermission == nil || *grant.TemplatePermission != *ref) {
+							return false
+						}
+						return have.Action == grant.Action && have.Covers(selector)
+					})
 			}) {
 				return false
 			}

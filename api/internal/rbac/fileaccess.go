@@ -161,7 +161,7 @@ func (c *FileChecker) allowOne(ctx context.Context, user *auth.User, perm string
 		return ctx, nil
 	}
 	if c.fetch != nil {
-		if bound, ok := bindServerGrant(ctx, c.fetch, target.Cluster, target.Namespace, target.Server, user.ID, false); ok {
+		if bound, ok := bindServerGrant(ctx, c.fetch, target.Cluster, target.Namespace, target.Server, user.ID); ok {
 			return bound, nil
 		}
 	}

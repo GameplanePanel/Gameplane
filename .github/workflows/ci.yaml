@@ -1853,6 +1853,7 @@ jobs:
         working-directory: api
         env:
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
+          GAMEPLANE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: go test -tags postgres -count=1 ./internal/db/... ./internal/controlplane/... ./cmd
 
   # ---------------------------------------------------------------------

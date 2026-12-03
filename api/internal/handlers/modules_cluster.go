@@ -9,6 +9,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -35,12 +36,8 @@ func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string
 			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("select a registered cluster for modules"))
 			return
 		}
-		permission := "modules:read"
-		if req.Method != http.MethodGet {
-			permission = "modules:manage"
-		}
 		u := auth.UserFromContext(req.Context())
-		if u == nil || !u.Can(permission, true, id, "") {
+		if matched, allowed := rbac.InfrastructureRoute(u, req); !matched || !allowed {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

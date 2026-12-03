@@ -291,6 +291,21 @@ func missingViews(keys []string) []string {
 		return nil
 	}
 	var missing []string
+	views := map[string]bool{}
+	for _, key := range keys {
+		views[key] = true
+		permission, _ := rbac.LookupFleetPermission(key)
+		for _, op := range permission.Operations {
+			if !op.Mutation {
+				views[op.ID] = true
+			}
+		}
+		if key == "servers:read" {
+			for _, v := range []string{"server.view", "logs.live", "settings.security.view"} {
+				views[v] = true
+			}
+		}
+	}
 	for _, key := range keys {
 		p, _ := rbac.LookupFleetPermission(key)
 		for _, op := range p.Operations {
@@ -298,7 +313,7 @@ func missingViews(keys []string) []string {
 				continue
 			}
 			for _, v := range op.Views {
-				if !slices.ContainsFunc(v.AnyOf, func(k string) bool { return slices.Contains(keys, k) }) {
+				if !slices.ContainsFunc(v.AnyOf, func(k string) bool { return views[k] }) {
 					missing = append(missing, fmt.Sprintf("%s on %s requires %s", key, v.Target, strings.Join(v.AnyOf, " or ")))
 				}
 			}

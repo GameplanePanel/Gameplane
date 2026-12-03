@@ -1,0 +1,130 @@
+package access
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
+	f := newPolicy(t)
+	ctx := t.Context()
+	const origin = "oci:registry/cs2#signer"
+	first := target("eu")
+	first.Template = origin
+	alias := target("us")
+	alias.Template = origin
+	alias.Cluster = "us"
+	alias.RegistrationUID = "us1"
+	role := sa.TemplateRoleID(origin, "referee")
+	first.TemplateRoles = map[string]bool{role: true}
+	alias.TemplateRoles = first.TemplateRoles
+	defs := map[string]string{"see": "v1", "pause": "pause-v1", "resume": "resume-v1"}
+	first.Definitions, alias.Definitions = defs, defs
+	c := sa.Candidate{Identity: origin, Permissions: []sa.PermissionDefinition{{ID: "see", Action: "server.view", Definition: "v1"}, {ID: "pause", Action: "actions.run", Selector: sa.Selector{ActionID: "pause"}, Definition: "pause-v1"}, {ID: "resume", Action: "actions.run", Selector: sa.Selector{ActionID: "resume"}, Definition: "resume-v1"}},
+		BaseRoleAdditions: []sa.BaseContribution{{BaseRole: "administrator", Permissions: []string{"pause", "resume"}}}, BaseRoleRecommendations: []sa.BaseContribution{{BaseRole: "power-user", Permissions: []string{"pause", "resume"}}}, Roles: []sa.DeclaredRole{{ID: "referee", DisplayName: "Match referee", Permissions: []string{"see", "pause", "resume"}}}}
+	p, err := ReadPublication(ctx, f.writer.DB, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var epoch int64 = 10
+	propose := func(op, id, base string) Publication {
+		t.Helper()
+		epoch++
+		next, err := p.Propose(c, PublicationChange{op, id, base}, epoch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	save := func(next Publication) {
+		t.Helper()
+		tx, err := f.writer.BeginUserManagement(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := SavePublication(ctx, tx, next); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		p, err = ReadPublication(ctx, f.replica.DB, origin)
+		if err != nil || !reflect.DeepEqual(p, next) {
+			t.Fatalf("persisted publication differs: %v", err)
+		}
+	}
+	request := func(id string) Request {
+		return Request{Action: "actions.run", Operation: Projection("actions.run"), Selector: sa.Selector{ActionID: id, Template: origin, Definition: defs[id]}}
+	}
+	gates := Gates{Credential: func(Request) bool { return true }, Resolve: func(Request, sa.Action) ([]Request, bool) { return nil, true }}
+	compare := func(target Target, next Publication, r Request, want string) {
+		t.Helper()
+		snap, err := PreviewPublication(ctx, f.replica.DB, alex, target, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := snap.Decide(r, gates)
+		if d.Status != want {
+			t.Fatalf("preview %+v want %v", d, want)
+		}
+		save(next)
+		actual := f.snap(target).Decide(r, gates)
+		if !reflect.DeepEqual(actual, d) {
+			t.Fatalf("preview and dispatch disagree: %+v vs %+v", d, actual)
+		}
+	}
+	save(propose("reject", "", ""))
+	if len(p.Permissions) != 0 {
+		t.Fatal("rejection published permissions")
+	}
+	if _, err := p.Propose(c, PublicationChange{Operation: "publish-role", ID: "referee"}, epoch); !errors.Is(err, db.ErrAccessChange) {
+		t.Fatal("published role containing unpublished rights", err)
+	}
+	for _, id := range []string{"see", "pause", "resume"} {
+		save(propose("publish-permission", id, ""))
+	}
+	save(propose("publish-role", "referee", ""))
+	if f.snap(first).Decide(request("pause"), gates).Status == Permitted {
+		t.Fatal("publishing granted unassigned user access")
+	}
+	f.direct(first, "administrator")
+	f.direct(alias, "power-user")
+	compare(first, propose("approve", "", ""), request("pause"), Permitted)
+	if f.snap(alias).Decide(request("pause"), gates).Status == Permitted {
+		t.Fatal("automatically activated recommendation")
+	}
+	compare(alias, propose("activate-recommendation", "", "power-user"), request("pause"), Permitted)
+	compare(alias, propose("withdraw-recommendation", "", "power-user"), request("pause"), Denied)
+	f.binding(alias, "tournament", alias.Namespace, alias.NamespaceUID, role)
+	if f.snap(alias).Decide(request("resume"), gates).Status != Permitted {
+		t.Fatal("named role did not supply its independent grant")
+	}
+	wrong := alias
+	wrong.Template = "oci:fork/cs2#other"
+	if f.snap(wrong).Decide(request("pause"), gates).Status == Permitted {
+		t.Fatal("fork shared approval")
+	}
+	changed := alias
+	changed.Definitions = map[string]string{"see": "v1", "pause": "pause-v2", "resume": "resume-v1"}
+	if f.snap(changed).Decide(request("pause"), gates).Status == Permitted || f.snap(changed).Decide(request("resume"), gates).Status != Permitted {
+		t.Fatal("change affected wrong permission")
+	}
+	if f.snap(alias).Decide(request("pause"), gates).Status == Permitted {
+		t.Fatal("rollback resurrected suspension")
+	}
+	if f.snap(first).Decide(request("pause"), gates).Status != Permitted {
+		t.Fatal("unchanged installation lost approval")
+	}
+	compare(alias, propose("reapprove", "pause", ""), request("pause"), Permitted)
+	c.BaseRoleAdditions = nil
+	compare(first, propose("approve", "", ""), request("pause"), Denied)
+	save(propose("withdraw", "", ""))
+	if f.snap(alias).Decide(request("resume"), gates).Status == Permitted {
+		t.Fatal("withdrawn source survived on alias")
+	}
+}

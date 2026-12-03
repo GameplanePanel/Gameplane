@@ -376,7 +376,7 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		}
 	})
 
-	t.Run("collaborator allowed on sub-resource write", func(t *testing.T) {
+	t.Run("collaborator denied on sub-resource write", func(t *testing.T) {
 		called := false
 		h := Middleware(&fakeFetcher{
 			obj: newServerWithAnnotations(1, []int64{2}),
@@ -391,12 +391,12 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		req = req.WithContext(auth.WithUser(req.Context(), user))
 		h.ServeHTTP(rr, req)
 
-		if rr.Code != 204 || !called {
-			t.Errorf("collaborator should be allowed on sub-resource write, got %d called=%v", rr.Code, called)
+		if rr.Code != http.StatusForbidden || called {
+			t.Errorf("collaborator should be denied on sub-resource write, got %d called=%v", rr.Code, called)
 		}
 	})
 
-	t.Run("collaborator allowed on :clone", func(t *testing.T) {
+	t.Run("collaborator denied on :clone", func(t *testing.T) {
 		called := false
 		h := Middleware(&fakeFetcher{
 			obj: newServerWithAnnotations(1, []int64{2}),
@@ -411,12 +411,12 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		req = req.WithContext(auth.WithUser(req.Context(), user))
 		h.ServeHTTP(rr, req)
 
-		if rr.Code != 204 || !called {
-			t.Errorf("collaborator should be allowed on :clone, got %d called=%v", rr.Code, called)
+		if rr.Code != http.StatusForbidden || called {
+			t.Errorf("collaborator should be denied on :clone, got %d called=%v", rr.Code, called)
 		}
 	})
 
-	t.Run("collaborator allowed on :start", func(t *testing.T) {
+	t.Run("collaborator denied on :start", func(t *testing.T) {
 		called := false
 		h := Middleware(&fakeFetcher{
 			obj: newServerWithAnnotations(1, []int64{2}),
@@ -431,8 +431,8 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		req = req.WithContext(auth.WithUser(req.Context(), user))
 		h.ServeHTTP(rr, req)
 
-		if rr.Code != 204 || !called {
-			t.Errorf("collaborator should be allowed on :start, got %d called=%v", rr.Code, called)
+		if rr.Code != http.StatusForbidden || called {
+			t.Errorf("collaborator should be denied on :start, got %d called=%v", rr.Code, called)
 		}
 	})
 }
@@ -542,8 +542,8 @@ func TestMiddleware_OwnerAllowedOnOwnedServer(t *testing.T) {
 	}
 }
 
-func TestMiddleware_CollaboratorAllowedOnServer(t *testing.T) {
-	// Collaborator should be allowed on GET/POST/console but not on :transfer/:collaborators.
+func TestMiddleware_RetiredCollaboratorDeniedOnServer(t *testing.T) {
+	// A retained collaborator annotation supplies no ordinary server access.
 	called := false
 	h := Middleware(fakeServerFetcher{
 		"gameplane-games/alpha": newOwnershipObj("alpha", 42, "alice", "100,200"),
@@ -555,12 +555,12 @@ func TestMiddleware_CollaboratorAllowedOnServer(t *testing.T) {
 	// User 100 is a collaborator.
 	user := &auth.User{ID: 100, Role: "viewer"}
 
-	// Test read allowed
+	// A direct GET uses the same policy as discovery.
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/servers/alpha", nil)
 	req = req.WithContext(auth.WithUser(req.Context(), user))
 	h.ServeHTTP(rr, req)
-	if rr.Code != 204 || !called {
+	if rr.Code != http.StatusForbidden || called {
 		t.Fatalf("collaborator GET: code=%d called=%v", rr.Code, called)
 	}
 }

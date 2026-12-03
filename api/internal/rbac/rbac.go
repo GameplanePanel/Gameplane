@@ -8,14 +8,8 @@
 // for the rest. The built-in admin/operator/viewer roles are seeded so
 // this reproduces the historical role matrix exactly.
 //
-// Owner and collaborator access is an additional fallback: when a
-// namespace permission is denied and the request targets a specific
-// GameServer, the middleware fetches the server and grants access if
-// the caller is the owner or a collaborator. The owner-only operations
-// (:transfer, :collaborators, :wipe-data and DELETE of the server) are
-// never granted to collaborators, and they need the server's owner or an
-// admin ("*" in the resolved cluster and namespace) even when the caller
-// holds the namespace permission.
+// Ownership grants apply to the concrete live server. Retired collaborator
+// annotations grant no permissions.
 package rbac
 
 import (
@@ -53,7 +47,6 @@ const (
 // Ownership role constants for server access fallback.
 const (
 	roleOwner = iota
-	roleCollaborator
 	roleNone
 )
 
@@ -152,7 +145,7 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 				// Try owner/collaborator fallback for namespaced server permissions.
 				if Namespaced(r.perm) && fetch != nil &&
 					(r.perm == "servers:read" || r.perm == "servers:write" || r.perm == "servers:console") {
-					name, verb, isExact, ok := parseServerPath(req.URL.Path)
+					name, _, isExact, ok := parseServerPath(req.URL.Path)
 					if ok {
 						// Generic server mutations on the exact server object (e.g. PUT /servers/{name})
 						// are denied on ownership/collaborator fallback. Full-object server updates
@@ -163,7 +156,7 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 							httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 							return
 						}
-						if ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID, ownerOnlyOperation(req.Method, verb, isExact)); granted {
+						if ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID); granted {
 							next.ServeHTTP(w, req.WithContext(ctx))
 							return
 						}
@@ -183,7 +176,7 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 			// the caller holds the route's namespace permission.
 			if Namespaced(r.perm) && !u.Can("*", true, cl, ns) {
 				if name, verb, isExact, ok := parseServerPath(req.URL.Path); ok && ownerOnlyOperation(req.Method, verb, isExact) {
-					ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID, true)
+					ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID)
 					if !granted {
 						httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 						return
@@ -258,6 +251,9 @@ var rules = []rule{
 	// Each handler checks the protected primary identity in the current SQL snapshot.
 	{method: "GET", segment: "access", prefix: "/access/roles", perm: "*"},
 	{method: "GET", segment: "access", prefix: "/access/blocks", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/templates/", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/templates/", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/templates/", perm: "*"},
 	{method: "GET", segment: "access", prefix: "/access/people/", perm: "*"},
 	{method: "GET", segment: "access", prefix: "/access/review", perm: "*"},
 	{method: "POST", segment: "access", prefix: "/access/review/", perm: "*"},
@@ -557,30 +553,11 @@ func ownerOnlyOperation(method, verb string, isExact bool) bool {
 		(method == http.MethodDelete && isExact)
 }
 
-// ownershipRole returns the ownership role of a user in the server:
-// owner (annotation gameplane.local/owner-id matches), collaborator
-// (user ID in comma-separated gameplane.local/collaborators), or none.
+// ownershipRole resolves the independently preserved GameServer owner.
 func ownershipRole(obj *unstructured.Unstructured, userID int64) int {
-	ann := obj.GetAnnotations()
-	if ann == nil {
-		return roleNone
-	}
-	// Check owner
-	ownerIDStr := ann["gameplane.local/owner-id"]
-	if ownerID, ok := parseUserID(ownerIDStr); ok && ownerID == userID {
-		return roleOwner
-	}
-	// Check collaborators (comma-separated IDs)
-	collabsStr := ann["gameplane.local/collaborators"]
-	if collabsStr != "" {
-		for _, id := range strings.Split(collabsStr, ",") {
-			id = strings.TrimSpace(id)
-			if id == "" {
-				continue
-			}
-			if collabID, ok := parseUserID(id); ok && collabID == userID {
-				return roleCollaborator
-			}
+	if userID > 0 && obj != nil {
+		if owner, ok := parseUserID(obj.GetAnnotations()["gameplane.local/owner-id"]); ok && owner == userID {
+			return roleOwner
 		}
 	}
 	return roleNone

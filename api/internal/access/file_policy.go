@@ -92,7 +92,7 @@ func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.Fil
 		slices.SortFunc(policy.Allow[id], order)
 		slices.SortFunc(policy.Block[id], order)
 	}
-	return policy, true
+	return policy, !sftp || policy.Reachable("files.list", ".")
 }
 
 func verifiedFileSelector(srv Server, g sa.Grant, s sa.Selector) bool {

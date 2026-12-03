@@ -357,6 +357,15 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 
 ## Versioned gateway targets
 
+Panel file requests use `/v1/targets/{uid}/scoped/files/{operation}`. The
+panel sends the effective path selectors for that server over mTLS. The agent
+filters listings, returns minimal ancestor directory entries, and checks the
+source, destination and file type at the descriptor that performs the I/O.
+Uploads validate all multipart destinations before writing the selected files.
+Each recursive deletion and archive checks the entries it visits. Directory
+moves also require subtree rights covering new children that a running game
+could create before the rename. Older agents return 404 on the scoped route.
+
 The optional private cluster gateway uses `/v1/targets/{uid}` followed by an
 existing protected agent route. These endpoints apply the same authentication,
 input validation, and operation handlers as local routes, then reject any UID
