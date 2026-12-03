@@ -58,13 +58,20 @@ type destinationView struct {
 	Name        string `json:"name"`
 	URL         string `json:"url"`
 	HasPassword bool   `json:"hasPassword"`
-	CreatedAt   string `json:"createdAt,omitempty"`
+	// HasSSHKey reports that an sftp: destination holds its SSH private key
+	// and known_hosts; neither value is ever returned.
+	HasSSHKey bool   `json:"hasSSHKey"`
+	CreatedAt string `json:"createdAt,omitempty"`
 }
 
 type destinationCreate struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
 	Password string `json:"password"`
+	// SSHPrivateKey and KnownHosts are required for an sftp: URL and refused
+	// for any other kind (see validateDestinationSSH).
+	SSHPrivateKey string `json:"sshPrivateKey,omitempty"`
+	KnownHosts    string `json:"knownHosts,omitempty"`
 }
 
 type destinationListResp struct {
@@ -138,6 +145,11 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("url and password are required"))
 		return
 	}
+	if err := validateDestinationSSH(&in); err != nil {
+		httperr.WriteCode(w, req, http.StatusBadRequest, err)
+		return
+	}
+	data := destinationSecretData(&in)
 
 	desired := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -150,10 +162,7 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		// RESTIC_REPOSITORY from secret key "repo" (see backup_controller.go /
 		// restore_controller.go and test/e2e/fixtures). The API keeps "url"
 		// as its external field name; only the on-Secret key changes.
-		StringData: map[string]string{
-			"repo":     in.URL,
-			"password": in.Password,
-		},
+		StringData: data,
 	}
 
 	// Try create first; on AlreadyExists, fall through to a JSON-merge
@@ -179,11 +188,10 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("a non-Gameplane secret with that name already exists"))
 		return
 	}
-	patch := map[string]any{
-		"stringData": map[string]string{
-			"repo":     in.URL,
-			"password": in.Password,
-		},
+	patch := map[string]any{"stringData": data}
+	if !isSFTPURL(in.URL) {
+		// A destination that stops being sftp: drops its old SSH keys.
+		patch["data"] = map[string]any{destinationSSHKeyKey: nil, destinationKnownHostsKey: nil}
 	}
 	patchBytes, _ := json.Marshal(patch)
 	updated, err := k.Typed.CoreV1().Secrets(ns).Patch(
@@ -244,6 +252,7 @@ func project(s *corev1.Secret) destinationView {
 		Name:        s.Name,
 		URL:         redactRepoURL(url),
 		HasPassword: hasPwData || hasPwString,
+		HasSSHKey:   hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey),
 		CreatedAt:   s.CreationTimestamp.Format("2006-01-02T15:04:05Z"),
 	}
 }

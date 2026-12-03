@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input as HeroInput } from "@heroui/react";
+import { Button, Input as HeroInput, TextArea } from "@heroui/react";
 import { Archive, Plus, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorCard } from "@/components/ui/ErrorCard";
@@ -119,9 +119,14 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { BackupDestinations } = createResourceClient({ cluster, namespace });
-  const [form, setForm] = useState({ name: "", url: "", password: "" });
+  const [form, setForm] = useState({ name: "", url: "", password: "", sshPrivateKey: "", knownHosts: "" });
+  // restic's sftp: repositories log in over SSH: the key and the pinned host
+  // keys are asked for only then, and sent only then.
+  const sftp = form.url.trim().startsWith("sftp:");
   const create = useMutation({
-    mutationFn: () => BackupDestinations.upsert(form),
+    mutationFn: () => BackupDestinations.upsert(sftp
+      ? form
+      : { name: form.name, url: form.url, password: form.password }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["backup-destinations", cluster, namespace] });
       onClose();
@@ -130,11 +135,12 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
   const valid =
     /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(form.name) &&
     form.url.length > 0 &&
-    form.password.length > 0;
+    form.password.length > 0 &&
+    (!sftp || (form.sshPrivateKey.trim().length > 0 && form.knownHosts.trim().length > 0));
   return (
     <div className="space-y-3 rounded-md border border-border bg-surface/30 p-4">
       <div className="text-sm font-medium">{intl.formatMessage({ id: "web.routes.admin_settings.add_destination", defaultMessage: "Add destination", description: "Admin settings: button that opens the form to add a backup destination, and the heading of that form; keep it short" })}</div>
-      <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.restic_url_hint", defaultMessage: "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, etc.", description: "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2} and {azure} are example Restic URL formats" }, { secret: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.gameplane_local_backup_destination_true", defaultMessage: "gameplane.local/backup-destination=true", description: "Admin settings: the Secret label example in the backup destination hint" })}</span>, s3: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.s3_host_bucket", defaultMessage: "s3:host/bucket", description: "Admin settings: example Restic URL format for S3" })}</span>, b2: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.b2_bucket", defaultMessage: "b2:bucket", description: "Admin settings: example Restic URL format for Backblaze B2" })}</span>, azure: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.azure_account_container", defaultMessage: "azure:account/container", description: "Admin settings: example Restic URL format for Azure" })}</span> })}</p>
+      <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.restic_url_hint_sftp", defaultMessage: "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, {sftp}, etc.", description: "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2}, {azure} and {sftp} are example Restic URL formats" }, { secret: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.gameplane_local_backup_destination_true", defaultMessage: "gameplane.local/backup-destination=true", description: "Admin settings: the Secret label example in the backup destination hint" })}</span>, s3: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.s3_host_bucket", defaultMessage: "s3:host/bucket", description: "Admin settings: example Restic URL format for S3" })}</span>, b2: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.b2_bucket", defaultMessage: "b2:bucket", description: "Admin settings: example Restic URL format for Backblaze B2" })}</span>, azure: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.azure_account_container", defaultMessage: "azure:account/container", description: "Admin settings: example Restic URL format for Azure" })}</span>, sftp: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.sftp_user_host_path", defaultMessage: "sftp:user@host:/path", description: "Admin settings: example Restic URL format for an SFTP server reached over SSH" })}</span> })}</p>
       <div className="grid gap-3 md:grid-cols-2">
         <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.name_dns_label", defaultMessage: "Name (DNS label)", description: "Admin settings: label of the destination name field, which must be a DNS label of lowercase letters, digits and dashes (DNS label: technical term, usually left untranslated)" })}>
           <HeroInput
@@ -159,6 +165,36 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
           />
         </ClusterField>
       </div>
+      {sftp && (
+        <div className="space-y-3">
+          <div className="text-sm font-medium">{intl.formatMessage({ id: "web.routes.admin_settings.ssh_connection", defaultMessage: "SSH connection", description: "Admin settings: heading of the SSH fields shown in the backup destination form when the Restic URL is an sftp: address" })}</div>
+          <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.ssh_connection_hint", defaultMessage: "sftp: repositories log in with an SSH key. Gameplane only connects to a server whose host key is listed under Known hosts.", description: "Admin settings: text under the SSH connection heading of the backup destination form; sftp: is part of a URL and not translated" })}</p>
+          <ClusterField
+            label={intl.formatMessage({ id: "web.routes.admin_settings.ssh_private_key", defaultMessage: "Private key", description: "Admin settings: label of the field for the SSH private key of an sftp: backup destination" })}
+            hint={intl.formatMessage({ id: "web.routes.admin_settings.ssh_private_key_hint", defaultMessage: "An OpenSSH or PEM private key without a passphrase. Add its public key to the user's authorized_keys on the server.", description: "Admin settings: help under the SSH private key field; authorized_keys is a file name and not translated" })}
+          >
+            <TextArea
+              rows={5}
+              className="font-mono text-xs"
+              placeholder={intl.formatMessage({ id: "web.routes.admin_settings.ssh_private_key_placeholder", defaultMessage: "-----BEGIN OPENSSH PRIVATE KEY-----", description: "Admin settings: grey example inside the SSH private key field, the first line of a key file; not translated" })}
+              value={form.sshPrivateKey}
+              onChange={(e) => setForm({ ...form, sshPrivateKey: e.target.value })}
+            />
+          </ClusterField>
+          <ClusterField
+            label={intl.formatMessage({ id: "web.routes.admin_settings.ssh_known_hosts", defaultMessage: "Known hosts", description: "Admin settings: label of the field for the known_hosts lines that pin the SSH host key of an sftp: backup destination" })}
+            hint={intl.formatMessage({ id: "web.routes.admin_settings.ssh_known_hosts_hint", defaultMessage: "One or more known_hosts lines for this server, for example the output of ssh-keyscan. Check the fingerprint against the server before you save.", description: "Admin settings: help under the Known hosts field; known_hosts and ssh-keyscan are technical names and not translated" })}
+          >
+            <TextArea
+              rows={3}
+              className="font-mono text-xs"
+              placeholder={intl.formatMessage({ id: "web.routes.admin_settings.ssh_known_hosts_placeholder", defaultMessage: "nas.lan ssh-ed25519 AAAAC3NzaC1lZDI1NTE5…", description: "Admin settings: grey example known_hosts line inside the Known hosts field; not translated" })}
+              value={form.knownHosts}
+              onChange={(e) => setForm({ ...form, knownHosts: e.target.value })}
+            />
+          </ClusterField>
+        </div>
+      )}
       {create.error && <ErrorBanner err={create.error} />}
       <div className="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onPress={onClose}>{intl.formatMessage({ id: "web.routes.admin_settings.cancel", defaultMessage: "Cancel", description: "Admin settings: button that closes an add or set form without saving; keep it short" })}</Button>

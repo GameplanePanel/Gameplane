@@ -8283,9 +8283,9 @@
     "defaultMessage": "Restic URL",
     "description": "Admin settings: label of the field for the Restic repository URL (Restic: technical term, usually left untranslated)"
   },
-  "web.routes.admin_settings.restic_url_hint": {
-    "defaultMessage": "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, etc.",
-    "description": "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2} and {azure} are example Restic URL formats"
+  "web.routes.admin_settings.restic_url_hint_sftp": {
+    "defaultMessage": "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, {sftp}, etc.",
+    "description": "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2}, {azure} and {sftp} are example Restic URL formats"
   },
   "web.routes.admin_settings.role_rule_override": {
     "defaultMessage": "Role rule override",
@@ -8379,6 +8379,10 @@
     "defaultMessage": "Set",
     "description": "Admin settings: verb on the button that sets an API key for the first time"
   },
+  "web.routes.admin_settings.sftp_user_host_path": {
+    "defaultMessage": "sftp:user@host:/path",
+    "description": "Admin settings: example Restic URL format for an SFTP server reached over SSH"
+  },
   "web.routes.admin_settings.share_curseforge_key": {
     "defaultMessage": "Share the CurseForge key with game servers",
     "description": "Admin settings: title of the switch that lets game servers use the managed CurseForge key"
@@ -8462,6 +8466,38 @@
   "web.routes.admin_settings.space_or_comma_separated": {
     "defaultMessage": ". Space- or comma-separated.",
     "description": "Admin settings: end of the scopes hint telling the user to separate several scopes with spaces or commas"
+  },
+  "web.routes.admin_settings.ssh_connection": {
+    "defaultMessage": "SSH connection",
+    "description": "Admin settings: heading of the SSH fields shown in the backup destination form when the Restic URL is an sftp: address"
+  },
+  "web.routes.admin_settings.ssh_connection_hint": {
+    "defaultMessage": "sftp: repositories log in with an SSH key. Gameplane only connects to a server whose host key is listed under Known hosts.",
+    "description": "Admin settings: text under the SSH connection heading of the backup destination form; sftp: is part of a URL and not translated"
+  },
+  "web.routes.admin_settings.ssh_known_hosts": {
+    "defaultMessage": "Known hosts",
+    "description": "Admin settings: label of the field for the known_hosts lines that pin the SSH host key of an sftp: backup destination"
+  },
+  "web.routes.admin_settings.ssh_known_hosts_hint": {
+    "defaultMessage": "One or more known_hosts lines for this server, for example the output of ssh-keyscan. Check the fingerprint against the server before you save.",
+    "description": "Admin settings: help under the Known hosts field; known_hosts and ssh-keyscan are technical names and not translated"
+  },
+  "web.routes.admin_settings.ssh_known_hosts_placeholder": {
+    "defaultMessage": "nas.lan ssh-ed25519 AAAAC3NzaC1lZDI1NTE5…",
+    "description": "Admin settings: grey example known_hosts line inside the Known hosts field; not translated"
+  },
+  "web.routes.admin_settings.ssh_private_key": {
+    "defaultMessage": "Private key",
+    "description": "Admin settings: label of the field for the SSH private key of an sftp: backup destination"
+  },
+  "web.routes.admin_settings.ssh_private_key_hint": {
+    "defaultMessage": "An OpenSSH or PEM private key without a passphrase. Add its public key to the user's authorized_keys on the server.",
+    "description": "Admin settings: help under the SSH private key field; authorized_keys is a file name and not translated"
+  },
+  "web.routes.admin_settings.ssh_private_key_placeholder": {
+    "defaultMessage": "-----BEGIN OPENSSH PRIVATE KEY-----",
+    "description": "Admin settings: grey example inside the SSH private key field, the first line of a key file; not translated"
   },
   "web.routes.admin_settings.strong_unique_passphrase": {
     "defaultMessage": "Strong, unique passphrase",

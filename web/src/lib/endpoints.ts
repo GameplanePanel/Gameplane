@@ -202,6 +202,9 @@ export interface BackupDestinationCreate {
   name: string;
   url: string;
   password: string;
+  // Required for sftp: URLs, refused for others.
+  sshPrivateKey?: string;
+  knownHosts?: string;
 }
 
 

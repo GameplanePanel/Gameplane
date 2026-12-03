@@ -1489,7 +1489,6 @@
   "web.routes.admin_settings.reset_install_id_failed": "56e120a9e0f8",
   "web.routes.admin_settings.restic_repositories_for_snapshots": "f9cc3a86d695",
   "web.routes.admin_settings.restic_url": "47101b958b16",
-  "web.routes.admin_settings.restic_url_hint": "dcac27923db9",
   "web.routes.admin_settings.s3_host_bucket": "a6be84568575",
   "web.routes.admin_settings.s3_s3_example_com_gameplane_bucket": "f54cf2cae3ea",
   "web.routes.admin_settings.save": "1509f561f241",

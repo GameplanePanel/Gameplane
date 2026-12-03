@@ -947,6 +947,9 @@ export interface BackupDestination {
   name: string;
   url: string;
   hasPassword: boolean;
+  // sftp: destinations only: the SSH private key and known_hosts are stored
+  // (never returned).
+  hasSSHKey?: boolean;
   createdAt?: string;
 }
 
