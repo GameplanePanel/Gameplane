@@ -1462,6 +1462,7 @@ export interface List<T> {
 export type StorageCapacitySource = "node-ephemeral" | "openebs-lvm";
 
 export interface ClusterStats {
+  usage?: Partial<Record<"cpu" | "memory", { capacity: number; measuredCapacity: number; used?: number }>>;
   nodes?: number;
   totalStorageBytes?: number;
   usedStorageBytes?: number;
@@ -1506,6 +1507,8 @@ export interface NodeJoinInfo {
 }
 
 export interface ClusterRegistry {
+  registrationActions?: string[];
+  canReadSftp?: boolean;
   name: string;
   displayName: string;
   controlPlaneNamespace?: string;
@@ -1515,6 +1518,7 @@ export interface ClusterRegistry {
   lastCheckTime?: string;
   /** Explicit selected-cluster inventory capability; absent on older APIs. */
   canViewInventory?: boolean;
+  canViewHealth?: boolean;
 }
 
 export interface LoginProvider {

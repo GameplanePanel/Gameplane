@@ -37,7 +37,7 @@ export function DecisionChanges({ changes }: { changes: Change[] }) {
             ).map(([key, d]) => (
               <div key={key} className="text-sm">
                 <p>
-                  {intl.formatMessage(m[key])} · {d.status}
+                  {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m[key]),detail:d.status})}
                 </p>
                 {d.grants?.map((s, j) => (
                   <p key={j} className="text-xs text-muted">
@@ -48,13 +48,12 @@ export function DecisionChanges({ changes }: { changes: Change[] }) {
                 ))}
                 {!!d.missing?.length && (
                   <p className="text-xs">
-                    {intl.formatMessage(m.prerequisites)} ·{" "}
-                    {d.missing.join(", ")}
+                    {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),detail:d.missing.join(", ")})}
                   </p>
                 )}
                 {!!d.blocks?.length && (
                   <p className="text-xs">
-                    Block · {d.blocks.map((b) => b.id).join(", ")}
+                    {intl.formatMessage(m.blockIds, {ids: d.blocks.map((b) => b.id).join(", ")})}
                   </p>
                 )}
               </div>

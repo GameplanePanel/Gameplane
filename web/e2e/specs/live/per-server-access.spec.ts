@@ -173,19 +173,14 @@ test.describe("per-server access on a live panel", () => {
         exact: true,
       });
       const choose = async (t: typeof x) => {
-        await picker
-          .getByRole("combobox")
-          .selectOption({
-            label: [t.cluster, t.namespace, t.name].join(" / "),
-          });
+        await picker.getByRole("combobox").selectOption({
+          label: [t.cluster, t.namespace, t.name].join(" / "),
+        });
         await picker.getByRole("button", { name: "Add", exact: true }).click();
-        return picker
-          .locator("div")
-          .filter({ has: page.locator("strong").filter({ hasText: t.uid }) })
-          .filter({
-            has: page.getByRole("radio", { name: "Custom permissions" }),
-          })
-          .last();
+        return picker.getByRole("group", {
+          name: [t.cluster, t.namespace, t.name, t.uid].join(" / "),
+          exact: true,
+        });
       };
       const first = await choose(x);
       await expect(
@@ -354,11 +349,25 @@ test.describe("per-server access on a live panel", () => {
       await expect(
         alex.getByText(z.name, { exact: true }).first(),
       ).toBeVisible();
-      await scopedAssignment
+      await page.goto("/users");
+      await page.getByRole("button", { name: who, exact: true }).click();
+      const personBinding = page.getByRole("group", {
+        name: scopeRole,
+        exact: true,
+      });
+      await personBinding
         .getByRole("button", { name: "Remove", exact: true })
         .click();
       await page.getByRole("button", { name: "Preview impact" }).click();
       await page.getByRole("button", { name: "Confirm change" }).click();
+      await expect(
+        page.getByRole("heading", { name: who + " · Access", exact: true }),
+      ).toBeVisible();
+      await expect(personBinding).toHaveCount(0);
+      await page.goto("/clusters/local?tab=access&ns=" + namespace);
+      await expect(
+        page.getByRole("button", { name: "Assign role" }),
+      ).toBeVisible();
       await expect(scopedAssignment).toHaveCount(0);
       await alex.goto("/servers");
       await expect(
@@ -562,8 +571,9 @@ test.describe("per-server access on a live panel", () => {
         }),
         valheim = await seedTemplate(request, "valheim-" + tag);
       clean.push(cs2, valheim);
-      policyPath = "/access/templates/" + cs2.name;
-      await change(request, policyPath, { operation: "approve" });
+      const proposalPath = "/access/templates/" + cs2.name;
+      await change(request, proposalPath, { operation: "approve" });
+      policyPath = proposalPath;
       const publication = await read<{
         candidate: { identity: string };
         policy: { roles: Record<string, { id: string }> };
@@ -631,6 +641,20 @@ test.describe("per-server access on a live panel", () => {
       await new LoginPage(reviewer).login(ref.username, ref.password);
       await reviewer.waitForURL((url) => !url.pathname.startsWith("/login"));
       const expectVisibility = async (seen: Seeded[], unseen: Seeded[]) => {
+        // Wait for the operator's effective GameTemplate and UID before checking the dashboard.
+        for (const server of seen) {
+          await expect
+            .poll(
+              async () =>
+                (
+                  await ctx.request.get(location(server.name), {
+                    headers: { Accept: "application/json" },
+                  })
+                ).status(),
+              { timeout: 45_000 },
+            )
+            .toBe(200);
+        }
         await reviewer.goto("/servers");
         for (const s of seen)
           await expect(
@@ -652,6 +676,40 @@ test.describe("per-server access on a live panel", () => {
       await expectVisibility([existing, independent], [outsider]);
       const match = await createServer("future-match", cs2.name),
         elsewhere = await createServer("future-other", valheim.name);
+      await expectVisibility(
+        [existing, match, independent],
+        [outsider, elsewhere],
+      );
+      // templateRef is immutable. The supported change creates a new UID at the same name.
+      const replaceTemplate = async (server: Seeded, template: string) => {
+        const target = location(server.name);
+        const old = await read<{ metadata: { uid: string } }>(request, target);
+        const removed = await apiSend(request, "DELETE", target);
+        expect(removed.ok(), await removed.text()).toBe(true);
+        await expect
+          .poll(
+            async () =>
+              (
+                await request.get(target, {
+                  headers: { Accept: "application/json" },
+                })
+              ).status(),
+            { timeout: 60_000 },
+          )
+          .toBe(404);
+        await seedServer(request, { name: server.name, template });
+        const replacement = await read<{ metadata: { uid: string } }>(
+          request,
+          target,
+        );
+        expect(replacement.metadata.uid).not.toBe(old.metadata.uid);
+      };
+      await replaceTemplate(outsider, cs2.name);
+      await expectVisibility(
+        [existing, match, outsider, independent],
+        [elsewhere],
+      );
+      await replaceTemplate(outsider, valheim.name);
       await expectVisibility(
         [existing, match, independent],
         [outsider, elsewhere],
@@ -702,6 +760,8 @@ test.describe("per-server access on a live panel", () => {
       ).toBe(200);
     } finally {
       await ctx.close();
+      if (policyPath)
+        await change(request, policyPath, { operation: "withdraw" });
       for (const item of clean.reverse()) await item.cleanup(request);
       if (roleCreated) {
         const p = await apiSend(

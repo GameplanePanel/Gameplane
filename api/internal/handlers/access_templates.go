@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
@@ -29,12 +28,14 @@ func MountTemplateReview(r chi.Router, store *db.Store, auditor *audit.Auditor) 
 }
 
 type policyTarget struct {
-	Cluster   string          `json:"cluster"`
-	Namespace string          `json:"namespace"`
-	Server    string          `json:"server"`
-	UID       string          `json:"uid"`
-	UserID    int64           `json:"userId"`
-	Decisions []access.Change `json:"decisions"`
+	RegistrationUID string          `json:"registrationUid"`
+	NamespaceUID    string          `json:"namespaceUid"`
+	Cluster         string          `json:"cluster"`
+	Namespace       string          `json:"namespace"`
+	Server          string          `json:"server"`
+	UID             string          `json:"uid"`
+	UserID          int64           `json:"userId"`
+	Decisions       []access.Change `json:"decisions"`
 }
 
 type templateInstallation struct {
@@ -68,7 +69,7 @@ func matchingInstallations(ctx context.Context, rt *access.Runtime, identity str
 			tmpl := &list.Items[i]
 			// Use the same trusted source check as dispatch, even when no
 			// server currently uses this installation.
-			current, err := rt.ReviewCandidate(ctx, cluster, "", tmpl.GetName(), "")
+			current, err := rt.InstalledTemplate(ctx, cluster, tmpl.GetName(), string(tmpl.GetUID()))
 			if err != nil {
 				partial = true
 				continue
@@ -116,7 +117,7 @@ func policyInventory(ctx context.Context, rt *access.Runtime, identity string) (
 				continue
 			}
 			for i := range objs {
-				s, err := rt.Inspect(ctx, cl, ns, &objs[i])
+				s, err := rt.CurrentInventory(ctx, cl, ns, &objs[i])
 				if err != nil {
 					partial = true
 					continue
@@ -159,7 +160,8 @@ func policyDelta(ctx context.Context, s access.Server, id int64, before, after a
 	all := access.Preview(before, after, access.PreviewRequests(before, after), s.Gates(ctx))
 	changes := slices.DeleteFunc(all, func(c access.Change) bool { return reflect.DeepEqual(c.Before, c.After) })
 	t := s.Target
-	return policyTarget{t.Cluster, t.Namespace, t.Name, t.UID, id, changes}
+	return policyTarget{RegistrationUID: t.RegistrationUID, NamespaceUID: t.NamespaceUID, Cluster: t.Cluster,
+		Namespace: t.Namespace, Server: t.Name, UID: t.UID, UserID: id, Decisions: changes}
 }
 
 func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
@@ -287,17 +289,10 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		review, err := json.Marshal(map[string]any{"reviewerId": user.ID, "operationId": token, "decision": body.PublicationChange,
-			"before": before, "after": after, "installations": installs, "changes": targets, "partial": partial})
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if err := h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: user.Username, Method: r.Method, Path: r.URL.Path, Target: candidate.Identity, Status: 204, Reason: string(review)}); err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if err := tx.Commit(); err != nil {
+		if err := commitPolicyChange(r, tx, h.auditor, user, candidate.Identity, http.StatusNoContent, mode, token, map[string]any{
+			"reviewerId": user.ID, "decision": body.PublicationChange, "before": before, "after": after,
+			"installations": installs, "changes": targets, "partial": partial,
+		}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}

@@ -220,15 +220,8 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 			httperr.Write(w, r, err)
 			return
 		}
-		delta, err := json.Marshal([]*access.BlockRule{before, body.Rule})
-		if err == nil {
-			err = h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: user.Username, Method: r.Method, Path: r.URL.Path, Target: id, Status: http.StatusNoContent, Reason: string(delta)})
-		}
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if err := tx.Commit(); err != nil {
+		if err := commitPolicyChange(r, tx, h.auditor, user, id, http.StatusNoContent, body.Operation, token,
+			map[string]any{"impact": impact}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}

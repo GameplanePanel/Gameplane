@@ -208,15 +208,11 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		delta, err := json.Marshal(map[string]any{"subject": subject, "before": before, "after": body.DirectAssignment, "reviewId": body.ReviewID})
-		if err == nil {
-			err = h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: u.Username, Method: r.Method, Path: r.URL.Path, Target: t.UID, Status: http.StatusNoContent, Reason: string(delta)})
-		}
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if err := tx.Commit(); err != nil {
+		audit.AttributeServer(ctx, targetScope(t), "members."+body.Operation, t.Name, t.UID)
+		if err := commitPolicyChange(r, tx, h.auditor, u, t.UID, http.StatusNoContent, body.Operation, token, map[string]any{
+			"subjectId": subject, "scope": targetScope(t), "serverUid": t.UID, "before": before, "after": body.DirectAssignment,
+			"reviewId": body.ReviewID, "decisions": changes,
+		}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}

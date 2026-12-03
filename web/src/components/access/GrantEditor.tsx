@@ -83,8 +83,7 @@ export function GrantEditor({
                 </label>
                 {current && !!a.required?.length && (
                   <p className="ml-5 text-xs text-muted">
-                    {intl.formatMessage(m.prerequisites)} ·{" "}
-                    {a.required.join(", ")}
+                    {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),detail:a.required.join(", ")})}
                   </p>
                 )}
                 {current && a.selectorKind && (

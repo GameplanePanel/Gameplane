@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -16,6 +19,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
@@ -121,8 +125,11 @@ func TestDestinationCreateAndCredentialRotationAreIndependent(t *testing.T) {
 	ns := scope.DefaultNamespace
 	s := newDestSecret(ns, "existing")
 	s.UID = "repo-uid"
+	public := newDestSecret(ns, "uncredentialed")
+	public.UID = "public-uid"
+	delete(public.StringData, "password")
 	k := fakeKubeClient()
-	k.Typed = kubefake.NewClientset(s)
+	k.Typed = kubefake.NewClientset(s, public)
 	reg := clusterTestRegistry(k)
 	router := rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg}, nil)(mountDestRouter(k))
 	send := func(verb string, body destinationCreate) *httptest.ResponseRecorder {
@@ -139,11 +146,87 @@ func TestDestinationCreateAndCredentialRotationAreIndependent(t *testing.T) {
 	if rr := send("destinations:create", destinationCreate{Name: s.Name, URL: "s3:changed", Password: "changed"}); rr.Code != 403 {
 		t.Fatalf("create overwrote existing credential: %d", rr.Code)
 	}
+	if rr := send("destinations:edit", destinationCreate{Name: public.Name, URL: "s3:updated"}); rr.Code != 200 {
+		t.Fatalf("edit uncredentialed repository: %d %s", rr.Code, rr.Body)
+	}
+	if got, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), public.Name, metav1.GetOptions{}); err != nil || got.StringData["repo"] != "s3:updated" {
+		t.Fatalf("edited repository was not persisted: %v", err)
+	}
 	if rr := send("destinations:edit", destinationCreate{Name: s.Name, URL: "s3:changed"}); rr.Code != 403 {
 		t.Fatalf("editor redirected retained credential: %d", rr.Code)
 	}
 	if rr := send("destinations:replaceCredential", destinationCreate{Name: s.Name, Password: "rotation-test-value"}); rr.Code != 200 || bytes.Contains(rr.Body.Bytes(), []byte("rotation-test-value")) {
 		t.Fatalf("redacted rotation: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestDestinationUsePinsLiveSecretWithinNamespace(t *testing.T) {
+	store, reg := newTestStore(t), bindingTestRegistry()
+	router, sessions := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	k, _ := reg.Get("remote")
+	ns := scope.DefaultNamespace
+	choices := k.Typed.CoreV1().Secrets(ns)
+	for _, name := range []string{"default-repo", "selected-repo", "other-repo"} {
+		obj := newDestSecret(ns, name)
+		obj.UID = types.UID("identity-" + name)
+		if _, err := choices.Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := "?cluster=remote&namespace=" + ns
+	role := "use-selected-destination"
+	commitScopeRole(t, router, "create", role, query, map[string]any{"permissions": []string{"destinations:use"},
+		"selections": map[string][]string{"destinations:use": {"identity-selected-repo"}}})
+	user := seedUser(t, store, "destination-user", assignedServersOnly, "")
+	rr := remoteBindingRequest(t, router, "POST", "/users/"+strconv.FormatInt(user, 10)+"/bindings", addBindingReq{RoleName: role, Namespace: ns, Cluster: "remote"})
+	if rr.Code != 201 {
+		t.Fatal(rr.Code, rr.Body.String())
+	}
+	perms, err := sessions.LoadPerms(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &access.Runtime{Store: store, Registry: reg}
+	ctx := access.WithRuntime(auth.WithUser(t.Context(), &auth.User{ID: user, Perms: perms}), rt)
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountDestinations(r, reg)
+	get := func(path string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", path+query, nil))
+		if w.Code != status {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if raw := get("/backup-destinations", 200); !strings.Contains(raw, "selected-repo") || strings.Contains(raw, "other-repo") || strings.Contains(raw, "s3://") || strings.Contains(raw, "password") {
+		t.Fatalf("use-only destination projection: %s", raw)
+	}
+	get("/backup-destinations/selected-repo", 200)
+	get("/backup-destinations/other-repo", 404)
+	b := access.Binding{Server: access.Server{Target: access.Target{Cluster: "remote", Namespace: ns}, Object: fleetObject("GameServer", ns, "arena", "arena-uid")}}
+	repository := func(name string) (string, bool) {
+		job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"strategy": "restic-snapshot", "repoRef": map[string]any{"name": name}}}}
+		return approvedRepository(ctx, k, b, job)
+	}
+	if uid, ok := repository("selected-repo"); !ok || uid != "identity-selected-repo" {
+		t.Fatal("selected repository refused", uid, ok)
+	}
+	if _, ok := repository("other-repo"); ok {
+		t.Fatal("unselected repository reached backup admission")
+	}
+	if err := choices.Delete(ctx, "selected-repo", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	replace := newDestSecret(ns, "selected-repo")
+	replace.UID = "replacement"
+	if _, err := choices.Create(ctx, replace, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	get("/backup-destinations/selected-repo", 404)
+	if _, ok := repository("selected-repo"); ok {
+		t.Fatal("same-name replacement inherited old selection")
 	}
 }
 

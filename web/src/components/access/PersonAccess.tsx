@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import { Link } from "@tanstack/react-router";
 import { api } from "@/lib/api";
@@ -6,6 +7,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import type { Grant } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
 import { GrantList } from "./GrantEditor";
+import { BindingForm } from "./ScopeAccess";
 import { ASSIGNED_SERVERS_ONLY } from "@/components/ui/admin/InviteUserDialog";
 
 interface Binding {
@@ -38,16 +40,35 @@ export function PersonAccess({
   onClose: () => void;
 }) {
   const intl = useOptionalIntl();
+  const queryClient = useQueryClient();
+  const [revoking, setRevoking] = useState<Binding>();
   const query = useQuery({
     queryKey: ["access", "people", id],
     queryFn: () => api<Person>(`/access/people/${id}`, { cluster: "local" }),
   });
   const person = query.data;
+  if (revoking) {
+    return (
+      <BindingForm
+        operation="revoke"
+        cluster={revoking.cluster}
+        namespace={revoking.namespace}
+        userId={id}
+        role={revoking.roleName}
+        roles={[]}
+        onCancel={() => setRevoking(undefined)}
+        onSave={async () => {
+          await queryClient.invalidateQueries({ queryKey: ["access"] });
+          setRevoking(undefined);
+        }}
+      />
+    );
+  }
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">
-          {name ?? "#" + id} · {intl.formatMessage(m.personAccess)}
+          {intl.formatMessage(m.labelDetail, {label:name ?? intl.formatMessage(m.accountNumber,{id}),detail:intl.formatMessage(m.personAccess)})}
         </h2>
         <Button size="sm" variant="ghost" onPress={onClose}>
           {intl.formatMessage({
@@ -66,15 +87,14 @@ export function PersonAccess({
           <Card className="space-y-2 p-4">
             <h3 className="font-semibold">{intl.formatMessage(m.panel)}</h3>
             <span>
-              {person.primary.role === ASSIGNED_SERVERS_ONLY
+              {intl.formatMessage(m.labelDetail, {label:person.primary.role === ASSIGNED_SERVERS_ONLY
                 ? intl.formatMessage({
                     id: "web.access.assigned_servers_only",
                     defaultMessage: "Assigned servers only",
                     description:
                       "Explicit choice giving an account zero panel permissions",
                   })
-                : person.primary.role}{" "}
-              · {person.primary.source}
+                : person.primary.role,detail:person.primary.source})}
             </span>
           </Card>
           <Card className="space-y-2 p-4">
@@ -82,18 +102,38 @@ export function PersonAccess({
             {person.bindings
               .filter((b) => b.kind === "workload")
               .map((b) => (
-                <Link
+                <div
+                  role="group"
+                  aria-label={b.roleName}
                   key={[b.cluster, b.namespace, b.roleName].join("/")}
-                  to="/clusters/$clusterId"
-                  params={{ clusterId: b.cluster }}
-                  search={{
-                    tab: "access",
-                    ns: b.namespace === "*" ? undefined : b.namespace,
-                  }}
-                  className="text-accent"
+                  className="flex items-center justify-between gap-2"
                 >
-                  {b.cluster} / {b.namespace} · {b.roleName}
-                </Link>
+                  <div>
+                    <Link
+                      to="/clusters/$clusterId"
+                      params={{ clusterId: b.cluster }}
+                      search={{
+                        tab: "access",
+                        ns: b.namespace === "*" ? undefined : b.namespace,
+                      }}
+                      className="text-accent"
+                    >
+                      {intl.formatMessage(m.labelDetail, {label:[b.cluster,b.namespace].join(" / "),detail:b.roleName})}
+                    </Link>
+                    <p className="font-mono text-xs text-muted">
+                      {[b.registrationUid, b.namespaceUid]
+                        .filter(Boolean)
+                        .join(" / ")}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => setRevoking(b)}
+                  >
+                    {intl.formatMessage(m.remove)}
+                  </Button>
+                </div>
               ))}
             {!person.bindings.some((b) => b.kind === "workload") && (
               <span>{intl.formatMessage(m.none)}</span>
@@ -116,7 +156,7 @@ export function PersonAccess({
                     uid: member.serverUid,
                   }}
                 >
-                  {member.cluster} / {member.namespace} / {member.server}
+                  {[member.cluster,member.namespace,member.server].join(" / ")}
                 </Link>
                 <p className="font-mono text-xs text-muted">
                   {member.serverUid}

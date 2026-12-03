@@ -119,6 +119,23 @@ afterEach(() => {
 });
 
 describe("UsersPage", () => {
+  it.each(["roles:create", "roles:edit", "roles:delete"])("exposes only the panel authoring operation granted by %s", async (duty) => {
+    useMeMock.mockReturnValue({data: {...ME, role:"role-author",permissions:{"*":["roles:read",duty,"servers:read"]}}});
+    rolesList.mockResolvedValue([...ROLE_DEFS, {name:"ordinary",description:"",builtin:false,permissions:["servers:read"]}]);
+    const user=userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", {name:/^Roles/}));
+    expect(await screen.findByText("ordinary")).toBeInTheDocument();
+    for (const [permission,label] of [["roles:create","New role"],["roles:edit","Edit"],["roles:delete","Delete"]]) {
+      const buttons=screen.queryAllByRole("button",{name:label});
+      expect(buttons).toHaveLength(permission===duty ? 1 : 0);
+    }
+    if(duty==="roles:create") {
+      await user.click(screen.getByRole("button",{name:"New role"}));
+      expect(await screen.findByText("servers:read")).toBeInTheDocument();
+      expect(screen.queryByText("servers:write")).toBeNull();
+    }
+  });
   it("renders the row for each user", async () => {
     renderPage();
     expect(await screen.findByText("alice")).toBeInTheDocument();

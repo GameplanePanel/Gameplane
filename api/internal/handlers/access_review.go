@@ -90,12 +90,9 @@ func (h serverRolesHandler) returningInventory(observe func(context.Context, str
 				httperr.Write(w, r, err)
 				return
 			}
-			if err := h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: actor.Username, Method: r.Method, Path: r.URL.Path, Target: id, Status: 204, Reason: "record returning inventory"}); err != nil {
-				httperr.Write(w, r, err)
-				return
-			}
 		}
-		if err := tx.Commit(); err != nil {
+		if err := commitPolicyChange(r, tx, h.auditor, actor, id, http.StatusNoContent, "returning-inventory", token,
+			map[string]any{"inventory": result, "grantsAdded": 0}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
@@ -213,11 +210,8 @@ func (h serverRolesHandler) keepRemoved(preview bool) http.HandlerFunc {
 			httperr.Write(w, r, err)
 			return
 		}
-		if err := h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: user.Username, Method: r.Method, Path: r.URL.Path, Target: id, Status: 204, Reason: body.Operation}); err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if err := tx.Commit(); err != nil {
+		if err := commitPolicyChange(r, tx, h.auditor, user, id, http.StatusNoContent, body.Operation, token,
+			map[string]any{"review": json.RawMessage(raw), "before": status, "after": body.Operation, "grantsAdded": 0}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}

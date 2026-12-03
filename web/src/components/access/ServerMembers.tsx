@@ -194,7 +194,7 @@ export function ServerMembers({
             })}
           </h3>
           <p>
-            {options.owner.username} · {options.owner.scope}
+            {[options.owner.username, options.owner.scope].join(" · ")}
           </p>
         </Card>
       )}
@@ -203,7 +203,7 @@ export function ServerMembers({
           <h3 className="font-semibold">{intl.formatMessage(m.inherited)}</h3>
           {options.inherited.map((row, i) => (
             <p key={i}>
-              {row.username} · {row.role} · {row.scope}
+              {[row.username,row.role,row.scope].join(" · ")}
             </p>
           ))}
           {!options.inherited.length && <p>{intl.formatMessage(m.none)}</p>}
@@ -300,7 +300,7 @@ function MemberEditor({
       </p>
       <fieldset disabled={preview.isPending || !!p} className="space-y-3">
         {id ? (
-          <p>{member?.username ?? "#" + id}</p>
+          <p>{member?.username ?? intl.formatMessage(m.accountNumber, {id})}</p>
         ) : (
           <label className="block text-sm">
             {intl.formatMessage(m.username)}
@@ -363,7 +363,7 @@ function MemberEditor({
                         }
                       />
                       <span>
-                        {key} · {options.decisions[i]?.status}
+                        {intl.formatMessage(m.labelDetail, {label:key,detail:options.decisions[i]?.status})}
                       </span>
                     </label>
                   );

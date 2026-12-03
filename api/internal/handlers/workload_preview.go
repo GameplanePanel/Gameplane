@@ -23,10 +23,11 @@ type scopeCoverage struct {
 }
 
 type scopeImpact struct {
-	Coverage []scopeCoverage `json:"coverage"`
-	Targets  []policyTarget  `json:"targets"`
-	Partial  bool            `json:"partial"`
-	Future   bool            `json:"future"`
+	auditTargets []policyTarget
+	Coverage     []scopeCoverage `json:"coverage"`
+	Targets      []policyTarget  `json:"targets"`
+	Partial      bool            `json:"partial"`
+	Future       bool            `json:"future"`
 }
 
 type scopeInventory struct {
@@ -62,7 +63,10 @@ func inspectScope(ctx context.Context, target scope.WorkloadIdentity) scopeInven
 			continue
 		}
 		for i := range items {
-			server, err := rt.Inspect(ctx, target.Cluster, ns, &items[i])
+			// LIST enumerates UIDs. Project the freshly verified object: a
+			// controller can update status between LIST and GET without changing
+			// either the server identity or the effective assignment.
+			server, err := rt.CurrentInventory(ctx, target.Cluster, ns, &items[i])
 			if err != nil || server.Target.RegistrationUID != live.RegistrationUID || server.Target.NamespaceUID != live.NamespaceUID {
 				inventory.partial = true
 				continue
@@ -95,6 +99,7 @@ type scopePreviewSubject struct {
 	subject  int64
 	before   access.Snapshot
 	reviewer access.Snapshot
+	visible  bool
 }
 
 // Resolve both sides of the proposed change under the same policy lock. A
@@ -113,14 +118,15 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 			return impact, err
 		}
 		view := server.Request("server.view", sa.Selector{}, access.Projection("server.view"))
-		if !actor.user.IsPrimaryAdmin() && reviewer.Decide(view, server.Gates(ctx)).Status != access.Permitted {
+		visible := actor.user.IsPrimaryAdmin() || reviewer.Decide(view, server.Gates(ctx)).Status == access.Permitted
+		if !visible {
 			impact.Partial = true
-			continue
+		} else {
+			beforeIDs, priorUnknown := matchingScopeRoles(beforeRole, t)
+			afterIDs, nextUnknown := matchingScopeRoles(afterRole, t)
+			impact.Partial = impact.Partial || priorUnknown || nextUnknown
+			impact.Coverage = append(impact.Coverage, scopeCoverage{t.Cluster, t.Namespace, t.Name, t.UID, beforeIDs, afterIDs})
 		}
-		beforeIDs, priorUnknown := matchingScopeRoles(beforeRole, t)
-		afterIDs, nextUnknown := matchingScopeRoles(afterRole, t)
-		impact.Partial = impact.Partial || priorUnknown || nextUnknown
-		impact.Coverage = append(impact.Coverage, scopeCoverage{t.Cluster, t.Namespace, t.Name, t.UID, beforeIDs, afterIDs})
 		id := scope.WorkloadIdentity{Cluster: t.Cluster, RegistrationUID: t.RegistrationUID, Namespace: t.Namespace, NamespaceUID: t.NamespaceUID}
 		seen := map[int64]bool{}
 		for _, a := range assignments {
@@ -132,7 +138,7 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 			if err != nil {
 				return impact, err
 			}
-			subjects = append(subjects, scopePreviewSubject{server, a.UserID, old, reviewer})
+			subjects = append(subjects, scopePreviewSubject{server, a.UserID, old, reviewer, visible})
 		}
 	}
 	if err := apply(ctx, tx); err != nil {
@@ -144,6 +150,12 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 			return impact, err
 		}
 		target := policyDelta(ctx, sub.server, sub.subject, sub.before, next)
+		if len(target.Decisions) > 0 {
+			impact.auditTargets = append(impact.auditTargets, target)
+		}
+		if !sub.visible {
+			continue
+		}
 		if !actor.user.IsPrimaryAdmin() {
 			target.Decisions = access.DelegatePreview(sub.reviewer, target.Decisions)
 		}

@@ -1011,6 +1011,10 @@
     "defaultMessage": "ID du compte",
     "description": "Exact account number for the selected person"
   },
+  "web.access.account_number": {
+    "defaultMessage": "N° {id}",
+    "description": "Compact account identifier"
+  },
   "web.access.account_sftp": {
     "defaultMessage": "Accès SFTP",
     "description": "Read the selected account’s SFTP key and password status"
@@ -1026,6 +1030,10 @@
   "web.access.actions": {
     "defaultMessage": "Actions sur le serveur",
     "description": "Selectable action grants on a server"
+  },
+  "web.access.actions_count": {
+    "defaultMessage": "{count, plural, one {# action} other {# actions}}",
+    "description": "Number of server actions in a role"
   },
   "web.access.add": {
     "defaultMessage": "Ajouter",
@@ -1078,6 +1086,10 @@
   "web.access.before": {
     "defaultMessage": "Avant",
     "description": "Current grants in an access impact preview"
+  },
+  "web.access.block_ids": {
+    "defaultMessage": "Blocages · {ids}",
+    "description": "Block rule IDs affecting this access decision"
   },
   "web.access.block_policy": {
     "defaultMessage": "Règle de blocage",
@@ -1206,6 +1218,10 @@
   "web.access.keep_removed": {
     "defaultMessage": "Maintenir le retrait de l’accès",
     "description": "Preview acknowledging this legacy access without adding a grant"
+  },
+  "web.access.label_detail": {
+    "defaultMessage": "{label} · {detail}",
+    "description": "A label with its associated access detail or identity"
   },
   "web.access.legacy_security_fields": {
     "defaultMessage": "L’attribution existante couvre tous les champs de sécurité.",
@@ -11690,7 +11706,7 @@
     "defaultMessage": "Fermer {path}"
   },
   "web.cluster_configuration.access_permission": {
-    "defaultMessage": "L’autorisation de gestion du cluster est requise pour télécharger un kubeconfig."
+    "defaultMessage": "Vous n’avez pas l’autorisation de télécharger ce kubeconfig."
   },
   "web.logs.history.empty": {
     "defaultMessage": "Aucune sortie antérieure."

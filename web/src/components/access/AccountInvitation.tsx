@@ -139,7 +139,7 @@ export function AccountInvitation(props: InviteUserDialogProps) {
                 </ModalHeader>
                 <ModalBody className="space-y-3">
                   <p>
-                    {review.account.username} · {review.account.role}
+                    {intl.formatMessage(m.labelDetail, {label:review.account.username,detail:review.account.role})}
                   </p>
                   {review.targets.map((t, i) => (
                     <div key={identity(t)}>
@@ -191,6 +191,7 @@ function TargetPicker({
         {intl.formatMessage(m.serverAccess)}
       </legend>
       <select
+        aria-label={intl.formatMessage(m.serverAccess)}
         className="block w-full rounded border border-border bg-surface p-2"
         value={selected}
         onChange={(e) => setSelected(e.target.value)}
@@ -282,7 +283,11 @@ function TargetAssignment({
   const [custom, setCustom] = useState<Grant[]>([]);
   const canInvite = opts.data?.uid === t.uid && opts.data.management?.invite;
   return (
-    <Card className="space-y-2 p-3">
+    <Card
+      role="group"
+      aria-label={[t.cluster, t.namespace, t.name, t.uid].join(" / ")}
+      className="space-y-2 p-3"
+    >
       <div className="flex justify-between">
         <strong>{[t.cluster, t.namespace, t.name, t.uid].join(" / ")}</strong>
         <Button size="sm" variant="ghost" onPress={onRemove}>
@@ -297,7 +302,7 @@ function TargetAssignment({
         <>
           <div className="flex gap-3">
             {(["named", "custom"] as const).map((k) => (
-              <label key={k}>
+              <label key={k} className="inline-flex items-center gap-2">
                 <input
                   type="radio"
                   checked={mode === k}
@@ -306,14 +311,14 @@ function TargetAssignment({
                     setCustom([]);
                     onChange({ ...t, roleIds: [], grants: [] });
                   }}
-                />{" "}
+                />
                 {intl.formatMessage(m[k])}
               </label>
             ))}
           </div>
           {mode === "named" &&
             opts.data?.roles.map((r) => (
-              <label key={r.id} className="block text-sm">
+              <label key={r.id} className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={t.roleIds.includes(r.id)}
@@ -325,7 +330,7 @@ function TargetAssignment({
                         : t.roleIds.filter((id) => id !== r.id),
                     })
                   }
-                />{" "}
+                />
                 {r.name}
               </label>
             ))}
@@ -333,7 +338,7 @@ function TargetAssignment({
             opts.data?.grants.map((g) => {
               const key = describeGrant(g);
               return (
-                <label key={key} className="block text-xs">
+                <label key={key} className="flex items-center gap-2 text-xs">
                   <input
                     type="checkbox"
                     checked={custom.some((v) => describeGrant(v) === key)}
@@ -344,7 +349,7 @@ function TargetAssignment({
                       setCustom(next);
                       onChange({ ...t, grants: groupGrants(next) });
                     }}
-                  />{" "}
+                  />
                   {key}
                 </label>
               );

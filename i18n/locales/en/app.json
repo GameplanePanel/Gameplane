@@ -1595,6 +1595,10 @@
     "defaultMessage": "Account ID",
     "description": "Exact account number for the selected person"
   },
+  "web.access.account_number": {
+    "defaultMessage": "#{id}",
+    "description": "Compact account identifier"
+  },
   "web.access.account_sftp": {
     "defaultMessage": "SFTP access",
     "description": "Read the selected account’s SFTP key and password status"
@@ -1610,6 +1614,10 @@
   "web.access.actions": {
     "defaultMessage": "Server actions",
     "description": "Selectable action grants on a server"
+  },
+  "web.access.actions_count": {
+    "defaultMessage": "{count, plural, one {# action} other {# actions}}",
+    "description": "Number of server actions in a role"
   },
   "web.access.add": {
     "defaultMessage": "Add",
@@ -1662,6 +1670,10 @@
   "web.access.before": {
     "defaultMessage": "Before",
     "description": "Current grants in an access impact preview"
+  },
+  "web.access.block_ids": {
+    "defaultMessage": "Blocks · {ids}",
+    "description": "Block rule IDs affecting this access decision"
   },
   "web.access.block_policy": {
     "defaultMessage": "Block policy",
@@ -1790,6 +1802,10 @@
   "web.access.keep_removed": {
     "defaultMessage": "Keep access removed",
     "description": "Preview acknowledging this legacy access without adding a grant"
+  },
+  "web.access.label_detail": {
+    "defaultMessage": "{label} · {detail}",
+    "description": "A label with its associated access detail or identity"
   },
   "web.access.legacy_security_fields": {
     "defaultMessage": "Existing grant covers all security fields.",
@@ -2116,7 +2132,7 @@
     "description": "Cluster access section description"
   },
   "web.cluster_configuration.access_permission": {
-    "defaultMessage": "Cluster management permission is required to download a kubeconfig.",
+    "defaultMessage": "You don't have permission to download this kubeconfig.",
     "description": "Cluster access permission hint"
   },
   "web.cluster_configuration.backups_moved": {

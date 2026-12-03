@@ -581,6 +581,10 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 		return true
 	}
 	p := strings.TrimSuffix(path, "/")
+	if r.perm == "roles:manage" && (p == "/roles" || strings.HasPrefix(p, "/roles/")) {
+		duty := map[string]string{http.MethodPost: "roles:create", http.MethodPatch: "roles:edit", http.MethodDelete: "roles:delete"}[method]
+		return duty != "" && u.Can("roles:read", false, "", "") && (u.Can("roles:manage", false, "", "") || u.Can(duty, false, "", ""))
+	}
 	if method == http.MethodPost && (p == "/users/invitations" || p == "/users/invitations/preview") {
 		// Combined account invitations require exact directory lookup as well as the handler’s per-server transfer checks.
 		return u.Can("users:lookup", false, "", "") || u.Can("users:read", false, "", "")
@@ -618,7 +622,7 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 	if clusterInventoryRead(method, path) {
 		// Empty namespace allows only cluster-wide grants on this cluster
 		// or the wildcard cluster, never grants scoped to a game namespace.
-		return u.Can(r.perm, true, cluster, "")
+		return u.InventoryOn(cluster).Allows(path)
 	}
 	return u.Can(r.perm, Namespaced(r.perm), cluster, ns)
 }

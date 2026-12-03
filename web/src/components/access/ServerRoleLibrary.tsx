@@ -100,7 +100,7 @@ export function ServerRoleLibrary() {
             </div>
             <details className="mt-2 text-sm">
               <summary>
-                {intl.formatMessage(m.actions)} ({role.grants?.length ?? 0})
+                {intl.formatMessage(m.actionsCount, {count:role.grants?.length ?? 0})}
               </summary>
               <GrantList grants={role.grants} />
             </details>
@@ -178,10 +178,9 @@ function RoleForm({
                 <h3 className="font-semibold">{intl.formatMessage(m[k])}</h3>
                 {current[k] && (
                   <p>
-                    {current[k].name} ·{" "}
-                    {current[k].retired
+                    {intl.formatMessage(m.labelDetail, {label:current[k].name,detail:current[k].retired
                       ? intl.formatMessage(m.retired)
-                      : current[k].id}
+                      : current[k].id})}
                   </p>
                 )}
                 <GrantList grants={current[k]?.grants} />

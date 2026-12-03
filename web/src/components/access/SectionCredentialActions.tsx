@@ -247,7 +247,7 @@ function TargetActions({ target }: { target: Target }) {
             ))
           ) : (
             <p>
-              {intl.formatMessage(labels.remove)} · {target.name}
+              {intl.formatMessage(accessMessages.labelDetail, {label:intl.formatMessage(labels.remove),detail:target.name})}
             </p>
           )}
           <div className="flex gap-2">

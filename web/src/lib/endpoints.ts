@@ -141,7 +141,7 @@ export interface NamespacesResponse {
 // Multi-cluster registry operations.
 export const Clusters = {
   // The local cluster is present only on combined installations.
-  list: () => api<List<ClusterRegistry>>("/clusters"),
+  list: () => api<List<ClusterRegistry> & { canRegister?: boolean }>("/clusters"),
   register: (body: { name: string; displayName: string; kubeconfig: string; controlPlaneNamespace?: string }) =>
     api<ClusterRegistry>("/clusters", { method: "POST", body }),
   remove: (name: string) => api<void>(`/clusters/${encodeURIComponent(name)}`, { method: "DELETE" }),

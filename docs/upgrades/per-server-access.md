@@ -4,6 +4,8 @@ This breaking 0.x cutover retires GameServer collaborator annotations and supple
 
 ## Before the window
 
+Use a release that pairs the reset-aware API and operator with the UID-aware SFTP daemon and matching module schema. Maintainers can review the daemon and published template changes in [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11) and [module #90](https://github.com/GameplanePanel/module/pull/90). Merge the companion changes and update the main repository's submodule pointers before building release images. Record each image digest with the upgrade checkpoint.
+
 1. Notify users when dashboard, REST, MCP, Files and SFTP access will stop. Running games can stay online. Notify automation owners that manual invites require an explicit primary role. Choose **Assigned servers only** for an account whose workload access comes entirely from assignments. Send its API role ID `@assigned-servers-only`.
 2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Provide a current, unexpired browser session for a built-in primary administrator through a protected input file or pipe. The commands below use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep the contents out of command arguments, logs and shell history.
 3. Collect the report. It identifies accounts, logical primary bindings, registered scopes, owners, revoked direct and supplemental access, missing views and incomplete inventory. The digest covers the inputs used by activation. Keep the report private.

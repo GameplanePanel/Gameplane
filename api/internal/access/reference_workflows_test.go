@@ -61,7 +61,6 @@ func TestReferenceRecoveryAndScheduleDuties(t *testing.T) {
 	f := newPolicy(t)
 	tgt := target("arena")
 	f.direct(tgt, "", sa.Grant{Action: "server.view"})
-	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
 	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"strategy": "volume-snapshot", "serverRef": map[string]any{"name": "arena"}}}}
 	meta := []string{"server.view", "backups.view", "restores.view", "schedules.view"}
 	tests := []struct {
@@ -87,13 +86,23 @@ func TestReferenceRecoveryAndScheduleDuties(t *testing.T) {
 			for _, id := range ids {
 				grants = append(grants, sa.Grant{Action: id})
 			}
-			f.exec("UPDATE server_access_memberships SET grants=? WHERE user_id=?", grantsJSON(t, grants), alex)
-			b := Binding{Server: Server{Target: tgt}, Snapshot: f.snap(tgt)}
+			ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+			if _, err := f.writer.DB.ExecContext(ctx, "UPDATE server_access_memberships SET grants=? WHERE user_id=?", grantsJSON(t, grants), alex); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := Load(ctx, f.replica, alex, tgt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := Binding{Server: Server{Target: tgt}, Snapshot: snap}
 			decide := func(id string) Decision { return RecoveryDecision(ctx, b, id, Projection(id), job, true) }
 			if positive, adjacent := decide(tc.allow), decide(tc.deny); positive.Status != Permitted || adjacent.Status == Permitted {
 				t.Fatalf("allowed %+v, adjacent %+v", positive, adjacent)
 			}
-			b.Snapshot = f.snap(target("sibling"))
+			b.Snapshot, err = Load(ctx, f.replica, alex, target("sibling"))
+			if err != nil {
+				t.Fatal(err)
+			}
 			b.Server.Target = b.Snapshot.Target
 			if d := decide(tc.allow); d.Status == Permitted {
 				t.Fatalf("direct assignment reached sibling: %+v", d)

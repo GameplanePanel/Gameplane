@@ -89,12 +89,12 @@ function ReturningInventory({ row }: { row: ReviewItem }) {
       </Button>
       {result && <div className="space-y-2 text-sm">
         <ul>{result.review.scopes.map(s => <li key={s.namespace}>
-          {s.namespace} · <IdentityStatus value={s.status} /> · {[s.registrationUid, s.namespaceUid].filter(Boolean).join(" / ")}
-          {" · "}{intl.formatMessage({
+          <span>{s.namespace}</span> <span className="mx-2"><IdentityStatus value={s.status} /></span> <span>{[s.registrationUid, s.namespaceUid].filter(Boolean).join(" / ")}</span>
+          <span className="ml-2">{intl.formatMessage({
             id: "web.access.returning_count",
             defaultMessage: "{partial, select, yes {Partial inventory} other {Inventory}} · {count, plural, one {# server observed} other {# servers observed}}",
             description: "Observed workload count including unavailable or partial returning inventories",
-          }, { partial: s.partial ? "yes" : "no", count: s.observedServers })}
+          }, { partial: s.partial ? "yes" : "no", count: s.observedServers })}</span>
         </li>)}</ul>
         <p>{intl.formatMessage({
           id: "web.access.returning_summary",
@@ -103,7 +103,7 @@ function ReturningInventory({ row }: { row: ReviewItem }) {
         }, { count: result.review.items.length })}</p>
         <ul>{result.review.items.map(it => <li key={it.id}>
           {[it.subjectId ? "#" + it.subjectId : it.invalidSubject, it.namespace, it.server, it.serverUid].filter(Boolean).join(" / ")}
-          {" · "}<IdentityStatus value={it.unverified ?? ""} />
+          <span className="ml-2"><IdentityStatus value={it.unverified ?? ""} /></span>
         </li>)}</ul>
         {!!result.review.items.length && <Button size="sm" isDisabled={save.isPending || preview.isPending} onPress={() => save.mutate(result.preview)}>
           {intl.formatMessage({
@@ -246,8 +246,7 @@ export function AccessReview({
             {row.futureServers && <p>{intl.formatMessage(m.future)}</p>}
             {!!row.missingViews?.length && (
               <p>
-                {intl.formatMessage(m.prerequisites)} ·{" "}
-                {row.missingViews.join(", ")}
+                {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),detail:row.missingViews.join(", ")})}
               </p>
             )}
             {row.retainsOwner && (

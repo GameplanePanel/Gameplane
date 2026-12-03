@@ -205,6 +205,12 @@ func TestSFTPClusterUnit_PutEndpointAndGet(t *testing.T) {
 
 	// The panel's own cluster reports the chart address and the host key fingerprint, and is marked local.
 	local := sftpClusterTestDecode[sftpClusterView](t, env.do(t, http.MethodGet, "/clusters/"+scope.DefaultCluster+"/sftp", "", false))
+	if !view.Capabilities.ViewEndpoint || !view.Capabilities.EditEndpoint || !view.Capabilities.ViewTokens || !view.Capabilities.IssueToken || !view.Capabilities.RevokeToken {
+		t.Fatalf("broad registration management lost a remote SFTP duty: %+v", view.Capabilities)
+	}
+	if local.Capabilities.EditEndpoint || !local.Capabilities.IssueToken {
+		t.Fatalf("incorrect local SFTP capabilities: %+v", local.Capabilities)
+	}
 	if !local.Local || local.Address == nil || *local.Address != "files.example.com:2222" ||
 		local.HostKeyFingerprint == nil || *local.HostKeyFingerprint != sftpClusterTestFP {
 		t.Fatalf("local view: %+v", local)

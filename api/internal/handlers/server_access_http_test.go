@@ -134,17 +134,18 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := &access.Runtime{Registry: reg, Store: store}
-	b, visible := evaluateServer(ctx, rt, 39, "local", ns, stale)
+	actorCtx := auth.WithUser(ctx, &auth.User{ID: 39, Username: "alex"})
+	b, visible := evaluateServer(actorCtx, rt, 39, "local", ns, stale)
 	if !visible {
 		t.Fatal("same UID disappeared after controller update")
 	}
-	projected := projectCurrentServer(ctx, b, newConfigRuleCache(k))
+	projected := projectCurrentServer(actorCtx, b, newConfigRuleCache(k))
 	freshHost, _, _ := unstructured.NestedString(projected.Object, "spec", "networking", "hostname")
 	if freshHost != "old" || projected.GetResourceVersion() != "15" {
 		t.Fatalf("returned stale inventory revision: %v", projected)
 	}
 	stale.SetUID("previous-server")
-	if _, visible := evaluateServer(ctx, rt, 39, "local", ns, stale); visible {
+	if _, visible := evaluateServer(actorCtx, rt, 39, "local", ns, stale); visible {
 		t.Fatal("replaced inventory UID was visible")
 	}
 	for _, path := range []string{"/servers", "/fleet/servers", "/users/me/servers"} {

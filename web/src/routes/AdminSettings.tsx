@@ -139,7 +139,7 @@ export function AdminSettingsPage() {
       {cfg.error&&<p role="alert">{cfg.error.message}</p>}
       {cfg.data&&<>
         {view("general")&&<fieldset disabled={!writable("general")}><GeneralSection initial={cfg.data.general}/></fieldset>}
-        {view("auth")&&cfg.data.auth&&<section><h2 className="font-semibold">{intl.formatMessage({id:"web.access.auth_providers",defaultMessage:"Authentication providers",description:"Readable sign-in providers for a panel settings reviewer"})}</h2><ul>{cfg.data.auth.providers?.map(p=><li key={p.name}>{p.name} · {p.kind}</li>)}</ul></section>}
+        {view("auth")&&cfg.data.auth&&<section><h2 className="font-semibold">{intl.formatMessage({id:"web.access.auth_providers",defaultMessage:"Authentication providers",description:"Readable sign-in providers for a panel settings reviewer"})}</h2><ul>{cfg.data.auth.providers?.map(p=><li key={p.name}>{[p.name,p.kind].join(" · ")}</li>)}</ul></section>}
         {view("i18n")&&<fieldset disabled={!writable("i18n")}><LanguageSection initial={cfg.data.i18n}/></fieldset>}
         {view("notifications")&&<><fieldset disabled={!writable("notifications")}><NotificationsSection initial={cfg.data.notifications}/></fieldset><SectionCredentialActions notifications={cfg.data.notifications}/></>}
         {view("modRegistries")&&<><fieldset disabled={!writable("modRegistries")}><ModRegistriesSection initial={cfg.data.modRegistries}/></fieldset><SectionCredentialActions registries={cfg.data.modRegistries}/></>}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -28,8 +29,14 @@ import (
 var languageListed = catalog.IsListed
 
 // MountUsers registers the user management API handlers.
-func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clusters scope.ClusterLister) {
-	h := &userHandler{db: store, sessions: sessions, clusters: clusters}
+func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clusters scope.ClusterLister, auditors ...*audit.Auditor) {
+	var aud *audit.Auditor
+	if len(auditors) > 0 {
+		aud = auditors[0]
+	} else {
+		aud = audit.New(store)
+	}
+	h := &userHandler{db: store, sessions: sessions, clusters: clusters, auditor: aud}
 	r.Route("/users", func(r chi.Router) {
 		r.Get("/", h.list)
 		r.Post("/", h.create)
@@ -60,6 +67,7 @@ func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clus
 }
 
 type userHandler struct {
+	auditor  *audit.Auditor
 	db       *db.Store
 	sessions *auth.SessionStore
 	clusters scope.ClusterLister
@@ -160,7 +168,11 @@ func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 	}
 	account, err := h.insertManualAccount(req.Context(), tx, body, hash)
 	if err == nil {
-		err = tx.Commit()
+		var after *primaryAssignment
+		after, err = readPrimaryAssignment(req.Context(), tx, account.ID)
+		if err == nil {
+			err = h.commitPrimary(req, tx, auth.UserFromContext(req.Context()), account.ID, http.StatusOK, "primary:create", nil, after)
+		}
 	}
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -670,6 +682,15 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
+	prior, err := readPrimaryAssignment(req.Context(), tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	if err := h.db.DeleteUserTx(req.Context(), tx, id); err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -677,7 +698,7 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 	if !h.preserveAdmin(w, req, tx, before) {
 		return
 	}
-	if err := tx.Commit(); err != nil {
+	if err := h.commitPrimary(req, tx, actor, id, http.StatusNoContent, "primary:remove", prior, nil); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -740,6 +761,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		accountDenied(w, req)
 		return
 	}
+	var prior *primaryAssignment
 	if body.Role != nil || body.RoleSource != nil {
 		if !panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read") {
 			accountDenied(w, req)
@@ -749,8 +771,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			accountDenied(w, req)
 			return
 		}
-		var oldRole string
-		err := tx.QueryRowContext(req.Context(), "SELECT role FROM users WHERE id=?", id).Scan(&oldRole)
+		prior, err = readPrimaryAssignment(req.Context(), tx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 			return
@@ -759,7 +780,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, err)
 			return
 		}
-		if !panelRoleWithinCeiling(w, req, tx, oldRole, actor) {
+		if !panelRoleWithinCeiling(w, req, tx, prior.Role, actor) {
 			return
 		}
 	} else if !panelCan(actor, "users:edit", "users:manage") {
@@ -898,7 +919,16 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if prior != nil {
+		var after *primaryAssignment
+		after, err = readPrimaryAssignment(req.Context(), tx, id)
+		if err == nil {
+			err = h.commitPrimary(req, tx, actor, id, http.StatusOK, "primary:assign", prior, after)
+		}
+	} else {
+		err = tx.Commit()
+	}
+	if err != nil {
 		httperr.Write(w, req, err)
 		return
 	}

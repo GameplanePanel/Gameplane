@@ -3,7 +3,6 @@ package handlers
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 
@@ -160,6 +159,7 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 		}
 		digest := []any{u.ID, digestSubject, revision, account.Username, account.DisplayName, account.Email, account.Role, account.Password != "", body.Username, body.Targets}
 		impacts := make([]invitationImpact, len(servers))
+		events := make([]map[string]any, len(servers))
 		for i, s := range servers {
 			change := memberChange{Operation: "invite", DirectAssignment: body.Targets[i].DirectAssignment}
 			impact, ok := checkMemberChange(w, r, tx, u.ID, subject, s.Target, actors[i], gates[i], change)
@@ -173,6 +173,8 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 				}
 			}
 			digest = append(digest, s.Target, s.Object.GetResourceVersion(), impact)
+			events[i] = map[string]any{"scope": targetScope(s.Target), "serverUid": s.Target.UID,
+				"before": impact.Before, "after": change.DirectAssignment, "decisions": impact.Changes}
 			changes := impact.Changes
 			if !actors[i].PrimaryAdmin {
 				changes = access.DelegatePreview(actors[i], changes)
@@ -192,10 +194,23 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
-		if err = h.saveInvitation(ctx, tx, servers, body, subject, u, r.URL.Path); err == nil {
-			err = tx.Commit()
+		for i, server := range servers {
+			change := memberChange{Operation: "invite", DirectAssignment: body.Targets[i].DirectAssignment}
+			if err := saveMember(ctx, tx, server.Target, subject, change); err != nil {
+				writeAccessError(w, r, err)
+				return
+			}
 		}
-		if err != nil {
+		if len(servers) == 1 {
+			t := servers[0].Target
+			audit.AttributeServer(ctx, targetScope(t), "members.invite", t.Name, t.UID)
+		}
+		details := map[string]any{"subjectId": subject, "targets": events, "createdAccount": create}
+		if create {
+			details["primaryRole"] = account.Role
+			details["roleSource"] = "manual"
+		}
+		if err := commitPolicyChange(r, tx, h.auditor, u, body.Username, http.StatusOK, "invite", token, details); err != nil {
 			writeAccessError(w, r, err)
 			return
 		}
@@ -212,21 +227,4 @@ func nameInvitedSource(d *access.Decision, username string) {
 	for i := range d.Needed {
 		nameInvitedSource(&d.Needed[i], username)
 	}
-}
-
-func (h membershipHandler) saveInvitation(ctx context.Context, tx *sql.Tx, servers []access.Server, body invitationRequest, subject int64, u *auth.User, path string) error {
-	for i, s := range servers {
-		change := memberChange{Operation: "invite", DirectAssignment: body.Targets[i].DirectAssignment}
-		if err := saveMember(ctx, tx, s.Target, subject, change); err != nil {
-			return err
-		}
-		delta, err := json.Marshal(map[string]any{"subject": subject, "after": change.DirectAssignment})
-		if err != nil {
-			return err
-		}
-		if err = h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: u.Username, Method: http.MethodPost, Path: path, Target: s.Target.UID, Status: http.StatusOK, Reason: string(delta)}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

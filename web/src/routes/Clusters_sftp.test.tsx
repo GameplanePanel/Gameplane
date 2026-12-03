@@ -15,16 +15,18 @@ import { ClustersPage } from "./Clusters";
 const FINGERPRINT = `SHA256:${"A".repeat(43)}`;
 const TOKEN = "gpsftps_7Kq2mX9vT4wR1sL8pN3dB6hY0cF5jA";
 
+const allDuties = { viewEndpoint: true, editEndpoint: true, viewTokens: true, issueToken: true, revokeToken: true };
+const noDuties = { viewEndpoint: false, editEndpoint: false, viewTokens: false, issueToken: false, revokeToken: false };
 const registrations = [
-  { name: "local", displayName: "Central", phase: "Healthy", canViewInventory: true },
-  { name: "remote-lab", displayName: "remote-lab", phase: "Healthy", canViewInventory: false },
+  { name: "local", displayName: "Central", phase: "Healthy", canViewInventory: true, canReadSftp: true },
+  { name: "remote-lab", displayName: "remote-lab", phase: "Healthy", canViewInventory: false, canReadSftp: true },
 ];
 
 const tokenA = { id: 12, cluster: "remote-lab", prefix: "gpsftps_ab12…", createdAt: "2026-10-03T10:00:00Z", lastUsedAt: null, revokedAt: null };
 const tokenB = { id: 13, cluster: "remote-lab", prefix: "gpsftps_cd34…", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null };
 
 function remoteView(tokens: unknown[] = [tokenA]) {
-  return { cluster: "remote-lab", local: false, address: "sftp.lab.example:2222", hostKeyFingerprint: FINGERPRINT, tokens };
+  return { cluster: "remote-lab", local: false, address: "sftp.lab.example:2222", hostKeyFingerprint: FINGERPRINT, tokens, capabilities: allDuties };
 }
 
 async function openRemoteDrawer() {
@@ -137,7 +139,7 @@ describe("ClustersPage SFTP drawer", () => {
   it("shows the panel's own cluster endpoint read-only with no save action", async () => {
     server.use(
       http.get("/clusters/local/sftp", () =>
-        HttpResponse.json({ cluster: "local", local: true, address: "sftp.home.example:2222", hostKeyFingerprint: FINGERPRINT, tokens: [] }),
+        HttpResponse.json({ cluster: "local", local: true, address: "sftp.home.example:2222", hostKeyFingerprint: FINGERPRINT, tokens: [], capabilities: { ...allDuties, editEndpoint: false } }),
       ),
     );
     renderWithQuery(<ClustersPage />);
@@ -147,8 +149,41 @@ describe("ClustersPage SFTP drawer", () => {
     expect(screen.queryByLabelText("Address")).not.toBeInTheDocument();
   });
 
-  it("does not offer the SFTP drawer to users without cluster management", async () => {
-    server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "user", permissions: {} }))));
+  it("shows a read-only remote endpoint without token metadata or controls", async () => {
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({ role: "user", permissions: {} }))),
+      http.get("/clusters", () => HttpResponse.json({ items: registrations.map(c => ({ ...c, canReadSftp: c.name === "remote-lab" })) })),
+      http.get("/clusters/remote-lab/sftp", () => HttpResponse.json({
+        cluster: "remote-lab", local: false, address: "endpoint-only.example:2222", hostKeyFingerprint: FINGERPRINT,
+        capabilities: { ...noDuties, viewEndpoint: true },
+      })),
+    );
+    renderWithQuery(<ClustersPage />);
+    await openRemoteDrawer();
+    expect(await screen.findByText("endpoint-only.example:2222")).toBeInTheDocument();
+    expect(screen.queryByText(/Endpoint tokens ·/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save endpoint|Create token|SFTP for Central/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])("separates token metadata, issuance (%s) and revocation (%s)", async (issueToken, revokeToken) => {
+    server.use(http.get("/clusters/remote-lab/sftp", () => HttpResponse.json({
+      cluster: "remote-lab", local: false, tokens: [tokenA], capabilities: { ...noDuties, viewTokens: true, issueToken, revokeToken },
+    })));
+    renderWithQuery(<ClustersPage />);
+    await openRemoteDrawer();
+    expect(await screen.findByText(tokenA.prefix)).toBeInTheDocument();
+    expect(Boolean(screen.queryByRole("button", { name: "Create token" }))).toBe(issueToken);
+    expect(Boolean(screen.queryByRole("button", { name: "Revoke" }))).toBe(revokeToken);
+    expect(screen.queryByLabelText("Address")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save endpoint" })).not.toBeInTheDocument();
+  });
+
+  it("does not offer the drawer on registrations without a verified SFTP read", async () => {
+    server.use(http.get("/clusters", () => HttpResponse.json({ items: registrations.map(c => ({ ...c, canReadSftp: false })) })));
     renderWithQuery(<ClustersPage />);
     expect(await screen.findByRole("heading", { name: "remote-lab" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "SFTP for remote-lab" })).not.toBeInTheDocument();

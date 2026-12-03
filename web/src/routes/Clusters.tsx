@@ -38,12 +38,13 @@ export function ClustersPage() {
     refetchInterval: 30_000,
   });
   const clusters = data?.items ?? [];
+  const canRegister = data?.canRegister ?? can(me, "cluster:manage");
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
       <PageHeader title={intl.formatMessage({ id: "web.routes.clusters.clusters", defaultMessage: "Clusters", description: "Clusters: page title at the top of the cluster administration page; keep it short" })} description={intl.formatMessage({ id: "web.routes.clusters.administration_of_registered_locations", defaultMessage: "Registered clusters, connectivity and node inventory.", description: "Clusters: subtitle under the page title saying the page covers registered locations, their connectivity and node inventory" })}
-        actions={can(me, "cluster:manage") && <Button onPress={() => setRegisterOpen(true)}>{intl.formatMessage({ id: "web.routes.clusters.register_cluster", defaultMessage: "Register cluster", description: "Clusters: button at the top right that opens the dialog for registering a new cluster; shown only to users who can manage clusters; keep it short" })}</Button>} />
-      {registerOpen && <RegisterClusterDialog open onOpenChange={setRegisterOpen} />}
+        actions={canRegister && <Button onPress={() => setRegisterOpen(true)}>{intl.formatMessage({ id: "web.routes.clusters.register_cluster", defaultMessage: "Register cluster", description: "Clusters: button at the top right that opens the dialog for registering a new cluster; shown only to users who can manage clusters; keep it short" })}</Button>} />
+      {registerOpen && canRegister && <RegisterClusterDialog open onOpenChange={setRegisterOpen} />}
       {sftpFor && <ClusterSftpDrawer cluster={sftpFor.name} label={sftpFor.label} onClose={() => setSftpFor(null)} />}
       {isLoading ? (
         <LoadingCard message={intl.formatMessage({ id: "web.routes.clusters.loading_clusters", defaultMessage: "Loading clusters…", description: "Clusters: loading text shown while the list of registered clusters is being fetched" })} />
@@ -52,7 +53,7 @@ export function ClustersPage() {
       ) : clusters.length === 0 ? (
         <Card><CardContent className="space-y-2 p-6">
           <h2 className="font-medium">{intl.formatMessage({ id: "web.routes.clusters.no_clusters_available", defaultMessage: "No clusters available", description: "Clusters: heading of the empty-state card shown when no cluster is registered or visible to the user" })}</h2>
-          <p className="text-sm text-muted">{can(me, "cluster:manage")
+          <p className="text-sm text-muted">{canRegister
             ? intl.formatMessage({ id: "web.routes.clusters.register_workload_cluster_hint", defaultMessage: "Register a workload cluster to deploy and manage game servers. This panel can run without a local cluster.", description: "Clusters: empty-state hint shown to users who can manage clusters" })
             : intl.formatMessage({ id: "web.routes.clusters.ask_administrator_for_access", defaultMessage: "Ask your administrator for access to a registered cluster.", description: "Clusters: empty-state hint shown to users without cluster-management access" })}</p>
         </CardContent></Card>
@@ -81,7 +82,7 @@ export function ClustersPage() {
                     <Button onPress={() => void navigate({ to: "/clusters/$clusterId", params: { clusterId: cluster.name }, search: { tab: "overview" } })} aria-label={intl.formatMessage({ id: "web.routes.clusters.open_cluster_named", defaultMessage: "View Details for {name}", description: "Clusters: accessible label of the View Details button; {name} is the cluster display name" }, { name: cluster.displayName || cluster.name })}>{intl.formatMessage({ id: "web.routes.clusters.open_cluster", defaultMessage: "View Details", description: "Clusters: button on a cluster card that opens its overview" })}</Button>
                     {cluster.canViewInventory === true && <Button variant="outline" onPress={() => void navigate({ to: "/nodes", search: { cluster: cluster.name } })} aria-label={intl.formatMessage({ id: "web.routes.clusters.view_nodes_in", defaultMessage: "View Nodes in {name}", description: "Clusters: accessible label of the View Nodes button; {name} is the cluster display name" }, { name: cluster.displayName || cluster.name })}>{intl.formatMessage({ id: "web.routes.clusters.card_view_nodes", defaultMessage: "View Nodes", description: "Clusters: button on a cluster card that opens the node inventory for that cluster; shown only when the user can view inventory; keep it short" })}</Button>}
                     <Button variant="outline" onPress={() => void navigate({ to: "/servers", search: { cluster: cluster.name } })} aria-label={intl.formatMessage({ id: "web.routes.clusters.view_servers_in", defaultMessage: "View Servers in {name}", description: "Clusters: accessible label of the View Servers button; {name} is the cluster display name" }, { name: cluster.displayName || cluster.name })}>{intl.formatMessage({ id: "web.routes.clusters.card_view_servers", defaultMessage: "View Servers", description: "Clusters: button on a cluster card that opens the server list for that cluster; keep it short; its screen-reader name also includes the cluster name" })}</Button>
-                    {can(me, "cluster:manage") && <Button variant="outline" onPress={() => setSftpFor({ name: cluster.name, label: cluster.displayName || cluster.name })} aria-label={intl.formatMessage({ id: "web.routes.clusters.sftp_for", defaultMessage: "SFTP for {name}", description: "Clusters: accessible label of the SFTP button on a cluster card; {name} is the cluster display name" }, { name: cluster.displayName || cluster.name })}>{intl.formatMessage({ id: "web.routes.clusters.sftp", defaultMessage: "SFTP", description: "Clusters: button on a cluster card that opens the cluster's SFTP endpoint drawer; shown only to users who can manage clusters; keep it short" })}</Button>}
+                    {cluster.canReadSftp && <Button variant="outline" onPress={() => setSftpFor({ name: cluster.name, label: cluster.displayName || cluster.name })} aria-label={intl.formatMessage({ id: "web.routes.clusters.sftp_for", defaultMessage: "SFTP for {name}", description: "Clusters: accessible label of the SFTP button on a cluster card; {name} is the cluster display name" }, { name: cluster.displayName || cluster.name })}>{intl.formatMessage({ id: "web.routes.clusters.sftp", defaultMessage: "SFTP", description: "Clusters: button on a cluster card that opens the cluster's SFTP endpoint drawer; shown only to users who can manage clusters; keep it short" })}</Button>}
                   </div>
                 </CardContent>
               </Card>

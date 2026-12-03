@@ -67,7 +67,7 @@ export function AccountSupport({
               >
                 {person.username}
               </button>
-              <span className="font-mono text-xs">#{person.id}</span>
+              <span className="font-mono text-xs">{intl.formatMessage(m.accountNumber, {id:person.id})}</span>
             </li>
           ))}
         </ul>

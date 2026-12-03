@@ -101,8 +101,7 @@ export function Blocks({
           className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2"
         >
           <div>
-            <strong>{rule.subjectRole ?? "#" + rule.subjectUser}</strong> ·{" "}
-            {describeGrant({ action: rule.action, selectors: rule.selectors })}
+            {intl.formatMessage(m.labelDetail, {label:<strong>{rule.subjectRole ?? intl.formatMessage(m.accountNumber,{id:rule.subjectUser})}</strong>,detail:describeGrant({action:rule.action,selectors:rule.selectors})})}
             <p className="font-mono text-xs text-muted">
               {[
                 rule.cluster,
@@ -279,7 +278,7 @@ function BlockForm({
                 setPerson("");
               }}
             >
-              <option value="">—</option>
+              <option value="">{intl.formatMessage(m.none)}</option>
               {library.data?.roles.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
@@ -339,7 +338,7 @@ function BlockForm({
           {impact.targets.map((t) => (
             <details key={t.uid + ":" + t.userId}>
               <summary>
-                #{t.userId} · {t.uid}
+                {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.accountNumber,{id:t.userId}),detail:t.uid})}
               </summary>
               <DecisionChanges changes={t.decisions} />
             </details>

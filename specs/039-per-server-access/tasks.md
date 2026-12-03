@@ -4,7 +4,7 @@ The [spec](spec.md) records the three-layer role design. The [panel and workload
 
 ## Permissions and storage
 
-Phase 1 progress for T001 and T011. The versioned fleet registry and its CI contract tests enumerate the 25 baseline and 99 additional keys. The later `themes:manage` permission remains available under spec 043. The new granular keys still need enforceable routes and verified previews before assignment. T002 records approval of the role definitions. Implementation and CI evidence are tracked under T001 and T008.
+The versioned fleet registry and its CI contract tests enumerate the 25 baseline and 99 additional keys. The later `themes:manage` permission remains available under spec 043. T002 records approval of the role definitions. T001 and T008 track implementation and verification through the catalog, mounted routes and dashboard.
 
 At `df11e26be`, the API and gp-module Go jobs passed on amd64 and arm64, along with API PostgreSQL and both packages’ lint jobs. These jobs cover the 91-action catalog, the exact seed definitions and the 25-key historical compatibility fixtures. The later persistence and enforcement changes require fresh CI. [Catalog CI run](https://github.com/GameplanePanel/Gameplane/actions/runs/47018674404)
 
@@ -37,11 +37,13 @@ At `aa8d52723`, the named SQLite cutover, PostgreSQL cutover and PostgreSQL atom
 
 ### Release-criterion evidence
 
+The published-release upgrade passed on arm64 at `8cad3c18f`. CI installed the previous release, retained running workload data, held API replicas at zero during the fenced reset and verified the candidate after restarting it. The same revision passed the deployed Alex scenario on arm64. [Published-release upgrade](https://github.com/GameplanePanel/Gameplane/actions/runs/47038045830/job/144022883885) · [Deployed API role journeys](https://github.com/GameplanePanel/Gameplane/actions/runs/47038045830/job/144022883909)
+
 The PostgreSQL service job passed at `0511b1d6e` with the cutover rehearsals and database parity tests. The catalog passed on both CPU architectures. The next database run prints each rehearsal separately and exercises the atomic invitation transaction on PostgreSQL. [PostgreSQL service job](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979810444) · [Catalog on amd64](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979811385) · [Catalog on arm64](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979811269)
 
 | Criterion | Evidence being collected | Outstanding verification |
 | --- | --- | --- |
-| SC-01 | Alex HTTP fixture and deployed same-namespace journey | Complete the deployed and dashboard runs, including same names across clusters. |
+| SC-01 | The arm64 API exercised Alex restarting Survival, editing networking on Staging and finding no Production in the same namespace. [Deployed role journeys](https://github.com/GameplanePanel/Gameplane/actions/runs/47038045830/job/144022883909) | Verify the live dashboard and cross-cluster namesakes on the final revision. |
 | SC-02 | Both SQL rehearsals exercise the old schema, offline inventory, reassignment, retry and actual backup restoration. | Verify returning-cluster review and the dashboard flow on the final head. |
 | SC-03 | Database and account fixtures cover the protected primary and last-admin transaction. | Verify OIDC demotion, recovery and stream revocation together. |
 | SC-04 | CI verified the four seed definitions and immutable target storage. | Verify scoped provisioning, mixed-field denial, and independent owner gates through production dispatch. |

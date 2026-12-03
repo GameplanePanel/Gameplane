@@ -145,7 +145,17 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	count(1)
 	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": false}, 200)
 	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 403)
-	call(second, admin, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 200)
+	call(second, responder, "GET", rootPath+"?cluster=other", nil, 403)
+	if _, err := store.DB.ExecContext(ctx, "UPDATE role_permissions SET permission=? WHERE role_name='root-responder' AND permission=?", "security:rootOverrides:enable", "security:rootOverrides:disable"); err != nil {
+		t.Fatal(err)
+	}
+	call(second, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 200)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": false}, 403)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='root-responder' AND permission='security:rootOverrides:read'"); err != nil {
+		t.Fatal(err)
+	}
+	call(second, responder, "GET", rootPath, nil, 403)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 403)
 	role := roles + "/match-observer"
 	call(first, reader, "GET", roles, nil, 403)
 	call(first, admin, "GET", roles, nil, 200)

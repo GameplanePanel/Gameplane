@@ -666,9 +666,16 @@ export interface ClusterSftpToken {
 export interface ClusterSftpView {
   cluster: string;
   local: boolean;
-  address: string | null;
-  hostKeyFingerprint: string | null;
-  tokens: ClusterSftpToken[];
+  address?: string | null;
+  hostKeyFingerprint?: string | null;
+  tokens?: ClusterSftpToken[];
+  capabilities: {
+    viewEndpoint: boolean;
+    editEndpoint: boolean;
+    viewTokens: boolean;
+    issueToken: boolean;
+    revokeToken: boolean;
+  };
 }
 
 export interface ClusterSftpEndpoint {

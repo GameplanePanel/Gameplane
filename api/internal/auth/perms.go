@@ -172,7 +172,9 @@ func (u *User) Can(perm string, namespaced bool, cluster, ns string) bool {
 	cwHolds := func(ck string) bool {
 		return permSetHas(u.Perms[ck]["*"], "*") || permSetHas(u.Perms[ck]["*"], perm)
 	}
-	if perm == "cluster:read" || perm == "modules:read" || perm == "modules:manage" || perm == "templates:read" || perm == "templates:write" {
+	switch perm {
+	case "cluster:read", "cluster:health:read", "cluster:nodes:read", "cluster:storage:read", "cluster:usage:read",
+		"modules:read", "modules:manage", "templates:read", "templates:write":
 		if cluster == "" {
 			cluster = scope.DefaultCluster
 		}
@@ -210,7 +212,7 @@ func (u *User) CanDiscoverCluster(cluster string) bool {
 	if u.Can("users:manage", false, "", "") || u.Can("cluster:manage", false, "", "") {
 		return true
 	}
-	if u.Can("security:rootOverrides:read", true, cluster, "") || u.Can("cluster:read", true, cluster, "") || u.Can("modules:read", true, cluster, "") || u.Can("modules:manage", true, cluster, "") {
+	if u.Can("security:rootOverrides:read", true, cluster, "") || u.InventoryOn(cluster).Allows("/fleet/inventory") || u.Can("modules:read", true, cluster, "") || u.Can("modules:manage", true, cluster, "") {
 		return true
 	}
 	// Install-time storage is now displayed in the local cluster's configuration.

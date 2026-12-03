@@ -224,16 +224,25 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 		workloadError(w, req, errScopeChanged)
 		return
 	}
-	if err := tx.Commit(); err != nil {
+	status := http.StatusOK
+	if change.Before == nil {
+		status = http.StatusCreated
+	} else if change.After == nil {
+		status = http.StatusNoContent
+	}
+	op := "scopeRoles:" + body.Operation
+	audit.Attribute(ctx, scopeID, op, body.Name)
+	if err := commitPolicyChange(req, tx, h.auditor, actor.user, body.Name, status, op, change.Preview, map[string]any{
+		"scope": scopeID, "before": change.Before, "after": change.After, "assignments": assignments,
+		"targets": change.auditTargets, "partial": inventory.partial, "future": change.Future,
+	}); err != nil {
 		workloadError(w, req, err)
 		return
 	}
 	if change.After == nil {
-		audit.Attribute(ctx, scopeID, "scopeRoles:delete", body.Name)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	audit.Attribute(ctx, scopeID, "scopeRoles:"+body.Operation, body.Name)
 	if change.Before == nil {
 		writeJSONCreated(w, change.After)
 		return

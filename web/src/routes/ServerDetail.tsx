@@ -105,9 +105,9 @@ function ResolveServerDetail({ target, file, openMembers, expectedUid }: { targe
   useEffect(() => {
     if (!target.namespace && server.data?.metadata.namespace) {
       const link = serverLink({ cluster: target.cluster, name: target.name, namespace: server.data.metadata.namespace });
-      void navigate({ ...link, search: { ...link.search, file }, replace: true });
+      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, uid: expectedUid }, replace: true });
     }
-  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file]);
+  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file, openMembers, expectedUid]);
   const retry = () => { void server.refetch(); void access.refetch(); };
   if (server.error || access.error) return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_could_not_be_loaded_at_its", defaultMessage: "This server could not be loaded at its recorded cluster. Check your access and the site's connection.", description: "Server detail: error card shown when the server or the user's access to it cannot be loaded at its recorded cluster; a retry button is on the card" })} onRetry={retry} /></div>;
   if (!server.data || !access.data) return <div className="p-6"><LoadingCard message={intl.formatMessage({ id: "web.routes.server_detail.loading_server", defaultMessage: "Loading server…", description: "Server detail: loading text shown while the server and the user's access to it are being fetched" })} /></div>;

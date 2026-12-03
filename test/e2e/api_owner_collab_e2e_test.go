@@ -291,6 +291,11 @@ func changeDirectMember(t *testing.T, admin *APIClient, server, ns string, subje
 	t.Helper()
 	path := "/servers/" + server + "/access/members"
 	query := "?namespace=" + ns
+	changeDirectMemberAt(t, admin, path, query, subject, operation, roles, grants...)
+}
+
+func changeDirectMemberAt(t *testing.T, admin *APIClient, path, query string, subject int64, operation string, roles []string, grants ...any) {
+	t.Helper()
 	envInstance.Eventually(t, time.Minute, func() (bool, string) {
 		body := map[string]any{"operation": operation, "userId": subject}
 		if len(grants) > 0 {

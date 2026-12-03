@@ -113,10 +113,11 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 	if err := tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id=?", id).Scan(&name); err != nil {
 		return false, err
 	}
-	if err := audit.New(store).AppendChangeTx(ctx, tx, audit.Event{Actor: name, Method: "ACTIVATE", Path: "/access/reset", Target: f.Window, Reason: f.Digest, Status: 200}); err != nil {
+	change, err := json.Marshal(map[string]any{"actorId": id, "operationId": f.Digest, "fence": f, "reviewItems": report.Items, "retainedPrimary": report.People})
+	if err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := audit.New(store).CommitChange(ctx, tx, audit.Event{Actor: name, Method: "ACTIVATE", Path: "/access/reset", Target: f.Window, Reason: string(change), Status: 200}); err != nil {
 		return false, err
 	}
 	return true, nil

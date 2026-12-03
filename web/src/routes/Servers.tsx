@@ -87,7 +87,7 @@ export function ServersPage() {
 
   const counts = useMemo(() => countByState(servers), [servers]);
   const players = playerCoverage(servers);
-  const vcpus = (clusterView?.nodes ?? []).reduce((s, n) => s + (n.cpu?.capacity ?? 0), 0);
+  const vcpus = clusterView.usage.cpu.capacity;
   const emptyValue = intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" });
   const inventoryUnavailable = intl.formatMessage({ id: "web.routes.servers.inventory_unavailable", defaultMessage: "inventory unavailable", description: "Servers: sub-label on the storage and inventory-nodes cards when inventory cannot be read" });
   const storage = cluster.usedStorageBytes === undefined ? { valueText: emptyValue, subText: inventoryUnavailable, overcommitted: false } : describeStorageProvisioned(cluster.usedStorageBytes, cluster.totalStorageBytes, intl, cluster.storageCapacitySource);
@@ -242,7 +242,7 @@ export function ServersPage() {
             label={intl.formatMessage({ id: "web.routes.servers.inventory_nodes", defaultMessage: "Inventory nodes", description: "Servers: label of the summary card counting the nodes in the cluster inventory" })}
             icon={<ServerIcon className="h-4 w-4" />}
             value={!inventoryError && cluster.nodes > 0 ? cluster.nodes : emptyValue}
-            sub={inventoryError
+            sub={inventoryError || !clusterView.hasNodes
               ? inventoryUnavailable
               : cluster.nodes === 0
                 ? intl.formatMessage({ id: "web.routes.servers.no_node_data", defaultMessage: "no node data", description: "Servers: sub-label on the inventory-nodes card when no nodes are reported" })

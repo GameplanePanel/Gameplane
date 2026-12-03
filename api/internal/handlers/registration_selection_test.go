@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
 func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
@@ -46,7 +48,8 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	east := newCluster("east", nil, nil)
 	east.SetUID("e1")
 	management := fakeKubeClientWithClusters(west, east)
-	local := fleetTestClient()
+	local := clusterActionsClient(t)
+	local.Typed.(*kubefake.Clientset).PrependReactor("get", "certificatesigningrequests", signedCSRReactor)
 	if _, err = local.Typed.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "home"}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -56,10 +59,18 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	app := chi.NewRouter()
 	app.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
 	MountClusters(app, reg, management, "system")
-	MountClusterActions(app, local, false, "")
-	call := func(method, path string, want int) string {
+	MountClusterActions(app, local, true, "")
+	call := func(method, path string, want int, payload ...any) string {
 		t.Helper()
-		req := httptest.NewRequestWithContext(auth.WithUser(ctx, &auth.User{ID: 39, Role: "registrar"}), method, path, strings.NewReader("{}"))
+		body := "{}"
+		if len(payload) == 1 {
+			raw, err := json.Marshal(payload[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = string(raw)
+		}
+		req := httptest.NewRequestWithContext(auth.WithUser(ctx, &auth.User{ID: 39, Username: "alex", Role: "registrar"}), method, path, strings.NewReader(body))
 		w := httptest.NewRecorder()
 		app.ServeHTTP(w, req)
 		if w.Code != want {
@@ -75,22 +86,36 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	if !strings.Contains(body, "West") || !strings.Contains(body, `"kubeconfig":true`) || strings.Contains(body, "east") || strings.Contains(body, "private-") || strings.Contains(body, "controlPlaneNamespace") {
 		t.Fatalf("registration projection: %s", body)
 	}
-	call("POST", "/cluster/nodes:join", 501)
+	call("POST", "/cluster/nodes:join", 200)
 	call("POST", "/cluster/kubeconfig", 403)
+	grant("cluster:issueKubeconfig", "w1")
+	call("POST", "/cluster/kubeconfig", 403)
+	grant("cluster:issueKubeconfig", "home")
+	if !strings.Contains(call("POST", "/cluster/kubeconfig", 200), "client-certificate-data:") {
+		t.Fatal("authorized issuer did not return a kubeconfig")
+	}
+	if strings.Contains(call("GET", "/clusters", 200), `"canRegister":true`) {
+		t.Fatal("collection registration was enabled without the collection view")
+	}
 	call("POST", "/cluster/nodes:join?cluster=west", 501)
 	call("POST", "/clusters", 403)
 	call("PUT", "/clusters/east/gateway", 404)
 	call("DELETE", "/clusters/west/gateway", 403)
 	call("PUT", "/clusters/west/kubeconfig", 403)
 	call("DELETE", "/clusters/west", 403)
+	grant("cluster:configureGateway", "w1")
+	call("PUT", "/clusters/west/gateway", 204, gatewayCertificateRequest(t))
+	call("DELETE", "/clusters/west/gateway", 204)
 	grant("cluster:replaceKubeconfig", "w1")
 	call("PUT", "/clusters/west/kubeconfig", 400) // the credential handler now validates its body
-	_ = management.Clusters().Delete(ctx, "west", metav1.DeleteOptions{})
+	grant("cluster:remove", "w1")
+	call("DELETE", "/clusters/west", 204)
 	west.SetUID("w2")
 	if _, err = management.Clusters().Create(ctx, west, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	call("PUT", "/clusters/west/kubeconfig", 404)
+	call("DELETE", "/clusters/west", 404)
 	if strings.Contains(call("GET", "/clusters", 200), "West") {
 		t.Fatal("name reuse retained exact registration view")
 	}
@@ -100,4 +125,6 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 		t.Fatal("collection view missed replacement")
 	}
 	call("PUT", "/clusters/west/kubeconfig", 403)
+	call("PUT", "/clusters/west/gateway", 403)
+	call("DELETE", "/clusters/west", 403)
 }

@@ -93,32 +93,45 @@ func (rt Runtime) ReviewCandidate(ctx context.Context, cluster, namespace, templ
 		}
 		return s.Candidate, nil
 	}
-	scope, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
-	if err != nil {
-		return sa.Candidate{}, err
-	}
-	k, ok := rt.Registry.Get(cluster)
-	if !ok {
-		return sa.Candidate{}, db.ErrAccessConflict
-	}
-	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
-	if err != nil {
-		return sa.Candidate{}, err
-	}
-	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
-	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
-	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, scope.RegistrationUID, tmpl, image, path)
+	def, err := rt.InstalledTemplate(ctx, cluster, template, "")
 	if err != nil {
 		return sa.Candidate{}, err
 	}
 	if !def.Reviewable {
 		return sa.Candidate{}, db.ErrAccessConflict
 	}
+	return def.Candidate, nil
+}
+
+// InstalledTemplate resolves verified origins even for installations with no
+// running servers. A list caller pins the UID it enumerated across the lookup.
+func (rt Runtime) InstalledTemplate(ctx context.Context, cluster, template, expectedUID string) (kube.AccessTemplate, error) {
+	scope, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
+	if err != nil {
+		return kube.AccessTemplate{}, err
+	}
+	k, ok := rt.Registry.Get(cluster)
+	if !ok || k.Dynamic == nil {
+		return kube.AccessTemplate{}, db.ErrAccessConflict
+	}
+	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
+	if err != nil {
+		return kube.AccessTemplate{}, err
+	}
+	if tmpl.GetUID() == "" || tmpl.GetName() != template || tmpl.GetDeletionTimestamp() != nil || expectedUID != "" && string(tmpl.GetUID()) != expectedUID {
+		return kube.AccessTemplate{}, db.ErrAccessConflict
+	}
+	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
+	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
+	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, scope.RegistrationUID, tmpl, image, path)
+	if err != nil {
+		return kube.AccessTemplate{}, err
+	}
 	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
 	if err != nil || again != scope {
-		return sa.Candidate{}, db.ErrAccessConflict
+		return kube.AccessTemplate{}, db.ErrAccessConflict
 	}
-	return def.Candidate, nil
+	return def, nil
 }
 
 // Inspect rejects a stale inventory item instead of authorizing its replacement.

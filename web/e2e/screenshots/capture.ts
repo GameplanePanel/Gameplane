@@ -166,9 +166,27 @@ export async function captureLocator(page: Page, id: string, locator: Locator): 
   const handle = PSEUDO ? await locator.elementHandle() : null;
   if (PSEUDO && !handle) throw new Error(`${id}: element not found`);
   if (handle) await switchLanguage(page, "en-XA");
-  const buf = handle
-    ? await handle.screenshot({ animations: "disabled", caret: "hide" })
-    : await locator.screenshot({ animations: "disabled", caret: "hide" });
+  // A centered, odd-height dialog can start on half a CSS pixel. Chromium rounds the locator clip
+  // outwards and includes the backdrop beyond its border. Align only its origin before this crop.
+  const element = handle ?? await locator.elementHandle();
+  if (!element) throw new Error(`${id}: element not found`);
+  const formerTransform = await element.evaluate(el => {
+    if (!(el instanceof HTMLElement) || !el.matches('[role="dialog"],[role="alertdialog"]')) return null;
+    const rect = el.getBoundingClientRect();
+    const dx = Math.round(rect.x) - rect.x, dy = Math.round(rect.y) - rect.y;
+    if (dx === 0 && dy === 0) return null;
+    const prior = el.style.transform;
+    const current = getComputedStyle(el).transform;
+    const matrix = new DOMMatrix(current === "none" ? undefined : current);
+    matrix.e += dx;
+    matrix.f += dy;
+    el.style.transform = matrix.toString();
+    return prior;
+  });
+  const buf = await element.screenshot({ animations: "disabled", caret: "hide" }).finally(async () => {
+    if (formerTransform !== null) await element.evaluate((el, value) => { if (el instanceof HTMLElement) el.style.transform = value; }, formerTransform);
+    if (!handle) await element.dispose();
+  });
   const before = await sharp(buf).metadata();
   const trimmed = await sharp(buf).trim({ threshold: 0 }).toBuffer({ resolveWithObject: true });
   const overTrimmed =

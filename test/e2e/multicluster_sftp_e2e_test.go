@@ -23,9 +23,8 @@ import (
 // capped at two active, the listing never echoes a token, a revoked token
 // disappears, and the panel's own cluster refuses a remote endpoint.
 //
-// Not covered here: the SFTP pod running on cluster B and logging in to this
-// API across clusters. The dual-cluster job has no route from cluster B's pods
-// to this cluster's API, so that path stays a manual check (quickstart §10).
+// TestMultiCluster_GatewayParity/remote-ssh-sftp exercises the separate SSH
+// transport through a daemon in B and an authenticated TLS route back to A.
 func remoteSFTPEndpointChecks(t *testing.T, admin, endpointEditor *APIClient, clusterID string) {
 	t.Helper()
 	// A real SHA256 fingerprint in OpenSSH form; the panel only checks the shape.

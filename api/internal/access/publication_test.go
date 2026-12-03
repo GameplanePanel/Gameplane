@@ -136,7 +136,9 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 		f.snap(first).Decide(request("pause"), gates).Status != Permitted {
 		t.Fatal("disconnected rollout changed the wrong effective grants")
 	}
-	compare(alias, propose("reject", "", ""), request("pause"), Denied)
+	// Rejecting a proposal leaves the suspension in force. Without a
+	// reviewed implementation this command is unavailable even to an admin.
+	compare(alias, propose("reject", "", ""), request("pause"), Unavailable)
 	compare(alias, propose("reapprove", "pause", ""), request("pause"), Permitted)
 	alias.Departures["pause"] = "rollout-4"
 	if f.snap(alias).Decide(request("pause"), gates).Status == Permitted {

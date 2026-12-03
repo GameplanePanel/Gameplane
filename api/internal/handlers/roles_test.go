@@ -18,6 +18,7 @@ func newRolesServer(t *testing.T) (*httptest.Server, *db.Store) {
 	t.Helper()
 	store := newTestStore(t)
 	r := chi.NewRouter()
+	roleTestAdmin(t, r, store)
 	MountRoles(r, store)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)

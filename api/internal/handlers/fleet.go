@@ -532,11 +532,11 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 	clusters, issues := h.candidates(ctx, f.cluster)
 	allowed := make([]fleetCluster, 0)
 	for _, c := range clusters {
-		if u.Can("cluster:read", true, c.id, "") {
+		if u.InventoryOn(c.id).Allows("/fleet/inventory") {
 			allowed = append(allowed, c)
 		}
 	}
-	out := fleetResult[fleetInventory]{Items: make([]fleetInventory, 0), Issues: issues, Partial: len(issues) > 0}
+	out := fleetResult[any]{Items: []any{}, Issues: issues, Partial: len(issues) > 0}
 	for _, c := range allowed {
 		out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id})
 	}
@@ -547,14 +547,38 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		out.Issues = append(out.Issues, fleetIssue{Code: "limit", Message: "Inventory scope limit reached; narrow the cluster filter"})
 	}
 	type result struct {
-		item  *fleetInventory
+		item  any
 		issue *fleetIssue
 	}
 	results := make([]result, len(allowed))
-	fleetParallel(len(allowed), func(i int) { results[i].item, results[i].issue = h.readInventory(ctx, allowed[i]) })
+	fleetParallel(len(allowed), func(i int) {
+		c := allowed[i]
+		policy := u.InventoryOn(c.id)
+		if policy.Full {
+			item, issue := h.readInventory(ctx, c)
+			results[i].issue = issue
+			if item != nil {
+				results[i].item = item
+			}
+			return
+		}
+		if c.k == nil || c.k.Typed == nil {
+			results[i].issue = fleetSafeIssue(c.id, "", "unavailable")
+			return
+		}
+		read, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
+		defer cancel()
+		selected := clusterHandler{reg: h.reg, k: c.k, clusterID: c.id, store: h.store}
+		projected, err := selected.inventorySections(read, policy, "/fleet/inventory", fleetMaxItems)
+		if err != nil {
+			results[i].issue = fleetSafeIssue(c.id, "", fleetErrorCode(err))
+			return
+		}
+		results[i].item = map[string]any{"cluster": c.id, "name": c.name, "view": projected.View, "stats": projected.Stats}
+	})
 	for _, r := range results {
 		if r.item != nil {
-			out.Items = append(out.Items, *r.item)
+			out.Items = append(out.Items, r.item)
 		}
 		if r.issue != nil {
 			out.Partial = true

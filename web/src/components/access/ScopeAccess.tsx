@@ -98,12 +98,10 @@ function Coverage({ impact }: { impact: ScopeCoverage }) {
             {[t.cluster, t.namespace, t.server, t.uid].join(" / ")}
           </strong>
           <p>
-            {intl.formatMessage(m.before)} ·{" "}
-            {t.beforeRoleIds?.join(", ") || intl.formatMessage(m.none)}
+            {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.before),detail:t.beforeRoleIds?.join(", ") || intl.formatMessage(m.none)})}
           </p>
           <p>
-            {intl.formatMessage(m.after)} ·{" "}
-            {t.afterRoleIds?.join(", ") || intl.formatMessage(m.none)}
+            {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.after),detail:t.afterRoleIds?.join(", ") || intl.formatMessage(m.none)})}
           </p>
         </div>
       ))}
@@ -145,16 +143,14 @@ function RoleDetails({ role }: { role?: ScopeRole }) {
       <p className="font-medium">{role.name}</p>
       {role.description && <p>{role.description}</p>}
       <p className="text-xs text-muted">
-        {intl.formatMessage(m.duties)} ·{" "}
-        {role.permissions
+        {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.duties),detail:role.permissions
           ?.map((k) => [k, ...(role.selections?.[k] ?? [])].join(" / "))
-          .join(", ") || intl.formatMessage(m.none)}
+          .join(", ") || intl.formatMessage(m.none)})}
       </p>
       <p className="text-xs text-muted">
-        {intl.formatMessage(m.inheritedRoles)} ·{" "}
-        {role.serverRoles
+        {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.inheritedRoles),detail:role.serverRoles
           ?.map((r) => [r.id, r.templateIdentity].filter(Boolean).join(" / "))
-          .join(", ") || intl.formatMessage(m.none)}
+          .join(", ") || intl.formatMessage(m.none)})}
       </p>
     </div>
   );
@@ -296,8 +292,7 @@ function ScopePanel({
   return (
     <div className="space-y-4">
       <p className="font-mono text-sm">
-        {cluster} /{" "}
-        {namespace === "*" ? intl.formatMessage(m.clusterWide) : namespace}
+        {[cluster, namespace === "*" ? intl.formatMessage(m.clusterWide) : namespace].join(" / ")}
       </p>
       {allowed("bindings:read") && (
         <Card className="space-y-3 p-4">
@@ -326,9 +321,9 @@ function ScopePanel({
               key={[b.userId, b.roleName, b.namespace].join("/")}
             >
               <div>
-                <strong>{b.username}</strong> · {b.roleName}
+                {intl.formatMessage(m.labelDetail, {label:<strong>{b.username}</strong>,detail:b.roleName})}
                 <p className="text-xs text-muted">
-                  {b.cluster} / {b.namespace}
+                  {[b.cluster,b.namespace].join(" / ")}
                 </p>
               </div>
               {allowed("bindings:revoke") && allowed("scopeRoles:read") && (
@@ -525,7 +520,7 @@ function ScopeRoleForm({
         {role?.name ?? intl.formatMessage(m.newRole)}
       </h3>
       <p className="font-mono text-sm">
-        {cluster} / {namespace}
+        {[cluster, namespace].join(" / ")}
       </p>
       {!preview.data && operation !== "delete" && (
         <fieldset disabled={preview.isPending} className="space-y-3">
@@ -598,7 +593,7 @@ function ScopeRoleForm({
                   onChange={() => setServerRoleIds(flip(serverRoleIds, r.id))}
                 />
                 {r.name}
-                {r.templateIdentity && " · " + r.templateIdentity}
+                {r.templateIdentity && <span className="ml-2 font-mono">{r.templateIdentity}</span>}
               </label>
             ))}
           </fieldset>
@@ -608,7 +603,7 @@ function ScopeRoleForm({
         <>
           <PanelPair before={preview.data.before} after={preview.data.after} />
           <p>
-            {intl.formatMessage(m.assignments)} · {preview.data.assignments}
+            {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.assignments),detail:preview.data.assignments})}
           </p>
           <Coverage impact={preview.data} />
         </>
@@ -628,7 +623,7 @@ function ScopeRoleForm({
     </Card>
   );
 }
-function BindingForm({
+export function BindingForm({
   cluster,
   namespace,
   userId,
@@ -690,7 +685,7 @@ function BindingForm({
     <Card className="space-y-3 p-4">
       <h3 className="font-semibold">{intl.formatMessage(m.assignments)}</h3>
       <p>
-        {cluster} / {namespace}
+        {[cluster, namespace].join(" / ")}
       </p>
       {!preview.data && (
         <fieldset disabled={preview.isPending} className="space-y-3">

@@ -453,16 +453,25 @@ func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
 	})
 }
 
-// AppendChangeTx records a policy change inside its open management transaction.
-// A failed append rolls back the authorization change along with the audit.
-func (a *Auditor) AppendChangeTx(ctx context.Context, tx *sql.Tx, e Event) error {
+// CommitChange appends one policy event and commits it with the change.
+// The external sinks and the HTTP middleware see it only after commit.
+func (a *Auditor) CommitChange(ctx context.Context, tx *sql.Tx, e Event) error {
 	if a.db.Driver == "postgres" {
 		if _, err := tx.ExecContext(ctx, "LOCK TABLE audit_events IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return fmt.Errorf("lock audit chain: %w", err)
 		}
 	}
 	e.TS = time.Now().UTC().Format(time.RFC3339Nano)
-	return a.appendEvent(ctx, tx, e)
+	e.IP = middleware.GetClientIP(ctx)
+	if err := a.appendEvent(ctx, tx, e); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	MarkRecorded(ctx)
+	a.deliverCommitted(e)
+	return nil
 }
 
 // nullIfEmpty binds an empty string as SQL NULL, so dashboard rows keep source NULL.
@@ -969,13 +978,18 @@ func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, re
 		return fmt.Errorf("audit write: %w", err)
 	}
 
-	// Best-effort fan-out to external sinks (same as Middleware).
+	a.deliverCommitted(ev)
+	return nil
+}
+
+// deliverCommitted fans a successfully persisted event out to configured sinks.
+func (a *Auditor) deliverCommitted(ev Event) {
 	if a.sink != nil {
 		attrs := []any{
-			"actor", actor, "method", method, "path", path,
-			"target", target, "status", status, "ip", clientIP, "reason", reason}
-		if source != "" {
-			attrs = append(attrs, "source", source)
+			"actor", ev.Actor, "method", ev.Method, "path", ev.Path,
+			"target", ev.Target, "status", ev.Status, "ip", ev.IP, "reason", ev.Reason}
+		if ev.Source != "" {
+			attrs = append(attrs, "source", ev.Source)
 		}
 		a.sink.Info("audit", attrs...)
 	}
@@ -983,8 +997,6 @@ func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, re
 	if a.s3 != nil {
 		a.s3.Enqueue(ev)
 	}
-
-	return nil
 }
 
 func shouldLog(req *http.Request) bool {

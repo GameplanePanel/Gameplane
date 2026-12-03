@@ -88,10 +88,10 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	}
 	reg.SetWithUID("away", "reg-away", remote)
 	templates := local.Dynamic.Resource(kube.GVRs["templates"])
-	copy := installed.DeepCopy()
-	copy.SetName("copied")
-	copy.SetUID("copy-uid")
-	if _, err := templates.Create(t.Context(), copy, metav1.CreateOptions{}); err != nil {
+	copiedTemplate := installed.DeepCopy()
+	copiedTemplate.SetName("copied")
+	copiedTemplate.SetUID("copy-uid")
+	if _, err := templates.Create(t.Context(), copiedTemplate, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, cl := range []string{"local", "away"} {

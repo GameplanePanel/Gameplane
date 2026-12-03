@@ -238,17 +238,18 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		writeAccessError(w, req, err)
 		return
 	}
-	if body.ReviewID != "" {
-		if err := audit.New(h.db).AppendChangeTx(req.Context(), tx, audit.Event{Actor: actor.Username, Method: req.Method, Path: req.URL.Path, Target: body.ReviewID, Status: http.StatusCreated, Reason: body.RoleName}); err != nil {
-			workloadError(w, req, err)
-			return
-		}
-	}
 	if _, err := tx.ExecContext(req.Context(), "DELETE FROM sessions WHERE user_id=?", subject); err != nil {
 		workloadError(w, req, err)
 		return
 	}
-	if err := tx.Commit(); err != nil {
+	status := http.StatusCreated
+	if body.Operation == "revoke" {
+		status = http.StatusNoContent
+	}
+	if err := commitPolicyChange(req, tx, h.auditor, a.user, body.RoleName, status, "bindings:"+body.Operation, change.Preview, map[string]any{
+		"subjectId": subject, "scope": scopeID, "priorScope": change.PriorScope, "reviewId": body.ReviewID,
+		"before": change.Remove, "after": change.Add, "targets": change.auditTargets, "partial": inventory.partial, "future": change.Future,
+	}); err != nil {
 		workloadError(w, req, err)
 		return
 	}

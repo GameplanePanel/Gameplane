@@ -138,16 +138,8 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		delta, err := json.Marshal(map[string]any{"before": impact.Before, "after": impact.After})
-		if err == nil {
-			err = h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: user.Username, Method: r.Method,
-				Path: r.URL.Path, Target: id, Status: http.StatusOK, Reason: string(delta)})
-		}
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if err := tx.Commit(); err != nil {
+		if err := commitPolicyChange(r, tx, h.auditor, user, id, http.StatusOK, body.Operation, token,
+			map[string]any{"impact": effective}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}

@@ -318,7 +318,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
           {c.permissions?.map((a) => (
             <details key={a.id} className="border-t border-border py-2">
               <summary>
-                {a.id} · {a.action}
+                {[a.id,a.action].join(" · ")}
               </summary>
               <pre className="overflow-auto text-xs">
                 {JSON.stringify(a.meaning, null, 2)}
@@ -342,7 +342,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
           ))}
           {c.roles?.map((r) => (
             <div key={r.id}>
-              <strong>{r.displayName}</strong> · {r.permissions.join(", ")}{" "}
+              {intl.formatMessage(m.labelDetail, {label:<strong>{r.displayName}</strong>,detail:r.permissions.join(", ")})}
               <Button
                 size="sm"
                 variant="outline"
@@ -354,12 +354,12 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
           ))}
           {c.baseRoleAdditions?.map((b) => (
             <p key={b.baseRole}>
-              {b.baseRole} · {b.permissions.join(", ")}
+              {[b.baseRole,b.permissions.join(", ")].join(" · ")}
             </p>
           ))}
           {c.baseRoleRecommendations?.map((b) => (
             <div key={b.baseRole}>
-              <strong>{b.baseRole}</strong> · {b.permissions.join(", ")}{" "}
+              {intl.formatMessage(m.labelDetail, {label:<strong>{b.baseRole}</strong>,detail:b.permissions.join(", ")})}
               <Button
                 size="sm"
                 variant="outline"

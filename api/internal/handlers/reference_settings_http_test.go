@@ -115,7 +115,7 @@ func TestReferencePalworldSettingsAndPortMappingsThroughHTTP(t *testing.T) {
 	ports := func(port int) map[string]any {
 		return map[string]any{field: []any{map[string]any{"name": "game", "remotePort": port}}}
 	}
-	clear := map[string]any{field: []any{}}
+	emptyMappings := map[string]any{field: []any{}}
 	view := grant("settings.networking.view", field)
 	assign(view)
 	call("GET", "networking", nil, 200)
@@ -125,8 +125,8 @@ func TestReferencePalworldSettingsAndPortMappingsThroughHTTP(t *testing.T) {
 	call("PUT", "networking", ports(8201), 403)
 	assign(view, grant("network.mappings.edit", ""))
 	call("PUT", "networking", ports(8201), 200)
-	call("PUT", "networking", clear, 403)
+	call("PUT", "networking", emptyMappings, 403)
 	assign(view, grant("network.mappings.remove", ""))
-	call("PUT", "networking", clear, 200)
+	call("PUT", "networking", emptyMappings, 200)
 	call("PUT", "networking", ports(8202), 403)
 }

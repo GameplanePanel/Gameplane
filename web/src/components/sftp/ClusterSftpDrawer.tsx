@@ -91,7 +91,9 @@ export function ClusterSftpDrawer({
 
   const address = addressDraft ?? data?.address ?? "";
   const fingerprint = fingerprintDraft ?? data?.hostKeyFingerprint ?? "";
-  const tokenCount = data?.tokens.length ?? 0;
+  const rights = data?.capabilities;
+  const tokens = data?.tokens ?? [];
+  const tokenCount = tokens.length;
   const atLimit = tokenCount >= CLUSTER_SFTP_TOKEN_LIMIT;
   const canSave = address.trim() !== "" && FINGERPRINT_PATTERN.test(fingerprint.trim()) && !save.isPending;
   const actionError = save.error ?? createToken.error ?? revoke.error;
@@ -112,7 +114,7 @@ export function ClusterSftpDrawer({
                   {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.title", defaultMessage: "SFTP · {cluster}", description: "Cluster SFTP drawer: heading; {cluster} is the cluster display name" }, { cluster: label })}
                 </ModalHeading>
                 <Description className="text-sm text-muted">
-                  {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.description", defaultMessage: "Users connect to this address with their own SSH key or SFTP password. Their permissions on this cluster decide what they can reach.", description: "Cluster SFTP drawer: explains that users connect to the address and their cluster permissions decide what they reach" })}
+                  {rights?.viewEndpoint && intl.formatMessage({ id: "web.components.sftp.cluster_drawer.description", defaultMessage: "Users connect to this address with their own SSH key or SFTP password. Their permissions on this cluster decide what they can reach.", description: "Cluster SFTP drawer: explains that users connect to the address and their cluster permissions decide what they reach" })}
                 </Description>
               </ModalHeader>
               <ModalBody className="space-y-6">
@@ -124,12 +126,16 @@ export function ClusterSftpDrawer({
                   <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.loading", defaultMessage: "Loading…", description: "Cluster SFTP drawer: loading text" })}</p>
                 ) : (
                   <>
-                    <section className="space-y-4">
-                      {data.local ? (
+                    {rights?.viewEndpoint && <section className="space-y-4">
+                      {!rights.editEndpoint ? (
                         <>
-                          <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.local_note", defaultMessage: "This is the panel's own cluster. Its address comes from the chart and its host key fingerprint from the panel's host key.", description: "Cluster SFTP drawer: note for the panel's own cluster, whose endpoint is read-only and comes from the chart and host key" })}</p>
-                          <p className="break-all font-mono text-sm">{data.address ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
-                          <p className="break-all font-mono text-xs">{data.hostKeyFingerprint ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
+                          {data.local && <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.local_note", defaultMessage: "This is the panel's own cluster. Its address comes from the chart and its host key fingerprint from the panel's host key.", description: "Cluster SFTP drawer: note for the panel's own cluster, whose endpoint is read-only and comes from the chart and host key" })}</p>}
+                          <dl className="space-y-2 text-sm">
+                            <dt>{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.address", defaultMessage: "Address", description: "Cluster SFTP drawer: label for the SFTP address field (host or host:port)" })}</dt>
+                            <dd className="break-all font-mono text-sm">{data.address ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</dd>
+                            <dt>{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.host_key_fingerprint", defaultMessage: "Host key fingerprint (from the cluster registration)", description: "Cluster SFTP drawer: label for the host key fingerprint field; the value comes from the cluster registration" })}</dt>
+                            <dd className="break-all font-mono text-xs">{data.hostKeyFingerprint ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</dd>
+                          </dl>
                         </>
                       ) : (
                         <form
@@ -150,9 +156,9 @@ export function ClusterSftpDrawer({
                           <Button type="submit" isDisabled={!canSave}>{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.save_endpoint", defaultMessage: "Save endpoint", description: "Cluster SFTP drawer: button that saves the cluster's SFTP address and host key fingerprint; keep it short" })}</Button>
                         </form>
                       )}
-                    </section>
+                    </section>}
 
-                    <section className="space-y-3 border-t border-divider pt-4">
+                    {rights?.viewTokens && <section className="space-y-3 border-t border-divider pt-4">
                       <h3 className="text-sm font-semibold">
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.tokens_heading", defaultMessage: "Endpoint tokens · {count} of {limit} in use", description: "Cluster SFTP drawer: heading of the endpoint token list with the active count and the per-cluster limit; {count} and {limit} are numbers" }, { count: tokenCount, limit: CLUSTER_SFTP_TOKEN_LIMIT })}
                       </h3>
@@ -167,7 +173,7 @@ export function ClusterSftpDrawer({
                       {tokenCount === 0 && (
                         <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.no_tokens", defaultMessage: "No active tokens.", description: "Cluster SFTP drawer: shown when the cluster has no active endpoint token" })}</p>
                       )}
-                      {data.tokens.map((t) => (
+                      {tokens.map((t) => (
                         <div key={t.id} className="flex items-start justify-between gap-3">
                           <div className="min-w-0 space-y-1">
                             <p className="break-all font-mono text-sm">{t.prefix}</p>
@@ -175,21 +181,21 @@ export function ClusterSftpDrawer({
                               {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.token_meta", defaultMessage: "Created {created} · {lastUsed}", description: "Cluster SFTP drawer: when an endpoint token was created and when it was last used; {created} and {lastUsed} are relative times" }, { created: formatRelative(t.createdAt, intl), lastUsed: t.lastUsedAt ? intl.formatMessage({ id: "web.components.sftp.cluster_drawer.last_used", defaultMessage: "Last used {time}", description: "Cluster SFTP drawer: when a token was last used; {time} is a relative time" }, { time: formatRelative(t.lastUsedAt, intl) }) : intl.formatMessage({ id: "web.components.sftp.cluster_drawer.never_used", defaultMessage: "Never used", description: "Cluster SFTP drawer: a token that has never been used" }) })}
                             </p>
                           </div>
-                          <Button size="sm" variant="danger" className="shrink-0" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
+                          {rights.revokeToken && <Button size="sm" variant="danger" className="shrink-0" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
                             <Trash2 className="h-4 w-4" />{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.revoke", defaultMessage: "Revoke", description: "Cluster SFTP drawer: button that revokes one endpoint token; keep it short" })}
-                          </Button>
+                          </Button>}
                         </div>
                       ))}
-                      <Button size="sm" variant="outline" isDisabled={atLimit || createToken.isPending} onPress={() => createToken.mutate()}>
+                      {rights.issueToken && <Button size="sm" variant="outline" isDisabled={atLimit || createToken.isPending} onPress={() => createToken.mutate()}>
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.create_token", defaultMessage: "Create token", description: "Cluster SFTP drawer: button that creates a new endpoint token; disabled at the token limit; keep it short" })}
-                      </Button>
+                      </Button>}
                       <p className="text-xs text-muted">
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.token_limit_hint", defaultMessage: "A cluster can have at most {limit} active tokens. Revoking a token stops that endpoint from logging users in.", description: "Cluster SFTP drawer: explains the per-cluster token limit and what revoking does; {limit} is a number" }, { limit: CLUSTER_SFTP_TOKEN_LIMIT })}
                       </p>
                       <p className="text-xs text-muted">
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.token_use_hint", defaultMessage: "Used only by this cluster's SFTP server to reach the central API. Never give these to users.", description: "Cluster SFTP drawer: explains that endpoint tokens are for the cluster's SFTP server only" })}
                       </p>
-                    </section>
+                    </section>}
                   </>
                 )}
                 {actionError && (

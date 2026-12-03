@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -71,7 +73,9 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	person := seedUser(t, store, "person", "@assigned-servers-only", "")
-	routes, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	actorID := bindingTestAdmin(t, store)
+	routes, _ := bindingTestRouter(t, store, actorID, reg)
+	routes = audit.Middleware(audit.New(store))(routes)
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		routes.ServeHTTP(w, r.WithContext(access.WithRuntime(r.Context(), rt)))
 	})
@@ -144,4 +148,63 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 	}
 	checkView("cs2-a", access.Denied, cleared.Targets)
 	checkView("cs2-c", access.Denied, cleared.Targets)
+
+	// One authoritative event for the assignment and each live edit. The
+	// stale confirmation records a 409 and contributes no successful row.
+	readEvents := func(method, route string, count int) map[string][]policyTarget {
+		t.Helper()
+		rows, err := store.DB.QueryContext(t.Context(), `SELECT e.actor,e.reason,s.registration_uid,s.namespace_uid
+			FROM audit_events e LEFT JOIN audit_scope_targets s ON s.event_id=e.id
+			WHERE e.method=? AND e.path=? AND e.status BETWEEN 200 AND 299 ORDER BY e.id`, method, route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		found := map[string][]policyTarget{}
+		for rows.Next() {
+			var actor, raw, regUID, nsUID string
+			var record struct {
+				ActorID       int64          `json:"actorId"`
+				SubjectID     int64          `json:"subjectId"`
+				OperationID   string         `json:"operationId"`
+				Targets       []policyTarget `json:"targets"`
+				Before, After *workloadRole
+			}
+			if err := rows.Scan(&actor, &raw, &regUID, &nsUID); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(raw), &record); err != nil {
+				t.Fatal(err)
+			}
+			if actor != "workload-test-admin" || record.ActorID != actorID || regUID != "remote-generation" || nsUID != "uid-"+ns ||
+				record.OperationID == "" || record.After == nil || record.After.Name != "match-staff" {
+				t.Fatalf("incorrect audit provenance: %s", raw)
+			}
+			if method == "POST" && (record.SubjectID != person || len(record.After.ServerRoles) != 2) ||
+				method == "PUT" && record.Before == nil {
+				t.Fatalf("missing assignment delta: %s", raw)
+			}
+			if _, duplicate := found[record.OperationID]; duplicate {
+				t.Fatal("duplicate operation ID")
+			}
+			found[record.OperationID] = record.Targets
+		}
+		if err := rows.Err(); err != nil || len(found) != count {
+			t.Fatalf("audit rows=%d want=%d err=%v", len(found), count, err)
+		}
+		return found
+	}
+	if targets := readEvents("POST", path, 1)[body.Preview]; len(targets) != 3 {
+		t.Fatalf("binding event covers %d UIDs", len(targets))
+	}
+	recorded := readEvents("PUT", "/scope-roles/match-staff", 2)
+	checkView("valheim-b", access.Permitted, recorded[edited.Preview])
+	checkView("cs2-a", access.Denied, recorded[cleared.Preview])
+	checkView("cs2-c", access.Denied, recorded[cleared.Preview])
+	res := rawBindingRequest(t, router, "GET", "/scope-audit"+query, nil)
+	var page struct{ Total int }
+	if json.Unmarshal(res.Body.Bytes(), &page) != nil || res.Code != 200 || page.Total != 4 ||
+		strings.Contains(res.Body.String(), "operationId") || strings.Contains(res.Body.String(), referee) || strings.Contains(res.Body.String(), "cs2-a") {
+		t.Fatalf("scoped audit projection: %d %s", res.Code, res.Body)
+	}
 }

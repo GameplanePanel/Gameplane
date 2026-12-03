@@ -50,10 +50,21 @@ func TestSFTPEndpointAndTokenProjectionScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		key              string
-		endpoint, tokens bool
-	}{{"sftp:endpoint:read", true, false}, {"sftp:tokens:read", false, true}} {
-		u := &auth.User{ID: 1, Perms: map[string]map[string]map[string]struct{}{"remote-a": {"*": {c.key: {}}}}}
+		duties []string
+		want   sftpClusterCapabilities
+	}{
+		{[]string{"sftp:endpoint:read"}, sftpClusterCapabilities{ViewEndpoint: true}},
+		{[]string{"sftp:endpoint:read", "sftp:endpoint:edit"}, sftpClusterCapabilities{ViewEndpoint: true, EditEndpoint: true}},
+		{[]string{"sftp:tokens:read"}, sftpClusterCapabilities{ViewTokens: true}},
+		{[]string{"sftp:tokens:read", "sftp:tokens:issue"}, sftpClusterCapabilities{ViewTokens: true, IssueToken: true}},
+		{[]string{"sftp:tokens:read", "sftp:tokens:revoke"}, sftpClusterCapabilities{ViewTokens: true, RevokeToken: true}},
+		{[]string{"sftp:tokens:read", "sftp:endpoint:edit"}, sftpClusterCapabilities{ViewTokens: true}},
+	} {
+		perms := map[string]struct{}{}
+		for _, key := range c.duties {
+			perms[key] = struct{}{}
+		}
+		u := &auth.User{ID: 1, Perms: map[string]map[string]map[string]struct{}{"remote-a": {"*": perms}}}
 		get := func(cluster string) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), u), http.MethodGet, "/clusters/"+cluster+"/sftp", nil)
 			rec := httptest.NewRecorder()
@@ -62,7 +73,13 @@ func TestSFTPEndpointAndTokenProjectionScopes(t *testing.T) {
 		}
 		rec := get("remote-a")
 		var view sftpClusterView
-		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || rec.Code != 200 || (view.Address != nil) != c.endpoint || (len(view.Tokens) > 0) != c.tokens {
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &keys); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || rec.Code != 200 ||
+			view.Capabilities != c.want || (keys["address"] != nil) != c.want.ViewEndpoint ||
+			(keys["tokens"] != nil) != c.want.ViewTokens || (len(view.Tokens) > 0) != c.want.ViewTokens {
 			t.Fatal(c, rec.Code, rec.Body.String())
 		}
 		if rec := get("remote-b"); rec.Code != 403 {

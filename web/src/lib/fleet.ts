@@ -162,6 +162,27 @@ export function sumNodeUsage(nodes: ClusterNode[], key: "cpu" | "memory") {
   return { known: true, used, capacity, pct: (used / capacity) * 100 };
 }
 
+function fleetUsage(items: FleetInventory[], key: "cpu" | "memory") {
+  let used = 0;
+  let capacity = 0;
+  let known = items.length > 0;
+  for (const item of items) {
+    const aggregate = item.stats.usage?.[key];
+    if (aggregate) {
+      capacity += aggregate.capacity;
+      if (typeof aggregate.used !== "number" || aggregate.capacity <= 0 || aggregate.measuredCapacity !== aggregate.capacity) known = false;
+      else used += aggregate.used;
+    } else {
+      const nodes = item.view.nodes ?? [];
+      const reading = sumNodeUsage(nodes, key);
+      capacity += nodes.reduce((sum, node) => sum + (node[key]?.capacity ?? 0), 0);
+      used += reading.used;
+      known &&= reading.known;
+    }
+  }
+  return { used, capacity, known, pct: known && capacity > 0 ? (used / capacity) * 100 : 0 };
+}
+
 export function inventoryTotals(items: FleetInventory[]) {
   const nodes = items.flatMap((item) => (item.view.nodes ?? []).map((node) => ({ ...node, name: `${item.cluster} / ${node.name}` })));
   const storageKnown = items.length > 0 && items.every((item) =>
@@ -172,6 +193,8 @@ export function inventoryTotals(items: FleetInventory[]) {
     : undefined;
   return {
     nodes,
+    hasNodes: items.some((item) => Array.isArray(item.view.nodes) || item.view.total !== undefined),
+    usage: { cpu: fleetUsage(items, "cpu"), memory: fleetUsage(items, "memory") },
     ready: items.reduce((sum, item) => sum + (item.view.ready ?? 0), 0),
     total: items.reduce((sum, item) => sum + (item.view.total ?? item.view.nodes?.length ?? 0), 0),
     usedStorageBytes: storageKnown ? items.reduce((sum, item) => sum + (item.stats.usedStorageBytes ?? 0), 0) : undefined,

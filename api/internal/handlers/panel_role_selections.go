@@ -63,7 +63,7 @@ func (h *roleHandler) optionsFor(ctx context.Context, keys []string) (panelOptio
 
 func (h *roleHandler) selectionOptions(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
-	if !panelCan(u, "roles:read") || !panelCan(u, "roles:manage") {
+	if !panelCan(u, "roles:read") || !panelCan(u, "roles:manage", "roles:create", "roles:edit") {
 		accountDenied(w, r)
 		return
 	}
@@ -181,7 +181,7 @@ func preparePanelSelections(ctx context.Context, tx *sql.Tx, actor *auth.User, r
 		return nil, err
 	}
 	current := auth.User{ID: actor.ID, Perms: perms}
-	if !panelCan(&current, "roles:manage") {
+	if !panelCan(&current, "roles:manage", "roles:create", "roles:edit") {
 		return nil, errScopeDenied
 	}
 	for _, key := range checkKeys {

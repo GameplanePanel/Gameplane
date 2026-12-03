@@ -764,17 +764,19 @@ function RolesTab() {
     queryFn: () => RolesAPI.catalog(),
   });
   const canManage = can(me, "roles:manage");
+  const canAuthor = (duty: string) => can(me, "roles:read") && (canManage || can(me, duty));
   const [editing, setEditing] = useState<Role | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Role | null>(null);
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ["roles"] });
-  const groups = catalog?.groups ?? [];
+  const canConvey = (key: string) => can(me, "*") || (can(me, key) && !["*", "users:manage", "roles:manage", "config:manage", "cluster:manage"].includes(key));
+  const groups = (catalog?.groups ?? []).map(group => ({...group, permissions: group.permissions.filter(permission => canConvey(permission.key))})).filter(group => group.permissions.length>0);
 
   return (
     <div className="space-y-4">
       <div className="flex justify-end">
-        {canManage && (
+        {canAuthor("roles:create") && (
           <Button onPress={() => setCreating(true)} variant="primary">
             <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.new_role", defaultMessage: "New role", description: "Users: button that opens the dialog to create a new role; keep it short" })}</Button>
         )}
@@ -794,13 +796,13 @@ function RolesTab() {
                 ? intl.formatMessage({ id: "web.routes.users.all_permissions", defaultMessage: "all permissions", description: "Users: role card summary when the role grants every permission" })
                 : intl.formatMessage({ id: "web.routes.users.permission_count", defaultMessage: "{count, plural, one {{count} permission} other {{count} permissions}}", description: "Users: role card summary of the number of permissions; {count} is the number of permissions" }, { count: r.permissions.length })}
             </div>
-            {canManage && (
+            {r.permissions.every(canConvey) && (canAuthor("roles:edit") || canAuthor("roles:delete")) && (
               <div className="flex gap-2 pt-1">
-                {r.name !== "admin" && r.name !== ASSIGNED_SERVERS_ONLY && (
+                {canAuthor("roles:edit") && (!r.builtin || canManage) && r.name !== "admin" && r.name !== ASSIGNED_SERVERS_ONLY && (
                   <Button variant="ghost" className="h-7 px-2 text-xs" onPress={() => setEditing(r)}>
                     <Pencil className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.routes.users.edit", defaultMessage: "Edit", description: "Users: button that opens the edit dialog for a role other than admin; keep it short" })}</Button>
                 )}
-                {!r.builtin && (
+                {!r.builtin && canAuthor("roles:delete") && (
                   <Button
                     variant="ghost"
                     className="h-7 px-2 text-xs text-danger"
@@ -907,7 +909,7 @@ function PersonScopes({userId}:{userId:number}) {
     <label className="block text-sm">{intl.formatMessage({id:"web.routes.users.grant_cluster",defaultMessage:"Grant cluster",description:"Users: accessible name of the cluster dropdown for adding a grant"})}
       <select className="block w-full rounded border border-border bg-surface p-2" value={cluster} onChange={e=>setCluster(e.target.value)}>
         <option value="">{intl.formatMessage({id:"web.routes.users.select_a_workload_cluster",defaultMessage:"Select a workload cluster",description:"Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster"})}</option>
-        {(clusters.data?.items??[]).filter(c=>c.name!=="local" || installation.data?.localCluster===true).map(c=><option key={c.name} value={c.name}>{c.displayName && c.displayName!==c.name ? c.displayName+" ("+c.name+")" : c.name}</option>)}
+        {(clusters.data?.items??[]).filter(c=>c.name!=="local" || installation.data?.localCluster===true).map(c=><option key={c.name} value={c.name}>{c.displayName && c.displayName!==c.name ? [c.displayName,c.name].join(" / ") : c.name}</option>)}
       </select>
     </label>
     {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId}/>}

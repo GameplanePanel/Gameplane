@@ -16,6 +16,156 @@ components:
       description: "Workload namespace. Defaults to gameplane-games."
       schema: { type: "string" }
   schemas:
+    SftpRegistrationView:
+      type: object
+      required: [cluster, local, capabilities]
+      properties:
+        cluster: { type: string }
+        local: { type: boolean }
+        address:
+          type: [string, "null"]
+          description: Present for endpoint readers.
+        hostKeyFingerprint:
+          type: [string, "null"]
+          description: Present for endpoint readers.
+        tokens:
+          type: array
+          description: Active service-token metadata visible to token readers.
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              prefix: { type: string }
+        capabilities:
+          type: object
+          required: [viewEndpoint, editEndpoint, viewTokens, issueToken, revokeToken]
+          properties:
+            viewEndpoint: { type: boolean }
+            editEndpoint: { type: boolean }
+            viewTokens: { type: boolean }
+            issueToken: { type: boolean }
+            revokeToken: { type: boolean }
+    PlayerProjection:
+      type: "object"
+      properties:
+        displayName: { type: "string" }
+        steamId: { type: "string" }
+        name: { type: "string" }
+        uuid: { type: "string" }
+        faction: { type: "string" }
+        reason: { type: "string" }
+        source: { type: "string" }
+        targets:
+          type: "object"
+          additionalProperties: { type: "string" }
+    RosterProjection:
+      type: "object"
+      properties:
+        online: { type: "integer" }
+        max: { type: "integer" }
+        players:
+          type: "array"
+          items: { type: "string" }
+        entries:
+          type: "array"
+          items: { "$ref": "#/components/schemas/PlayerProjection" }
+        capabilities:
+          type: "object"
+          additionalProperties: { type: "boolean" }
+    PlayerTarget:
+      type: "object"
+      properties:
+        name: { type: "string" }
+        target: { type: "string" }
+        reason: { type: "string" }
+      oneOf:
+        -
+          required: ["name"]
+        -
+          required: ["target"]
+    FileEntry:
+      type: "object"
+      properties:
+        name: { type: "string" }
+        path: { type: "string" }
+        size: { type: "integer", format: "int64" }
+        mode: { type: "string" }
+        dir: { type: "boolean" }
+        modTime: { type: "string" }
+    RoleOption:
+      type: "object"
+      required: ["id","name"]
+      properties:
+        id: { type: "string" }
+        name: { type: "string" }
+        templateIdentity: { type: "string" }
+    MemberSource:
+      type: "object"
+      required: ["username","scope"]
+      properties:
+        username: { type: "string" }
+        scope: { type: "string" }
+        role: { type: "string" }
+    MemberOptions:
+      type: "object"
+      required: ["uid","roles","grants","decisions","management","inherited"]
+      properties:
+        uid: { type: "string" }
+        roles:
+          type: "array"
+          items: { "$ref": "#/components/schemas/RoleOption" }
+        grants:
+          type: "array"
+          items: { "$ref": "#/components/schemas/ServerGrant" }
+        decisions:
+          type: "array"
+          items: { "$ref": "#/components/schemas/AccessDecision" }
+        management:
+          type: "object"
+          properties:
+            view: { type: "boolean" }
+            invite: { type: "boolean" }
+            edit: { type: "boolean" }
+            remove: { type: "boolean" }
+        owner: { "$ref": "#/components/schemas/MemberSource" }
+        inherited:
+          type: "array"
+          items: { "$ref": "#/components/schemas/MemberSource" }
+    AccountProfile:
+      type: "object"
+      required: ["id","username","displayName","email","suspended"]
+      properties:
+        id: { type: "integer", format: "int64" }
+        username: { type: "string" }
+        displayName: { type: "string" }
+        email: { type: "string" }
+        suspended: { type: "boolean" }
+        primaryRole: { type: "string", description: "Present for an authorized role manager." }
+        localCredential: { type: "boolean", description: "Present for an authorized credential manager." }
+    FleetTargetOption:
+      type: "object"
+      required: ["id","name"]
+      properties:
+        id: { type: "string" }
+        name: { type: "string" }
+        namespace: { type: "string" }
+    DutySelections:
+      type: "object"
+      description: "Keys are selector-bearing duties. Each array contains the concrete targets the caller can assign."
+      additionalProperties:
+        type: "array"
+        items: { "$ref": "#/components/schemas/FleetTargetOption" }
+    ScopeRoleOptions:
+      type: "object"
+      required: ["permissions","serverRoles"]
+      properties:
+        permissions:
+          type: "array"
+          items: { type: "string" }
+        selections: { "$ref": "#/components/schemas/DutySelections" }
+        serverRoles:
+          type: "array"
+          items: { "$ref": "#/components/schemas/RoleOption" }
     AccessSelector:
       type: "object"
       properties:
@@ -293,6 +443,113 @@ components:
         createdAt: { type: "string", format: "date-time" }
         expiresAt: { type: "string", format: "date-time" }
 paths:
+  '/servers/{name}/files/stat':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read one authorized entry's metadata"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "path"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+      responses:
+        "200":
+          description: "Entry metadata with a confined server-relative path"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/FileEntry" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/files/create':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Create a file at an authorized parent"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "path"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+      responses:
+        "204": { description: "File created" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Destination already exists" }
+      requestBody:
+        required: true
+        content:
+          "application/octet-stream":
+            schema: { type: "string", format: "binary" }
+  '/servers/{name}/files/rename':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Move a confined file or directory"
+      description: "Checks source, destination and affected descendants. Overwriting an existing entry also checks authority on that entry."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["from","to"]
+              properties:
+                from: { type: "string" }
+                to: { type: "string" }
+                overwrite: { type: "boolean" }
+      responses:
+        "204": { description: "Entry moved" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/files/stream':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Write or resume an authorized file stream"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "path"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+        -
+          name: "offset"
+          in: "query"
+          schema: { type: "integer", minimum: 0 }
+      responses:
+        "204": { description: "Upload completed" }
+        "404": { description: "Target is unavailable or hidden" }
+        "413": { description: "Upload exceeds the server limit" }
+      requestBody:
+        required: true
+        content:
+          "application/octet-stream":
+            schema: { type: "string", format: "binary" }
   '/access/blocks':
     get:
       summary: "List administrator Blocks"
@@ -673,7 +930,7 @@ paths:
           description: "Endpoint detail and permitted token metadata"
           content:
             "application/json":
-              schema: { type: "object", additionalProperties: true }
+              schema: { "$ref": "#/components/schemas/SftpRegistrationView" }
     put:
       summary: "Update the registration's SFTP endpoint"
       requestBody:
@@ -807,7 +1064,7 @@ paths:
           description: "Visible template, backup destination, security field and registration targets"
           content:
             "application/json":
-              schema: { type: "object", additionalProperties: true }
+              schema: { "$ref": "#/components/schemas/DutySelections" }
   '/scope-audit':
     get:
       summary: "Read redacted audit history in a verified scope"
@@ -936,7 +1193,7 @@ paths:
           description: "Selectable duties, server roles and permitted targets"
           content:
             "application/json":
-              schema: { type: "object", additionalProperties: true }
+              schema: { "$ref": "#/components/schemas/ScopeRoleOptions" }
         "404": { description: "Target is unavailable or hidden" }
   '/scope-roles/preview':
     post:
@@ -1077,7 +1334,7 @@ paths:
           description: "Transferable roles and custom selectors, inherited assignments, owner and management flags"
           content:
             "application/json":
-              schema: { type: "object", additionalProperties: true }
+              schema: { "$ref": "#/components/schemas/MemberOptions" }
         "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/access/members/preview':
     parameters:
@@ -1317,7 +1574,7 @@ paths:
           description: "Permitted identity and status fields"
           content:
             "application/json":
-              schema: { type: "object", additionalProperties: true }
+              schema: { "$ref": "#/components/schemas/AccountProfile" }
   '/users/{id}/sftp':
     parameters:
       -
@@ -1619,11 +1876,13 @@ paths:
           description: OK
   '/cluster':
     get:
+      summary: "Read permitted health and node sections of the selected cluster"
       responses:
         '200':
-          description: OK
+          description: "Connectivity and version require cluster health read. Node identities and readiness require node inventory read. The historical cluster read returns the full view."
   '/cluster/info':
     get:
+      summary: "Read selected cluster connectivity and version"
       responses:
         '200':
           description: OK
@@ -1656,9 +1915,16 @@ paths:
                   expiresAt: { type: "string" }
   '/cluster/stats':
     get:
+      summary: "Read the selected cluster's authorized resource totals"
       responses:
         '200':
-          description: OK
+          description: "Node count, provisioned storage, and aggregate CPU and memory are projected independently. An unmeasured resource has no used value."
+  '/fleet/inventory':
+    get:
+      summary: "Return authorized inventory sections across visible cluster registrations"
+      responses:
+        '200':
+          description: "A bounded fleet envelope with items, scopes and partial results. Usage-only access returns aggregate measurements and excludes node names."
   '/clusters':
     get:
       summary: "List visible registrations"
@@ -1932,10 +2198,42 @@ paths:
         '200':
           description: OK
   '/servers/{name}/actions/run':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Run an approved named command on the current server"
+      description: "The server resolves the reviewed command definition and its effects against the effective template. Moderation actions also require their corresponding player permissions."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["id"]
+              properties:
+                id: { type: "string" }
+                params:
+                  type: "object"
+                  additionalProperties: { type: "string" }
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Command acknowledgement"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: ["ok"]
+                properties:
+                  ok: { type: "boolean" }
+                  raw: { type: "string" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/events':
     get:
       responses:
@@ -2092,56 +2390,206 @@ paths:
         '200':
           description: OK
   '/servers/{name}/players':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
+      summary: "Read permitted player counts, roster and moderation options"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Only authorized projections and currently supported controls"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/RosterProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/ban':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Ban a player"
+      description: "Ban-list access and a supported ban effect are required. A target from the current roster also requires roster access. Use an action-specific target reference when available."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Moderation acknowledgement" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/banned':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
+      summary: "Read the authorized ban list"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Redacted player entries"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/PlayerProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/kick':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Kick a current player"
+      description: "Current roster access and a supported kick effect are required. Use an action-specific target reference when available."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Moderation acknowledgement" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/unban':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Unban a player"
+      description: "Ban-list access and a supported unban effect are required. Use an action-specific target reference when available."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Moderation acknowledgement" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/operators':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
-      summary: Read configured Minecraft Java operator identities
-      description: Requires servers:read for the target server; proxies the fixed-path agent reader.
+      summary: "Read the authorized operator list"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
       responses:
-        '200':
-          description: Names and optional UUIDs; empty when ops.json is absent
-        '501':
-          description: Operator list unsupported by the configured game or data root
-        '502':
-          description: Operator list unavailable
+        "200":
+          description: "Redacted player entries"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/PlayerProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/whitelist':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
+      summary: "Read the server allowlist"
+      description: "The entries projection includes an action-specific removal reference when the caller may remove that entry."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "projection"
+          in: "query"
+          schema:
+            type: "string"
+            enum: ["entries"]
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Display names or projected entries"
+          content:
+            "application/json":
+              schema:
+                oneOf:
+                  -
+                    type: "array"
+                    items: { type: "string" }
+                  -
+                    type: "array"
+                    items: { "$ref": "#/components/schemas/PlayerProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/whitelist/add':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Add one allowlist member"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Allowlist change acknowledged" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/whitelist/remove':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Remove one allowlist member"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Allowlist change acknowledged" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/shares/{id}':
     patch:
       summary: Change an active share link's wake permission

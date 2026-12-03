@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -42,18 +43,24 @@ func sftpManagementRoute(method, path string) (cluster string, anyRead bool, req
 	return
 }
 
-func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Handler, rt *access.Runtime, u *auth.User, cluster string, anyRead bool, required []string) {
-	uid, err := rt.Registry.RegistrationUID(r.Context(), cluster)
-	if err != nil {
-		http.NotFound(w, r)
-		return
+// ClusterSFTPPolicy holds the caller's current service-management duties.
+// Workload bindings retain their registration identities for per-row checks.
+type ClusterSFTPPolicy struct {
+	broad    bool
+	primary  map[string]bool
+	workload []auth.WorkloadGrants
+}
+
+// ReadClusterSFTPPolicy loads the authority used by registration discovery and
+// by each endpoint or credential-management request.
+func ReadClusterSFTPPolicy(ctx context.Context, rt *access.Runtime, u *auth.User) (ClusterSFTPPolicy, error) {
+	p := ClusterSFTPPolicy{primary: map[string]bool{}}
+	if u == nil || rt == nil || rt.Store == nil {
+		return p, nil
 	}
-	id := scope.WorkloadIdentity{Cluster: cluster, Namespace: "*", RegistrationUID: uid}
-	keys := map[string]bool{}
-	rows, err := rt.Store.DB.QueryContext(r.Context(), `SELECT u.role,p.permission,r.builtin FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*' JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name WHERE u.id=? AND u.suspended=0`, u.ID)
+	rows, err := rt.Store.DB.QueryContext(ctx, `SELECT u.role,p.permission,r.builtin FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*' JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name WHERE u.id=? AND u.suspended=0`, u.ID)
 	if err != nil {
-		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
-		return
+		return p, err
 	}
 	for rows.Next() {
 		var role, key string
@@ -62,11 +69,10 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 			break
 		}
 		if key == "cluster:manage" || (role == "admin" && builtin != 0 && key == "*") {
-			for _, d := range []string{"sftp:endpoint:read", "sftp:endpoint:edit", "sftp:tokens:read", "sftp:tokens:issue", "sftp:tokens:revoke"} {
-				keys[d] = true
-			}
-		} else if cluster == scope.DefaultCluster {
-			keys[key] = true
+			p.broad = true
+		}
+		if strings.HasPrefix(key, "sftp:") {
+			p.primary[key] = true
 		}
 	}
 	if err == nil {
@@ -74,22 +80,49 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 	}
 	_ = rows.Close()
 	if err != nil {
-		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
+		return p, err
+	}
+	p.workload, err = auth.ReadWorkloadGrants(ctx, rt.Store.DB, u.ID)
+	return p, err
+}
+
+func (p ClusterSFTPPolicy) allows(cluster, uid, key string) bool {
+	if cluster == "" || uid == "" {
+		return false
+	}
+	if p.broad || cluster == scope.DefaultCluster && p.primary[key] {
+		return true
+	}
+	target := scope.WorkloadIdentity{Cluster: cluster, Namespace: "*", RegistrationUID: uid}
+	for _, g := range p.workload {
+		if g.Scope.Covers(target) && slices.Contains(g.Permissions, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanRead reports whether the verified registration exposes either SFTP section.
+func (p ClusterSFTPPolicy) CanRead(cluster, uid string) bool {
+	return p.allows(cluster, uid, "sftp:endpoint:read") || p.allows(cluster, uid, "sftp:tokens:read")
+}
+
+func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Handler, rt *access.Runtime, u *auth.User, cluster string, anyRead bool, required []string) {
+	uid, err := rt.Registry.RegistrationUID(r.Context(), cluster)
+	if err != nil {
+		http.NotFound(w, r)
 		return
 	}
-	assignments, err := auth.ReadWorkloadGrants(r.Context(), rt.Store.DB, u.ID)
+	policy, err := ReadClusterSFTPPolicy(r.Context(), rt, u)
 	if err != nil {
 		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	for _, g := range assignments {
-		if g.Scope.Covers(id) {
-			for _, d := range g.Permissions {
-				keys[d] = true
-			}
-		}
+	keys := map[string]bool{}
+	for _, key := range []string{"sftp:endpoint:read", "sftp:endpoint:edit", "sftp:tokens:read", "sftp:tokens:issue", "sftp:tokens:revoke"} {
+		keys[key] = policy.allows(cluster, uid, key)
 	}
-	if anyRead && !keys["sftp:endpoint:read"] && !keys["sftp:tokens:read"] {
+	if anyRead && !policy.CanRead(cluster, uid) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}

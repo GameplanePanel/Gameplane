@@ -110,6 +110,9 @@ var Catalog = []PermGroup{
 	{Resource: "roles", Label: "Roles", Permissions: []Permission{
 		{Key: "roles:read", Label: "View roles and the permission catalog", Namespaced: false},
 		{Key: "roles:manage", Label: "Create, edit, and delete roles", Namespaced: false},
+		{Key: "roles:create", Label: "Create ordinary panel roles"},
+		{Key: "roles:edit", Label: "Edit ordinary panel roles"},
+		{Key: "roles:delete", Label: "Delete unused ordinary panel roles"},
 	}},
 	{Resource: "bindings", Label: "Scope assignments", Permissions: []Permission{
 		{Key: "bindings:read", Label: "View scope assignments", Namespaced: true},
