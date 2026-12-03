@@ -1,4 +1,5 @@
 import { useModRegistrySave, type RegistryChange } from "@/lib/useModRegistrySave";
+import { ZoneList } from "@/components/dns/ZoneList";
 import { useInstallation } from "@/lib/useInstallation";
 import { Fragment, useState, useEffect, useRef, type ChangeEvent, type ComponentType, type ReactNode, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -90,13 +91,14 @@ import { ModuleSourcesPanel } from "@/components/modules/ModuleSourcesPanel";
 import { defineMessages, type IntlShape } from "react-intl";
 import { useFormat, useOptionalIntl, type FormatApi } from "@/lib/i18n/format";
 import { listedLanguages } from "@/lib/i18n/languages";
+import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 
 type Section =
-  | "general" | "auth" | "backups" | "modules" | "modRegistries" | "notifications"
+  | "general" | "auth" | "backups" | "modules" | "modRegistries" | "dnsZones" | "notifications"
   | "telemetry" | "updates" | "about";
 
 const SECTIONS: readonly Section[] = [
-  "general", "auth", "backups", "modules", "modRegistries", "notifications",
+  "general", "auth", "backups", "modules", "modRegistries", "dnsZones", "notifications",
   "telemetry", "updates", "about",
 ];
 
@@ -110,6 +112,7 @@ function initialSection(): Section {
 }
 
 export function AdminSettingsPage() {
+  const { data: me } = useMe();
   const intl = useOptionalIntl();
   const [section, setSection] = useState<Section>(initialSection);
   const cfg = useConfig();
@@ -135,7 +138,13 @@ export function AdminSettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         {/* /admin is gated on config:manage, so every section is reachable. */}
-        <SettingsNav active={section === "backups" ? undefined : section} onSelect={selectSection} showAdminSections />
+        <SettingsNav
+          active={section === "backups" ? undefined : section}
+          onSelect={selectSection}
+          showAdminSections
+          showThemeSources={can(me, THEMES_MANAGE_PERM)}
+          showDnsZones={can(me, "*")}
+        />
 
         <div className="space-y-6">
           {cfg.isLoading && (
@@ -154,6 +163,7 @@ export function AdminSettingsPage() {
           {section === "backups"                   && <LegacyBackupSettings />}
           {section === "modules"                   && <ModuleSourcesPanel />}
           {cfg.data && section === "modRegistries" && <ModRegistriesSection initial={cfg.data.modRegistries} />}
+          {section === "dnsZones"                  && <ZoneList />}
           {cfg.data && section === "notifications" && <NotificationsSection initial={cfg.data.notifications} />}
           {cfg.data && section === "telemetry"     && <TelemetrySection     initial={cfg.data.telemetry} />}
           {section === "updates"                   && <UpdatesSection />}

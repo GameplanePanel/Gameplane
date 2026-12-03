@@ -51,7 +51,7 @@ Here are a few items to keep in mind:
 - **Multi-cluster access**: Pod stdout/startup logs and PTY attach use the selected Kubernetes API. An [optional private gateway](docs/multicluster-agent-gateway.md), updated operator and UID-aware agents add remote RCON, game log files, files, players, module actions and agent-based mods. The central API still needs direct Kubernetes connectivity. Capture downloads and cleanup require an upgraded gateway and sidecar with persisted file identity. Modpack and ID-list configuration use the selected Kubernetes client.
 - **Idle auto-sleep & wake-on-connect**: Sleeping servers require normal game boot time when waking up. Minecraft Java and Terraria support full protocol handshake parsing to hold client connections while waking; other games use packet heuristics where players reconnect once the server is ready.
 - **Relay Tunnels**: Integrated `frp`, `Tailscale`, and `playit` relays run as supervised sidecar pods. For `playit`, port-forward mappings are managed directly through your playit.gg account.
-- **Production readiness**: Automated release upgrade testing runs on every PR. Disaster-recovery runbooks and fine-tuned workload resource guidance are actively being finalized (see [`docs/roadmap.md`](docs/roadmap.md)).
+- **Production readiness**: Automated release upgrade testing runs on every PR. There is a [disaster recovery runbook](docs/disaster-recovery.md) and a [sizing guide](docs/sizing.md); tested capacity figures for large fleets are still open (see [`docs/roadmap.md`](docs/roadmap.md)).
 
 [`docs/roadmap.md`](docs/roadmap.md) tracks all items leading to a v1 GA release.
 
@@ -83,7 +83,7 @@ are feature-complete for the v1 scope and stabilized for external testing.
 
 ## Features
 
-Gameplane runs game servers as Kubernetes resources and manages them from one dashboard. Operators can create, start, stop, restart, clone, and delete servers, use a live console, edit files in the browser, and view players with kicks and bans where the game supports them. Mods install from 10 registries, restic backups go to S3-compatible storage with one-click restore, and the catalog ships 29 OCI game modules. Networking covers optional relay tunnels (frp, Tailscale, playit.gg) and idle auto-sleep with wake-on-connect, while multi-cluster registration, OIDC SSO, role-based access (admin, operator, viewer), and audit logging round out the platform. Notifications are available, and usage telemetry (daily counts; extended reports add a random install ID and its public key) is on by default for new installs and can be turned off in the Telemetry settings.
+Gameplane runs game servers as Kubernetes resources and manages them from one dashboard. Operators can create, start, stop, restart, clone, and delete servers, use a live console, edit files in the browser, and view players with kicks and bans where the game supports them. Mods install from 10 registries, restic backups go to S3-compatible storage with one-click restore, and the catalog ships 29 OCI game modules. Networking covers optional relay tunnels (frp, Tailscale, playit.gg), optional [DNS publishing](docs/dns.md) of a server's address and SRV records to Cloudflare, OVH, Hetzner, an RFC 2136 server or a zone Gameplane hosts, and idle auto-sleep with wake-on-connect, while multi-cluster registration, OIDC SSO, role-based access (admin, operator, viewer), and audit logging round out the platform. Notifications are available, and usage telemetry (daily counts; extended reports add a random install ID and its public key) is on by default for new installs and can be turned off in the Telemetry settings.
 
 See [FEATURES.md](FEATURES.md) for the full catalog with maturity and defaults.
 
@@ -167,10 +167,13 @@ legacy default for custom deployments. See [storage and recovery](docs/standalon
 | `gp-module/` | Go | Module authoring CLI: scaffold, offline validate, dry-run preview and OCI package. |
 | `netguard/` | Go | SSRF protection layer for outgoing mod downloads and OCI module fetches. |
 | `telemetryschema/` | Go | Shared telemetry report contract (types, strict decoder, official module catalog, report signing) used by the API and `telemetry-receiver`. |
+| `themepkg/` | Go | Shared theme package validator (theme.yaml, tokens and contrast, custom CSS sanitizer, previews, size limits) used by the API and `gp-module`. |
+| `bundlefetch/` | Go | Shared OCI client, cosign verification and git/HTTP/local fetch code (no Kubernetes) used by the operator's module sources and the API's theme sources. |
 | `audit-syslog-bridge/` | Go | Submodule (`GameplanePanel/audit-syslog-bridge`): HTTP-JSON to syslog relay [optional] for audit logging infrastructure. |
 | `telemetry-receiver/` | Go | Collector [optional] for anonymous daily usage reports. |
 | `mcp-server/` | Go | Submodule (`GameplanePanel/mcp`): strictly read-only Model Context Protocol server [optional] for AI tools. |
 | `sftp/` | Go | Submodule (`GameplanePanel/sftp`): optional SFTP endpoint for game server files; every login and file operation goes through the Gameplane API. |
+| `dns/` | Go | Submodule (`GameplanePanel/dns`): optional DNS hub and per-provider DNS record managers that publish server hostnames (spec 046). |
 
 ### Custom Resource Definitions (CRDs)
 
@@ -179,12 +182,15 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 - **`GameTemplate`**: Reusable blueprint for a game (container image, default ports, environment variables, volume layouts, shutdown hooks, and custom admin actions).
 - **`GameServer`**: An active game server instance created from a `GameTemplate` with customized resources, storage, idle auto-sleep settings, networking, relay tunnels, and backup policies.
 - **`Backup`**: A one-shot restic snapshot job targeting S3-compatible storage.
+- **`BackupExport`**: A download of one restic Backup as a `.tar.gz` or `.zip` archive, created by the API and run by the operator's export worker.
 - **`BackupSchedule`**: A recurring cron backup policy attached to a game server.
 - **`Restore`**: A task that restores a backup snapshot into a server data volume.
 - **`Module`**: An installed game bundle managed by the operator to materialize a `GameTemplate`.
 - **`ModuleSource`**: A registered game template repository (OCI registry, Git repository, HTTP server, or local upload).
 - **`Cluster`**: A registered remote Kubernetes cluster target for multi-cluster control plane management.
 - **`NetworkCapture`**: An admin-only packet capture on one game server, run by the capture sidecar.
+- **`DNSZone`**: A cluster-scoped zone Gameplane may publish DNS records into, at a provider or hosted by Gameplane [optional].
+- **`DNSRecordSet`**: The desired DNS records of one owner (a game server, or admin records in a hosted zone) and the state of each [optional].
 
 ## Repository Layout
 
@@ -208,10 +214,13 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 ├── capture-sidecar/      # Optional packet capture sidecar
 ├── netguard/             # SSRF dial-guard library
 ├── telemetryschema/      # Shared telemetry report contract (types, decoder, signing)
+├── themepkg/             # Shared theme package validator (spec 043)
+├── bundlefetch/          # Shared bundle fetching and cosign verification (spec 043)
 ├── audit-syslog-bridge/  # Submodule: optional syslog relay for audit logs
 ├── telemetry-receiver/   # Optional anonymous usage telemetry receiver
 ├── mcp-server/           # Submodule: optional read-only MCP server (GameplanePanel/mcp)
 ├── sftp/                 # Submodule: optional SFTP endpoint for game server files (GameplanePanel/sftp)
+├── dns/                  # Submodule: optional DNS hub and record managers (GameplanePanel/dns)
 ├── charts/gameplane/     # Helm deployment chart
 ├── deploy/kind/          # Local dev environment bootstrap scripts
 ├── deploy/standalone/    # API + dashboard Docker Compose deployment
@@ -255,6 +264,19 @@ add `--set image.tag=edge`. Then seed an admin user and log in — see
 values reference. For address pool configuration (pinning servers to specific
 public IP addresses), see [`docs/networking.md`](docs/networking.md).
 
+Guides for running it:
+
+| Guide | Use it when |
+| --- | --- |
+| [Homelab install](docs/homelab.md) | You want one k3s machine with the panel and a few servers |
+| [Hardened multi-tenant hosting](docs/hardened-multi-tenant.md) | You host servers for people who do not trust each other |
+| [Sizing](docs/sizing.md) | You are choosing node sizes and quotas |
+| [Version compatibility](docs/compatibility.md) | You need to know which Kubernetes, database and component versions go together |
+| [Disaster recovery runbook](docs/disaster-recovery.md) | You are planning backups, or something is lost |
+| [Troubleshooting](docs/troubleshooting.md) | Something does not work |
+
+To report a security problem, see [`SECURITY.md`](SECURITY.md).
+
 All published images, the Helm chart, and official module bundles are signed
 with the project's cosign key ([`cosign.pub`](signing/cosign.pub), also baked into
 the chart for module verification) and recorded in the public Sigstore Rekor
@@ -275,7 +297,7 @@ Ed25519 key and do not have transparency log entries — verify them with
 Requires: Go 1.27+, Node 20+, Docker, kind, kubectl, helm,
 [oras](https://oras.land/docs/installation) (>= 1.2.0).
 
-The game modules and the split components live in separate `GameplanePanel/*` repos, wired in here as submodules: `modules/` (`GameplanePanel/module`) and the component submodules `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/` and `sftp/` (`GameplanePanel/mcp`, `/audit-syslog-bridge`, `/tunnel`, `/capture-sidecar`, `/sftp`). Clone with submodules (or initialize them after):
+The game modules and the split components live in separate `GameplanePanel/*` repos, wired in here as submodules: `modules/` (`GameplanePanel/module`) and the component submodules `mcp-server/`, `audit-syslog-bridge/`, `tunnel/`, `capture-sidecar/`, `sftp/` and `dns/` (`GameplanePanel/mcp`, `/audit-syslog-bridge`, `/tunnel`, `/capture-sidecar`, `/sftp`, `/dns`). Clone with submodules (or initialize them after):
 
 ```sh
 git clone --recurse-submodules <repo-url>

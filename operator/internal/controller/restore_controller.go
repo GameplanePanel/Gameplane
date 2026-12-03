@@ -10,6 +10,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -46,6 +47,15 @@ type RestoreReconciler struct {
 	// DefaultBackupJobBackoffLimit / DefaultBackupJobActiveDeadlineSeconds.
 	JobBackoffLimit          *int32
 	JobActiveDeadlineSeconds int64
+	// PreRestoreRecoveryPoint makes a restore take a restic snapshot of the
+	// target's current data, and wait for it to succeed, before it writes to
+	// the target's volumes: restic restores, and upload restores when the
+	// server or its namespace has a usable repository
+	// (restore_recovery_point.go). Set
+	// from --backup-pre-restore-recovery-point (Helm
+	// backups.preRestoreRecoveryPoint.enabled, default true); false keeps the
+	// earlier flow.
+	PreRestoreRecoveryPoint bool
 	// OperationQuiescer completes an orphaned backup's cleanup before this
 	// restore can acquire the same target. It never quiesces a restore.
 	OperationQuiescer AgentQuiescer
@@ -53,7 +63,7 @@ type RestoreReconciler struct {
 	// upload restore is received and checked on. Empty uses the cluster default
 	// class (spec 041, --backup-upload-staging-storage-class).
 	UploadStagingStorageClass string
-	// AgentImage runs the archive-worker receive and copy subcommands for upload restores.
+	// AgentImage runs upload workers and inspects the installed build for all-data restores.
 	AgentImage string
 	// AgentImagePullPolicy is the pull policy for AgentImage.
 	AgentImagePullPolicy corev1.PullPolicy
@@ -145,6 +155,11 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			return ctrl.Result{}, err
 		}
 		rs.Status.SnapshotID = src.Status.SnapshotID
+		// From here the restore needs only this copy, not the Backup object.
+		rs.Status.Source = restoreSourceOf(&src)
+		if !all {
+			markPrimaryRestoreRuntimeUnknown(&rs)
+		}
 		if src.Spec.Strategy == "volume-snapshot" {
 			// Volume-snapshot restores stand up a brand-new server rather
 			// than suspending and overwriting an existing one, so they skip
@@ -164,8 +179,16 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// (the pin block above only runs once). Volume-snapshot restores never
 	// touch an existing server — they provision a new one seeded from the
 	// CSI snapshot — so they branch off here, before the suspend/Job flow.
+	//
+	// A restic restore that pinned its snapshot reads only its own copy of
+	// the source (status.source) from then on, so deleting, or deleting and
+	// recreating, the Backup can neither cancel nor redirect it. Restores
+	// pinned before status.source existed, and CSI restores, still read the
+	// Backup and fail when it disappears.
 	var src gameplanev1alpha1.Backup
-	if err := r.apiReader().Get(ctx, types.NamespacedName{Name: rs.Spec.BackupRef.Name, Namespace: rs.Namespace}, &src); err != nil {
+	if pinned := restoreSourceFromStatus(&rs); pinned != nil {
+		src = *pinned
+	} else if err := r.apiReader().Get(ctx, types.NamespacedName{Name: rs.Spec.BackupRef.Name, Namespace: rs.Namespace}, &src); err != nil {
 		if apierrors.IsNotFound(err) {
 			return r.fail(ctx, &rs, fmt.Sprintf("source backup %q disappeared", rs.Spec.BackupRef.Name))
 		}
@@ -174,8 +197,15 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// Binding the target does not change the restore strategy. CSI's own
 	// preparation path checks that binding before awaiting startup, repairing
 	// references and enforcing the deadline on every subsequent reconcile.
-	if _, err := recoveryCaptureMode(&src); err != nil {
+	all, err := recoveryCaptureMode(&src)
+	if err != nil {
 		return r.fail(ctx, &rs, err.Error())
+	}
+	if !all && rs.Annotations[restoreFormatAnnotation] != "all-data-v2" && meta.FindStatusCondition(rs.Status.Conditions, "RuntimeCompatible") == nil {
+		markPrimaryRestoreRuntimeUnknown(&rs)
+		if err := r.Status().Update(ctx, &rs); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if rs.Annotations[restoreFormatAnnotation] == "all-data-v2" && src.Spec.Strategy == "volume-snapshot" {
 		return r.fail(ctx, &rs, "recovery mode changed")
@@ -247,6 +277,15 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			gs.Status.Phase != gameplanev1alpha1.GameServerPhaseStopped {
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
+		// Recovery point of the data about to be replaced. It runs before the
+		// stopped check below because its own Job mounts the volume read-only
+		// until it finishes, and a Restore already Running never gets here.
+		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
+			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, &tmpl, resticRecoveryPointSource(&rs, &src))
+			if err != nil || !proceed {
+				return res, err
+			}
+		}
 		stopped, progressed, err := r.restoreTargetStopped(ctx, &gs)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -302,8 +341,15 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+		// It writes as the game's user, so restored files belong to the game again.
+		runAs, err := appliedBackupRunAs(ctx, r.apiReader(), &gs, &tmpl)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, &tmpl, appliedFSGroup)
-		if err := r.GameWorkloadPolicy.placeFirstVolumeConsumer(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec); err != nil {
+		runAs.apply(&job.Spec.Template.Spec)
+		policy := r.GameWorkloadPolicy
+		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 			var rejected workloadPolicyRejection
 			if errors.As(err, &rejected) {
 				return r.fail(ctx, &rs, rejected.Error())
@@ -316,6 +362,12 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
 		if err := controllerutil.SetControllerReference(&rs, job, r.Scheme); err != nil {
 			return ctrl.Result{}, err
+		}
+		if rs.Status.RecoveryPlan == nil {
+			// Legacy workers may write as soon as their Job is created.
+			if err := stampRecoveryDataRevision(ctx, r.Client, r.apiReader(), &gs, restoreGuardAnnotation, restoreIdentityJSON(rs.Name, rs.UID)); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		if err := r.Create(ctx, job); err != nil {
 			if apierrors.IsAlreadyExists(err) {
@@ -422,6 +474,7 @@ func (r *RestoreReconciler) restoreJobFailure(ctx context.Context, job *batchv1.
 }
 
 func (r *RestoreReconciler) fail(ctx context.Context, rs *gameplanev1alpha1.Restore, msg string) (ctrl.Result, error) {
+	msg = withRecoveryPointNote(rs, msg)
 	now := metav1.Now()
 	rs.Status.Phase = gameplanev1alpha1.RestorePhaseFailed
 	rs.Status.Message = msg
@@ -529,6 +582,7 @@ func (r *RestoreReconciler) buildRestorePodSpec(
 	}
 	if rs.Status.RecoveryPlan != nil {
 		recoveryWorkerVolumes(&spec, rs.Status.RecoveryPlan.Volumes, false)
+		addRecoveryBuildReader(&spec, r.AgentImage, r.AgentImagePullPolicy, false)
 		// Restore the archive subtree itself so restic never applies the
 		// archived /volumes ancestor metadata to the read-only container root.
 		// Includes are relative to that subtree; physical PVC paths stay fixed.

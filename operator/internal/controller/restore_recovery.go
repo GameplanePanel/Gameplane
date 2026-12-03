@@ -11,6 +11,7 @@ import (
 	v1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -20,6 +21,13 @@ const captureFormatAnnotation = "backup.gameplane.local/capture-format"
 const restoreFormatAnnotation = "restore.gameplane.local/capture-format"
 const restoreDeadlineAnnotation = "restore.gameplane.local/copy-deadline"
 const restoreAuthorizedAnnotation = "restore.gameplane.local/authorized-worker"
+
+func markPrimaryRestoreRuntimeUnknown(rs *v1.Restore) {
+	rs.Status.Conditions = upsertCondition(rs.Status.Conditions, metav1.Condition{
+		Type: "RuntimeCompatible", Status: metav1.ConditionUnknown, Reason: "PrimaryVolumeCapture",
+		Message: "This primary-volume capture has no verified game image and installed build.", ObservedGeneration: rs.Generation,
+	})
+}
 
 func recoveryCaptureMode(src *v1.Backup) (bool, error) {
 	m := src.Status.CaptureManifest
@@ -47,6 +55,10 @@ func recoveryCaptureMode(src *v1.Backup) (bool, error) {
 }
 
 func (r *RestoreReconciler) preflightRecovery(ctx context.Context, rs *v1.Restore, src *v1.Backup, gs *v1.GameServer) (bool, error) {
+	return r.preflightRecoveryWithBuild(ctx, rs, src, gs, nil)
+}
+
+func (r *RestoreReconciler) preflightRecoveryWithBuild(ctx context.Context, rs *v1.Restore, src *v1.Backup, gs *v1.GameServer, workerBuild *string) (bool, error) {
 	all, err := recoveryCaptureMode(src)
 	if err != nil {
 		return false, err
@@ -72,8 +84,12 @@ func (r *RestoreReconciler) preflightRecovery(ctx context.Context, rs *v1.Restor
 		return false, fmt.Errorf("target template or version differs from capture provenance")
 	}
 	sourceByLogical := map[string]v1.BackupVolumeCoverage{}
+	sourceClaims := map[string]bool{}
 	for _, v := range saved.Volumes {
 		sourceByLogical[v.LogicalName] = v
+		if v.ClaimUID != "" {
+			sourceClaims[v.ClaimUID] = true
+		}
 	}
 	if len(current.Volumes) != len(saved.Volumes) {
 		return false, fmt.Errorf("target recovery volume set differs")
@@ -86,6 +102,9 @@ func (r *RestoreReconciler) preflightRecovery(ctx context.Context, rs *v1.Restor
 		if target.Included && saved.ServerUID == string(gs.UID) && (target.ClaimName != original.ClaimName || target.ClaimUID != original.ClaimUID) {
 			return false, fmt.Errorf("original claim %s was replaced", target.LogicalName)
 		}
+		if target.Included && saved.ServerUID != string(gs.UID) && sourceClaims[target.ClaimUID] {
+			return false, fmt.Errorf("clone target %s reuses a source PVC", target.LogicalName)
+		}
 	}
 	// Excluded rebuildable claims may be created or reconstructed during recovery;
 	// they have no writable target mapping and must not invalidate included roots.
@@ -95,13 +114,19 @@ func (r *RestoreReconciler) preflightRecovery(ctx context.Context, rs *v1.Restor
 		}
 	}
 	candidate := &v1.RestoreRecoveryPlan{AdmittedSuspend: gs.Spec.Suspend, AdmittedIdle: gs.Annotations[IdleAsleepSinceAnnotation], AdmittedGeneration: gs.Generation, BackupUID: string(src.UID), ManifestDigest: recoveryDigest(saved), TargetUID: string(gs.UID), TemplateRevision: current.TemplateRevision, GameVersion: current.GameVersion, Volumes: current.Volumes}
-	if rs.Status.RecoveryPlan != nil {
-		candidate.AdmittedSuspend = rs.Status.RecoveryPlan.AdmittedSuspend
-		candidate.AdmittedIdle = rs.Status.RecoveryPlan.AdmittedIdle
-		candidate.AdmittedGeneration = rs.Status.RecoveryPlan.AdmittedGeneration
-		if !reflect.DeepEqual(candidate, rs.Status.RecoveryPlan) {
+	pinned := rs.Status.RecoveryPlan
+	if pinned != nil {
+		candidate.AdmittedSuspend, candidate.AdmittedIdle, candidate.AdmittedGeneration = pinned.AdmittedSuspend, pinned.AdmittedIdle, pinned.AdmittedGeneration
+		candidate.Runtime, candidate.RuntimeCompatibility = pinned.Runtime, pinned.RuntimeCompatibility
+		if !reflect.DeepEqual(candidate, pinned) {
 			return false, fmt.Errorf("pinned recovery mapping or source manifest changed")
 		}
+	}
+	if err := assessRestoreRuntime(candidate, saved.Runtime, current.Runtime, workerBuild, rs.Annotations[restoreAuthorizedAnnotation] != ""); err != nil {
+		rs.Status.RecoveryPlan = candidate
+		return false, err
+	}
+	if reflect.DeepEqual(candidate, pinned) {
 		return false, nil
 	}
 	rs.Status.RecoveryPlan = candidate
@@ -226,7 +251,38 @@ func (r *RestoreReconciler) authorizeRecoveryRestore(ctx context.Context, rs *v1
 	if err := r.recoveryRestoreWritersDrained(ctx, rs, gs); err != nil {
 		return false, err
 	}
-	if _, err := r.preflightRecovery(ctx, rs, src, gs); err != nil {
+	var build *string
+	if rs.Annotations[restoreAuthorizedAnnotation] != string(worker.UID) {
+		value, err := recoveryWorkerBuild(worker)
+		if err != nil {
+			return false, err
+		}
+		build = &value
+	}
+	// Re-read the selected destination and snapshot at the point of the grant.
+	// The pinned plan includes both object UIDs and the capture manifest digest.
+	// A restore with a pinned source (status.source) never re-reads the
+	// Backup: src is reset to that copy, so a deleted, deleting or recreated
+	// Backup does not stop it (its snapshot is not forgotten while a restore
+	// pins it, and the copy carries no deletion timestamp).
+	if pinned := restoreSourceFromStatus(rs); pinned != nil {
+		*src = *pinned
+	} else if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(src), src); err != nil {
+		return false, err
+	}
+	if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(gs), gs); err != nil {
+		return false, err
+	}
+	if !gs.DeletionTimestamp.IsZero() || !src.DeletionTimestamp.IsZero() {
+		return false, fmt.Errorf("restore target or capture is being deleted")
+	}
+	if _, err := r.preflightRecoveryWithBuild(ctx, rs, src, gs, build); err != nil {
+		return false, err
+	}
+	if err := stampRecoveryDataRevision(ctx, r.Client, r.apiReader(), gs, restoreGuardAnnotation, restoreIdentityJSON(rs.Name, rs.UID)); err != nil {
+		if apierrors.IsConflict(err) {
+			return false, nil
+		}
 		return false, err
 	}
 	rs.Annotations[restoreAuthorizedAnnotation] = string(worker.UID)

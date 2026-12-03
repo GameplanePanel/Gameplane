@@ -12,7 +12,10 @@ what they could already reach in the dashboard.
 
 ## Turn it on
 
-SFTP is controlled by Helm values. Enable it with `helm upgrade --reuse-values`:
+These examples use the same checkout that installed the release.
+`--reuse-values` keeps its image registry and tag. When upgrading the checkout,
+supply the [new build's tag](install.md#install-from-a-source-checkout).
+Enable SFTP with Helm:
 
 ```sh
 helm upgrade gameplane charts/gameplane --reuse-values \
@@ -45,7 +48,8 @@ Other values:
   send, through SFTP and the dashboard. It accepts Kubernetes quantities
   (`Ki`, `Mi`, `Gi`, `Ti`, `K`, `M`, `G`, `T`) or a plain byte count. Uploads
   stream to the game's storage, and the agent refuses a file that would not fit
-  in the free space.
+  in the free space while leaving 64 MiB free (a best-effort safeguard; see
+  [security](security.md)).
 
 The chart also creates a Secret named `gameplane-sftp-host-key` with the SSH
 host key. It is created once and kept when you uninstall, so clients do not
@@ -119,6 +123,12 @@ with a new key.
 
 WinSCP and FileZilla upload to a temporary `*.filepart` name and rename the
 file when it is complete. That works.
+
+If the connection drops during an upload, nothing is saved and an existing
+file keeps its old content. Stopping an upload with Ctrl-C in the OpenSSH
+`sftp` command is different: the client closes the file normally, and the
+server cannot tell that from a finished upload, so the part already sent is
+saved. Send the file again with `put`.
 
 ## Usernames and what you see
 
@@ -212,8 +222,8 @@ is not woken up by browsing its files.
 
 - The first `ls` may take up to a minute while the pod starts. If the pod does
   not come up in time, the request fails and you can retry.
-- If you start the server while files are open, the SFTP session reports that
-  the server is starting. The game starts after the file-only pod is removed.
+- If you start the server while files are open, file operations fail with
+  "server not available, try again" until the game is up. The game starts after the file-only pod is removed.
 - The file-only pod is removed after `operator.filesIdleTimeout` (default
   `10m`) without file access.
 

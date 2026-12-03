@@ -21,6 +21,7 @@ import { AppShell } from "@/components/ui/AppShell";
 import { Sidebar, type SidebarNavGroup } from "@/components/ui/Sidebar";
 import { TopBar } from "@/components/ui/TopBar";
 import { Breadcrumbs, buildCrumbs } from "@/components/ui/Breadcrumbs";
+import { dnsZoneQuery } from "@/components/dns/model";
 import { GlobalSearch } from "@/components/ui/GlobalSearch";
 import { NotificationsPanel } from "@/components/ui/NotificationsPanel";
 import { AppLoadingSkeleton } from "@/components/ui/AppLoadingSkeleton";
@@ -30,13 +31,18 @@ import {
   applyThemePreferences,
   DEFAULT_THEME_PREFERENCES,
   isSafeModeActive,
+  markSafeModeActiveInMemory,
+  readThemePreferences,
   SAFE_MODE_SESSION_KEY,
   unmountCustomCssOverlay,
   useThemePreferences,
 } from "@/lib/useThemePreferences";
+import { exitThemePreview } from "@/lib/useThemePreview";
 import { SafeModeBanner } from "@/components/ui/SafeModeBanner";
+import { ThemePreviewBanner } from "@/components/ThemePreviewBanner";
 import { TelemetryNotice } from "@/components/ui/TelemetryNotice";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { appURL } from "@/lib/appURL";
 
 // The localStorage key the theme boot script in index.html reads before
 // React mounts — must stay in sync (see index.html and theme-tokens.md).
@@ -99,6 +105,12 @@ export function AppLayout() {
   const canViewInventory = registry?.items.some((item) => item.canViewInventory === true) === true;
   const canManageInfrastructure = can(me, "cluster:manage") || (registry?.items.length ?? 0) > 0;
   const { pathname, search } = useLocation();
+  // DNS zone detail (/admin/dns-zones/<object>): the leaf crumb is the zone's
+  // domain (design 440032010-9551), not the object name in the URL. The page
+  // fetches the zone; this observer only reads the same cache entry.
+  const dnsZoneName = /^\/admin\/dns-zones\/([^/]+)\/?$/.exec(pathname)?.[1] ?? "";
+  const dnsZoneCluster = typeof search?.cluster === "string" && search.cluster !== "" ? search.cluster : "local";
+  const { data: dnsZone } = useQuery({ ...dnsZoneQuery(dnsZoneName, dnsZoneCluster), enabled: false });
   const matches = useMatches();
   const navigate = useNavigate();
   const [theme, setTheme, isCustomColorsActive] = useAppearance(me);
@@ -115,7 +127,7 @@ export function AppLayout() {
 
   useEffect(() => {
     if (error instanceof APIError && error.status === 401) {
-      location.assign("/login");
+      location.assign(appURL("/login"));
     }
   }, [error]);
 
@@ -129,7 +141,9 @@ export function AppLayout() {
       try {
         window.sessionStorage.setItem(SAFE_MODE_SESSION_KEY, "1");
       } catch {
-        // sessionStorage blocked — safe mode still applies for this view.
+        // sessionStorage blocked: keep safe mode in memory for this page load,
+        // so the theme renderer and the preview guard see it too.
+        markSafeModeActiveInMemory();
       }
       setSafeMode(true);
     };
@@ -137,11 +151,16 @@ export function AppLayout() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Suspension is overlay-only: unmountCustomCssOverlay flips
-  // data-custom-css="off" and removes the mounted <style> element — the
-  // stored stylesheet in preferences/localStorage is never deleted.
+  // Safe mode ends any theme preview, re-applies the saved preferences (an
+  // installed theme then renders Modern Pink) and unmounts the custom CSS
+  // overlay: unmountCustomCssOverlay flips data-custom-css="off" and removes
+  // the mounted <style> element. Stored preferences, the stored stylesheet
+  // and localStorage are never deleted.
   useEffect(() => {
-    if (safeMode) unmountCustomCssOverlay();
+    if (!safeMode) return;
+    exitThemePreview();
+    applyThemePreferences(readThemePreferences());
+    unmountCustomCssOverlay();
   }, [safeMode]);
 
   // The custom CSS overlay is authenticated-only surface: unmount it when
@@ -154,7 +173,7 @@ export function AppLayout() {
   const onLogout = async () => {
     unmountCustomCssOverlay();
     await Auth.logout().catch(() => {});
-    location.assign("/login");
+    location.assign(appURL("/login"));
   };
 
   // Sidebar is deliberately router-free (its tests mock the router module),
@@ -205,9 +224,10 @@ export function AppLayout() {
   // The splat route under this layout (see router/tree.tsx) is the 404 page;
   // its crumb is fixed instead of echoing the unknown URL segments.
   const onNotFound = matches.some((m) => m.routeId.endsWith("$"));
+  const crumbLabels = dnsZoneName && dnsZone ? { [`/admin/dns-zones/${dnsZoneName}`]: dnsZone.zone } : undefined;
   const crumbs = onNotFound
     ? [{ label: "gameplane", to: "/" }, { label: intl.formatMessage({ id: "web.components.app_layout.page_not_found", defaultMessage: "Page not found", description: "Breadcrumb for the 404 page" }) }]
-    : buildCrumbs(pathname, intl, search?.tab);
+    : buildCrumbs(pathname, intl, search?.tab, crumbLabels);
   // Extract the last breadcrumb label as the mobile title
   const mobileTitle = crumbs.length > 0 ? crumbs[crumbs.length - 1].label : "";
   const centralManagement = ["/users", "/admin", "/settings", ...(installation.data?.standalone === false ? ["/modules"] : [])].some(
@@ -216,6 +236,8 @@ export function AppLayout() {
 
   return (
     <>
+      {/* Theme preview banner (spec 043): shown only while a theme is previewed. */}
+      <ThemePreviewBanner />
       {/* Safe-mode banner: sticky at the top of the viewport so it stays
           reachable while recovering from broken custom CSS. Dismiss only
           hides it — safe mode remains active for the session. */}

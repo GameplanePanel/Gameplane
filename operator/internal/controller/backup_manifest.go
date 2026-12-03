@@ -23,7 +23,11 @@ func (r *BackupReconciler) captureWorker(ctx context.Context, b *gameplanev1alph
 	if b.Spec.Strategy == "volume-snapshot" {
 		worker = &snapshotv1.VolumeSnapshot{}
 	}
-	if err := r.backupAPIReader().Get(ctx, client.ObjectKeyFromObject(b), worker); err != nil {
+	key := client.ObjectKeyFromObject(b)
+	if _, isJob := worker.(*batchv1.Job); isJob {
+		key = backupJobKey(b)
+	}
+	if err := r.backupAPIReader().Get(ctx, key, worker); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
 	if !metav1.IsControlledBy(worker, b) {
@@ -40,9 +44,16 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 	}
 	reader := r.backupAPIReader()
 	if b.Spec.VolumePolicy == "all-data" {
-		manifest, err := recoveryLayout(ctx, reader, gs)
+		manifest, err := captureRecoveryLayout(ctx, reader, gs)
 		if err != nil {
 			return err
+		}
+		op, _, err := lifecycleOwner(gs)
+		if err != nil {
+			return err
+		}
+		if op.Kind == "Backup" && op.UID == b.UID && op.StoppedBackup != nil && op.StoppedBackup.Runtime != nil {
+			manifest.Runtime = op.StoppedBackup.Runtime.DeepCopy()
 		}
 		now := metav1.Now()
 		manifest.RecordedAt = &now
@@ -95,6 +106,7 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 		}
 	}
 	tmpl, err := effectiveGameTemplate(ctx, reader, gs)
+	templateFound := err == nil
 	if err != nil && (gs.Annotations[effectiveTemplateAnnotation] != "" || !apierrors.IsNotFound(err)) {
 		return err
 	}
@@ -156,6 +168,9 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 	if manifest.Strategy == "" {
 		manifest.Strategy = "restic-snapshot"
 	}
+	if templateFound {
+		recordCaptureProvenance(manifest, gs, tmpl)
+	}
 	for _, volume := range volumes {
 		sort.Strings(volume.MountPaths)
 		manifest.Volumes = append(manifest.Volumes, *volume)
@@ -163,6 +178,23 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 	sort.Slice(manifest.Volumes, func(i, j int) bool { return manifest.Volumes[i].ClaimName < manifest.Volumes[j].ClaimName })
 	b.Status.CaptureManifest = manifest
 	return r.Status().Update(ctx, b)
+}
+
+// recordCaptureProvenance stamps the template name, its revision and the game
+// version the server ran at capture on a primary-volume manifest, the same
+// provenance an all-data capture records (readRecoveryLayout). A downloaded
+// archive carries them in gameplane-backup.json (spec 041 FR-004), so an
+// upload can name the game version and warn about an older one (FR-013).
+// They never mark the manifest as all-data: that needs format version 2.
+func recordCaptureProvenance(m *gameplanev1alpha1.BackupCaptureManifest, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) {
+	m.TemplateName = tmpl.Name
+	if _, revision, err := templateSnapshot(tmpl); err == nil {
+		m.TemplateRevision = revision
+	}
+	m.GameVersion = gs.Spec.Version
+	if ver, err := resolveVersion(gs, tmpl); err == nil && ver != nil {
+		m.GameVersion = ver.ID
+	}
 }
 
 func backupQuiesceOutcome(b *gameplanev1alpha1.Backup) string {

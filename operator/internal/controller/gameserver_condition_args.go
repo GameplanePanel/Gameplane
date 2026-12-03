@@ -64,7 +64,7 @@ func conditionArgsFor(gs *gameplanev1alpha1.GameServer, cond *metav1.Condition, 
 	}
 	switch cond.Type {
 	case "Ready":
-		if cond.Reason == "Failed" {
+		if cond.Reason == "Failed" || cond.Reason == "DataClaimNotOwned" {
 			return map[string]string{"detail": cond.Message}
 		}
 	case gameplanev1alpha1.GameServerConditionAddressAssignment:

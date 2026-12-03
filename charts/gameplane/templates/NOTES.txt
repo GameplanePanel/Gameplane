@@ -4,11 +4,25 @@
   persistence and dashboard blocks are absent.
 */ -}}
 {{- $r := .Values.api.telemetry.receiver }}
+{{- if include "gameplane.sourceEdge" . }}
+
+No image.tag set, using edge. These images track current master. For a
+release tag or older checkout, set image.tag to the matching build.
+{{- end }}
 {{- if and (eq (include "gameplane.operatorEnabled" .) "true") (gt (int .Values.operator.replicas) 1) (not .Values.operator.leaderElect) }}
 
 Operator leader election is enabled automatically because operator.replicas is
 greater than one. The saved leaderElect=false value remains compatible with
 upgrades; all operator replicas coordinate through the leader-election Lease.
+{{- end }}
+{{- $np := .Values.networkPolicies | default dict }}
+{{- if not (and $np.enabled $np.strict $np.tenantIsolation) }}
+
+Network profile: compatibility (networkPolicies.strict and/or
+tenantIsolation are off). This suits one admin who owns the cluster and
+every game server on it. Tenants that do not trust each other need the
+hardened hosting profile: see "Hardened hosting profile" in docs/security.md
+and charts/gameplane/examples/hardened-hosting-values.yaml.
 {{- end }}
 {{- if .Values.serviceMonitors.enabled }}
 

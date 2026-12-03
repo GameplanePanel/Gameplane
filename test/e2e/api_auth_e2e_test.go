@@ -785,6 +785,7 @@ func oidcHelmLogin(t *testing.T, apiBase, idpBase, sub, email string, groups []s
 		Jar:           newInsecureCookieJar(),
 		Timeout:       30 * time.Second,
 		CheckRedirect: oidcNoRedirect,
+		Transport:     fixtureTLSTransport(t),
 	}
 
 	// 1. GET /auth/oidc/helm/start — the API sets state/nonce cookies
@@ -886,7 +887,7 @@ func oidcHelmPorts(t *testing.T) (apiBase, idpBase string) {
 	t.Cleanup(apiStop)
 	idpPort, idpStop := envInstance.PortForward(t, "gameplane-system", "svc/gameplane-test-fakeoidc", 8080)
 	t.Cleanup(idpStop)
-	return fmt.Sprintf("http://127.0.0.1:%d", apiPort), fmt.Sprintf("http://127.0.0.1:%d", idpPort)
+	return fmt.Sprintf("http://127.0.0.1:%d", apiPort), fmt.Sprintf("https://127.0.0.1:%d", idpPort)
 }
 
 // TestAPI_OIDCHelmSeeded_AdminOnFirstLogin covers T049 scenario (a): a

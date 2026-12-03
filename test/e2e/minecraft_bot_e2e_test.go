@@ -310,10 +310,12 @@ spec:
 	}
 	// Admission configuration propagates asynchronously. Prove that the
 	// barrier is active before the real Backup can start on a fast cluster.
+	// Use the controller's identity for its reserved worker annotation.
 	probe := backup.DeepCopy()
 	probe.SetAnnotations(map[string]string{"backup.gameplane.local/authorized-worker": "dry-run"})
+	operatorBackups := operatorDynamicClient(t).Resource(backupGVR).Namespace(backup.GetNamespace())
 	envInstance.Eventually(t, time.Minute, func() (bool, string) {
-		_, err := envInstance.Dyn.Resource(backupGVR).Namespace(backup.GetNamespace()).Create(t.Context(), probe, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		_, err := operatorBackups.Create(t.Context(), probe, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 		return err != nil && strings.Contains(err.Error(), denial), fmt.Sprint(err)
 	})
 	return release

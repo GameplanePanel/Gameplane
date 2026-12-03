@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/gp-module/internal/common"
 	"github.com/GameplanePanel/gameplane/i18n/pack"
 	"gopkg.in/yaml.v3"
 )
@@ -170,11 +172,24 @@ func CreateArchiveFromFiles(files map[string][]byte, limits PackageLimits) ([]by
 	return buf.Bytes(), warnings, nil
 }
 
+// standardModuleFiles is the top-level file set a module bundle carries. It
+// matches the layers PushOCI pushes, so the .tar.gz export and the OCI push
+// ship the same files. Anything else in the directory (dotfiles, editor
+// backups, earlier bundles) is left out.
+var standardModuleFiles = []string{"module.yaml", "template.yaml", "README.md", "icon.png"}
+
 // CreateArchiveFromDir reads module files from a directory and compresses them into a .tar.gz archive.
+// Only the standard module files and the locales are included, as in an OCI push.
 func CreateArchiveFromDir(dirPath string, limits PackageLimits) ([]byte, []PackageWarning, error) {
-	files, err := ReadModuleFiles(dirPath)
+	dirFiles, err := ReadModuleFiles(dirPath)
 	if err != nil {
 		return nil, nil, err
+	}
+	files := make(map[string][]byte, len(standardModuleFiles))
+	for _, name := range standardModuleFiles {
+		if data, ok := dirFiles[name]; ok {
+			files[name] = data
+		}
 	}
 	// Translations travel in the archive at the same relative path an OCI
 	// bundle uses as layer title: locales/<tag>.json (en.json is not shipped).
@@ -298,6 +313,20 @@ func localeLayerArgs(locales map[string][]byte) []string {
 	return args
 }
 
+// RunOras runs the oras CLI in dir with args and streams its output to the
+// terminal. Theme pushes (gp-module/internal/theme) use it too, so every oras
+// invocation in gp-module lives in this file.
+func RunOras(ctx context.Context, dir string, args ...string) error {
+	cmd := exec.CommandContext(ctx, "oras", args...)
+	cmd.Dir = dir
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+// ociTagRegex is the tag grammar of the OCI distribution specification.
+var ociTagRegex = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+
 // PushOCI packages and pushes a module directory to an OCI registry using ORAS.
 func PushOCI(opts PackageOptions) ([]PackageWarning, error) {
 	files, err := ReadModuleFiles(opts.ModuleDir)
@@ -359,6 +388,14 @@ func PushOCI(opts PackageOptions) ([]PackageWarning, error) {
 	}
 	if tag == "" {
 		return nil, fmt.Errorf("module.yaml is missing version and no --tag was provided")
+	}
+	// Both values become part of the pushed reference: a name or tag holding
+	// "/", ":" or "@" would push to another repository of the registry.
+	if err := common.ValidateModuleName(modName); err != nil {
+		return nil, fmt.Errorf("module.yaml name: %w", err)
+	}
+	if !ociTagRegex.MatchString(tag) {
+		return nil, fmt.Errorf("tag %q is not a valid OCI tag (letters, digits, '_', '.' and '-', at most 128 characters, not starting with '.' or '-')", tag)
 	}
 
 	if _, err := exec.LookPath("oras"); err != nil {

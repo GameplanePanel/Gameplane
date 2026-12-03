@@ -1,5 +1,5 @@
 import {
-  RootRoute, Route, Outlet,
+  Navigate, RootRoute, Route, Outlet, useSearch,
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
@@ -16,12 +16,17 @@ import { ClustersPage } from "@/routes/Clusters";
 import { UsersPage } from "@/routes/Users";
 import { AdminSettingsPage } from "@/routes/AdminSettings";
 import { ThemeSettingsPage } from "@/routes/ThemeSettings";
+import { ThemeCatalogPage } from "@/routes/ThemeCatalog";
+import { ThemeDetailPage } from "@/routes/ThemeDetail";
+import { ThemeSourcesPage } from "@/routes/ThemeSources";
+import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { ProfileSftpPage } from "@/routes/ProfileSftp";
 import { McpTokensPage } from "@/routes/McpTokens";
 import { CreateServerWizard } from "@/routes/CreateServer";
 import { BackupsPage } from "@/routes/Backups";
 import { AuditLogPage } from "@/routes/AuditLog";
 import { AdminLogsPage } from "@/routes/AdminLogs";
+import { DnsZoneDetailPage } from "@/routes/DnsZoneDetail";
 import { NotFoundPage } from "@/routes/NotFound";
 
 const rootRoute = new RootRoute({ component: Outlet });
@@ -164,6 +169,30 @@ const themeSettingsRoute = new Route({
   component: ThemeSettingsPage,
 });
 
+// Theme marketplace (spec 043). Catalog and detail are per-user (any signed-in
+// user); theme sources are admin pages gated by themes:manage.
+const themeCatalogRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/settings/theme/catalog",
+  component: ThemeCatalogPage,
+});
+
+const themeDetailRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/settings/theme/catalog/$id",
+  component: ThemeDetailPage,
+});
+
+const themeSourcesRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/settings/theme-sources",
+  component: () => (
+    <RequirePermission perm={THEMES_MANAGE_PERM}>
+      <ThemeSourcesPage />
+    </RequirePermission>
+  ),
+});
+
 // Personal SFTP credentials (spec 040): every signed-in user manages their own
 // keys and password, so no RequirePermission gate, same as /settings/theme.
 const profileSftpRoute = new Route({
@@ -202,6 +231,36 @@ const adminLogsRoute = new Route({
   ),
 });
 
+// DNS zones (spec 046). The list is the "DNS zones" section of /admin; this
+// path only exists so the breadcrumb above a zone leads back to it.
+const dnsZonesRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/admin/dns-zones",
+  component: () => <Navigate to="/admin" search={{ section: "dnsZones" }} replace />,
+});
+
+// One zone's detail page. $name is the DNSZone object name; the cluster it
+// lives in rides in ?cluster= (none means the local cluster). The API guards
+// every /dns route with the admin wildcard permission ("*") on the cluster it
+// is asked about, so the page gates on the same permission on that cluster.
+function DnsZoneDetailGate() {
+  const { cluster = "local" } = useSearch({ from: "/app-layout/admin/dns-zones/$name" });
+  return (
+    <RequirePermission perm="*" cluster={cluster}>
+      <DnsZoneDetailPage />
+    </RequirePermission>
+  );
+}
+
+const dnsZoneDetailRoute = new Route({
+  getParentRoute: () => appLayoutRoute,
+  path: "/admin/dns-zones/$name",
+  validateSearch: (search: Record<string, unknown>): { cluster?: string } => ({
+    cluster: typeof search.cluster === "string" && search.cluster !== "" ? search.cluster : undefined,
+  }),
+  component: DnsZoneDetailGate,
+});
+
 const backupsRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/backups",
@@ -238,10 +297,15 @@ export const routeTree = rootRoute.addChildren([
     usersRoute,
     adminRoute,
     themeSettingsRoute,
+    themeCatalogRoute,
+    themeDetailRoute,
+    themeSourcesRoute,
     profileSftpRoute,
     mcpTokensRoute,
     auditLogRoute,
     adminLogsRoute,
+    dnsZonesRoute,
+    dnsZoneDetailRoute,
     backupsRoute,
     notFoundRoute,
   ]),

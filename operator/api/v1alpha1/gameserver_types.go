@@ -56,6 +56,13 @@ const (
 	// Applied; False with Reason BackingUp, Applying or BackupFailed
 	// otherwise. Absent while the server has never had a managed modpack.
 	GameServerConditionModpackReady = "ModpackReady"
+
+	// GameServerConditionDNSPublished reports whether every DNS record this
+	// server should have is published (spec 046): True with Reason
+	// "Published" once each desired record is Published or Present; False with
+	// Reason "Pending" or "NotPublished" otherwise. Absent when DNS is not
+	// enabled in the cluster or the server has no records to publish.
+	GameServerConditionDNSPublished = "DNSPublished"
 )
 
 // Modpack annotations on a GameServer.
@@ -617,6 +624,46 @@ type GameServerNetworking struct {
 	// composes with idle auto-sleep and wake-on-connect.
 	// +optional
 	Tunnel *GameServerTunnel `json:"tunnel,omitempty"`
+
+	// DNS controls the DNS records Gameplane publishes for this server
+	// (spec 046). Records are only published when a DNSZone matches the
+	// effective hostname and the cluster runs the DNS hub.
+	// +optional
+	DNS *GameServerDNS `json:"dns,omitempty"`
+}
+
+// GameServerDNS controls DNS publication for one GameServer.
+type GameServerDNS struct {
+	// Publish controls whether Gameplane writes this server's records. Nil
+	// means true.
+	// +kubebuilder:default=true
+	// +optional
+	Publish *bool `json:"publish,omitempty"`
+
+	// PublicMappings gives the public address and port of a template port
+	// when a router or edge forwards traffic to the server. A mapping wins
+	// over the address the operator would otherwise derive for that port.
+	// At most one mapping per port.
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=map
+	// +listMapKey=port
+	// +optional
+	PublicMappings []DNSPublicMapping `json:"publicMappings,omitempty"`
+}
+
+// DNSPublicMapping maps one template port to a public address and port.
+type DNSPublicMapping struct {
+	// Port is the name of a template port (spec.ports[].name).
+	// +kubebuilder:validation:MinLength=1
+	Port string `json:"port"`
+	// Address is the public IP address or host name forwarded to the server.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Address string `json:"address"`
+	// PublicPort is the public port forwarded to the server.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	PublicPort int32 `json:"publicPort"`
 }
 
 // PortOverride pins or remaps one of the template's declared ports.
@@ -796,8 +843,23 @@ type TemplateRevisionStatus struct {
 	Running string `json:"running,omitempty"`
 }
 
+// ObservedGameImage retains the last game process's image after its Pod is removed.
+type ObservedGameImage struct {
+	WorkloadUID string `json:"workloadUID"`
+	PodUID      string `json:"podUID"`
+	ClaimUID    string `json:"claimUID"`
+	Image       string `json:"image"`
+	ImageID     string `json:"imageID"`
+	// DataRevision identifies the last in-place restore or wipe before this game ran.
+	// +optional
+	DataRevision string `json:"dataRevision,omitempty"`
+}
+
 // GameServerStatus is the observed state of a GameServer.
 type GameServerStatus struct {
+	// LastGameImage binds the last observed writer to its workload and primary claim.
+	// +optional
+	LastGameImage *ObservedGameImage `json:"lastGameImage,omitempty"`
 	// TemplateRevision is a read model; operator-owned annotations and immutable
 	// ConfigMaps retain admission state across status resets and leader changes.
 	// +optional
@@ -870,6 +932,21 @@ type GameServerStatus struct {
 	// Missing-download files are not stored here; the API reads them live.
 	// +optional
 	Modpack *GameServerModpackStatus `json:"modpack,omitempty"`
+
+	// DNS reports the published DNS records of this server (spec 046).
+	// +optional
+	DNS *GameServerDNSStatus `json:"dns,omitempty"`
+}
+
+// GameServerDNSStatus is the observed DNS publication state of a GameServer.
+type GameServerDNSStatus struct {
+	// Reason explains why nothing (or not everything) is published.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// Records mirrors the owning DNSRecordSet's per-record status.
+	// +optional
+	Records []DNSRecordStatus `json:"records,omitempty"`
 }
 
 // GameServerSecurityStatus is the reconciler's read model of spec.security.
@@ -1040,6 +1117,11 @@ type AgentStatus struct {
 	// +optional
 	LastHeartbeat *metav1.Time `json:"lastHeartbeat,omitempty"`
 
+	// PlayerQuery identifies the latest successful module-declared A2S or
+	// RCON player-list query. An unsuccessful query clears the observation.
+	// +optional
+	PlayerQuery *PlayerQueryObservation `json:"playerQuery,omitempty"`
+
 	// PlayersOnline is the count reported by the game protocol (RCON /
 	// server query). Null (absent) means "unknown" — the game exposes no
 	// player source, or the query failed. Consumers must not treat unknown
@@ -1090,6 +1172,15 @@ type AgentStatus struct {
 	// nil means "unknown".
 	// +optional
 	DiskTotalBytes *int64 `json:"diskTotalBytes,omitempty"`
+}
+
+// PlayerQueryObservation ties a native query to the Pod that answered it.
+type PlayerQueryObservation struct {
+	// PodUID identifies the reporting game Pod across ordinal-zero replacements.
+	PodUID string `json:"podUID"`
+	// ObservedAt is when the query began, so a slow reply cannot qualify a
+	// game container that restarted while the request was in flight.
+	ObservedAt metav1.Time `json:"observedAt"`
 }
 
 // +kubebuilder:object:root=true

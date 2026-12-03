@@ -38,11 +38,23 @@ image:
   # release workflow. The release matches this default; override only to pin a
   # mirror or fork.
   registry: ghcr.io/gameplanepanel/gameplane
-  # Empty tag => the chart's appVersion (so chart vX pulls images vX). Set to a
-  # channel like "edge" to track the rolling images published on every master push.
+  # An empty tag uses edge for source checkouts and appVersion for packaged
+  # releases. Pin the matching image tag for a release tag or older checkout.
   tag: ""
+  # Images selected by the source checkout's edge fallback always pull on start.
   pullPolicy: IfNotPresent
   pullSecrets: []
+  # Optional digest per first-party image, keyed by image name (operator, api,
+  # web, agent, sentinel, sftp, mcp-server, capture-sidecar, audit-syslog-bridge,
+  # telemetry-receiver, tunnel-frp, tunnel-tailscale, tunnel-playit, dns-hub, dns-manager). A listed
+  # image is referenced as {registry}/{name}@{digest} instead of by tag, so a
+  # moved or re-pushed tag cannot change what runs. Each release publishes a
+  # ready-made image-digests.yaml with every digest (pass it with -f). A full
+  # image override such as operator.agentImage wins over its entry here.
+  # Example:
+  #   digests:
+  #     operator: sha256:0123...   (64 hex characters)
+  digests: {}
 
 # CRD lifecycle. The chart installs and updates its CRDs with a hook Job that
 # runs `kubectl apply --server-side` over crd-manifests/ on pre-INSTALL and
@@ -118,7 +130,8 @@ operator:
   # Disabling it with one replica selects Recreate to prevent overlapping writers.
   leaderElect: true
   # Size for the smallest available startup CPU, memory and I/O headroom
-  # following a worker loss. Zero preserves unlimited native idle wake.
+  # following a worker loss. With a positive limit, each waking game needs
+  # a game readiness probe or a declared A2S/RCON player query. Zero is unlimited.
   wakeStartLimit: 0
   resources:
     requests: { cpu: 100m, memory: 64Mi }
@@ -196,10 +209,12 @@ operator:
     frp: ""   # defaults to {image.registry}/tunnel-frp:{image.tag}
     tailscale: ""   # defaults to {image.registry}/tunnel-tailscale:{image.tag}
     playit: ""   # defaults to {image.registry}/tunnel-playit:{image.tag}
-  # Registry hosts or host/path prefixes (e.g. ghcr.io, docker.io/itzg) a
-  # GameServer spec.image override may pull from. Empty (default) leaves the
-  # admin-only override unrestricted; template and version images are
-  # module-controlled and never checked.
+  # Registry hosts or host/path prefixes (e.g. ghcr.io, docker.io/itzg) the
+  # game and agent images of a GameServer may pull from: the spec.image
+  # override, the GameTemplate image, the selected version image and a
+  # template agent image. List the registries your modules use as well. Empty
+  # (default) leaves them unrestricted. Operator-configured images (default
+  # agent, config-init, sentinel, tunnel) are never checked.
   allowedImageRegistries: []
   # Images the operator injects into game/backup pods. Retag these to a
   # private registry mirror for air-gapped installs (Docker Hub blocked).
@@ -324,14 +339,26 @@ api:
   # audit_events table doesn't grow unbounded on long-lived installs.
   audit:
     retentionDays: 0
+    # When true, retentionDays never deletes an event the webhook below has
+    # not delivered yet, however old: a long receiver outage grows the audit
+    # table instead of losing events (counted as "retained", not "dropped").
+    # For installs whose compliance rules require every event to reach the
+    # receiver. No effect without webhook.url or syslogBridge.
+    retentionKeepUndelivered: false
     # When true, the API also emits each audit event as a structured JSON
     # line on stdout, so a cluster log aggregator (Loki/ELK/CloudWatch) can
     # capture the audit trail as an external sink. Events always land in the
     # database regardless; this just mirrors them to the log pipeline.
     stdout: false
     # Outbound webhook push sink. When url is set, the API POSTs each audit
-    # event as JSON to it (best-effort, non-blocking — events always land in
-    # the database regardless). Point it at any HTTP/JSON receiver: a log
+    # event as JSON to it, in order, and retries until the receiver accepts
+    # it: an outage or an API restart delays events, it does not lose them.
+    # Delivery never blocks a request. An event can arrive twice after a
+    # restart, so each one carries its row "id" and "hash" (also sent as the
+    # Idempotency-Key header) for the receiver to drop repeats. Events removed
+    # by api.audit.retentionDays before the receiver came back are counted as
+    # dropped. The url must be https:// (http fails the render; for a private
+    # CA set api.trustedCA.configMapName). Point it at any HTTPS/JSON receiver: a log
     # aggregator (Loki push, Splunk HEC, Vector), a SIEM, or the bundled
     # audit-syslog bridge (see syslogBridge below).
     webhook:
@@ -387,7 +414,10 @@ api:
       bucket: ""          # S3 bucket name (required when endpoint is set)
       prefix: ""          # object key prefix, e.g. "gameplane-audit" (empty = root)
       region: ""          # S3 region, e.g. "us-east-1" (empty defaults to "us-east-1")
-      insecure: false     # use plain HTTP (no TLS); TLS verification is never skipped
+      # The plain-HTTP opt-in (insecure) was removed: the endpoint is always
+      # reached over https with verified TLS, and setting
+      # api.audit.s3.insecure=true fails the render. For a private CA, set
+      # api.trustedCA.
       # S3 credentials sourced from a Secret (never passed as flags). Leave
       # credentialsSecretRef.name empty to disable the S3 sink entirely.
       credentialsSecretRef:
@@ -429,7 +459,8 @@ api:
     # Where reports are sent. Empty means the project's default provider
     # (https://telemetry.gameplane.net/ingest, compiled into the API); set a URL such as
     # https://telemetry.example.com/ingest to send reports to your own
-    # receiver instead. Setting it disables the receiver auto-wiring below.
+    # receiver instead (https only: http fails the render). Setting it
+    # disables the receiver auto-wiring below.
     endpoint: ""
     # Testing only: the spacing between reports. Don't change in production.
     interval: 24h
@@ -510,8 +541,18 @@ api:
         maxBits: 22
         claimBits: 20
 
+  # Extra CA certificates the API trusts for outbound https: an OIDC issuer,
+  # notification sinks or the S3 audit endpoint served with a private CA (an
+  # in-cluster Keycloak, ntfy or MinIO, for example). Name a ConfigMap in the
+  # release namespace whose keys hold PEM certificates: every key is mounted
+  # and added to the system roots (SSL_CERT_DIR). Empty = system roots only.
+  trustedCA:
+    configMapName: ""
+
   oidc:
     enabled: false
+    # Must be an https:// URL: an http:// issuer fails the render (and the API
+    # refuses it). For a private CA, set api.trustedCA.
     issuer: ""
     clientID: ""
     clientSecretRef:
@@ -853,6 +894,20 @@ backups:
   maxConcurrentExports: 3
   # How long one download worker may live (Go duration, 1m to 24h).
   exportTTL: 1h
+  # Safety backup before a restore overwrites a server (spec 049). Gameplane
+  # takes a restic snapshot of the server's current data (tag
+  # gameplane-pre-restore) and starts the restore only once it succeeded.
+  # Restic restores store it in the backup's repository; upload restores in
+  # the server's own backup repository (backupPolicy.repoRef), else in the
+  # namespace's backup destination, and run without one when there is
+  # neither. The repository credentials must allow writing. false restores
+  # straight over the data, as before.
+  preRestoreRecoveryPoint:
+    enabled: true
+    # Days a recovery point is kept before Gameplane forgets it from the
+    # repository, 0 to 3650. 0 keeps every recovery point until you remove
+    # it yourself.
+    keepDays: 7
 
 # SFTP endpoint for game server files (spec 040). Off by default. Every login and
 # file operation is authorised by the Gameplane API as the signed-in user.
@@ -895,11 +950,67 @@ sftp:
     requests: { cpu: 50m, memory: 64Mi }
     limits:   { cpu: 500m, memory: 256Mi }
 
+# DNS record managers (spec 046). Off by default: with dns.enabled=false the chart renders
+# nothing for DNS and the operator builds no DNSRecordSets. One hub per game cluster reconciles
+# DNSZone and DNSRecordSet objects and calls each enabled manager over HTTPS with mutual TLS
+# (TLS 1.3, port 8443); the chart generates the CA and the certificates. Each enabled manager is
+# its own Deployment with its own ServiceAccount, and only a manager can read credential Secrets
+# (the hub cannot read any). DNS Secrets live in namespaces of their own that the chart creates
+# and keeps on uninstall: each provider manager's credentials in the control-plane namespace plus
+# "-dns-<provider>" (by default <release namespace>-credentials-dns-cloudflare and so on), and
+# the zone manager's TSIG keys in the control-plane namespace plus "-dns". Each manager can read
+# Secrets in its own namespace only, and nothing else is stored there.
+dns:
+  enabled: false
+  # Stable identity of this cluster, written into the ownership marker of every record it
+  # publishes so two clusters that share a zone never touch each other's records. Empty uses
+  # gateway.clusterID, then the UID of kube-system (read from the live cluster at install or
+  # upgrade). An offline render (helm template, Argo CD) with none of them fails: set it.
+  # The identity in use is stored in the ConfigMap gameplane-dns-identity and never changes on its
+  # own afterwards; a different explicit value here is refused.
+  clusterID: ""
+  hub:
+    # Empty repository and tag => {image.registry}/dns-hub:{image tag} (image.digests applies).
+    # Set either to replace that part of the reference.
+    image: {repository: "", tag: ""}
+    resources: {}
+  # One Deployment per enabled manager (each needs dns.enabled=true). Every manager also accepts
+  # `resources` (a Kubernetes resources block; default none).
+  managers:
+    cloudflare: {enabled: false}
+    ovh: {enabled: false}
+    hetzner: {enabled: false}
+    # ports: egress ports of the dynamic-update server named in each zone's credentials Secret
+    # (TCP and UDP), when networkPolicies are on.
+    rfc2136: {enabled: false, ports: [53]}
+    zone:
+      enabled: false
+      # The hidden primary serves zone transfers and change notices to the allowed secondaries
+      # on port 53 (TCP and UDP). LoadBalancer or NodePort: the secondaries are outside the cluster.
+      serviceType: LoadBalancer
+      # LoadBalancer only: requested external IP, when the cloud supports it. Empty = provider default.
+      loadBalancerIP: ""
+      # NodePort only: fixed node port (30000-32767), used for both TCP and UDP. null = Kubernetes chooses.
+      nodePort: null
+  # Image of every manager. Empty repository and tag => {image.registry}/dns-manager:{image tag}.
+  image: {repository: "", tag: ""}
+  # Remote operator-only installs (api.enabled=false): the identity the central panel uses on
+  # this cluster, as subjects of its registered kubeconfig. They get what the API needs to manage
+  # zones here: DNSZone objects, the Admin record sets in the control-plane namespace and the
+  # credential Secrets in the DNS namespace. Empty creates no grant, and zones on this cluster
+  # cannot be managed from the panel. Same shape as operator.securitySettingsSubjects.
+  panelSubjects: []
+  # Placement of the hub and every manager.
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+
 # Informational release-channel label shown read-only in the dashboard's
 # Admin Settings → Updates section. Nothing consumes it — Gameplane is
 # upgraded via Helm (image tags / chart versions). Empty (default)
-# auto-derives from image.tag (or the chart's appVersion when image.tag is
-# unset): "edge" if either tracks the rolling :edge images, "stable"
+# auto-derives from the selected images: "edge" for rolling builds, "stable"
 # otherwise. Set explicitly only to override that derivation — an
 # unconditional hardcoded default here previously made every :edge install
 # lie in the dashboard by always reporting "stable".
@@ -1021,14 +1132,17 @@ defaultModuleSource:
     # Reference to a kubernetes.io/dockerconfigjson Secret in the operator
     # namespace for private registries. Leave empty for public registries.
     pullSecretName: ""
-    # Cosign signature verification (oci only). The official Gameplane
-    # module-signing public key (ECDSA P-256) ships below; set enabled: true
-    # (with type: oci) to refuse any official bundle not signed by the matching
-    # private key. Module-bundle verification is keyed and offline (no Rekor) by
-    # default. Keep this key byte-identical to signing/cosign.pub. See
-    # docs/module-authoring.md "Signing official bundles".
+    # Cosign signature verification (oci only). On by default: the operator
+    # refuses any official bundle that is not signed by the private key matching
+    # the official Gameplane module-signing public key (ECDSA P-256) below.
+    # Module-bundle verification is keyed and offline (no Rekor), so it works on
+    # air-gapped clusters. Set enabled: false only for a registry that holds
+    # unsigned bundles, such as a local development registry or a mirror copied
+    # without its signatures; a mirror that re-signs with its own key replaces
+    # cosignPublicKey instead. Keep this key byte-identical to signing/cosign.pub.
+    # See docs/module-authoring.md "Signing official bundles".
     verify:
-      enabled: false
+      enabled: true
       cosignPublicKey: |
         -----BEGIN PUBLIC KEY-----
         MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEptXw/hWES+fiWwez02SAqfPvvXzb
@@ -1042,6 +1156,67 @@ uploadModuleSource:
   enabled: true
   name: uploads
   refreshInterval: 1h
+
+# Theme marketplace (spec 043). The official theme source (ghcr.io/gameplanepanel/gameplane-themes)
+# is seeded on first start, reconciled from these values on every start, and can be browsed by every signed-in user. Set
+# officialSource.enabled to false on air-gapped installs that do not mirror it; the source
+# can also be disabled later from Settings → Theme sources.
+#
+# Official themes are signed with the same cosign key pair as the official modules, so the
+# signing public key here is the same block as defaultModuleSource.oci.verify.cosignPublicKey
+# (signing/cosign.pub). Every start reconciles the official source's URL, theme list and verify
+# policy from these values; the admin's enabled flag and refresh interval are kept.
+themes:
+  officialSource:
+    enabled: true
+    url: ghcr.io/gameplanepanel/gameplane-themes
+    # Theme names the official source indexes, one per folder in GameplanePanel/themes
+    # (like the module list above). A new official theme is added here after its release.
+    themes:
+      - arcade-neon
+      - arctic-blue
+      - blueprint-board
+      - brutalist
+      - catppuccin
+      - compact-density
+      - cyberpunk-neon
+      - dashboard-bento
+      - deep-ocean
+      - dracula
+      - elegant-serif
+      - ember-forge
+      - flat-workbench
+      - forest-camp
+      - glass-observatory
+      - gruvbox
+      - high-contrast-focus
+      - kinetic-hover
+      - large-type
+      - lavender-dream
+      - no-motion
+      - nord
+      - ocean-deep
+      - paper-map
+      - pastel-sakura
+      - phosphor-terminal
+      - rounded-playful
+      - sepia-paper
+      - sidebar-right
+      - soft-3d-controls
+      - solarized
+      - terminal-green
+      - top-nav-blue
+    # Cosign signature verification (keyed, offline). On by default, as for official modules:
+    # the API refuses any official theme that is not signed by the key below. Set enabled: false
+    # only for a mirror that holds unsigned copies.
+    verify:
+      enabled: true
+      # Keep this key byte-identical to signing/cosign.pub.
+      cosignPublicKey: |
+        -----BEGIN PUBLIC KEY-----
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEptXw/hWES+fiWwez02SAqfPvvXzb
+        DleBuL5fwB4MM20CXQWykjj12Kx3ZHLmf0KTb6TN4QCjJ7B4tj2pc066ow==
+        -----END PUBLIC KEY-----
 
 # Optional network packet capture sidecar for GameServers. When enabled cluster-wide,
 # admins can opt individual GameServers into live capture and download PCAPNG files

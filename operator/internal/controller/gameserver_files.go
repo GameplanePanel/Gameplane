@@ -133,7 +133,7 @@ func (r *GameServerReconciler) buildFilesPod(
 	gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion,
 ) (*corev1.Pod, error) {
 	c := withAgentTransferFlags(
-		buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.AgentImagePullPolicy, r.AgentResources),
+		buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.agentPullPolicy(tmpl), r.AgentResources),
 		r.AgentMaxUploadBytes, true)
 	keep := map[string]bool{"data": true, "agent-tls": true}
 	if m := modVolumeMount(tmpl, ver); m != nil {

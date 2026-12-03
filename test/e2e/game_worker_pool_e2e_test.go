@@ -41,7 +41,7 @@ func TestGameWorkerPoolAndQuota(t *testing.T) {
 		t.Fatal("need two schedulable workers")
 	}
 	if !t.Run("GameServer policy reconciliation", func(t *testing.T) {
-		checkGameServerWorkerPolicy(t, workers[0], ns)
+		checkGameServerWorkerPolicy(t, workers[0], workers[1], ns)
 	}) {
 		return
 	}
@@ -105,6 +105,7 @@ func TestGameWorkerPoolAndQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered, err := exec.CommandContext(ctx, "helm", "template", ns, chart, "-n", "gameplane-system", "-f", path,
+		"--set-string", "image.tag="+e.Tag,
 		"--show-only", "templates/game-worker-admission.yaml", "--show-only", "templates/tenant-quotas.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm: %v: %s", err, rendered)

@@ -508,8 +508,8 @@ func TestTelemetryLifecycle(t *testing.T) {
 		name := deployTelemetryReceiver(ctx, t, "custom", image, true)
 		bundledBefore := rx.get(ctx, t, metricReports, "")
 
-		endpoint := fmt.Sprintf("%s.gameplane-system.svc:8080", name)
-		helmUpgradeReuse(ctx, t, "api.telemetry.endpoint=http://"+endpoint+"/ingest")
+		endpoint := fmt.Sprintf("%s.gameplane-system.svc:8443", name)
+		helmUpgradeReuse(ctx, t, "api.telemetry.endpoint="+receiverEndpoint(name))
 		cli = reconnectAPIClient(ctx, t, cli)
 
 		v := getTelemetryView(ctx, t, cli)
@@ -540,7 +540,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		// ends, so the next subtest deploys its own receiver.
 		name := deployTelemetryReceiver(ctx, t, "pow", receiverImage, true,
 			"INGEST_POW=true", "INGEST_POW_MIN_BITS=8", "INGEST_POW_TARGET_PER_MIN=60")
-		helmUpgradeReuse(ctx, t, fmt.Sprintf("api.telemetry.endpoint=http://%s.gameplane-system.svc:8080/ingest", name))
+		helmUpgradeReuse(ctx, t, "api.telemetry.endpoint="+receiverEndpoint(name))
 		cli = reconnectAPIClient(ctx, t, cli)
 
 		port, stop := detachedPortForward(ctx, t, "gameplane-system", "svc/"+name, 8081)
@@ -615,7 +615,7 @@ func TestTelemetryLifecycle(t *testing.T) {
 		defer stop()
 		oldReceiver.name = name
 
-		helmUpgradeReuse(ctx, t, fmt.Sprintf("api.telemetry.endpoint=http://%s.gameplane-system.svc:8080/ingest", name))
+		helmUpgradeReuse(ctx, t, "api.telemetry.endpoint="+receiverEndpoint(name))
 		cli = reconnectAPIClient(ctx, t, cli)
 		envInstance.Eventually(t, 4*telemetryInterval, func() (bool, string) {
 			got := receiverMetric(ctx, t, port, "", metricReports, "")

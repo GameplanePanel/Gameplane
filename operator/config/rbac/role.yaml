@@ -121,6 +121,7 @@ rules:
   resources:
   - backupschedules
   - clusters
+  - dnszones
   - gameservers
   - modulesources
   - networkcaptures
@@ -132,6 +133,7 @@ rules:
 - apiGroups:
   - gameplane.local
   resources:
+  - dnsrecordsets
   - gametemplates
   verbs:
   - create

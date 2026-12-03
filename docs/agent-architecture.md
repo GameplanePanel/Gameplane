@@ -28,6 +28,8 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | **Audit-Syslog-Bridge** | `audit-syslog-bridge/specs.md` (submodule `GameplanePanel/audit-syslog-bridge`) | Relay forwarding HTTP JSON audit events to external syslog servers. |
 | **Telemetry-Receiver** | `telemetry-receiver/specs.md` | Ingests and processes anonymous usage telemetry from the API. |
 | **Telemetryschema** | `telemetryschema/specs.md` | Shared telemetry report contract (types, enumerations, strict decode, official module catalog, report signing) used by the API and the telemetry-receiver. |
+| **Themepkg** | `themepkg/specs.md` | Shared theme package validator (strict `theme.yaml` decode, the 14 tokens and contrast checks, the custom CSS sanitizer, preview and size limits) used by the API and `gp-module` (spec 043). |
+| **Bundlefetch** | `bundlefetch/specs.md` | Shared OCI client, cosign verifier core and git/HTTP/local/OCI fetch code used by the operator's module sources and the API's theme sources; no Kubernetes imports (spec 043). |
 | **MCP-Server** | `mcp-server/specs.md` (submodule `GameplanePanel/mcp`) | Read-only Model Context Protocol server exposing cluster state to AI tools. |
 | **SFTP** | `sftp/specs.md` (submodule `GameplanePanel/sftp`) | Optional SFTP endpoint for game server files. Every login and file operation goes to the API as the signed-in user ([`docs/sftp.md`](sftp.md)). |
 
@@ -53,7 +55,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 
 | Task | Read |
 | --- | --- |
-| Translations, language packs, localized server or module messages (i18n) | `docs/translating.md`, `specs/019-localization-language-packs/contracts/` (`pack-format.md`, `server-messages.md`, `i18n-api.md`, `module-locales.md`, `check-tool.md`), and the Internationalization section of `web/specs.md` |
+| Translations, language packs, localized server or module messages (i18n) | `docs/translating.md`, `specs/done_019-localization-language-packs/contracts/` (`pack-format.md`, `server-messages.md`, `i18n-api.md`, `module-locales.md`, `check-tool.md`), and the Internationalization section of `web/specs.md` |
 | CI test selection: which jobs, packages and tests a PR runs (`hack/ci_scope.py`, `hack/check_changed_coverage.py`, `test/e2e/suite-components.json`, the `changes` job in `.github/workflows/ci.yaml`) | `docs/contributing.md` ("How CI picks tests"), `specs/done_023-change-based-test-selection/contracts/` (`ci-scope-cli.md`, `suite-components.md`, `changed-coverage.md`) |
 | Add a CRD field | `operator/specs.md`, `AGENTS.md` (rule 7 and "Common workflows"), `docs/architecture.md` |
 | Add an API route | `api/specs.md`, `docs/security.md`, `web/specs.md` (client-side code in `web/src/lib/api.ts`) |
@@ -66,6 +68,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | Change personal MCP tokens or the MCP read routes (`api/internal/auth/mcptokens.go`, `api/internal/handlers/mcp_tokens.go`, `api/internal/handlers/pods.go`, `web/src/routes/McpTokens.tsx`, the MCP tokens dialog in `web/src/routes/Users.tsx`) | `api/specs.md`, `web/specs.md`, `docs/security.md` ("mcp-server (optional)") |
 | Change MCP server RBAC or namespace scope (`charts/gameplane/templates/mcp-server.yaml`, `charts/gameplane/tests/mcp-server-rbac.sh`) | `docs/security.md` ("mcp-server (optional)"), `mcp-server/specs.md` |
 | Change SFTP access (`sftp/`, `api/internal/auth/sftp*.go`, `api/internal/handlers/sftp*.go`, `charts/gameplane/templates/sftp.yaml`, the SFTP profile page and Clusters drawer) | `docs/sftp.md`, `sftp/specs.md`, `specs/040-sftp-access/` |
+| Change DNS publishing (`operator/internal/controller/gameserver_dns.go`, `operator/api/v1alpha1/dns*_types.go`, the DNS hub and managers in `GameplanePanel/dns`) | `docs/dns.md`, `operator/specs.md` ("GameServer DNS record sets"), `specs/046-dns-record-managers/` |
 | Decide where new code goes | `docs/layout.md` |
 
 ## How to use this index

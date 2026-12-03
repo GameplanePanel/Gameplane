@@ -11,8 +11,8 @@ import { loginIfNeeded, apiSend, seedHeaders } from "./_seed";
 // browser (it is written only into a labelled Secret). The "edit" step therefore toggles the
 // sink's enabled switch, saves, reloads and asserts the persisted state flipped.
 //
-// PREMISE NOTE (error path): saving does NOT reject http://169.254.169.254/. The API only
-// checks scheme and host on save (api/internal/handlers/notifications.go requireURL). The
+// PREMISE NOTE (error path): saving does NOT reject https://169.254.169.254/. The API only
+// checks scheme (https only) and host on save (api/internal/handlers/notifications.go requireURL). The
 // SSRF block happens at delivery (netguard.IsAllowed in notify.HTTPClient), so the error
 // surfaces only after "Send test", as the row's inline result text.
 
@@ -68,7 +68,7 @@ test.describe("live: admin notifications", () => {
   }
 
   test("webhook sink create, edit and delete persist across reload", async ({ page }) => {
-    await addWebhookSink(page, "http://gameplane-api.gameplane-system.svc/healthz");
+    await addWebhookSink(page, "https://gameplane-api.gameplane-system.svc/healthz");
 
     await page.reload();
     const row = page.getByRole("listitem").filter({ hasText: sink });
@@ -101,7 +101,7 @@ test.describe("live: admin notifications", () => {
 
   test("SSRF-blocked webhook URL is rejected at delivery and rendered inline", async ({ page }) => {
     // Save accepts the link-local address; the block happens when the test is delivered.
-    await addWebhookSink(page, "http://169.254.169.254/");
+    await addWebhookSink(page, "https://169.254.169.254/");
 
     const row = page.getByRole("listitem").filter({ hasText: sink });
     await expect(row).toBeVisible({ timeout: 15_000 });

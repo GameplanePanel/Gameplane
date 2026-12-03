@@ -114,7 +114,7 @@ export function AuditLogPage() {
 
       <div className="flex flex-wrap items-center gap-3">
         <Tabs selectedKey={statusClass} onSelectionChange={(key) => setStatusClass(key as StatusClass)} variant="secondary" aria-label={intl.formatMessage({ id: "web.routes.audit_log.status_filter", defaultMessage: "Status filter", description: "Audit log: accessible name of the status tabs that filter the audit events by status" })}>
-          <Tabs.List className="w-fit">
+          <Tabs.List>
             {(["all", "2xx", "4xx", "5xx"] as StatusClass[]).map((s) => (
               <TabComponent key={s} id={s} className="text-xs">
                 {intl.formatMessage({ id: "web.routes.audit_log.status_tab", defaultMessage: "{label} · {count}", description: "Audit log: status filter tab; {label} is the filter name, {count} is the number of events in it" }, { label: labelFor(s, intl), count: totals[s] ?? 0 })}
@@ -176,12 +176,24 @@ export function AuditLogPage() {
                       </Table.Cell>
                       <Table.Cell>{e.actor}</Table.Cell>
                       <Table.Cell>
-                        <span
-                          className="block max-w-[480px] truncate"
-                          title={intl.formatMessage({ id: "web.routes.audit_log.method_and_path", defaultMessage: "{method} {path}", description: "Audit log: tooltip with the raw HTTP method and request path; {method} is the method, {path} the path" }, { method: e.method, path: e.path })}
-                        >
-                          {auditAction(e, intl)}
-                        </span>
+                        <div className="flex max-w-[480px] items-center gap-2">
+                          <span
+                            className="min-w-0 truncate"
+                            title={intl.formatMessage({ id: "web.routes.audit_log.method_and_path", defaultMessage: "{method} {path}", description: "Audit log: tooltip with the raw HTTP method and request path; {method} is the method, {path} the path" }, { method: e.method, path: e.path })}
+                          >
+                            {auditAction(e, intl)}
+                          </span>
+                          {e.source === "sftp" && (
+                            <Chip size="sm" variant="soft" className="shrink-0">
+                              {intl.formatMessage({ id: "web.routes.audit_log.source_sftp", defaultMessage: "SFTP", description: "Audit log: chip next to an action that was made through the SFTP endpoint; keep it short" })}
+                            </Chip>
+                          )}
+                        </div>
+                        {e.reason && (
+                          <span className="mt-1 block max-w-[480px] truncate font-mono text-xs text-muted" title={e.reason}>
+                            {e.reason}
+                          </span>
+                        )}
                       </Table.Cell>
                       <Table.Cell>
                         <MethodPill method={e.method} />

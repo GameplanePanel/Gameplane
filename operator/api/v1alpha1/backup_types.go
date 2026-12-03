@@ -170,6 +170,13 @@ type BackupStatus struct {
 	// +optional
 	BytesAdded *resource.Quantity `json:"bytesAdded,omitempty"`
 
+	// DataSize is the size of the server's data when the backup was
+	// captured: Restic's total bytes processed, or the agent's game data
+	// directory usage for a CSI snapshot. Absent means unknown; it is never
+	// the volume capacity.
+	// +optional
+	DataSize *resource.Quantity `json:"dataSize,omitempty"`
+
 	// Message is a human-readable reason when Phase=Failed.
 	// +optional
 	Message string `json:"message,omitempty"`
@@ -179,6 +186,17 @@ type BackupStatus struct {
 	// +patchMergeKey=type
 	// +patchStrategy=merge
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
+}
+
+// RecoveryRuntimeIdentity identifies the writer independently of the template version.
+// Missing observations are unknown, including in older recovery manifests.
+type RecoveryRuntimeIdentity struct {
+	// Image is the game container's image reference, including a server override.
+	Image string `json:"image,omitempty"`
+	// ImageID is the runtime's opaque image identifier for the observed game container.
+	ImageID string `json:"imageID,omitempty"`
+	// GameBuild identifies the installed game independently of its wrapper image.
+	GameBuild string `json:"gameBuild,omitempty"`
 }
 
 // BackupCaptureManifest pins the layout and quiesce result at capture admission.
@@ -195,6 +213,9 @@ type BackupCaptureManifest struct {
 	TemplateRevision string `json:"templateRevision,omitempty"`
 	// +optional
 	GameVersion string `json:"gameVersion,omitempty"`
+	// Runtime records the game image and available installed-build evidence.
+	// +optional
+	Runtime *RecoveryRuntimeIdentity `json:"runtime,omitempty"`
 
 	// State is Recorded for new captures, LegacyUnknown for an existing worker
 	// whose original layout was never recorded.

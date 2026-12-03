@@ -65,7 +65,7 @@ RUN set -e; \
     sed -Ei 's#^URIs: https?://(archive|security)\.ubuntu\.com/ubuntu/?$#URIs: mirror+file:/etc/apt/\1.mirrors#' \
         /etc/apt/sources.list.d/ubuntu.sources; \
     apt-get --error-on=any update && \
-    apt-get install -y --no-install-recommends ca-certificates=20260816ubuntu0.26.04.2 && \
+    apt-get install -y --no-install-recommends ca-certificates=20261130ubuntu0.26.04.1 && \
     rm -rf /var/lib/apt/lists/*
 
 # Copy the shared installation helper script.

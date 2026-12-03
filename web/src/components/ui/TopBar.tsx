@@ -16,6 +16,7 @@ import { Auth } from "@/lib/endpoints";
 import type { User } from "@/types";
 import type { JSX } from "react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { appURL } from "@/lib/appURL";
 
 export interface TopBarProps {
   /** Breadcrumb navigation slot — typically <Breadcrumbs items={...} /> */
@@ -58,7 +59,7 @@ export function TopBar({
     try {
       await Auth.logout().catch(() => {});
     } finally {
-      location.assign("/login");
+      location.assign(appURL("/login"));
     }
   };
 

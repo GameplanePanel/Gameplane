@@ -7,7 +7,7 @@ name: publish-edge
 #
 # Images: ghcr.io/<owner>/gameplane/{operator,api,web,agent,audit-syslog-bridge,
 #         telemetry-receiver,sentinel,capture-sidecar,mcp-server,sftp,tunnel-frp,
-#         tunnel-tailscale,tunnel-playit}:edge
+#         tunnel-tailscale,tunnel-playit,dns-hub,dns-manager}:edge
 #         ...and an immutable :sha-<short> tag for pinning a specific commit.
 # Consume with: helm install ... --set image.tag=edge
 
@@ -16,7 +16,7 @@ on:
     branches: [master]
     # Only rebuild when something that lands in an image changes. Docs/chart
     # edits don't need a fresh image push. Every path here is a real `COPY`
-    # input of at least one of the 13 matrix images' Dockerfiles below (or a
+    # input of at least one of the 15 matrix images' Dockerfiles below (or a
     # transitive Go module dependency of one) — a path missing from this list
     # means a push that changes it publishes nothing to :edge until a later,
     # unrelated push happens to also touch a listed path.
@@ -29,6 +29,8 @@ on:
       - "gameaction/**"
       - "gameproto/**"
       - "telemetryschema/**"
+      - "themepkg/**"
+      - "bundlefetch/**"
       - "i18n/**"
       - "gp-module/**"
       - "audit-syslog-bridge"
@@ -43,6 +45,8 @@ on:
       - "sftp/**"
       - "tunnel"
       - "tunnel/**"
+      - "dns"
+      - "dns/**"
       - "go.work"
       - "go.work.sum"
       - "**/Dockerfile"
@@ -157,6 +161,13 @@ jobs:
           platforms: linux/amd64,linux/arm64
           outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
+          # Attach a build provenance statement and an SPDX SBOM to the image
+          # index. They are stored under the same digest the signature below
+          # covers, so the keyed signature also vouches for them. Read them
+          # back with `docker buildx imagetools inspect <image>@<digest>
+          # --format '{{ json .SBOM }}'` (or `.Provenance`); see docs/security.md.
+          provenance: mode=max
+          sbom: true
           build-args: |
             VERSION=${{ steps.image.outputs.version }}
           cache-from: type=gha,scope=edge-${{ matrix.component }}
@@ -172,7 +183,7 @@ jobs:
           TRIVY_PLATFORMS: linux/amd64,linux/arm64
         run: ./hack/trivy-scan-images.sh "${IMAGE}@${DIGEST}"
       - name: install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.1.2'
       # Refresh the Sigstore TUF trust root so the runner has the CURRENT

@@ -179,6 +179,9 @@ func (r *GameServerReconciler) advanceWipe(ctx context.Context, gs *gameplanev1a
 	if live.ResourceVersion != gs.ResourceVersion || !live.Spec.Suspend {
 		return nil
 	}
+	if err := stampRecoveryDataRevision(ctx, r.Client, r.wipeReader(), &live, wipeGuardAnnotation, guard); err != nil {
+		return err
+	}
 	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}
@@ -279,7 +282,8 @@ func (r *GameServerReconciler) prepareWipeJob(
 			},
 		},
 	}
-	if err := r.GameWorkloadPolicy.placeFirstVolumeConsumer(ctx, r.wipeReader(), gs, tmpl, &job.Spec.Template.Spec); err != nil {
+	policy := r.GameWorkloadPolicy
+	if err := policy.placeVolumeWorker(ctx, r.wipeReader(), gs, tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 		return nil, err
 	}
 	if err := controllerutil.SetControllerReference(gs, job, r.Scheme); err != nil {

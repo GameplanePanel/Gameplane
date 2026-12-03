@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/netguard"
 	"github.com/GameplanePanel/gameplane/telemetryschema"
 )
 
@@ -96,6 +97,12 @@ func New(cfg Config) *Reporter {
 	}
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 15 * time.Second}
+		if cfg.Dest.Kind != KindBundled {
+			// Custom and default endpoints are https (ResolveDestination);
+			// keep redirect hops https too, so the ingest token never goes
+			// out in clear. Only the chart's bundled receiver is exempt.
+			cfg.Client.Transport = netguard.HTTPSOnly(nil)
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

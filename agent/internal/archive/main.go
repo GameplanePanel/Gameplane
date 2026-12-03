@@ -42,7 +42,7 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 	case "receive":
 		return runReceive(ctx, opts, os.Getenv, stderr)
 	case "copy":
-		return runCopy(opts, os.Getenv, stderr)
+		return runCopy(opts, os.Getenv, stderr, targetsDir)
 	}
 	return 2
 }

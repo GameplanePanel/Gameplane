@@ -108,7 +108,9 @@ administrator editing providers can neither exfiltrate arbitrary control-plane
 Secrets through a provider's `configRef` nor delete kubectl-/GitOps-
 created ones over HTTP. Provider changes apply on save, no restart: the
 registry re-reads the config row per auth request and rebuilds OIDC
-clients lazily (issuer discovery cached, failures back off).
+clients lazily (issuer discovery cached, failures back off). The issuer
+must be `https://`, and so must the endpoints its discovery document names
+(see [URLs that carry credentials](#urls-that-carry-credentials)).
 
 A provider configured through Helm flags (`api.oidc.*`) appears as the
 read-only `helm` provider; it is owned by values.yaml and cannot be
@@ -138,7 +140,7 @@ same way a dashboard password reset does.
 ### Client IP extraction from forwarded headers
 
 The API records a client IP for every request. Login rate limiting
-(per-IP caps) and audit records key on it. The IP comes from the TCP peer
+(per-IP caps) and audit records key on it. The per-IP limiter buckets key on the IPv6 /64 prefix (`auth.LimiterSourceKey`) while IPv4 stays per address; audit records keep the full address. The IP comes from the TCP peer
 and, only when that peer is a trusted proxy, from the `X-Forwarded-For`
 header. Trusted proxies are set by `api.trustedProxies` (default:
 loopback and private ranges `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`,
@@ -210,8 +212,8 @@ api:
   trustedProxies: "203.0.113.1/32"
 ```
 
-The client IP is used for login rate limiting (per-IP caps) and audit
-records, so misconfiguring this can either record a proxy instead of the
+The client IP is used for login rate limiting (per-IP caps, grouped by IPv6 /64) and audit
+records (full address), so misconfiguring this can either record a proxy instead of the
 client in audit logs or group legitimate users behind one proxy address
 in a single rate-limit bucket.
 
@@ -296,7 +298,11 @@ transfer, and collaborator list edits. Only the server's owner or an admin (a
 role holding `*` in the server's cluster and namespace) can perform owner-only
 operations. The namespace `servers:write` permission alone does not grant them,
 and a server with no recorded owner (for example one created with kubectl or
-GitOps) can be transferred, wiped or deleted only by an admin. The transfer,
+GitOps) can be transferred, wiped or deleted only by an admin. Generic POST/PUT never take
+`metadata.ownerReferences` or `metadata.finalizers` from the client (POST clears
+them, PUT keeps the stored values), so the owner-only delete rule cannot be
+bypassed by planting a dangling ownerReference that makes the garbage collector
+delete the object, or a finalizer that blocks its deletion. The transfer,
 collaborator-edit and wipe patches are conditional on the server's
 `resourceVersion` as read by the ownership check: if the server changes in
 between (for example its ownership is transferred), the API re-reads it and
@@ -341,6 +347,8 @@ still sees the stored values; restrict that with cluster RBAC.
 
 ## Share links
 
+Anyone with a valid link can see the panel’s configured instance name, the server name, and the description entered in the server’s **Settings → General**. When the server is online, the page shows its published connection address and available player count. A configured server or template hostname appears with its game port when the operator publishes it.
+
 The server owner can change an active link's **Can start** permission under **Settings → Share links**. Use the **Link ID** shown at creation to identify its row later. Enabling wake access lets anyone who already has that URL wake the server from idle sleep. Disabling it removes that permission on the next request. The URL and expiry stay the same.
 
 Share links (`api/internal/db/shares.go`, schema in `api/internal/db/migrations/sqlite/006_share_links.sql`, Postgres twin in `migrations/postgres/`) grant unauthenticated, token-bearing access to a single GameServer's status and connection address, optionally with permission to wake it. Because they are unauthenticated, their security rests entirely on the token being both hard to guess and hard to recover if the database or a backup leaks.
@@ -365,8 +373,8 @@ Share links (`api/internal/db/shares.go`, schema in `api/internal/db/migrations/
 
 ## API → Agent
 
-mTLS. The Helm chart provisions a self-signed CA via a post-install
-hook (or takes an existing `gameplane-agent-ca` Secret). The operator
+mTLS. The Helm chart generates a self-signed CA at install time
+(or takes an existing `gameplane-agent-ca` Secret). The operator
 uses the CA to sign per-pod server certs; the API uses a single client
 cert. Agent refuses plain-HTTP traffic when TLS material is present.
 
@@ -374,6 +382,32 @@ Fallback: a shared-secret bearer token via `--api-token-file`. Only
 intended for local `kind` development where mTLS is overkill.
 
 **Console-injection guard.** Free text folded into an RCON/stdin command (module action string params and player kick/ban reasons) passes through `gameaction.CheckText`, which rejects ASCII control characters and the metacharacters ; & | $ ` \ " '. The agent applies it independently of the API.
+
+## Hardened hosting profile
+
+The chart defaults suit a homelab, where one admin owns the cluster and every
+game server on it. They are not the settings for a shared cluster whose tenants
+do not trust each other. [`charts/gameplane/examples/hardened-hosting-values.yaml`](../charts/gameplane/examples/hardened-hosting-values.yaml)
+collects the stricter choices in one values file. Copy it, replace every
+placeholder address, and pass it with `-f`.
+
+| Setting | Homelab default | Hardened profile | Why |
+|---|---|---|---|
+| `networkPolicies.strict` | `false` | `true` | Fails closed unless real kubelet and API server addresses are given. |
+| `networkPolicies.tenantIsolation` | `false` | `true` | Baseline policies per tenant namespace, no cross-tenant traffic. See [Tenant network profile](#tenant-network-profile). |
+| `networkPolicies.gameEgress.enabled` | `true` | `false` | Game pods get no general egress; approved destinations are opened explicitly. |
+| `operator.gameNamespaces` | `[]` | one namespace per tenant | Separate quotas, Secrets and policies per tenant. |
+| `api.trustedProxies` | every private range | the ingress controller's range | See [Client IP extraction](#client-ip-extraction-from-forwarded-headers). |
+| `operator.allowedImageRegistries` | `[]` (any registry) | an approved list | Limits where a server's game and agent images may pull from: an admin's image override and the images of the GameTemplate it runs (template, selected version, agent override). Include the registries of the modules you use. |
+| `image.digests` | `{}` (tags) | the release's `image-digests.yaml` | See [Released images](#released-images-digests-sbom-and-provenance). |
+| `api.telemetry.enabled` | `true` | `false` | Hard off for privacy-sensitive hosting. |
+
+Signature verification of the official module and theme catalogs is on by
+default in every profile. The profile does not change the shared process
+namespace between a game container and its agent, described under
+[Pod security](#pod-security): for tenants that must not be able to affect
+each other even after a game process is compromised, run their servers on
+separate nodes or separate clusters.
 
 ## NetworkPolicies
 
@@ -737,15 +771,50 @@ boundary. Three controls protect it:
   needed). The operator's verification is intentionally offline/keyed, keeping
   air-gapped and self-hosted clusters functional. Opt-in enforcement of
   transparency log inclusion is future work. Signing is an OCI concept, so
-  switch the default source to `type: oci` and enable
-  `defaultModuleSource.oci.verify.enabled`.
+  it applies to the default `type: oci` source, where
+  `defaultModuleSource.oci.verify.enabled` is on by default: the operator
+  refuses an official bundle that is not signed by the shipped key. The
+  official theme source (`themes.officialSource.verify.enabled`) is verified
+  by default in the same way.
 - **Digest pinning.** `Module.spec.digest` pins exact bundle content; a moved
   tag fails the install with `DigestMismatch`.
 
-Verification and pinning are opt-in. A source with neither is trusted to
+For third-party sources, verification and pinning are opt-in. A source with neither is trusted to
 serve a `GameTemplate` whose image/command runs in your cluster — only point
 Gameplane at module sources you trust, and prefer signed, pinned installs for
 third-party games. Authoring details: [`module-authoring.md`](module-authoring.md).
+
+## Released images: digests, SBOM and provenance
+
+Every image the release workflow publishes is pushed by digest, scanned,
+signed with the project key and only then tagged, so a release tag always
+names a signed image. Three more things come with each release:
+
+- **Digest pinning.** The GitHub release carries `image-digests.yaml`, a values
+  file that sets `image.digests` for every Gameplane image. Passed with `-f`,
+  it makes the chart reference `<registry>/<name>@sha256:…` instead of a tag,
+  so a moved or re-pushed tag cannot change what runs.
+- **SBOM.** Each image index carries an SPDX software bill of materials, which
+  is the generated inventory of everything inside the image.
+  [`dependencies.md`](dependencies.md) stays the hand-written account of why
+  each direct dependency is there.
+- **Build provenance.** Each image index carries a SLSA provenance statement
+  naming the source commit and the workflow that built it.
+
+Check a release before you install it:
+
+```sh
+IMAGE=ghcr.io/gameplanepanel/gameplane/operator
+DIGEST=sha256:…   # from image-digests.yaml
+cosign verify --key signing/cosign.pub "$IMAGE@$DIGEST"
+docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{ json .SBOM }}'
+docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{ json .Provenance }}'
+```
+
+The SBOM and the provenance statement are stored in the image index, under the
+digest the signature covers, so a passing `cosign verify` on that digest also
+vouches for them. `:edge` images built from `master` carry the same
+attachments.
 
 ## Agent file browser (path confinement)
 
@@ -810,7 +879,10 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   the connection, and a file request the API answers with 401 closes it at once.
   The API also re-checks every running SFTP upload or download against its
   session every 5 seconds, on SQLite as well as PostgreSQL, so a transfer stops
-  when its session is revoked or expires.
+  when its session is revoked or expires. Dashboard streams (console, logs, live
+  events, file transfers) are re-checked the same way: logout, session expiry, a
+  password reset, a changed role or a removed server grant closes them within
+  about 5 seconds.
 - **API hop.** The SFTP pod refuses an `http` API URL unless it is started with
   `--allow-insecure-api`. The chart sets that only in local mode, where the pod
   talks to the API Service over the cluster's pod network and its
@@ -831,7 +903,93 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   `serviceMonitors.scrapeNamespaceSelector`. The public `gameplane-sftp`
   Service carries only SSH.
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
-  free space. Idle sessions close after `sftp.idleTimeout`.
+  free space. Every upload must leave a 64 MiB headroom floor
+  (`streamHeadroomBytes`) free beyond what other in-flight uploads have
+  reserved. A known-length upload reserves its whole size (plus the resume
+  offset) before it writes. An upload of unknown length (chunked, which includes
+  every SFTP write) reserves the resume offset plus one 8 MiB chunk, then claims
+  each further chunk before copying it, and is aborted when a chunk does not fit
+  above the floor. Files therefore cannot be written to a volume with less than
+  that floor free. The floor is a best-effort safeguard, not reserved capacity:
+  the game and other writers on the volume are not counted, and storage quotas
+  are not visible to the agent. Idle sessions close after `sftp.idleTimeout`.
+
+## DNS layer (spec 046, optional)
+
+The DNS layer (`dns.enabled`, off by default; see [dns.md](dns.md)) holds
+credentials for your DNS providers and can serve your zones, so it is built so
+that the part that talks to the network holds the secrets and the part that
+decides does not.
+
+- **Provider credentials.** Each provider zone has one Secret in its
+  provider's DNS namespace, labelled `gameplane.io/dns-credentials=<provider>`.
+  The API writes it when an admin adds a zone and replaces its whole data on a
+  credential change. No route returns a value: the API and the dashboard only
+  report whether the credentials are set, error messages name a key and never a
+  value, and the audit log records names, kinds and counts only. Disconnecting a
+  zone deletes its Secret only when the API created that Secret (the zone carries
+  `gameplane.local/dns-delete-credentials: "true"`); a Secret an admin made
+  before adding the zone is kept and needs its own cleanup.
+- **Who can read them.** Only the managers. Each enabled manager is its own
+  Deployment with its own ServiceAccount, with a Role that can `get` Secrets (a
+  provider manager also `delete`) in its own DNS namespace and nothing else cluster-wide except reading `DNSZone`
+  objects. The hub's ServiceAccount has no rule on Secrets. RBAC cannot
+  filter by label or by a name that is unknown at install time, so each manager
+  gets a namespace of its own: a provider manager reads Secrets (and, on
+  disconnect, deletes the ones the API created) in `<control-plane namespace>-dns-<provider>` only, and the
+  zone manager reads TSIG keys in `<control-plane namespace>-dns` only (by
+  default `<release namespace>-credentials-dns-cloudflare`, …,
+  `<release namespace>-credentials-dns`). A broken-into provider manager
+  therefore reaches no other provider's credentials. Inside its namespace a
+  manager still refuses a Secret without its provider's label, and reads only
+  the Secret a zone names, through an uncached reader that never lists or
+  watches. The chart creates these namespaces, keeps them on uninstall and
+  refuses names Gameplane uses for anything else, so they hold DNS Secrets only
+  and a manager never reaches the API's own credentials. The native API can create, read, update and
+  delete Secrets there by name, and never lists them. The Admin record set of
+  hosted zones stays in the control-plane namespace.
+- **Credentials stay in the manager.** A manager never sends a credential to the
+  hub, and no response or log line it writes holds one. The hub learns only the
+  outcome of each call.
+- **TSIG keys.** A hosted zone's secondaries each have a TSIG key in a Secret
+  you create, labelled `gameplane.io/dns-credentials=zone`. The API never
+  creates, returns or edits a key. Only `hmac-sha256` is accepted. The zone
+  manager answers only SOA, AXFR and IXFR, only when the request is signed with
+  a verified key, and only from a source address inside the allowed secondary's
+  CIDR with that secondary's own key. Anything else is refused and logged with
+  the source, name, type and reason. It never answers public queries, and AXFR
+  over UDP is refused. Port 53 is open to any source at the network layer,
+  because the secondaries' addresses are not known to the chart. These in-process
+  checks are the access control, so list each secondary as a single `/32` or
+  `/128` and give each its own key. To rotate a key, replace the Secret (the
+  zone manager reloads keys every 30 seconds) and update the secondary.
+- **mTLS between the hub and the managers.** The hub calls each manager over
+  HTTPS on port 8443 with TLS 1.3 and a client certificate. The chart generates
+  a CA (`gameplane-dns-ca`) at install time and reuses it on upgrade. A manager
+  accepts only a client certificate whose common name is `gameplane-dns-hub`,
+  and the hub verifies each manager's certificate against its Service name. DNS
+  pods mount only their own certificate, key and the CA certificate. The CA key
+  stays in a Secret no DNS pod mounts.
+- **HTTPS everywhere, no plain HTTP.** The hub's metrics are served over HTTPS
+  with its own certificate, and the hub's health endpoint is off. The API never
+  calls a manager. It only reads and writes Kubernetes objects. The kubelet
+  probes of the hub and of every manager are TCP checks of their HTTPS port
+  (8443), so nothing in the layer listens for plain HTTP.
+- **Network policies.** With `networkPolicies.enabled`, the hub reaches only
+  the managers' port 8443, and a manager accepts connections on that port only
+  from the hub and the kubelet. Besides cluster DNS and the Kubernetes API, the
+  Cloudflare, OVH and Hetzner managers can dial only public addresses on port
+  443, and the RFC 2136 manager can dial the ports in
+  `dns.managers.rfc2136.ports`. Only the zone manager accepts traffic from
+  anywhere, and only on its DNS port.
+- **Pods.** The hub and every manager run as a non-root user with a read-only
+  root filesystem, no added capabilities and the runtime default seccomp
+  profile.
+- **Admins only, audited.** Zone and record routes need the administrator role
+  on the target cluster. Zone and record changes are written to the audit log.
+- **Never overwrite what is not ours.** Gameplane changes or deletes only
+  records whose ownership marker names this cluster and server. See
+  [ownership](dns.md#ownership-and-what-gameplane-will-not-overwrite).
 
 ## Runtime mod installs (agent)
 
@@ -875,7 +1033,94 @@ Two further containments: sink credentials resolve only from Secrets
 labelled `gameplane.local/notification-sink=true` in the control-plane
 namespace (so a sink `configRef` can't be aimed at an arbitrary Secret),
 and delivery errors are sanitized to never echo the sink URL, whose path
-often embeds a capability token.
+often embeds a capability token. Sink URLs must be `https://` (see
+[URLs that carry credentials](#urls-that-carry-credentials)).
+
+## URLs that carry credentials
+
+The URLs below carry a credential and must be `https://`. Plain `http://`
+is refused, with no opt-in. Other URLs that carry credentials are not
+covered yet (see the end of this section). The rule covers:
+
+- **OIDC issuers**, from the dashboard and from `api.oidc.issuer` /
+  `--oidc-issuer`, and every request made from them: the authorization and
+  token endpoints the discovery document names, key and userinfo fetches,
+  and redirects. The code exchange sends the client secret.
+- **Notification sink URLs** (`discord`, `slack`, `webhook`, `ntfy`). They
+  carry the `Authorization` value, the ntfy token or a capability token in
+  the path. SMTP keeps its own `tls` setting.
+- **Remote cluster kubeconfig servers** in the Helm install, in every
+  cluster entry (standalone installs already required https). The embedded
+  token or client key goes to that server.
+- **The S3 audit endpoint** (`api.audit.s3.*`). The plain-HTTP opt-in is
+  gone: the `api.audit.s3.insecure` chart value was removed, and the
+  `--audit-s3-insecure` flag is refused.
+- **A custom audit webhook** (`api.audit.webhook.url` /
+  `--audit-webhook-url`). It receives every audit event, with the
+  `Authorization` value from `api.audit.webhook.authSecretRef`.
+- **A custom telemetry endpoint** (`api.telemetry.endpoint` /
+  `--telemetry-endpoint`), which receives the ingest token. The project
+  default endpoint was already https.
+
+The chart's bundled audit syslog bridge and bundled telemetry receiver are
+exempt: the chart wires them itself (and sets `GAMEPLANE_AUDIT_WEBHOOK_BUNDLED`
+or `GAMEPLANE_TELEMETRY_BUNDLED`), and they stay in-cluster plain HTTP until
+the links between Gameplane's own components get TLS. A marker only exempts
+the bundled Service's own URL in the API's namespace
+(`gameplane-audit-syslog-bridge.<namespace>.svc`,
+`gameplane-telemetry-receiver.<namespace>.svc`), so it is not an opt-in for
+any other receiver.
+
+The rule is checked twice: by the validator that accepts the setting (the
+dashboard API, the chart render) and by the client that uses it
+(`netguard.RequireHTTPS` and the `netguard.HTTPSOnly` transport). So a value
+saved before the rule, a Secret written with `kubectl`, or a redirect is
+refused when it is used. An upgrade rewrites nothing:
+
+- A dashboard OIDC provider with an `http://` issuer no longer builds: its
+  sign-in button returns the generic error and the cause is logged. The
+  authentication settings cannot be saved until the issuer is changed.
+- An `http://` `api.oidc.issuer` fails `helm upgrade` when the chart renders.
+  A raw `--oidc-issuer=http://…` logs `oidc disabled` at error level, and
+  the panel keeps running with its other providers.
+- A saved `http://` sink fails each delivery permanently
+  (`gameplane_notify_deliveries_total{result="failed"}`), and its test send
+  answers 502 with `sink url: … must use https`.
+- A registered cluster whose kubeconfig server is `http://` turns Unhealthy
+  with reason `BadKubeconfig`, and the API drops its client until the
+  kubeconfig is replaced (`PUT /clusters/{name}/kubeconfig`).
+- `api.audit.s3.insecure: true` fails the chart render. A leftover
+  `--audit-s3-insecure` or `GAMEPLANE_AUDIT_S3_INSECURE=true` keeps the S3
+  sink off and logs `audit s3 sink disabled`; audit events still go to the
+  database.
+- An `http://` `api.audit.webhook.url` or `api.telemetry.endpoint` fails the
+  chart render. A raw `--audit-webhook-url=http://…` keeps the webhook sink
+  off and logs `audit webhook sink disabled` (audit events still go to the
+  database); a raw `--telemetry-endpoint=http://…` stops the API at startup
+  with `resolve telemetry destination`, as an invalid telemetry setting
+  already did.
+
+For a receiver whose certificate comes from a private CA (an in-cluster
+Keycloak, ntfy or MinIO), set `api.trustedCA.configMapName` to a ConfigMap
+of PEM certificates; the API adds them to its system roots. TLS
+verification is never skipped.
+
+Not covered by this rule yet: these still accept `http://` and are tracked
+separately.
+
+- Backup destination repositories (`rest:http://…` or `s3:http://…`), which
+  carry the repository password and any credentials in the URL.
+- Module and theme sources: `http` archive sources and OCI registries with
+  `insecure: true`.
+- The MCP server's loopback link, and the in-cluster links between
+  Gameplane's own components (the bundled audit syslog bridge, the bundled
+  telemetry receiver, SFTP, web to API).
+
+**Documented exception: game admin APIs inside the pod.** Palworld's REST
+API, FS25's web API and txAdmin, and Rust's WebRCON only offer plain HTTP or
+`ws://`. The agent talks to them on the pod's loopback address
+(`127.0.0.1`), so that traffic never leaves the pod; it is the only plain
+HTTP the rule allows (maintainer decision, 2026-12-01).
 
 ## Steam display-name lookup
 
@@ -905,7 +1150,7 @@ through the Steam Web API (`ISteamUser/GetPlayerSummaries/v2`, batched up to
   moderation: kick, ban and unban key on the Steam ID alone, so a name change
   or a spoofed display name cannot change who is acted on.
 - **Failure mode.** If the key is unset, Steam is unreachable, or a call times
-  out (the lookup has a per-request budget of about 1.5 seconds), the player
+  out (the lookup has a per-request budget of 2 seconds by default, set by `GAMEPLANE_STEAM_TIMEOUT`), the player
   list falls back to raw Steam IDs. The player list is never blocked or failed
   by the lookup.
 
@@ -943,7 +1188,12 @@ stdout (cluster log aggregation), the audit webhook, and the S3 batch sink
 (see [Secrets](#secrets) below for how their credentials are contained).
 Because delivery is push-based and decoupled from the request path, an
 attacker who compromises the database after the fact cannot retroactively
-alter what was already shipped to those destinations. Treat the hash chain
+alter what was already shipped to those destinations. The audit webhook
+delivers from a saved position in the audit table and retries until the
+receiver accepts each event, so a receiver outage or an API restart delays
+events instead of dropping them. An event can be delivered twice; drop
+repeats on the receiver with the `id` and `hash` fields. The S3 sink and
+stdout stay best-effort. Treat the hash chain
 as tamper-*evidence* for common-case tampering and corruption, and the
 external sinks as the actual tamper-*proof* trail.
 
@@ -1030,7 +1280,7 @@ termination is not clean.
 Default timeout budget is ≤30 minutes. Documented exceptions with inline
 justification comments:
 
-- The e2e jobs in ci.yaml run at 45 to 105 minutes: most buckets at 60 or 75 minutes (the `e2e-go` jobs use a
+- The e2e jobs in ci.yaml run at 15 to 105 minutes: most buckets at 60 or 75 minutes (the `e2e-go` jobs use a
   `job_timeout` matrix value), `e2e-upgrade` at 85 and `e2e-postgres` at 105.
   E2E test suites on kind clusters are inherently slow; the budgets are measured
   from prior runs.
@@ -1366,7 +1616,7 @@ deployments.
 
 Secrets Gameplane reads or creates, by convention:
 
-- `gameplane-<gameserver>-rcon` — per-game RCON password, created by operator
+- `<gameserver>-rcon` — per-game RCON password, created by operator
 - `gameplane-agent-ca` — CA bundle the API trusts
 - `gameplane-agent-client` — API's client cert/key
 - `gameplane-oidc` — OIDC client secret (user-supplied)
@@ -1383,6 +1633,14 @@ Secrets Gameplane reads or creates, by convention:
   `gameplane.local/notification-sink=true` in the API credentials namespace
   (user-supplied; referenced by name from Admin Settings → Notifications, read
   by the API at delivery time — see [notifications](notifications.md)).
+- DNS provider credentials and TSIG keys: Secrets labelled
+  `gameplane.io/dns-credentials=<provider>` (`cloudflare`, `ovh`, `hetzner`,
+  `rfc2136`) or `gameplane.io/dns-credentials=zone` (TSIG keys), in the
+  DNS namespaces (`<control-plane namespace>-dns-<provider>` for provider
+  credentials, `<control-plane namespace>-dns` for TSIG keys). The API writes provider
+  credentials when an admin
+  adds a zone; you create TSIG keys. Only the DNS managers read them. See
+  [DNS layer](#dns-layer-spec-046-optional).
 - telemetry receiver credentials — `api.telemetry.receiver.dashboard.tokenSecretRef`
   (dashboard and `/metrics` token, at least 32 characters) and `api.telemetry.receiver.pepperSecretRef`
   (install-ID pepper), both user-supplied and injected as env vars
@@ -1404,6 +1662,18 @@ Access to cluster credentials is protected by several layers:
   entry, including unused contexts. Remote kubeconfigs must carry tokens
   or certificate/key/CA data directly; they cannot read control-plane files
   or run local authentication commands.
+- **Destination baseline, every install.** The API and operator refuse a
+  kubeconfig that sets its own `proxy-url` or whose server is a cloud
+  metadata endpoint or a link-local address, and every remote-cluster
+  connection checks the resolved address when it dials, so a hostname that
+  resolves to one of those addresses is refused too. Proxy settings from the
+  process environment (`HTTPS_PROXY` and friends) are ignored for remote
+  clusters, so the guard always sees the real server address. Private and loopback
+  addresses stay reachable and `insecure-skip-tls-verify` is still accepted
+  in the Helm install, but every cluster server must be an `https://` URL
+  without credentials, query or fragment: plain `http://` and scheme-less
+  servers are refused, in every entry. The standalone policy below is
+  stricter.
 - **Standalone destination policy.** Standalone clients require verified HTTPS,
   reject redirects and forward proxies, and validate all DNS answers before
   dialing a pinned address. Loopback, metadata, link-local and other unsafe
@@ -1660,6 +1930,13 @@ refuses new and SSO-managed users that match no rule, but cannot lock out users 
 role was set by hand (they are always admitted with their stored role), and
 `bootstrap-admin` remains the break-glass path. Every such change is a
 `PUT /admin/config/auth` recorded in the audit log.
+
+## Reporting a vulnerability
+
+Report security problems privately, as described in
+[`SECURITY.md`](../SECURITY.md). The settings to change before hosting
+servers for people who do not trust each other are collected in
+[hardened multi-tenant hosting](hardened-multi-tenant.md).
 
 ## Pre-auth screens
 

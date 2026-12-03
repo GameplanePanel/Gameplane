@@ -222,7 +222,7 @@ func TestUnpackZipResetsPermissions(t *testing.T) {
 	if !res.ZipPermissionsReset {
 		t.Error("ZipPermissionsReset = false, want true")
 	}
-	fi, err := os.Stat(filepath.Join(root, "volumes", "data", "run.sh"))
+	fi, err := os.Stat(filepath.Join(root, "volumes", "data", "world", "run.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestUnpackZipResetsPermissions(t *testing.T) {
 	}
 }
 
-func TestUnpackPlainStripsWrappingFolder(t *testing.T) {
+func TestUnpackPlainKeepsWrappingFolder(t *testing.T) {
 	ents := []tarEnt{
 		{name: "world/", typ: tar.TypeDir},
 		{name: "world/a.txt", body: "a"},
@@ -243,11 +243,14 @@ func TestUnpackPlainStripsWrappingFolder(t *testing.T) {
 	if res.Kind != kindPlain {
 		t.Errorf("Kind = %q, want plain", res.Kind)
 	}
-	if _, err := os.Stat(filepath.Join(root, "volumes", "data", "a.txt")); err != nil {
-		t.Errorf("stripped file missing: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "volumes", "data", "world", "a.txt")); err != nil {
+		t.Errorf("file under the wrapping folder missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "volumes", "data", "world")); !os.IsNotExist(err) {
-		t.Errorf("wrapping folder kept: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "volumes", "data", "a.txt")); !os.IsNotExist(err) {
+		t.Errorf("wrapping folder stripped: %v", err)
+	}
+	if res.TopFolder != "world" {
+		t.Errorf("TopFolder = %q, want world", res.TopFolder)
 	}
 	if len(res.Volumes) != 1 || res.Volumes[0] != "data" {
 		t.Errorf("Volumes = %v, want [data]", res.Volumes)

@@ -28,7 +28,7 @@ const operator = {
 };
 
 const pack: RegistryProject = {
-  id: "ftb-135", slug: "135", title: "FTB Evolution 2", author: "FTB Team", downloads: 1200000, provider: "ftb" as "modrinth",
+  id: "135", slug: "ftb-evolution-2", title: "FTB Evolution 2", author: "FTB Team", downloads: 1200000, provider: "ftb" as "modrinth",
 };
 
 // Runs on a NeoForge entry, not on the server's own Fabric entry.

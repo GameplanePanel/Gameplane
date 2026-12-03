@@ -84,6 +84,7 @@ func TestBuildExportManifest_V2CaptureListsIncludedVolumes(t *testing.T) {
 		TemplateName:     "minecraft-java",
 		TemplateRevision: "rev-7",
 		GameVersion:      "1.21.4",
+		Runtime:          &gameplanev1alpha1.RecoveryRuntimeIdentity{Image: "game:v1", ImageID: "containerd://abc", GameBuild: "marker:a"},
 		ServerUID:        "srv-uid",
 		Volumes: []gameplanev1alpha1.BackupVolumeCoverage{
 			{LogicalName: "data", Included: true, Classification: "data", ClaimName: "mc-data"},
@@ -98,6 +99,14 @@ func TestBuildExportManifest_V2CaptureListsIncludedVolumes(t *testing.T) {
 	}
 	m := decodeExportManifest(t, raw)
 
+	var imported uploadManifest
+	if err := json.Unmarshal(raw, &imported); err != nil {
+		t.Fatal(err)
+	}
+	upload := summaryFromStatus(&gameplanev1alpha1.RestoreUploadStatus{Kind: "gameplane", Manifest: archiveManifestSummary(&imported, []string{"primary"})})
+	if upload.Manifest.Runtime == nil || *upload.Manifest.Runtime != *b.Status.CaptureManifest.Runtime {
+		t.Fatal("runtime evidence lost across export, upload or confirmation")
+	}
 	if m.Cluster != "prod" {
 		t.Errorf("cluster = %q, want prod", m.Cluster)
 	}

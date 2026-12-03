@@ -75,12 +75,17 @@ func CheckMarkup(raw string, m icu.Message) string {
 	if entityRE.MatchString(raw) {
 		return "contains an HTML entity"
 	}
-	lower := strings.ToLower(raw)
-	if strings.Contains(lower, "javascript:") {
-		return "contains a javascript: link"
-	}
-	if strings.Contains(lower, "<script") {
-		return "contains a script tag"
+	// The raw text misses markup hidden by apostrophe quoting ("'<'script>"
+	// is stored without a "<script" run), so the decoded literals are checked
+	// as well.
+	for _, text := range append([]string{raw}, icu.Literals(m)...) {
+		lower := strings.ToLower(text)
+		if strings.Contains(lower, "javascript:") {
+			return "contains a javascript: link"
+		}
+		if strings.Contains(lower, "<script") {
+			return "contains a script tag"
+		}
 	}
 	return ""
 }

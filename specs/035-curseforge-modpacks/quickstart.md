@@ -19,13 +19,13 @@ prove and how to repeat a scenario by hand on a dev cluster (`make dev-up`).
 | 2 | Pin holds | Restart the server 3 times | `.curseforge-manifest.json` `fileId` unchanged | SC-002 |
 | 3 | Switch registry | Install a Modrinth pack on the same server | Pod env has no `CF_*`/`FTB_*` names; only Modrinth env | FR-004, SC-004 |
 | 4 | Remove | Active card → Remove → confirm | mods folder empty, world folder unchanged, `spec.modpack` absent, plain loader boots | US3, Q1 |
-| 5 | Backup first | Server with a backup destination → change version with "Back up first" | Backup CR `<gs>-modpack-<gen>` Succeeded before env changes; break the destination → `BackupFailed`, env unchanged | FR-013 |
+| 5 | Backup first | Server with a backup destination where a manual backup of this server succeeds → change version with "Back up first" | Backup CR `<gs>-modpack-<gen>` Succeeded before env changes; break the destination → `BackupFailed`, env unchanged | FR-013 |
 | 6 | Downgrade | Pick an older version | Confirmation shows the downgrade warning; server boots on the older file | Q4 |
 | 7 | Blocked files | Install a pack known to contain a no-third-party-download mod | Card lists the files with download links; upload to `downloads/`, restart → Applied | US4, FR-008 |
 | 8 | FTB | Modpacks → FTB → small pack → Install | `TYPE=FTBA`, `FTB_MODPACK_ID`, `FTB_MODPACK_VERSION_ID`; server Running | US5, FR-012 |
 | 9 | Key sharing | Admin → share key on; Minecraft 1.16.5 Forge server → CurseForge pack | `<gs>-curseforge-key` Secret owned by the server; game container env `CF_API_KEY` from `valueFrom.secretKeyRef` on that Secret; `kubectl get pod -o yaml` shows the secretKeyRef name only, no key value; sharing off → copy deleted and env removed | FR-005, SC-003 |
-| 10 | Legacy adoption | Server created with `MODRINTH_MODPACK` in `spec.env` by the old API → upgrade panel | `spec.modpack.version` = installed `versionId`, pod not restarted, pin env appears after the next restart | Q2 |
-| 11 | Picker filter | Open versions on a 1.20.1 Forge server | only 1.20.1 + Forge versions listed | Q5 |
+| 10 | Legacy adoption | Running server created with `MODRINTH_MODPACK` in `spec.env` by the old API → upgrade panel | `spec.modpack.version` = installed `versionId` and annotation `gameplane.local/modpack-adopted`; the upgrade itself does not restart the pod. With players online the pod keeps the old env. Once the agent reports 0 players online the operator restarts the server once (OD-8 B, so an empty test server restarts soon after the sweep): the pin env (`MODRINTH_VERSION`) is then in the pod and the annotation is gone. A server that was stopped during the sweep is adopted without a version ("Not pinned") | Q2, OD-8 B |
+| 11 | Picker filter | Open versions on a 1.20.1 Forge server, "All loaders" off, for a Modrinth pack that also has Fabric versions on 1.20.1, then for an FTB pack | only 1.20.1 + Forge versions listed | Q5 |
 
 ## Automated coverage
 

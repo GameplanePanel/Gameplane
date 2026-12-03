@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -13,6 +14,8 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/GameplanePanel/gameplane/netguard"
 )
 
 // s3Events counts audit-event S3 deliveries by outcome. Like the webhook
@@ -51,19 +54,31 @@ type S3Sink struct {
 
 // S3Config holds the configuration needed to create an S3Sink.
 type S3Config struct {
-	Endpoint  string
-	Bucket    string
-	Prefix    string
-	Region    string
+	Endpoint string
+	Bucket   string
+	Prefix   string
+	Region   string
+	// Insecure asks for plain HTTP. It is refused: S3 keys and audit
+	// events never cross plain HTTP. The field remains so that an old
+	// --audit-s3-insecure setting fails with a clear error instead of being
+	// silently ignored, and so in-package tests can reach an
+	// httptest.NewServer fake on loopback (netguard.RequireHTTPS).
 	Insecure  bool
 	AccessKey string
 	SecretKey string
 }
 
+// ErrS3PlainHTTP refuses a plain-HTTP S3 audit endpoint.
+var ErrS3PlainHTTP = errors.New("plain-HTTP S3 audit endpoints are not supported; use an https endpoint")
+
 // NewS3Sink returns a sink that batches audit events as NDJSON to an S3-compatible
-// endpoint. The endpoint is not validated at startup — validation happens on first
-// flush. Call Start to launch the delivery worker.
+// endpoint over https. A plain-HTTP request (Insecure) is refused. The endpoint
+// is otherwise not validated at startup — validation happens on first flush.
+// Call Start to launch the delivery worker.
 func NewS3Sink(cfg S3Config) (*S3Sink, error) {
+	if cfg.Insecure && netguard.RequireHTTPS("http://"+cfg.Endpoint) != nil {
+		return nil, ErrS3PlainHTTP
+	}
 	region := cfg.Region
 	if region == "" {
 		region = "us-east-1"

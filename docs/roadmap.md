@@ -218,7 +218,7 @@ it on a genuine connection attempt. Opt-in per server via `spec.idle.wakeOnConne
 - Costs one small pod per sleeping server, which is why it is opt-in.
 
 **Honest limitations:** Only Minecraft and Terraria get real parsing; tModLoader
-also declares the Terraria parser. The other 26 of the 29 catalog modules use the
+also declares the Terraria parser. The other 27 of the 30 catalog modules use the
 `generic` default (they hold no connection to parse), and hostport is asymmetric as described.
 
 #### Read-only MCP server (PR #105) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
@@ -270,7 +270,7 @@ Status as of 2026-11-11. Task counts come from each spec's `tasks.md`.
 - **Spec 002, Nuclear Option module and load-balancer IP pool override** (`specs/002-nuclear-option-ip-pool/`): 136 of 143 tasks done. Blocked: the server does not bind UDP 7777, so no join client can be built until a real-client packet capture documents the handshake (maintainer decision, 2026-10-11). Unblocked by: that packet capture. The join test, its bucket and the coverage row wait on it.
 - **Spec 009, code scanning remediation and Dependabot** (`specs/done_009-remediate-security-dependabot/`): done. All 82 tasks complete; TypeScript 7 landed in PR #902 (superseding PR #272), then archived.
 - **Spec 013, expand test coverage** (`specs/done_013-expand-test-coverage/`): done. All 62 tasks complete; archived.
-- **Spec 019, app localization and community language packs** (`specs/019-localization-language-packs/`): shipped in v0.4.0 (PR #668 is on `master`). 102 of 105 tasks done. Open: T080, the French Reviewers group and reviewer rules; T103, the quickstart run against a `make dev-up` cluster; T105, the archive to `done_019` after every task is complete or withdrawn and the PR is merged. <!-- doc-versions: historical -->
+- **Spec 019, app localization and community language packs** (`specs/done_019-localization-language-packs/`): done. All 105 tasks complete; shipped in v0.4.0 (PR #668), with the French pack in PR #745 and the Weblate setup in PR #849, then archived. <!-- doc-versions: historical -->
 - **Spec 021, edit game configuration from server Settings** (`specs/done_021-settings-game-config/`): done. All 24 tasks complete; merged in PR #568 and PR #652, then archived.
 - **Spec 022, default telemetry destination, extended telemetry and telemetry dashboard** (`specs/done_022-default-telemetry-dashboard/`): done. All 126 tasks complete, including the 2026-10-14 version-trend amendment (Phase 11 of its `tasks.md`); archived.
 - **Spec 023, change-based test selection** (`specs/done_023-change-based-test-selection/`): done. All 52 tasks complete; T052 recorded that the runner-minutes target (SC-002) was missed and that selection caused no missed failures (SC-004); archived.
@@ -289,31 +289,66 @@ production-readiness hardening below — tracked items, not code gaps.
 
 ### Production-readiness hardening (planned)
 
-- A documented backup/restore **drill** — a runbook an operator can follow.
-  The *coverage* half of this item is already done and was stale here:
-  `TestRestore_RoundTrip` (`test/e2e/restore_e2e_test.go`) writes a marker into
-  a server's PVC, backs it up, wipes it, restores, and asserts the bytes came
-  back — against the real in-cluster restic-server that `ensureResticRepo`
-  provisions. What is missing is the human-facing runbook, not the test.
+- A documented backup/restore **drill**. The runbook now exists:
+  [`disaster-recovery.md`](disaster-recovery.md) covers one server, the panel
+  database, the backup repository and a whole-cluster rebuild, and
+  [`panel-recovery.md`](panel-recovery.md) covers the panel in depth. The test
+  half was already done: `TestRestore_RoundTrip`
+  (`test/e2e/restore_e2e_test.go`) writes a marker into a server's PVC, backs
+  it up, wipes it, restores, and asserts the bytes came back, against the real
+  in-cluster restic-server that `ensureResticRepo` provisions. Still open: a
+  whole-cluster rebuild has not been rehearsed end to end by CI or on a real
+  install.
 - Resource-limit guidance sized from real workloads rather than defaults.
+  [`sizing.md`](sizing.md) collects the defaults, the CI fixture results and a
+  method. Tested figures for a large fleet wait on #975 and #976.
 
 ### Postgres driver: production readiness (experimental)
 
-SQLite is the only production-tested driver. The Postgres driver (build tag
-`-tags postgres`) now works end to end (#518): migrations 001–012 have
-hand-written Postgres equivalents (`api/internal/db/migrations/postgres/`),
-every later migration is one portable file both drivers run
-(`migrations/common/`), the Postgres connection rewrites `?` placeholders to
-`$n`, and runtime timestamps are generated in Go. The `api (postgres)` CI job
-builds the api with the tag and runs `api/internal/db`'s tests against a real
-PostgreSQL server. It stays **experimental** until the rest lands: running the
-handler/auth/audit test suites against Postgres (the `e2e-postgres` CI job already
-runs the auth, roles and RBAC e2e buckets on it, plus the `postgres-availability`
-bucket, a deployment-strategy change and outage recovery on the working-tree
-chart, not an upgrade from a previous release), a published image built with
-`-tags postgres`, and multi-replica
-safety (the user-management lock and the audit hash chain assume a single API
-process).
+SQLite is the only production-tested driver. The Postgres driver works end to
+end (#518) and is compiled into the published API image (the `postgres` build
+tag is on by default in `api/Dockerfile`), so `api.db.driver=postgres` needs no
+custom build. Migrations 001–012 have hand-written Postgres equivalents
+(`api/internal/db/migrations/postgres/`), every later migration is one portable
+file both drivers run (`migrations/common/`), the Postgres connection rewrites
+`?` placeholders to `$n`, and runtime timestamps are generated in Go.
+
+Running more than one API replica on PostgreSQL is implemented as an explicit
+opt-in, `api.postgresHA.enabled`. The chart accepts it only for a combined
+(native API) install with `api.db.driver=postgres`, a Secret-backed DSN
+(`api.db.existingSecret`) and at least two `api.replicas`, and only after the
+HA-capable image has completed a rollout as a single replica. Every other API
+configuration is refused unless `api.replicas` is 1: SQLite, a standalone
+panel, and PostgreSQL without the opt-in. User management is serialized with a
+PostgreSQL advisory lock, audit inserts take a table lock so the hash chain has
+one writer at a time, and one replica is elected for the background workers.
+The steps are in
+[API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability),
+and the runtime behavior in
+[active-active API state](panel-recovery.md#active-active-api-state).
+
+What CI covers today: the `api (postgres)` job runs `api/internal/db`'s tests
+against a real PostgreSQL server, and the `e2e-postgres` job runs the auth,
+roles and RBAC e2e buckets on it, plus three PostgreSQL buckets on the
+working-tree chart: `postgres-availability` (a deployment-strategy change and
+outage recovery), `postgres-pitr` (point-in-time recovery to a named WAL
+restore point) and `postgres-ha` (a two-replica rolling upgrade, session
+revocation on either replica, worker election after a replica is lost, loss of
+one worker node and a PostgreSQL outage).
+
+It stays **experimental** until the rest lands:
+
+- the handler, auth and audit test suites run against Postgres, not only the
+  database package and the e2e buckets above;
+- an upgrade of a PostgreSQL install from a previous published release is
+  tested (the PostgreSQL buckets use the working-tree chart only);
+- the high-availability mode is qualified beyond the CI fixture: database
+  failover on a real PostgreSQL platform and a longer run under load. Known
+  limits of the current design: a crash between reserving and delivering a
+  notification can lose it, and a retried delivery can reach the receiver
+  twice;
+- more than one API replica for a standalone panel, which is qualified with
+  one process only.
 
 ---
 
@@ -328,15 +363,37 @@ has no controls of its own: OIDC providers are already managed under Admin
 Settings → Authentication (see [OIDC provider setup](oidc.md)), or through
 the `api.oidc.*` Helm values. The tab's own UI is tracked for v1.1.
 
+### Security hardening after v1 (planned)
+
+Two known limits are documented today and stay as they are for v1. Both come
+from the 2026-11-30 external review and are tracked here for the releases
+after v1.
+
+- **Separate the game process from the agent.** A game container and its
+  agent run in one Pod with a shared process namespace, which the agent's
+  metrics collection relies on. Only the agent holds a Kubernetes token, but
+  a compromised game process can still reach the agent through `/proc`,
+  matching user IDs and shared files, so the Pod is one trust boundary (see
+  [Pod security](security.md#pod-security)). The work is a metrics design
+  that does not need the shared process namespace, so the two containers can
+  be separated, and an optional sandboxed runtime or dedicated nodes for
+  servers that do not trust each other. It needs its own spec.
+- **Keyed audit chain.** The audit hash chain is unkeyed, so an attacker who
+  can write to the database can rebuild it. Chaining with an HMAC key held
+  outside the database, in a Secret the API reads and never writes, would
+  close that gap (see [Audit log integrity](security.md#audit-log-integrity)).
+  Until then the external sinks (stdout, webhook, S3) are the tamper-proof
+  record.
+
 ### Game module template specifications (planned)
 
 Constitution IV requires a `specs.md` file per game module documenting the
 template's authoring and configuration — the game module itself, not its
 join-protocol wire format. Those specification files belong in the
-`gameplane-module` submodule repo (e.g., `modules/minecraft-java/specs.md`),
+`GameplanePanel/module` submodule repo (e.g., `modules/minecraft-java/specs.md`),
 are tracked there in the module repository rather than in this main repo, and
-are a known incomplete item for v1. As of 2026-10-14, 26 of the 29 modules have
-a `specs.md`; `enshrouded`, `minecraft-java` and `v-rising` do not yet. See the
+are a known incomplete item for v1. As of 2026-11-28, 28 of the 30 modules have
+a `specs.md`; `enshrouded` and `v-rising` do not yet. See the
 module submodule's project board for status.
 
 ---
@@ -359,8 +416,9 @@ canonical per-module status:
   wire-protocol formats, each with a named unblocking artifact (packet capture,
   reverse-engineering session, or anti-cheat analysis). They are candidates for
   future protocol work once documentation becomes available.
-- **2 modules** are permanently out-of-scope-by-design due to architectural
+- **3 modules** are permanently out-of-scope-by-design due to architectural
   constraints (`valheim` routes through Steam Datagram Relay;
-  `dayz` requires BattlEye anti-cheat validation before join completion).
+  `dayz` requires BattlEye anti-cheat validation before join completion;
+  `minecraft-proxy` only forwards logins to a backend server, so it has no join test of its own).
 
-Total: 29 modules.
+Total: 30 modules.

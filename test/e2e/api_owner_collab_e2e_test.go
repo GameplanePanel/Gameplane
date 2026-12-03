@@ -99,18 +99,46 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	applyBusyboxTemplate(t, tmpl)
 	createGameServerViaAPI(t, admin, ns, gsName, tmpl)
 
+	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
+	created, err := servers.Get(t.Context(), gsName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get created server: %v", err)
+	}
+	// The controller can update the server between authorization and a
+	// conditional write. Retry only conflicts on the original test server.
+	requireWrite := func(t *testing.T, cli *APIClient, method, action string, payload any) {
+		t.Helper()
+		path := "/servers/" + gsName + action + "?namespace=" + ns
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		envInstance.Eventually(t, time.Minute, func() (bool, string) {
+			current, err := servers.Get(ctx, gsName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get server before %s %s: %v", method, path, err)
+			}
+			if current.GetUID() != created.GetUID() {
+				t.Fatalf("server UID changed from %s to %s", created.GetUID(), current.GetUID())
+			}
+			resp, body, err := cli.DoContext(ctx, method, path, payload)
+			if err != nil {
+				t.Fatalf("%s %s: %v", method, path, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusConflict {
+				return false, fmt.Sprintf("%s %s conflicted: %s", method, path, body)
+			}
+			if resp.StatusCode != http.StatusNoContent {
+				t.Fatalf("%s %s: status=%d want=204 body=%s", method, path, resp.StatusCode, body)
+			}
+			return true, ""
+		})
+	}
+
 	// Transfer ownership to owner-user.
 	ownerIDInt, _ := strconv.ParseInt(ownerID, 10, 64)
-	resp, body, err := admin.Post("/servers/"+gsName+":transfer", map[string]any{
+	requireWrite(t, admin, http.MethodPost, ":transfer", map[string]any{
 		"userId": ownerIDInt,
 	})
-	if err != nil {
-		t.Fatalf("admin POST :transfer: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Errorf("admin POST :transfer: status=%d body=%s", resp.StatusCode, string(body))
-	}
 
 	// Parse collaborator ID as int64 for the collaborators request.
 	collabIDInt, _ := strconv.ParseInt(collabID, 10, 64)
@@ -149,19 +177,13 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	})
 
 	// Test: owner can PUT :collaborators to add collab-user.
-	t.Run("owner PUT :collaborators adds collaborator", func(t *testing.T) {
-		resp, body, err := owner.Do(http.MethodPut, "/servers/"+gsName+":collaborators?namespace="+ns, map[string]any{
+	if !t.Run("owner PUT :collaborators adds collaborator", func(t *testing.T) {
+		requireWrite(t, owner, http.MethodPut, ":collaborators", map[string]any{
 			"userIds": []int64{collabIDInt},
 		})
-		if err != nil {
-			t.Errorf("owner PUT :collaborators: %v", err)
-			return
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNoContent {
-			t.Errorf("owner PUT :collaborators: status=%d want=204 body=%s", resp.StatusCode, string(body))
-		}
-	})
+	}) {
+		return
+	}
 
 	// Test: owner can GET /users/me/servers and it includes the server.
 	t.Run("owner GET /users/me/servers includes owned server", func(t *testing.T) {
@@ -270,14 +292,6 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 
 	// Test: owner can DELETE the server (cleanup + permission check).
 	t.Run("owner can DELETE server", func(t *testing.T) {
-		resp, body, err := owner.Delete("/servers/" + gsName + "?namespace=" + ns)
-		if err != nil {
-			t.Errorf("owner DELETE server: %v", err)
-			return
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusNoContent {
-			t.Errorf("owner DELETE server: status=%d want=204 body=%s", resp.StatusCode, string(body))
-		}
+		requireWrite(t, owner, http.MethodDelete, "", nil)
 	})
 }

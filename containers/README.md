@@ -40,12 +40,12 @@ containers/
     ├── farming-simulator-25/     # standalone base (debian + Wine)
     │   ├── Dockerfile
     │   └── entrypoint.sh
-    └── euro-truck-simulator-2/   # standalone base (debian)
+    └── euro-truck-simulator-2/   # game image built FROM the common-steamcmd base
         ├── Dockerfile
         └── entrypoint.sh
 ```
 
-`fivem`, `beammp`, `farming-simulator-25` and `euro-truck-simulator-2` moved here from the `GameplanePanel/module` repo unchanged. They do not build on the SteamCMD base and run as UID/GID 1000 with `HOME=/home/gameplane`; the `STEAMCMD_BASE_IMAGE` build arg CI passes is unused by them.
+`fivem`, `beammp` and `farming-simulator-25` moved here from the `GameplanePanel/module` repo unchanged. They do not build on the SteamCMD base and run as UID/GID 1000 with `HOME=/home/gameplane`; the `STEAMCMD_BASE_IMAGE` build arg CI passes is unused by them.
 
 ### `common/` — reusable base images
 
@@ -189,11 +189,11 @@ spec:
 
 Additionally, set `spec.security.fsGroup` (matching or compatible with the image UID) to ensure PersistentVolume mounts are writable by the non-root server process. Consider `allowPrivilegeEscalation: false` to prevent the container from gaining additional capabilities at runtime.
 
-When using `runAsUser`, the `$HOME` environment variable must also be set — either baked into the image or declared in the template's `spec.env`. Our SteamCMD base (`ENV HOME=/home/gameserver`, line 117 of the Dockerfile) provides this automatically, so derived game images inherit it. If building a new game image that does not inherit from this base, ensure `HOME` is set; SteamCMD and other build toolkits rely on it (Rule 3: `rule_runasuser_requires_home` in `modules/validate.py` lines 654-693).
+When using `runAsUser`, the `$HOME` environment variable must also be set — either baked into the image or declared in the template's `spec.env`. Our SteamCMD base (`ENV HOME=/home/gameserver`, line 117 of the Dockerfile) provides this automatically, so derived game images inherit it. If building a new game image that does not inherit from this base, ensure `HOME` is set; SteamCMD and other build toolkits rely on it (Rule 3: `rule_runasuser_requires_home` in `modules/validate.py` lines 659-698).
 
 ### Data Persistence
 
-Game server data (worlds, configurations, logs) must persist across pod restarts. Set up a PersistentVolumeClaim and mount it at the install directory (e.g., `/data`). The Gameplane chart's `storage.mountPath` field handles this.
+Game server data (worlds, configurations, logs) must persist across pod restarts. Set up a PersistentVolumeClaim and mount it at the install directory (e.g., `/data`). The GameTemplate's `spec.storage.mountPath` field handles this.
 
 ### RCON & Console
 
@@ -228,7 +228,7 @@ docker run -it \
 
 The SteamCMD base requires `linux/amd64`. Bash and dpkg are x86-64 executables, and SteamCMD is a 32-bit Intel executable. Workers must support both x86 ABIs. The published game images in this workflow also target `linux/amd64`.
 
-Squad, The Isle, Mount & Blade II Bannerlord and Nuclear Option inherit this base. ARK Survival Evolved moved to `hermsi/ark-server`; its catalog pin also requires amd64. On mixed clusters these games need an eligible amd64 worker with access to their volume. Check the installed GameTemplate for `spec.requiredNodeArchitecture: amd64`. For older templates, set `spec.nodeSelector["kubernetes.io/arch"]` to `amd64` on each affected GameServer. Upgrade the operator before allowing a restore, wipe, or stopped-server backup to provision local storage. Older operators can bind an empty claim on a worker outside the game's selector.
+Squad, The Isle, Mount & Blade II Bannerlord, Nuclear Option and Euro Truck Simulator 2 inherit this base. ARK Survival Evolved moved to `hermsi/ark-server`; its catalog pin also requires amd64. On mixed clusters these games need an eligible amd64 worker with access to their volume. Check the installed GameTemplate for `spec.requiredNodeArchitecture: amd64`. For older templates, set `spec.nodeSelector["kubernetes.io/arch"]` to `amd64` on each affected GameServer. Upgrade the operator before allowing a restore, wipe, or stopped-server backup to provision local storage. Older operators can bind an empty claim on a worker outside the game's selector.
 
 Publishing a corrected base changes future builds. Previously published indices and digest-pinned game images retain their original contents. In particular, the old common-base index `sha256:7cc7c2a9f45a6f0f69654517666de75db944e08ff110028a2586eaca77287801` advertises an ARM64 child containing Intel executables. Rebuild downstream images from the corrected signed base, record their signed digests, and update the module pins and any local overrides. Install the compatible operator and CRDs before adopting the updated module bundles.
 

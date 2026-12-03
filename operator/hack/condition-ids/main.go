@@ -96,6 +96,7 @@ var rows = []row{
 	{types: []string{"Ready"}, reason: "Failed", english: "{detail}", description: "Ready condition when the server cannot start. detail is the English reason from the operator, for example a missing template or an invalid configuration."},
 	{types: []string{"Ready"}, reason: "Unknown", english: "The state of the server is not known yet.", description: "Ready condition before the operator has observed the server."},
 	{types: []string{"Ready"}, reason: "PVCProvisioningFailed", english: "Storage cannot be provisioned: PVC ''{pvc}'' needs StorageClass ''{storageClass}'', which does not exist on this cluster.", description: "Ready condition when the data volume cannot be created. pvc is the volume claim name, storageClass the missing class."},
+	{types: []string{"Ready"}, reason: "DataClaimNotOwned", english: "{detail}", description: "Ready condition while a volume claim named <server>-data already exists, is not controlled by this server and is not marked for re-attachment to it. detail is the English message from the operator; it names the claim and the gameplane.local/reattach-to annotation to add."},
 	{types: []string{"Ready"}, reason: "ImagePullFailed", english: "The game image cannot be pulled. Check the image reference.", description: "Ready condition when the container image pull keeps failing."},
 	{types: []string{"Ready"}, reason: "CrashLoopBackOff", english: "The game container keeps crashing during startup ({restartCount} restarts so far). Check the logs.", description: "Ready condition when the game container crash-loops. restartCount is the number of restarts."},
 	{types: []string{"Ready"}, reason: "ContainerExited", english: "The game container exited with code {exitCode} during startup. Check the logs.", description: "Ready condition when the game container exits during startup. exitCode is the process exit code."},
@@ -128,6 +129,10 @@ var rows = []row{
 	{types: []string{"Healthy"}, reason: "Failed", english: "The server failed.", description: "Healthy condition when the server has failed."},
 	{types: []string{"Healthy"}, reason: "Unknown", english: "The state of the server is not known yet.", description: "Healthy condition before the operator has observed the server."},
 
+	// GameServer: DNSPublished (DNS record managers, spec 046)
+	{types: []string{"DNSPublished"}, reason: "Published", english: "All DNS records for this server are published.", description: "DNSPublished condition once every DNS record of the server is published or already present."},
+	{types: []string{"DNSPublished"}, reason: "Pending", english: "DNS records for this server are waiting to be published.", description: "DNSPublished condition while the DNS layer has not applied every record yet."},
+	{types: []string{"DNSPublished"}, reason: "NotPublished", english: "A DNS record for this server could not be published.", description: "DNSPublished condition when the DNS layer refused a record, for example because the name is already used by a record Gameplane does not own."},
 	// GameServer: PortAllocation (port pools, spec 036)
 	{types: []string{"PortAllocation"}, reason: "Allocated", english: "Ports {ports} assigned from port pool ''{pool}''.", description: "PortAllocation condition once a server has Service ports from its port pool. ports lists them as port/protocol."},
 	{types: []string{"PortAllocation"}, reason: "PoolExhausted", english: "Port pool ''{pool}'' has no free block of {count} ports for this server, so it has no Service until a block frees up.", description: "PortAllocation condition when the server's port pool is full. count is how many ports the server needs."},
@@ -176,6 +181,7 @@ var rows = []row{
 	{types: []string{"DataWipe"}, reason: "PlacementRejected", english: "The data wipe could not start. Correct the worker placement settings before requesting another wipe.", description: "DataWipe condition when worker placement prevents the wipe from starting."},
 
 	// Backup, Restore, Unquiesced, SnapshotForgotten (Type Completed is shared)
+	{types: []string{"RuntimeCompatible"}, reason: "PrimaryVolumeCapture", english: "This primary-volume capture has no verified game image and installed build.", description: "The source backup lacks runtime compatibility evidence."},
 	{types: []string{"Completed"}, reason: "Succeeded", english: "The backup or restore completed successfully.", description: "Completed condition on a Backup or Restore that finished."},
 	{types: []string{"Completed"}, reason: "Failed", english: "The backup or restore failed.", description: "Completed condition on a Backup or Restore that failed. The message holds the English detail."},
 	{types: []string{"Completed"}, reason: "JobFailed", english: "The backup job reported a failure.", description: "Completed condition on a Backup whose job failed."},
@@ -186,8 +192,12 @@ var rows = []row{
 	{types: []string{"Unquiesced"}, reason: "Failed", english: "The server could not be resumed after the backup. Its world may still have auto-save turned off.", description: "Unquiesced condition when the unfreeze failed."},
 	{types: []string{"SnapshotForgotten"}, reason: "Forgotten", english: "The snapshot was removed from the backup repository.", description: "SnapshotForgotten condition after a deleted Backup's snapshot was forgotten."},
 	{types: []string{"SnapshotForgotten"}, reason: "ForgetAbandoned", english: "The snapshot was not removed from the backup repository when the backup was deleted.", description: "SnapshotForgotten condition when the forget step was abandoned."},
+	{types: []string{"RecoveryPoint"}, reason: "Taken", english: "A safety backup of the server was taken before the restore changed any data.", description: "RecoveryPoint condition on a Restore whose pre-restore safety backup succeeded. The message names the snapshot and repository."},
+	{types: []string{"RecoveryPoint"}, reason: "NoRepository", english: "No safety backup was taken because the restore has no backup repository.", description: "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on a Restore that had no repository for a safety backup.", dynamic: true},
+	{types: []string{"RecoveryPoint"}, reason: "NoBackupDestination", english: "No safety backup was taken because the server has no complete backup repository and the namespace has no complete backup destination.", description: "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on an uploaded-archive Restore with no usable repository. The message names any incomplete Secret.", dynamic: true},
 
 	{types: []string{"RecoveryIntervention"}, reason: "ProvenanceUnavailable", english: "Recovery cannot continue safely because the original operation metadata is unavailable. An administrator must inspect the server and its active workers.", description: "Recovery requires intervention when the original operation provenance cannot be established."},
+	{types: []string{"RecoveryIntervention"}, reason: "OrphanBackupRecoveryPending", english: "A deleted backup still needs cleanup. Once its workers stop, the operator retries turning autosave on for the original game process or verifies that it exited.", description: "GameServer recovery condition while cleanup of a deleted backup is pending."},
 	{types: []string{"Consistency"}, reason: "LiveMultiVolumeCopy", english: "Included volumes share one snapshot, but live copies have no atomic cross-volume consistency guarantee, even when the primary game's quiesce succeeds.", description: "Backup achieved consistency: LiveMultiVolumeCopy."},
 
 	// Consistency is separate from copy completion and volume coverage.

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/steam"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
+	"github.com/GameplanePanel/gameplane/api/internal/themes"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
 
@@ -110,6 +112,9 @@ func main() {
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
+	// Split the parsed --trusted-proxies value (flag or env default) before
+	// the CIDR validation below reads cfg.trustedProxies.
+	cfg.resolveTrustedProxies()
 	logger = newLogger(cfg.logLevel)
 	slog.SetDefault(logger)
 	if err := cfg.validatePostgresHA(); err != nil {
@@ -179,6 +184,13 @@ func main() {
 		logger.Error("invalid --telemetry-interval (minimum 1m)", "value", cfg.telemetryInterval.String())
 		os.Exit(1)
 	}
+	// The chart's BUNDLED markers only exempt the URL of the bundled service
+	// in this namespace, so setting a marker by hand is never a plain-http
+	// opt-in for any other receiver.
+	cfg.telemetryBundled = cfg.telemetryBundled &&
+		bundledServiceURL(cfg.telemetryEndpoint, "gameplane-telemetry-receiver", cfg.namespace)
+	cfg.auditWebhookBundled = cfg.auditWebhookBundled &&
+		bundledServiceURL(cfg.auditWebhookURL, "gameplane-audit-syslog-bridge", cfg.namespace)
 	telemetryDest, err := telemetry.ResolveDestination(cfg.telemetryDisabled, cfg.telemetryEndpoint, cfg.telemetryBundled)
 	if err != nil {
 		logger.Error("resolve telemetry destination", "err", err)
@@ -192,6 +204,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = store.Close() }()
+	store.AllowNewerSchema = cfg.allowNewerSchema
+	if cfg.allowNewerSchema {
+		logger.Warn("--allow-newer-schema is set: starting on a database schema newer than this binary; use only for an emergency rollback")
+	}
 	if err := store.Migrate(ctx); err != nil {
 		logger.Error("migrate", "err", err)
 		os.Exit(1)
@@ -230,7 +246,10 @@ func main() {
 	}
 	oidcAuth, err := auth.NewOIDCWithPolicy(ctx, cfg.oidcIssuer, cfg.oidcClientID, cfg.oidcClientSecret, cfg.oidcRedirectURL, helmPolicy)
 	if err != nil && cfg.oidcIssuer != "" {
-		logger.Warn("oidc disabled", "err", err)
+		// An http:// issuer (refused since plain HTTP was removed for URLs
+		// that carry credentials) lands here too: the panel keeps running
+		// with local sign-in, and the Helm "helm" provider stays absent.
+		logger.Error("oidc disabled", "err", err)
 	}
 	credentialsNS, moduleConfigMapNS := cfg.managementNamespaces()
 	// The security settings ConfigMap of the home cluster lives here (the
@@ -238,6 +257,19 @@ func main() {
 	reg.SetControlPlaneNamespace(moduleConfigMapNS)
 	authRegistry := auth.NewRegistry(store,
 		auth.NewK8sSecretReader(k8s, credentialsNS), oidcAuth, cfg.oidcDisplayName, helmPolicy)
+	// Theme marketplace (spec 043): the reserved official source is seeded
+	// and reconciled from the chart on every start. Same code path in combined and standalone mode.
+	themeSvc := themes.New(themes.Deps{
+		Store:         store,
+		Logger:        logger,
+		LocalRoot:     cfg.themesLocalRoot,
+		Kube:          k8s,
+		CredentialsNS: credentialsNS,
+	})
+	if err := themeSvc.SeedOfficial(ctx, cfg.themesOfficial); err != nil {
+		logger.Error("seed theme sources", "err", err)
+		os.Exit(1)
+	}
 
 	var auditOpts []audit.Option
 	var webhookDone <-chan struct{}
@@ -246,12 +278,22 @@ func main() {
 		auditOpts = append(auditOpts, audit.WithStdoutSink(logger))
 	}
 	if cfg.auditWebhookURL != "" {
-		webhook := audit.NewWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth)
-		done := make(chan struct{})
-		go func() { webhook.Start(ctx); close(done) }()
-		webhookDone = done
-		auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
-		logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
+		webhook := audit.NewDurableWebhookSink(cfg.auditWebhookURL, cfg.auditWebhookAuth, store)
+		var err error
+		if !cfg.auditWebhookBundled {
+			err = webhook.RequireHTTPS()
+		}
+		if err != nil {
+			// A plain-http URL: like the S3 sink, the webhook stays off and
+			// audit events still land in the database.
+			logger.Error("audit webhook sink disabled", "err", err)
+		} else {
+			done := make(chan struct{})
+			go func() { webhook.Start(ctx); close(done) }()
+			webhookDone = done
+			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook), audit.WithRetentionKeepUndelivered(cfg.auditKeepUndelivered))
+			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
+		}
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
 		s3Sink, err := audit.NewS3Sink(audit.S3Config{
@@ -264,7 +306,9 @@ func main() {
 			SecretKey: cfg.auditS3SecretKey,
 		})
 		if err != nil {
-			logger.Warn("audit s3 sink init failed", "err", err)
+			// Includes a leftover --audit-s3-insecure (audit.ErrS3PlainHTTP):
+			// the sink stays off, audit events still land in the database.
+			logger.Error("audit s3 sink disabled", "err", err)
 		} else {
 			done := make(chan struct{})
 			go func() { s3Sink.Start(ctx); close(done) }()
@@ -326,6 +370,8 @@ func main() {
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Recoverer)
+	// First, so no later middleware hides the connection's read deadline from it.
+	r.Use(bodyReadDeadline(bodyReadTimeout, bodyIdleTimeout))
 	if store.Driver == "postgres" {
 		shared, err := auth.PostgresRuntime(ctx, store)
 		if err != nil {
@@ -343,6 +389,10 @@ func main() {
 	r.Use(requestTimeout(60 * time.Second))
 	r.Use(bodyLimit(1 << 20)) // 1 MiB default; upload proxy raises its own ceiling
 	r.Use(audit.Middleware(auditor))
+	// Unrouted requests (unknown paths, wrong methods) are not audited. Set
+	// before any Mount/Route: chi subrouters inherit these handlers.
+	r.NotFound(audit.NotFound)
+	r.MethodNotAllowed(audit.MethodNotAllowed)
 
 	mountHealthRoutes(r, store)
 	// Prometheus metrics are served by the separate metrics listener below,
@@ -420,14 +470,10 @@ func main() {
 		// bottleneck there is the dashboard's own polling).
 		p.Use(mutationRateLimit)
 		p.Use(rbac.MiddlewareWithFiles(reg, fileAccess))
-		// PostgreSQL panels re-check every long stream. On SQLite only SFTP session transfers are
-		// re-checked, so a revoked or expired SFTP session cannot keep an upload or download running
-		// after the SFTP endpoint has been told to drop it.
-		revalidate := auth.SFTPSessionStream(isStreamingRequest)
-		if store.Driver == "postgres" {
-			revalidate = isStreamingRequest
-		}
-		p.Use(sessions.RevalidateStreams(revalidate, 5*time.Second, rbac.StreamGrantValidator(reg)))
+		// Every long stream (WebSocket, SSE, file and log transfers) is re-checked on SQLite and
+		// PostgreSQL alike, so logout, expiry, a password reset or a removed permission or server
+		// grant closes a console, log or file stream that is already open.
+		p.Use(revalidateStreams(sessions, reg, streamRecheckInterval))
 
 		handlers.MountResources(p, reg, store, auditor)
 		handlers.MountFleet(p, reg, store)
@@ -438,6 +484,8 @@ func main() {
 		handlers.MountShareLinks(p, reg, store)
 		handlers.MountOwnership(p, reg, store)
 		handlers.MountUsers(p, store, sessions, reg)
+		handlers.MountThemes(p, store, themeSvc)
+		handlers.MountInstalledThemes(p, store, themeSvc)
 		handlers.MountSFTPServers(p, fileAccess)
 		handlers.MountRolesWithHelm(p, store, helmPolicy)
 		handlers.MountAudit(p, auditor)
@@ -445,6 +493,7 @@ func main() {
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)
 		handlers.MountTelemetry(p, store, telemetrySettings)
 		handlers.MountSecuritySettings(p, reg, auditor)
+		handlers.MountDNS(p, reg)
 		handlers.MountNotifications(p, notifier, k8s, credentialsNS)
 		handlers.MountAuthProviderSecrets(p, k8s, credentialsNS)
 		handlers.MountCluster(p, reg, store, Version, cfg.clusterOps, cfg.updateChannel)
@@ -549,6 +598,8 @@ func main() {
 			jobs.Go(func() { notify.New(store, k8s, credentialsNS).RunWithRegistry(leaderCtx, reg) })
 			jobs.Go(func() { reporter.Run(leaderCtx) })
 			jobs.Go(func() { handlers.RunModpackAdoptSweep(leaderCtx, reg, agentLister, logger) })
+			// Theme sources refresh on their schedule, on the leader only (spec 043).
+			jobs.Go(func() { themeSvc.Run(leaderCtx) })
 			jobs.Go(func() {
 				auditor.RunRetention(leaderCtx, time.Duration(cfg.auditRetentionDays)*24*time.Hour, 24*time.Hour, logger)
 			})
@@ -560,6 +611,10 @@ func main() {
 		Addr:              cfg.addr,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
+		// No ReadTimeout: it would cut large uploads and, once it expired, cancel
+		// long downloads and streams. bodyReadDeadline bounds request bodies instead.
+		// IdleTimeout closes keep-alive connections that send no further request.
+		IdleTimeout: 2 * time.Minute,
 		// 64 KiB header ceiling blocks request-smuggling probes and
 		// cheap header-flood DoS. Legitimate clients never need more.
 		MaxHeaderBytes: 64 << 10,
@@ -659,14 +714,18 @@ type config struct {
 	telemetryBundled       bool
 	telemetryInterval      time.Duration
 	officialModuleSource   string
+	themesOfficial         themes.OfficialConfig
+	themesLocalRoot        string
 	clusterOps             bool
 	clusterExternalAddress string
 	updateChannel          string
 	curseforgeAPIKey       string
 	auditRetentionDays     int
 	auditStdout            bool
+	auditKeepUndelivered   bool
 	auditWebhookURL        string
 	auditWebhookAuth       string
+	auditWebhookBundled    bool
 	steamAPIKey            string
 	steamCacheMaxEntries   int
 	steamCacheTTL          time.Duration
@@ -698,8 +757,15 @@ type config struct {
 
 	gameDataStorageClass string
 
-	namespace      string
-	trustedProxies []string
+	namespace string
+
+	// trustedProxiesRaw is the comma-separated --trusted-proxies value as
+	// flag-parsed. trustedProxies is derived from it after fs.Parse in serve.
+	trustedProxiesRaw string
+	trustedProxies    []string
+	// allowNewerSchema lets serve start on a database that a newer API has
+	// migrated (--allow-newer-schema). Emergency rollbacks only.
+	allowNewerSchema bool
 }
 
 // managementNamespaces keeps native module ConfigMaps with API-managed Secrets.
@@ -728,7 +794,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 		return nil
 	})
 	fs.StringVar(&c.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
-	fs.StringVar(&c.oidcIssuer, "oidc-issuer", envOr("GAMEPLANE_OIDC_ISSUER", ""), "OIDC issuer URL")
+	fs.StringVar(&c.oidcIssuer, "oidc-issuer", envOr("GAMEPLANE_OIDC_ISSUER", ""), "OIDC issuer URL (https only; an http:// issuer is refused and OIDC stays disabled)")
 	fs.StringVar(&c.oidcClientID, "oidc-client-id", envOr("GAMEPLANE_OIDC_CLIENT_ID", ""), "OIDC client id")
 	fs.StringVar(&c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
 	fs.StringVar(&c.oidcRedirectURL, "oidc-redirect-url", envOr("GAMEPLANE_OIDC_REDIRECT_URL", ""), "OIDC redirect URL")
@@ -759,18 +825,37 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	// credential and only comes from the environment (a mounted Secret),
 	// never a flag.
 	c.telemetryAuth = envOr("GAMEPLANE_TELEMETRY_AUTH", "")
+	// Env-only, like GAMEPLANE_TELEMETRY_BUNDLED: the chart sets these from
+	// themes.officialSource. Anything but "false" enables the source. The list
+	// is comma separated; the key is the PEM public key, set when verify is on.
+	c.themesOfficial = themes.OfficialConfig{
+		Enabled:         envOr("GAMEPLANE_THEMES_OFFICIAL_SOURCE", "true") != "false",
+		URL:             envOr("GAMEPLANE_THEMES_OFFICIAL_URL", ""),
+		Themes:          splitCommaList(envOr("GAMEPLANE_THEMES_OFFICIAL_THEMES", "")),
+		VerifyEnabled:   envOr("GAMEPLANE_THEMES_OFFICIAL_VERIFY", "false") == "true",
+		CosignPublicKey: envOr("GAMEPLANE_THEMES_OFFICIAL_COSIGN_KEY", ""),
+	}
+	// Local theme sources read only under this directory. Empty (the default)
+	// disables local sources, so an admin cannot point the API at any host path.
+	fs.StringVar(&c.themesLocalRoot, "themes-local-root", envOr("GAMEPLANE_THEMES_LOCAL_ROOT", ""),
+		"directory that local theme sources may read from; empty disables local theme sources")
 	fs.BoolVar(&c.clusterOps, "cluster-ops", envOr("GAMEPLANE_CLUSTER_OPS", "") == "true", "enable credential-minting cluster ops (Add node, Download kubeconfig)")
 	fs.StringVar(&c.clusterExternalAddress, "cluster-external-address", envOr("GAMEPLANE_CLUSTER_EXTERNAL_ADDRESS", ""),
 		"external (node-routable) API server address, e.g. \"1.2.3.4:6443\" or \"https://k8s.example.com:6443\", used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; empty = use the in-cluster address (may be unreachable from outside the cluster)")
 	fs.StringVar(&c.updateChannel, "update-channel", envOr("GAMEPLANE_UPDATE_CHANNEL", ""), "informational release-channel label shown in the dashboard (mirrors the chart's updates.channel; Gameplane upgrades happen via Helm)")
 	fs.StringVar(&c.curseforgeAPIKey, "curseforge-api-key", envOr("GAMEPLANE_CURSEFORGE_API_KEY", ""), "CurseForge API key (enables the CurseForge mod-registry provider; empty = hidden)")
 	fs.IntVar(&c.auditRetentionDays, "audit-retention-days", envOrInt("GAMEPLANE_AUDIT_RETENTION_DAYS", 0), "delete audit events older than this many days (0 = keep forever)")
+	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook has not delivered yet")
 	fs.BoolVar(&c.auditStdout, "audit-stdout", envOr("GAMEPLANE_AUDIT_STDOUT", "") == "true", "also emit each audit event as a structured stdout log line (for external log aggregation)")
 	fs.StringVar(&c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
 	// The auth header is a credential, so it comes from the environment (a
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.
 	c.auditWebhookAuth = envOr("GAMEPLANE_AUDIT_WEBHOOK_AUTH", "")
+	// Set only by the chart when it auto-wires the bundled syslog bridge (an
+	// in-cluster http link), so it is read from the environment and has no
+	// flag. Any other webhook URL must be https.
+	c.auditWebhookBundled = envOr("GAMEPLANE_AUDIT_WEBHOOK_BUNDLED", "") == "true"
 	// The Steam Web API key is a credential (a mounted Secret), so like the
 	// tokens above it comes from the environment only, never a flag.
 	c.steamAPIKey = envOr("GAMEPLANE_STEAM_API_KEY", "")
@@ -786,7 +871,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.auditS3Bucket, "audit-s3-bucket", envOr("GAMEPLANE_AUDIT_S3_BUCKET", ""), "S3 bucket for audit events (required if endpoint is set)")
 	fs.StringVar(&c.auditS3Prefix, "audit-s3-prefix", envOr("GAMEPLANE_AUDIT_S3_PREFIX", ""), "S3 object key prefix (e.g., 'gameplane-audit')")
 	fs.StringVar(&c.auditS3Region, "audit-s3-region", envOr("GAMEPLANE_AUDIT_S3_REGION", ""), "S3 region (e.g., 'us-east-1'; defaults to us-east-1 if empty)")
-	fs.BoolVar(&c.auditS3Insecure, "audit-s3-insecure", envOr("GAMEPLANE_AUDIT_S3_INSECURE", "") == "true", "use plain HTTP instead of HTTPS for the S3 endpoint (no TLS at all; for local S3-compatible endpoints on dev/homelab clusters)")
+	fs.BoolVar(&c.auditS3Insecure, "audit-s3-insecure", envOr("GAMEPLANE_AUDIT_S3_INSECURE", "") == "true", "removed: plain HTTP to the S3 endpoint is refused; when set, the S3 audit sink stays disabled and an error is logged")
 	// S3 credentials come from environment only (mounted Secret), never flags.
 	c.auditS3AccessKey = envOr("GAMEPLANE_AUDIT_S3_ACCESS_KEY", "")
 	c.auditS3SecretKey = envOr("GAMEPLANE_AUDIT_S3_SECRET_KEY", "")
@@ -819,15 +904,34 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	// in-cluster ingress. X-Forwarded-For is read only when the TCP peer is
 	// inside one of these ranges; any other peer is itself the client (see
 	// auth.ClientIPFromTrustedProxies and docs/security.md).
-	trustedProxiesStr := envOr("GAMEPLANE_TRUSTED_PROXIES",
-		"127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,::1/128,fc00::/7,fe80::/10")
-	fs.StringVar(&trustedProxiesStr, "trusted-proxies", trustedProxiesStr,
+	fs.StringVar(&c.trustedProxiesRaw, "trusted-proxies", envOr("GAMEPLANE_TRUSTED_PROXIES",
+		"127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,::1/128,fc00::/7,fe80::/10"),
 		"comma-separated list of CIDR blocks for trusted reverse proxies; X-Forwarded-For is read only when the TCP peer is in one of these ranges")
+	fs.BoolVar(&c.allowNewerSchema, "allow-newer-schema", envOr("GAMEPLANE_ALLOW_NEWER_SCHEMA", "") == "true",
+		"start even when the database schema was migrated by a newer API (emergency rollbacks only; see docs/compatibility.md)")
+}
 
-	// Parse and validate the trusted proxies list after flags are parsed.
-	// This must happen in main() after flag parsing, not here, so we can
-	// apply error handling.
-	c.trustedProxies = strings.Split(trustedProxiesStr, ",")
+// resolveTrustedProxies derives trustedProxies from the parsed --trusted-proxies value. serve calls it right after fs.Parse.
+func (c *config) resolveTrustedProxies() { c.trustedProxies = strings.Split(c.trustedProxiesRaw, ",") }
+
+// bundledServiceURL reports whether raw is a plain-http URL to the chart's
+// bundled in-cluster Service svc in namespace ns (svc.ns.svc), the only URL a
+// GAMEPLANE_*_BUNDLED marker may exempt from the https rule.
+func bundledServiceURL(raw, svc, ns string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && u.Scheme == "http" && u.User == nil && ns != "" &&
+		u.Hostname() == svc+"."+ns+".svc"
+}
+
+// splitCommaList splits a comma-separated env value into trimmed, non-empty items.
+func splitCommaList(v string) []string {
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func envOr(key, fallback string) string {
@@ -1064,6 +1168,18 @@ func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 			timedNext.ServeHTTP(w, req)
 		})
 	}
+}
+
+// streamRecheckInterval is how long an open stream can outlive the session,
+// permissions or server grant it was opened with.
+const streamRecheckInterval = 5 * time.Second
+
+// revalidateStreams re-checks every streaming request (isStreamingRequest) each
+// interval, on every database driver: the session or SFTP session it was opened
+// with, the user's role and permissions, and the server grant the RBAC middleware
+// bound. A failed check cancels the request context, which closes the stream.
+func revalidateStreams(sessions *auth.SessionStore, fetch rbac.ServerFetcher, interval time.Duration) func(http.Handler) http.Handler {
+	return sessions.RevalidateStreams(isStreamingRequest, interval, rbac.StreamGrantValidator(fetch))
 }
 
 // isStreamingRequest reports whether req is a long-lived stream that must

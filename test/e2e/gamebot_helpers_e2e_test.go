@@ -159,11 +159,18 @@ type gameBotSpec struct {
 	ExpectDepth      joindepth.JoinDepth
 	ProbeArgs        []string
 	Probes           map[string]any // spec.probes; nil means the operator sets no probe
+	Command          []any          // optional replacement game image entrypoint
+	Players          map[string]any // optional declared player queries
 	RCON             map[string]any // spec.rcon
 	ConsoleMode      string         // spec.consoleMode
 	Actions          []any          // spec.capabilities.actions; nil means no actions
 	Quiesce          map[string]any // optional backup declaration
 	Control          pathAControl   // Path A: drive the server through Gameplane (optional)
+	SRV              []any          // spec.srv of the template (spec 046); nil means no SRV declaration
+	// Networking holds extra spec.networking fields of the GameServer
+	// (hostname, portOverrides, dns, ...). Expose, when set, wins over an
+	// "expose" key here.
+	Networking map[string]any
 }
 
 // runGameBotTest creates the GameTemplate + GameServer, waits for
@@ -331,6 +338,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	if s.Probes != nil {
 		spec["probes"] = s.Probes
 	}
+	if s.Command != nil {
+		spec["command"] = s.Command
+	}
 	if s.RCON != nil {
 		spec["rcon"] = s.RCON
 	}
@@ -338,6 +348,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 		spec["consoleMode"] = s.ConsoleMode
 	}
 	capabilities := map[string]any{}
+	if s.Players != nil {
+		capabilities["players"] = s.Players
+	}
 	if s.Actions != nil {
 		capabilities["actions"] = s.Actions
 	}
@@ -346,6 +359,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	}
 	if len(capabilities) > 0 {
 		spec["capabilities"] = capabilities
+	}
+	if s.SRV != nil {
+		spec["srv"] = s.SRV
 	}
 
 	tmpl := &unstructured.Unstructured{Object: map[string]any{
@@ -366,8 +382,15 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	// Create the GameServer, deriving its name from the template name.
 	gsName = s.Template + "-bot"
 	serverSpec := map[string]any{"templateRef": map[string]any{"name": s.Template}}
+	networking := make(map[string]any, len(s.Networking)+1)
+	for k, v := range s.Networking {
+		networking[k] = v
+	}
 	if s.Expose != "" {
-		serverSpec["networking"] = map[string]any{"expose": s.Expose}
+		networking["expose"] = s.Expose
+	}
+	if len(networking) > 0 {
+		serverSpec["networking"] = networking
 	}
 	if s.WakeProtocol != "" {
 		serverSpec["idle"] = map[string]any{"enabled": true, "afterMinutes": int64(60), "wakeOnConnect": true}

@@ -5,37 +5,12 @@ on:
     branches: [master]
     # Every master push runs the full suite, including docs/submodule changes.
   pull_request:
-    # Docs-only changes can't affect anything the suites test — don't spend
-    # kind minutes on a markdown diff. Any non-ignored file in the change
-    # set still triggers the workflow. "website" (no slash) matches the
-    # submodule gitlink itself — a plain submodule pointer bump; the /**
-    # variant covers any future in-tree files under that path.
-    # paths + negations (not paths-ignore, which cannot re-include) so that a
-    # change touching only a specs.md still runs make check-specs (ruling D5).
-    # Docs re-inclusion entries run the dedicated documentation gates (check-links,
-    # check-doc-versions) on docs-only changes so stale versions and broken links
-    # are caught without running unrelated test suites.
-    paths:
-      - "**"
-      - "!**.md"
-      - "!docs/**"
-      - "!design.fig"
-      - "!website"
-      - "!website/**"
-      - "!LICENSE"
-      - "**/specs.md"
-      - "README.md"
-      - "docs/**"
-      - "telemetry-receiver/README.md"
-      - "CHANGELOG.md"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "LICENSE"
-      - "specs/**/outreach.md"
-      - "specs/**/coverage-gaps.md"
-      # Feature catalog and the website gitlink feed the features sync gate (spec 024).
-      - "FEATURES.md"
-      - "website"
+    # No path filter: the `ci gate` job below is a required status check, and a
+    # required check that never starts leaves the pull request blocked forever.
+    # Every pull request therefore starts this workflow. A change that touches
+    # only Markdown outside the documentation gates, design.fig or the website
+    # tree selects no suite in the `changes` job, so it runs the few ungated
+    # jobs, `detect changes` and the gate, and spends no kind minutes.
   # An empty dispatch runs the full suite (spec 023 OD-7). A tag runs the release consumer.
   workflow_dispatch:
     inputs:
@@ -189,6 +164,8 @@ jobs:
               - 'agent/**'
               - 'telemetry-receiver/**'
               - 'telemetryschema/**'
+              - 'themepkg/**'
+              - 'bundlefetch/**'
               - 'i18n/**'
               - 'sentinel/**'
               - 'gp-module/**'
@@ -224,6 +201,8 @@ jobs:
               - 'gameaction/**'
               - 'gp-module/**'
               - 'telemetryschema/**'
+              - 'themepkg/**'
+              - 'bundlefetch/**'
               - 'web/**'
               - 'deploy/standalone/compose*.yaml'
               - 'deploy/standalone/smoke.py'
@@ -239,6 +218,7 @@ jobs:
               - 'tunnel'
               - 'capture-sidecar'
               - 'sftp'
+              - 'dns'
               - 'hack/trivy-scan-images.sh'
               - 'hack/check-image-scan_test.sh'
             # Narrower than e2etree on purpose: this backs a job that only
@@ -273,6 +253,7 @@ jobs:
               - 'tunnel'
               - 'capture-sidecar'
               - 'sftp'
+              - 'dns'
               - '.gitmodules'
               - 'hack/submodules.sh'
               - 'hack/check-submodule-freshness.sh'
@@ -323,6 +304,7 @@ jobs:
               - 'tunnel'
               - 'capture-sidecar'
               - 'sftp'
+              - 'dns'
               - '.hadolint.yaml'
               - 'hack/check-hadolint_test.sh'
               - 'hack/testdata/hadolint/**'
@@ -824,7 +806,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netguard, gameaction, gameproto, telemetryschema, i18n, operator, agent, api, sentinel, telemetry-receiver, gp-module, test/e2e]
+        module: [netguard, gameaction, gameproto, telemetryschema, themepkg, bundlefetch, i18n, operator, agent, api, sentinel, telemetry-receiver, gp-module, test/e2e]
         exclude: ${{ fromJSON(needs.changes.outputs.lint-exclude) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -910,7 +892,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netguard, gameaction, gameproto, telemetryschema, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
+        module: [netguard, gameaction, gameproto, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
         exclude: ${{ fromJSON(needs.changes.outputs.go-exclude) }}
         arch: [amd64, arm64]
     steps:
@@ -1236,7 +1218,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm lint charts/gameplane
+      - run: helm lint charts/gameplane --set-string image.tag=dev
       - name: evaluate monitoring rules
         run: bash charts/gameplane/tests/monitoring-rules.sh
       - name: check MCP server RBAC scope
@@ -1301,7 +1283,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - run: helm template gameplane charts/gameplane > /tmp/rendered.yaml
+      - run: helm template gameplane charts/gameplane --set-string image.tag=dev > /tmp/rendered.yaml
+      - name: check source chart image selection
+        run: python3 charts/tests/check_source_chart.py
       - name: deterministic offline native chart and upgrade renders
         run: python3 charts/tests/check_argocd.py
       - name: gateway isolation and API-disabled chart renders
@@ -1323,7 +1307,7 @@ jobs:
           grep -q 'kind: NetworkPolicy' /tmp/rendered.yaml
       - name: backup/restore Job egress policy renders (F-215)
         run: |
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --show-only templates/networkpolicies.yaml > /tmp/netpol.yaml
           grep -q 'name: allow-backup-restore-egress' /tmp/netpol.yaml
           awk '/name: allow-backup-restore-egress/,/^---$/' /tmp/netpol.yaml \
@@ -1339,7 +1323,7 @@ jobs:
         # api.telemetry.receiver.dashboard.tokenSecretRef.name.
         run: |
           scrape_ns='serviceMonitors.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}'
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
@@ -1364,7 +1348,7 @@ jobs:
           grep -q 'name: receiver-dashboard' /tmp/receiver-servicemonitor.yaml
           # No dashboard token: no receiver ServiceMonitor (it could only scrape
           # a permanently-down target); NOTES.txt carries the warning.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set-json "$scrape_ns" \
@@ -1373,13 +1357,13 @@ jobs:
             echo "::error::receiver ServiceMonitor rendered without api.telemetry.receiver.dashboard.tokenSecretRef.name"
             exit 1
           fi
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set-json "$scrape_ns" \
             --show-only templates/networkpolicies.yaml > /tmp/netpol-scrape.yaml
           awk '/name: allow-prometheus-to-agent/,/^---$/' /tmp/netpol-scrape.yaml \
             | grep -q 'port: 9090'
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set api.telemetry.receiver.enabled=true \
             --set api.telemetry.receiver.dashboard.tokenSecretRef.name=receiver-dashboard \
@@ -1401,13 +1385,13 @@ jobs:
           awk '/kind: Service/,/^---$/' /tmp/telemetry-receiver-scrape.yaml \
             | grep -q 'name: dashboard'
           # Missing scrape ingress must fail with actionable guidance.
-          if helm template gameplane charts/gameplane --set serviceMonitors.enabled=true > /tmp/monitoring-invalid.txt 2>&1; then
+          if helm template gameplane charts/gameplane --set-string image.tag=dev --set serviceMonitors.enabled=true > /tmp/monitoring-invalid.txt 2>&1; then
             echo "::error::monitoring without a scrape selector unexpectedly rendered"
             exit 1
           fi
           grep -q 'serviceMonitors.scrapeNamespaceSelector' /tmp/monitoring-invalid.txt
           # Explicit external policy ownership renders no chart exception.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set serviceMonitors.enabled=true \
             --set serviceMonitors.externallyManagedPolicy=true \
             --show-only templates/networkpolicies.yaml > /tmp/netpol-default.yaml
@@ -1427,7 +1411,7 @@ jobs:
                 --set api.oidc.redirectURL=https://gameplane.example/auth/oidc/callback)
           rules='api.oidc.roleRules=[{"group":"sys-admin","role":"admin"},{"group":"gameplane login only, staff","role":"login-only"}]'
           # Old form only: the per-role flags exactly as before, no rules flag.
-          helm template gameplane charts/gameplane "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"],"operator":["gp-ops","gp-sre"],"viewer":["gp-view"]}' \
             --show-only templates/api.yaml > /tmp/api-oidc-old.yaml
           grep -qF -- '- "--oidc-role-mapping-admin=gp-admins"' /tmp/api-oidc-old.yaml
@@ -1438,7 +1422,7 @@ jobs:
             exit 1
           fi
           # New form: exactly one JSON flag, in list order, and no per-role flags.
-          helm template gameplane charts/gameplane "${oidc[@]}" \
+          helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
             --set-json "$rules" \
             --show-only templates/api.yaml > /tmp/api-oidc-rules.yaml
           if [ "$(grep -c -- '--oidc-role-rules=' /tmp/api-oidc-rules.yaml)" -ne 1 ]; then
@@ -1451,7 +1435,7 @@ jobs:
             exit 1
           fi
           # Both forms: the render fails and names both keys (OD-1).
-          if helm template gameplane charts/gameplane "${oidc[@]}" \
+          if helm template gameplane charts/gameplane --set-string image.tag=dev "${oidc[@]}" \
             --set-json "$rules" \
             --set-json 'api.oidc.roleMappings={"admin":["gp-admins"]}' > /tmp/api-oidc-both.txt 2>&1; then
             echo "::error::api.oidc.roleRules together with api.oidc.roleMappings unexpectedly rendered"
@@ -1464,12 +1448,12 @@ jobs:
         # is used as-is without the bundled marker; defaults render no endpoint.
         run: |
           # api.telemetry.enabled=false is the hard off switch.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.enabled=false \
             --show-only templates/api.yaml > /tmp/api-telemetry-off.yaml
           grep -q -- '--telemetry-disabled' /tmp/api-telemetry-off.yaml
           # The bundled receiver auto-wires the API and marks it bundled.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/api.yaml > /tmp/api-telemetry-bundled.yaml
           grep -q -- '--telemetry-endpoint=http://gameplane-telemetry-receiver' /tmp/api-telemetry-bundled.yaml
@@ -1479,7 +1463,7 @@ jobs:
             exit 1
           fi
           # A custom endpoint is used as-is and is never marked bundled.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.endpoint=https://telemetry.example.com/ingest \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/api.yaml > /tmp/api-telemetry-custom.yaml
@@ -1489,7 +1473,7 @@ jobs:
             exit 1
           fi
           # Defaults render no endpoint (the API falls back to its compiled-in default).
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --show-only templates/api.yaml > /tmp/api-telemetry-default.yaml
           if grep -q -- '--telemetry-endpoint' /tmp/api-telemetry-default.yaml; then
             echo "::error::default values rendered a --telemetry-endpoint"
@@ -1518,7 +1502,7 @@ jobs:
           pow_fails() {
             # pow_fails MESSAGE --set ...: the render must fail with MESSAGE.
             message="$1"; shift
-            if helm template gameplane charts/gameplane --set api.telemetry.receiver.enabled=true "$@" \
+            if helm template gameplane charts/gameplane --set-string image.tag=dev --set api.telemetry.receiver.enabled=true "$@" \
                  --show-only templates/telemetry-receiver.yaml > /dev/null 2> /tmp/pow-fail.err; then
               echo "::error::receiver rendered for $*"
               exit 1
@@ -1531,12 +1515,12 @@ jobs:
           }
           pow=api.telemetry.receiver.ingestPow
           # Defaults: proof-of-work off, with the OD-5 values.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --show-only templates/telemetry-receiver.yaml > /tmp/pow-default.yaml
           pow_env /tmp/pow-default.yaml false 60 0 22
           # Enabled with its own values.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --set $pow.enabled=true --set $pow.targetPerMinute=30 \
             --set $pow.minBits=8 --set $pow.maxBits=26 \
@@ -1577,7 +1561,7 @@ jobs:
         # (api.yaml), unlike the surrounding Role/RoleBinding names. Any such
         # release could install but never upgrade.
         run: |
-          helm template gp charts/gameplane --namespace gpns --is-upgrade > /tmp/rendered-gp.yaml
+          helm template gp charts/gameplane --set-string image.tag=dev --namespace gpns --is-upgrade > /tmp/rendered-gp.yaml
           python3 - <<'PY'
           import sys, yaml
           docs = list(yaml.safe_load_all(open('/tmp/rendered-gp.yaml')))
@@ -1608,7 +1592,7 @@ jobs:
           trap 'cp /tmp/values.yaml.orig charts/gameplane/values.yaml' EXIT
           cp charts/gameplane/values.yaml /tmp/values.yaml.orig
           cp charts/gameplane/testdata/upgrade-from-v0.2.0-beta.8-values.yaml charts/gameplane/values.yaml
-          helm template gameplane charts/gameplane --include-crds > /tmp/rendered-reuse-values.yaml
+          helm template gameplane charts/gameplane --set-string image.tag=dev --include-crds > /tmp/rendered-reuse-values.yaml
           python3 - <<'PY'
           import yaml
           docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-reuse-values.yaml')) if d]
@@ -1621,7 +1605,7 @@ jobs:
           assert ('Job', 'gameplane-crd-apply') in resources, "reuse-values disabled the crd-apply hook"
           manifests = next(d for d in docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'gameplane-crd-manifests')
           hook_crds = {yaml.safe_load(v)['metadata']['name'] for v in manifests['data'].values()}
-          assert len(hook_crds) == 10, f"reuse-values dropped CRDs from the crd-apply hook: {hook_crds}"
+          assert len(hook_crds) == 12, f"reuse-values dropped CRDs from the crd-apply hook: {hook_crds}"
           assert ('Deployment', 'gameplane-gateway') not in resources
           assert ('NetworkPolicy', 'allow-api-to-agent') in resources
           assert ('NetworkPolicy', 'allow-api-to-capture') not in resources, "legacy values without capture enabled its ingress"
@@ -1631,7 +1615,7 @@ jobs:
           # keys), the chart still renders: no receiver PVC is added, no
           # receiver ServiceMonitor renders without a token, and the API
           # keeps working without api.telemetry.enabled.
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set api.telemetry.receiver.enabled=true \
             --set serviceMonitors.enabled=true \
             --set serviceMonitors.externallyManagedPolicy=true > /tmp/rendered-reuse-values-receiver.yaml
@@ -1675,7 +1659,7 @@ jobs:
         # The release workflows check the root key against the signing secret;
         # this checks the chart's copy against the root key.
         run: |
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             --set defaultModuleSource.oci.verify.enabled=true \
             --show-only templates/module-cosign-key.yaml > /tmp/keysecret.yaml
           # The rendered Secret carries the key under stringData/data; pull the
@@ -1708,7 +1692,7 @@ jobs:
               raise SystemExit("could not find the Keycloak 'Or in values.yaml' example in docs/oidc.md")
           print(m.group(1))
           PY
-          helm template gameplane charts/gameplane \
+          helm template gameplane charts/gameplane --set-string image.tag=dev \
             -f /tmp/oidc-example-values.yaml \
             --show-only templates/api.yaml > /tmp/rendered-oidc.yaml
           grep -q 'GAMEPLANE_OIDC_CLIENT_SECRET' /tmp/rendered-oidc.yaml
@@ -1776,7 +1760,7 @@ jobs:
       - name: CI scope regression tests
         run: make test-ci-scope
       - name: zizmor
-        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           inputs: .github
           advanced-security: false
@@ -1936,8 +1920,8 @@ jobs:
         # wide; the api buckets stay within the login limiter's budget).
         # The arm64 job below uses the same steps/settings except for the
         # wake-hostport, network-isolation, management-placement,
-        # backup-preparation, monitoring, recovery and standalone drills, which run once on amd64.
-        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, monitoring, recovery, standalone, sftp]
+        # backup-preparation, backup-archives, monitoring, recovery and standalone drills and the sftp, themes and dns buckets, which run once on amd64.
+        bucket: [operator, api-auth, api-roles, api-rbac, api-agent, api-mods, telemetry, optional-components, restricted-workloads, wake-hostport, network-isolation, management-placement, backup-preparation, backup-archives, monitoring, recovery, standalone, sftp, themes, dns]
         arch: [amd64]
         include:
           - bucket: monitoring
@@ -1964,6 +1948,10 @@ jobs:
             parallel: 1
             test_timeout: 15m
             job_timeout: 60
+          - bucket: backup-archives
+            parallel: 2
+            test_timeout: 30m # two restic backups, tar.gz and zip downloads, and six upload restore scenarios
+            job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: api-auth
             parallel: 4
             test_timeout: 15m
@@ -1999,8 +1987,8 @@ jobs:
             job_timeout: 60 # Boots kind, loads images and installs the chart before the bounded recovery drill.
           - bucket: standalone
             parallel: 1
-            test_timeout: 20m # panel-only Helm release, remote registration, kubeconfig swap, restart and removal
-            job_timeout: 60 # Boots kind, loads images and installs the chart before the standalone panel drill.
+            test_timeout: 30m # panel-only Helm release, remote registration, kubeconfig swap, restart and removal; then a second panel-only release for theme sources (spec 043)
+            job_timeout: 75 # Boots kind, loads images and installs the chart before the standalone panel drills.
           - bucket: restricted-workloads
             parallel: 1
             test_timeout: 25m # Includes real projected-token rotation and node capture cleanup.
@@ -2009,6 +1997,14 @@ jobs:
             parallel: 1
             test_timeout: 20m # chart enable, SFTP login, 32 MiB round trip, stopped-server and revocation checks
             job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+          - bucket: themes
+            parallel: 1
+            test_timeout: 20m # theme pushes and cosign signing, source verify, install, update, disable and delete (spec 043)
+            job_timeout: 60 # Boots a kind cluster, installs the chart, runs the bucket's suite.
+          - bucket: dns
+            parallel: 4 # the record-manager drill, the Minecraft SRV join and up to three provider tests share one fixture
+            test_timeout: 30m # helm enable, BIND fixture, a 2-minute manager outage, a zone manager restart and a Minecraft boot (spec 046)
+            job_timeout: 75 # Boots a kind cluster, installs the chart, runs the bucket's suite.
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -2034,6 +2030,38 @@ jobs:
         uses: ./.github/actions/e2e-images
         with:
           arch: ${{ matrix.arch }}
+      - name: verify source checkout controller rollouts
+        if: matrix.bucket == 'operator' && matrix.arch == 'amd64' && env.RUN_REGEX != ''
+        shell: bash
+        run: |
+          cluster="source-checkout-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'kind delete cluster --name "$cluster"' EXIT
+          kind create cluster --name "$cluster" --wait 90s
+          kind load docker-image --name "$cluster" gameplane-test/{api,operator,telemetry-receiver}:e2e
+          # The CI image bundle omits the dashboard. Scaling only web to zero
+          # leaves both controllers' documented source-install arguments intact.
+          helm upgrade --install gameplane ./charts/gameplane --kube-context "kind-$cluster" \
+            --namespace gameplane-system --create-namespace \
+            --set-string image.registry=gameplane-test --set-string image.tag=e2e \
+            --set api.telemetry.receiver.enabled=true --set web.replicas=0
+          k=(kubectl --context "kind-$cluster" -n gameplane-system)
+          for component in operator api; do
+            name="gameplane-$component"
+            container="$component"
+            if [[ "$component" == operator ]]; then container=manager; fi
+            if ! "${k[@]}" rollout status "deployment/$name" --timeout=5m; then
+              "${k[@]}" logs "deployment/$name" -c "$container" --tail=30 || true
+              exit 1
+            fi
+            "${k[@]}" get pods -l "app.kubernetes.io/name=$name" -o json |
+              jq -ce --arg c "$container" --arg image "gameplane-test/$component:e2e" '
+                [.items[] | select(.metadata.deletionTimestamp == null)] | select(length == 1) | .[0] |
+                select(any(.status.conditions[]; .type == "Ready" and .status == "True")) |
+                (.spec.containers[] | select(.name == $c and .image == $image)) as $spec |
+                (.status.containerStatuses[] | select(.name == $c and .ready)) as $status |
+                select(($spec.args | length) > 0 and ($status.imageID | length) > 0) |
+                {pod: .metadata.name, image: $spec.image, imageID: $status.imageID, args: $spec.args}'
+          done
       - name: bring up cluster + helm install
         if: env.RUN_REGEX != '' || env.TAIL_REGEX != ''
         env:
@@ -2048,6 +2076,19 @@ jobs:
         env:
           GAMEPLANE_RECOVERY_REPORT_DIR: ${{ github.workspace }}/recovery-reports
           E2E_BUCKET: ${{ matrix.bucket }}
+          # dns bucket (spec 046): the Minecraft SRV join boots a real server, and the
+          # cloud provider tests run only when their secrets reach this job.
+          GAMEPLANE_E2E_GAME_BOT: ${{ matrix.bucket == 'dns' && '1' || '' }}
+          GAMEPLANE_E2E_GAMES: ${{ matrix.bucket == 'dns' && 'minecraft-java' || '' }}
+          DNS_E2E_CLOUDFLARE_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_CLOUDFLARE_ZONE || '' }}
+          DNS_E2E_CLOUDFLARE_API_TOKEN: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_CLOUDFLARE_API_TOKEN || '' }}
+          DNS_E2E_OVH_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_ZONE || '' }}
+          DNS_E2E_OVH_ENDPOINT: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_ENDPOINT || '' }}
+          DNS_E2E_OVH_APPLICATION_KEY: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_APPLICATION_KEY || '' }}
+          DNS_E2E_OVH_APPLICATION_SECRET: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_APPLICATION_SECRET || '' }}
+          DNS_E2E_OVH_CONSUMER_KEY: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_OVH_CONSUMER_KEY || '' }}
+          DNS_E2E_HETZNER_ZONE: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_HETZNER_ZONE || '' }}
+          DNS_E2E_HETZNER_API_TOKEN: ${{ matrix.bucket == 'dns' && secrets.DNS_E2E_HETZNER_API_TOKEN || '' }}
         run: |
           prefix=()
           if [[ "$E2E_BUCKET" == network-isolation ]]; then
@@ -2081,7 +2122,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'standalone' && 'gameplane-system,gameplane-games,e2e-standalone-panel' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'standalone' && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:
@@ -2772,6 +2813,123 @@ jobs:
         if: always()
         run: kind delete cluster --name "$CLUSTER" || true
 
+  # Meant to be the one required status check of the "protect main" ruleset
+  # (the maintainer adds "ci gate" there; until then it only reports). It fails
+  # when any job of this run failed, was cancelled or timed out, so a red suite
+  # blocks the merge; `ci report` only describes the run and never fails. A
+  # skipped job counts as passed: the `changes` job skipped it because the
+  # change cannot affect it. Keep `needs` equal to the report job's list plus
+  # telemetry-default-gate and move-parity, minus e2e-capture-overhead: that job
+  # must never block a merge (spec 007 OD-1), so both steps leave it out. The
+  # second step reads the run's job list, so any other job that is missing from
+  # `needs` fails the gate instead of slipping past it.
+  gate:
+    name: ci gate
+    needs:
+      [
+        changes,
+        build-images,
+        build-images-arm64,
+        vuln-images,
+        capture-sidecar-setcap-proof,
+        docs,
+        codegen-drift,
+        submodule-freshness,
+        dependency-review,
+        vuln-go,
+        lint,
+        go,
+        web,
+        web-e2e-mock,
+        helm,
+        chart-template,
+        standalone-compose,
+        workflow-lint,
+        go-e2e-unit,
+        api-postgres,
+        e2e-buckets,
+        e2e-go,
+        e2e-go-arm64,
+        e2e-multicluster,
+        e2e-multicluster-arm64,
+        e2e-upgrade,
+        e2e-upgrade-arm64,
+        e2e-web-live,
+        e2e-web-live-arm64,
+        e2e-game-bot,
+        e2e-postgres,
+        e2e-kind-ingress-smoke,
+        telemetry-default-gate,
+        move-parity,
+      ]
+    if: always() && (github.event_name != 'workflow_dispatch' || inputs.published_release == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Lists this run's jobs.
+      actions: read
+    steps:
+      - name: fail when a needed job did not pass
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          bad="$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"' <<<"$NEEDS_JSON")"
+          if [ "$(jq -r '.changes.result' <<<"$NEEDS_JSON")" != success ]; then
+            bad="${bad:+$bad$'\n'}changes: did not succeed, so no suite was selected"
+          fi
+          if [ -n "$bad" ]; then
+            echo "::error::ci gate: these jobs did not pass"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "every needed job passed or was skipped by the change selection"
+      - name: fail when a job of this run is not covered by needs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Default page size on purpose: larger pages of this endpoint answer
+          # 502 on runs with many jobs.
+          list_jobs() {
+            local attempt
+            for attempt in 1 2 3; do
+              if gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv'; then
+                return 0
+              fi
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          # The job list can lag a few seconds behind a needed job that just
+          # finished, so a job shown as still running is listed again before
+          # it fails the gate. A job truly missing from needs stays running.
+          jobs=""
+          for round in 1 2 3 4; do
+            if ! fresh="$(list_jobs)" || [ -z "$fresh" ]; then
+              # Keep checking the last listing that worked, if there is one.
+              [ -n "$jobs" ] && break
+              echo "::warning::could not list the jobs of this run; the needs results above stand"
+              exit 0
+            fi
+            jobs="$fresh"
+            running="$(awk -F'\t' '$2 != "completed" && $1 != "ci gate" && $1 != "ci report" && $1 != "e2e capture overhead (kind)"' <<<"$jobs")"
+            [ -z "$running" ] && break
+            [ "$round" -lt 4 ] && sleep 15
+          done
+          bad=0
+          while IFS=$'\t' read -r name status conclusion; do
+            case "$name" in "ci gate" | "ci report" | "e2e capture overhead (kind)") continue ;; esac
+            if [ "$status" != completed ]; then
+              echo "::error::job '$name' was still $status when the gate ran: add it to the gate job's needs"
+              bad=1
+            elif [ "$conclusion" != success ] && [ "$conclusion" != skipped ]; then
+              echo "::error::job '$name' ended as $conclusion"
+              bad=1
+            fi
+          done <<<"$jobs"
+          exit "$bad"
+
   # Runs after every other job and publishes one build report: which jobs
   # failed and where, measured coverage against each gate, changed files by
   # area (PRs only), the slowest job legs, and which e2e buckets actually
@@ -2942,7 +3100,7 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n === 'api (postgres)',
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|monitoring|recovery|standalone|sftp) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),
@@ -3095,8 +3253,8 @@ jobs:
             const bucketSet = new Set();
             for (const j of apiJobs) {
               const n = j.name || '';
-              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|monitoring|recovery|standalone|sftp) \//);
-              const executionGated = m && ['wake-hostport', 'recovery', 'standalone'].includes(m[1]);
+              const m = n.match(/^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes) \//);
+              const executionGated = m && ['wake-hostport', 'recovery', 'standalone', 'themes'].includes(m[1]);
               if (m && !executionGated) bucketSet.add(m[1]);
               // Partial selection can complete these legs without running
               // their drills. Count completed execution, including failure.

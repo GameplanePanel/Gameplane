@@ -140,6 +140,8 @@ func main() {
 		agentMaxUploadBytes              int64
 		backupUploadStagingStorageClass  string
 		backupExportTTL                  time.Duration
+		preRestoreRecoveryPoint          bool
+		preRestoreRecoveryPointKeepDays  int
 		filesIdleTimeout                 time.Duration
 		agentCABundle                    string
 		agentClientCert                  string
@@ -164,6 +166,7 @@ func main() {
 		gameDataStorageClass             string
 		captureEnabled                   bool
 		restrictedWorkloads              bool
+		dnsEnabled                       bool
 		agentTokenExpirationSeconds      int64
 		diagnosticsNamespace             string
 		diagnosticsStorageClass          string
@@ -200,6 +203,11 @@ func main() {
 	flag.StringVar(&backupResourcesJSON, "backup-resources", "", "JSON ResourceRequirements for restic backup/init, restore and cleanup workers; default backup/restore requests 100m/128Mi, {} clears defaults.")
 	flag.StringVar(&agentImage, "agent-image", "ghcr.io/gameplanepanel/gameplane/agent:dev",
 		"Image to use for the Gameplane agent sidecar injected into game pods.")
+	componentImagePullPolicies := make(map[string]corev1.PullPolicy)
+	flag.Func("always-pull-image", "Always pull this exact Gameplane component image reference. Repeatable.", func(image string) error {
+		componentImagePullPolicies[image] = corev1.PullAlways
+		return nil
+	})
 	flag.StringVar(&agentImagePullPolicy, "agent-image-pull-policy", "",
 		"ImagePullPolicy for the agent sidecar container (Always, IfNotPresent, or Never). "+
 			"Empty (default) leaves it unset so Kubernetes applies its usual default, preserving "+
@@ -238,11 +246,12 @@ func main() {
 	flag.Var(&tunnelEgressAllowCIDR, "tunnel-egress-allow-cidr",
 		"Private range a tunnel relay may dial on its provider ports anyway (a LAN frp server reached by hostname). Repeatable.")
 	flag.Var(&allowedImageRegistries, "allowed-image-registry",
-		"Registry host or host/path prefix a GameServer spec.image override may use. Repeatable. Unset leaves overrides unrestricted.")
+		"Registry host or host/path prefix the game and agent images of a GameServer may use (spec.image override, template and version images, template agent image). Repeatable. Unset leaves images unrestricted.")
 	flag.StringVar(&tunnelPlayitImage, "tunnel-playit-image", controller.DefaultTunnelPlayitImage,
 		"Image for the Playit tunnel relay pod that routes players through a Playit tunnel. "+
 			"Point at a private registry mirror for air-gapped installs.")
 	flag.BoolVar(&restrictedWorkloads, "restricted-workloads", false, "Require compatible nonroot templates and render Restricted game workloads")
+	flag.BoolVar(&dnsEnabled, "dns-enabled", false, "Build DNSRecordSet resources for game servers (spec 046); needs the DNS hub.")
 	flag.Int64Var(&agentTokenExpirationSeconds, "agent-token-expiration-seconds", 3600, "Projected agent token lifetime (600-3600 seconds)")
 	flag.StringVar(&diagnosticsNamespace, "diagnostics-namespace", "", "Opt in to node diagnostics in this dedicated privileged namespace")
 	flag.StringVar(&diagnosticsStorageClass, "diagnostics-storage-class", "", "StorageClass for bounded node capture artifact PVCs")
@@ -275,6 +284,10 @@ func main() {
 		"Per-upload size limit passed to every agent as --max-upload-bytes; 0 keeps the agent default (20 GiB).")
 	flag.StringVar(&backupUploadStagingStorageClass, "backup-upload-staging-storage-class", "",
 		"StorageClass for the temporary volume a backup upload restore is unpacked on; empty uses the cluster default class.")
+	flag.BoolVar(&preRestoreRecoveryPoint, "backup-pre-restore-recovery-point", true,
+		"Take a restic snapshot of a server's current data before a restore overwrites it; upload restores take one only when the server's backup repository or the namespace's backup destination is usable.")
+	flag.IntVar(&preRestoreRecoveryPointKeepDays, "backup-pre-restore-recovery-point-keep-days", controller.DefaultPreRestoreRecoveryPointKeepDays,
+		"Days a pre-restore recovery point is kept before the operator forgets it from the repository; 0 keeps them.")
 	flag.DurationVar(&backupExportTTL, "backup-export-ttl", time.Hour,
 		"Lifetime of one backup download worker; must be between 1m and 24h.")
 	flag.StringVar(&moduleNamespace, "module-namespace", "gameplane-system",
@@ -358,6 +371,10 @@ func main() {
 	}
 	if backupExportTTL < time.Minute || backupExportTTL > 24*time.Hour {
 		fmt.Fprintln(os.Stderr, "--backup-export-ttl must be between 1m and 24h")
+		os.Exit(1)
+	}
+	if preRestoreRecoveryPointKeepDays < 0 || preRestoreRecoveryPointKeepDays > controller.MaxPreRestoreRecoveryPointKeepDays {
+		fmt.Fprintf(os.Stderr, "--backup-pre-restore-recovery-point-keep-days must be between 0 and %d\n", controller.MaxPreRestoreRecoveryPointKeepDays)
 		os.Exit(1)
 	}
 	if wakeStartLimit < 0 || wakeStartLimit > 128 {
@@ -582,6 +599,7 @@ func main() {
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
 		Scheme:                  mgr.GetScheme(),
+		DNSEnabled:              dnsEnabled,
 		AgentImage:              agentImage,
 		AgentResources:          agentResources,
 		SentinelResources:       sentinelResources,
@@ -589,6 +607,7 @@ func main() {
 		TailscaleMaxSessions:    tailscaleMaxSessions,
 		TailscaleUDPQueue:       tailscaleUDPQueue,
 		AgentImagePullPolicy:    agentImagePullPolicy,
+		ImagePullPolicies:       componentImagePullPolicies,
 		ConfigInitImage:         configInitImage,
 		SentinelImage:           sentinelImage,
 		TunnelFrpImage:          tunnelFrpImage,
@@ -647,6 +666,8 @@ func main() {
 		Clientset:                kubernetes.NewForConfigOrDie(mgr.GetConfig()),
 		AgentClient:              agentClient,
 		ResticImage:              resticImage,
+		AgentImage:               agentImage,
+		AgentImagePullPolicy:     corev1.PullPolicy(agentImagePullPolicy),
 		BackupResources:          backupResources,
 		GameWorkloadPolicy:       gameWorkloadPolicy,
 		JobBackoffLimit:          &backupJobBackoff32,
@@ -679,12 +700,23 @@ func main() {
 		JobBackoffLimit:           &backupJobBackoff32,
 		JobActiveDeadlineSeconds:  backupJobActiveDeadlineSeconds,
 		UploadStagingStorageClass: backupUploadStagingStorageClass,
+		PreRestoreRecoveryPoint:   preRestoreRecoveryPoint,
 		AgentImage:                agentImage,
-		AgentImagePullPolicy:      corev1.PullPolicy(agentImagePullPolicy),
+		AgentImagePullPolicy:      cmp.Or(componentImagePullPolicies[agentImage], corev1.PullPolicy(agentImagePullPolicy)),
 		AgentCASecretName:         agentCASecretName,
 		AgentCASecretNamespace:    agentCASecretNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to set up controller", "controller", "Restore")
+		os.Exit(1)
+	}
+	// Runs even with the recovery point switched off, so recovery points taken
+	// earlier are still removed after keep-days.
+	if err := (&controller.RecoveryPointCleanupReconciler{
+		Client:        mgr.GetClient(),
+		KeepDays:      preRestoreRecoveryPointKeepDays,
+		EventRecorder: mgr.GetEventRecorder("recovery-point-cleanup"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to set up controller", "controller", "RecoveryPointCleanup")
 		os.Exit(1)
 	}
 	if err := (&controller.BackupExportReconciler{
@@ -692,7 +724,7 @@ func main() {
 		APIReader:              mgr.GetAPIReader(),
 		Scheme:                 mgr.GetScheme(),
 		AgentImage:             agentImage,
-		AgentImagePullPolicy:   corev1.PullPolicy(agentImagePullPolicy),
+		AgentImagePullPolicy:   cmp.Or(componentImagePullPolicies[agentImage], corev1.PullPolicy(agentImagePullPolicy)),
 		ResticImage:            resticImage,
 		BackupResources:        backupResources,
 		AgentCASecretName:      agentCASecretName,
@@ -720,6 +752,7 @@ func main() {
 		AgentCASecretNamespace:           agentCASecretNamespace,
 		CaptureEnabled:                   captureEnabled,
 		CaptureSidecarImage:              captureSidecarImage,
+		ImagePullPolicies:                componentImagePullPolicies,
 		CaptureDefaultMaxDurationSeconds: captureDefaultMaxDurationSeconds,
 		CaptureDefaultMaxSizeBytes:       captureDefaultMaxSizeBytes,
 		CaptureDefaultRetentionSeconds:   captureDefaultRetention32,

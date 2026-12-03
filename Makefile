@@ -26,6 +26,10 @@ REMOTE_KUBECONFIG ?= $(HOME)/kubelab.yaml
 REMOTE_CONTEXT    ?= default
 MODULE_SOURCE_URL      ?= kind-registry:5000
 MODULE_SOURCE_INSECURE ?= true
+# Dev registries hold unsigned bundles, so the dev install turns off the chart's
+# default signature check. Set true when MODULE_SOURCE_URL holds bundles signed
+# by the key in the chart.
+MODULE_SOURCE_VERIFY   ?= false
 # F-232: every helm/kubectl call the dev targets make must be pinned to the
 # selected cluster's own context, never whatever context happens to be
 # current on the operator's machine — the same hazard deploy/kind/up.sh's
@@ -40,7 +44,7 @@ KUBECONFIG_ENV :=
 KUBE_CONTEXT   := kind-$(KIND_CLUSTER)
 endif
 
-GO_MODULES     := netguard gameaction gameproto telemetryschema i18n gp-module operator api agent telemetry-receiver sentinel
+GO_MODULES     := netguard gameaction gameproto telemetryschema themepkg bundlefetch i18n gp-module operator api agent telemetry-receiver sentinel
 GO_INTEGRATION_MODULES := operator api
 
 # test/e2e is a separate module (its own go.mod, excluded from the coverage
@@ -329,17 +333,18 @@ lint-web: ## Run web linters
 IMAGES := operator api web agent telemetry-receiver sentinel mcp-server capture-sidecar sftp
 
 # The full set of image names `make images` builds, by their docker tag
-# names (not their Makefile target names — audit-syslog-bridge and the three
-# tunnel-* images use non-standard target names but standard tags). Kept in
+# names (not their Makefile target names — audit-syslog-bridge, the three
+# tunnel-* images and the two dns-* images use non-standard target names but
+# standard tags). Kept in
 # sync with `images`'s prerequisite list below; `dev-load` (F-255) loads
 # every name here so opt-in components (mcp-server, capture, quiesce/
 # sentinel, a tunnel relay, telemetry-receiver, the audit-syslog bridge)
 # work out of the box on a Kind dev cluster instead of silently failing to
 # pull their image.
-ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit
+ALL_IMAGE_NAMES := $(IMAGES) audit-syslog-bridge tunnel-frp tunnel-tailscale tunnel-playit dns-hub dns-manager
 
 .PHONY: images
-images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit ## Build all container images
+images: $(addprefix image-,$(IMAGES)) image-audit-syslog image-tunnel-frp image-tunnel-tailscale image-tunnel-playit image-dns-hub image-dns-manager ## Build all container images
 
 # Pattern rule for standard-shaped images
 image-%: ## Build container image
@@ -367,6 +372,16 @@ image-tunnel-playit: ## Build tunnel-playit image
 	@hack/need.sh docker
 	@hack/submodules.sh ensure tunnel
 	docker build -t $(REGISTRY)/tunnel-playit:$(TAG) -f tunnel/Dockerfile.playit .
+
+image-dns-hub: ## Build dns-hub image
+	@hack/need.sh docker
+	@hack/submodules.sh ensure dns
+	docker build -t $(REGISTRY)/dns-hub:$(TAG) -f dns/Dockerfile.hub .
+
+image-dns-manager: ## Build dns-manager image
+	@hack/need.sh docker
+	@hack/submodules.sh ensure dns
+	docker build -t $(REGISTRY)/dns-manager:$(TAG) -f dns/Dockerfile.manager .
 
 # -------- codegen --------
 .PHONY: generate manifests module-schema module-pin
@@ -463,11 +478,10 @@ dev-load: ## Load every image `make images` builds into the kind cluster (kind o
 		kind load docker-image $(REGISTRY)/$$img:$(TAG) --name $(KIND_CLUSTER) || exit $$?; \
 	done
 
-dev-push: ## Push operator/api/web/agent images to REGISTRY (remote clusters)
-	docker push $(REGISTRY)/operator:$(TAG)
-	docker push $(REGISTRY)/api:$(TAG)
-	docker push $(REGISTRY)/web:$(TAG)
-	docker push $(REGISTRY)/agent:$(TAG)
+dev-push: ## Push every image built by make images to REGISTRY
+	@for img in $(ALL_IMAGE_NAMES); do \
+		docker push "$(REGISTRY)/$$img:$(TAG)" || exit $$?; \
+	done
 
 dev-install: ## Install Gameplane Helm chart into the selected cluster
 	@hack/need.sh helm
@@ -482,13 +496,14 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 	$(KUBECONFIG_ENV) helm upgrade --install $(CHART_RELEASE) $(CHART_DIR) \
 		--kube-context $(KUBE_CONTEXT) \
 		--namespace $(NAMESPACE) --create-namespace \
-		--set image.tag=$(TAG) \
-		--set image.registry=$(REGISTRY) \
+		--set-string "image.tag=$(TAG)" \
+		--set-string "image.registry=$(REGISTRY)" \
 		--set operator.addressManager=$(ADDRESS_MANAGER) \
 		--set api.telemetry.receiver.enabled=true \
 		--set defaultModuleSource.type=oci \
 		--set defaultModuleSource.oci.url=$(MODULE_SOURCE_URL) \
-		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE)
+		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE) \
+		--set defaultModuleSource.oci.verify.enabled=$(MODULE_SOURCE_VERIFY)
 
 dev-down: ## Tear down: delete the kind cluster, or uninstall on a remote cluster
 ifeq ($(CLUSTER),remote)

@@ -33,8 +33,11 @@ import { ManageDestinationsLink } from "@/components/backups/ManageDestinationsL
 import { BackupDestinationsPanel } from "@/components/clusters/BackupDestinationsPanel";
 import { ScheduleForm } from "@/components/backups/ScheduleForm";
 import { RestoreDialog } from "@/components/backups/RestoreDialog";
+import { BackupDownloadDialog } from "@/components/backups/BackupDownloadDialog";
+import { DownloadStartedNote } from "@/components/backups/DownloadStartedNote";
 import { BackupDetailDrawer } from "@/components/backups/BackupDetailDrawer";
 import { BackupRow } from "@/components/backups/BackupRow";
+import { restoreSourceName } from "@/lib/backupArchives";
 import { BackupFilters } from "@/components/backups/BackupFilters";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import type { Backup, BackupSchedule } from "@/types";
@@ -68,7 +71,7 @@ const TRAILING_COUNT: Record<"backups" | "schedules" | "restores", MessageDescri
 });
 
 const BACKUP_PHASES = ["Pending", "Running", "Succeeded", "Failed"];
-const RESTORE_PHASES = ["Pending", "Suspending", "Running", "Resuming", "Succeeded", "Failed"];
+const RESTORE_PHASES = ["Pending", "Receiving", "AwaitingConfirmation", "Suspending", "Running", "Resuming", "Succeeded", "Failed"];
 
 export function BackupsPage() {
   const intl = useOptionalIntl();
@@ -141,6 +144,9 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
   const [server, setServer] = useState("");
   const [phase, setPhase] = useState("");
   const [restoringBackup, setRestoringBackup] = useState<Located<Backup> | null>(null);
+  const [downloadingBackup, setDownloadingBackup] = useState<Located<Backup> | null>(null);
+  // Counts started downloads; 0 hides the note. A new count remounts the note, so its timer starts over.
+  const [downloadNote, setDownloadNote] = useState(0);
   const [selectedBackup, setSelectedBackup] = useState<Located<Backup> | null>(null);
 
   const { data: backupsFleet, error: fleetError, isLoading: fleetLoading } = useQuery({
@@ -187,8 +193,8 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
         phases={BACKUP_PHASES}
         trailing={intl.formatMessage(TRAILING_COUNT.backups, { shown: filtered.length, total: items.length })}
       />
+      {downloadNote > 0 && <DownloadStartedNote key={downloadNote} onDismiss={() => setDownloadNote(0)} />}
 
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
         <Table.Root>
           <Table.ScrollContainer className="@container">
             <Table.Content aria-label={intl.formatMessage({ id: "web.routes.backups.backups", defaultMessage: "Backups", description: "Backups: page title at the top of the backups screen, also the name of the backups tab and its table; keep it short" })} keyboardNavigationBehavior="arrow">
@@ -220,14 +226,20 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
                     showServer
                     onSelect={() => setSelectedBackup(b)}
                     onRestore={() => setRestoringBackup(b)}
+                    onDownload={() => setDownloadingBackup(b)}
                   />
                 ))}
               </Table.Body>
             </Table.Content>
           </Table.ScrollContainer>
         </Table.Root>
-      </div>
 
+      <BackupDownloadDialog
+        backup={downloadingBackup}
+        target={downloadingBackup?.fleetTarget}
+        onClose={() => setDownloadingBackup(null)}
+        onStarted={() => setDownloadNote((n) => n + 1)}
+      />
       <RestoreDialog
         backup={restoringBackup}
         target={restoringBackup?.fleetTarget}
@@ -468,7 +480,6 @@ function SchedulesTabPanel({ location, onLocationChange, locations }: LocationFi
       {toggleSuspend.error && <ErrorBanner err={toggleSuspend.error} />}
       {remove.error && <ErrorBanner err={remove.error} />}
 
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
         <Table.Root>
           <Table.ScrollContainer className="@container">
             <Table.Content aria-label={intl.formatMessage({ id: "web.routes.backups.schedules", defaultMessage: "Schedules", description: "Backups: name of the schedules tab, also its table label and the title of its panel; keep it short" })} keyboardNavigationBehavior="arrow">
@@ -531,7 +542,6 @@ function SchedulesTabPanel({ location, onLocationChange, locations }: LocationFi
             </Table.Content>
           </Table.ScrollContainer>
         </Table.Root>
-      </div>
 
       <ConfirmDialog
         open={deleting !== null}
@@ -580,7 +590,7 @@ function RestoresTabPanel({ location, onLocationChange, locations }: LocationFil
       if (server && !matchesServer(r, server, serversList.items)) return false;
       if (phase && r.status?.phase !== phase) return false;
       if (q) {
-        const hay = `${r.metadata.name} ${r.spec.serverRef.name} ${r.spec.backupRef.name}`.toLowerCase();
+        const hay = `${r.metadata.name} ${r.spec.serverRef.name} ${restoreSourceName(r)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -605,7 +615,6 @@ function RestoresTabPanel({ location, onLocationChange, locations }: LocationFil
         phases={RESTORE_PHASES}
         trailing={intl.formatMessage(TRAILING_COUNT.restores, { shown: filtered.length, total: items.length })}
       />
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
         <Table.Root>
           <Table.ScrollContainer className="@container">
             <Table.Content aria-label={intl.formatMessage({ id: "web.routes.backups.restores", defaultMessage: "Restores", description: "Backups: name of the restores tab, also its table label; keep it short" })} keyboardNavigationBehavior="arrow">
@@ -634,7 +643,7 @@ function RestoresTabPanel({ location, onLocationChange, locations }: LocationFil
                       <span className="font-mono text-xs">{r.metadata.name}</span><div className="text-xs text-muted">{targetLabel(r.fleetTarget)}</div>
                     </Table.Cell>
                     <Table.Cell>
-                      <span className="font-mono text-xs">{r.spec.backupRef.name}</span>
+                      <span className="font-mono text-xs">{restoreSourceName(r)}</span>
                     </Table.Cell>
                     <Table.Cell>{r.spec.serverRef.name}</Table.Cell>
                     <Table.Cell>
@@ -652,7 +661,6 @@ function RestoresTabPanel({ location, onLocationChange, locations }: LocationFil
             </Table.Content>
           </Table.ScrollContainer>
         </Table.Root>
-      </div>
     </div>
   );
 }

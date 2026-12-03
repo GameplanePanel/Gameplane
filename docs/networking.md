@@ -294,11 +294,20 @@ once the load balancer has published an address, `status.endpoints` and the
 dashboard report the hostname in place of that address, with the Service's
 ports. Players then see the name instead of an IP.
 
-The operator doesn't create the DNS record. With external-dns watching
-Services, the record is created from the hint and follows the load balancer
-if it hands out a new IP. A record you keep yourself must be updated by hand
-when that happens, or players reach the old address. A ClusterIP server
-keeps reporting its cluster address.
+The operator itself doesn't create the DNS record. The hint stays on the
+Service in every case, and with external-dns watching Services, the record is
+created from the hint and follows the load balancer if it hands out a new IP.
+A record you keep yourself must be updated by hand when that happens, or
+players reach the old address. A ClusterIP server keeps reporting its cluster
+address.
+
+With the optional [DNS layer](dns.md) on (`dns.enabled`), the hint is not
+replaced. When the hostname is in a zone you connected to Gameplane, Gameplane
+also publishes the address record and the SRV records of the server's template,
+with the port players actually reach, and keeps them in step when the address
+or port changes. It never changes a record it did not create, so it can sit
+next to external-dns. See [ExternalDNS](dns.md#externaldns) for what happens
+when both want the same name.
 
 The load balancer's address stays in `status.endpoints[].serviceAddress`, and
 address-conflict checks for `spec.networking.address` compare against it, so
@@ -440,4 +449,5 @@ recovery, are in [spec 036](../specs/done_036-port-pools/spec.md).
 ## Related
 
 - [`install.md`](install.md) — Helm chart values for `operator.addressManager` and cluster prerequisites.
+- [`dns.md`](dns.md): Publishing a server's address and SRV records to DNS, and how it works next to ExternalDNS.
 - [`operator/api/v1alpha1/gameserver_types.go`](../operator/api/v1alpha1/gameserver_types.go) — CRD field definitions for `spec.networking.addressPool` and `spec.networking.address`.

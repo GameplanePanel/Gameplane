@@ -102,6 +102,11 @@ func (n *Notifier) sendHTTPHeaders(ctx context.Context, rawURL string, headers m
 	if rawURL == "" {
 		return fmt.Errorf(`secret has no "url" key: %w`, errPermanent)
 	}
+	// A sink stored before plain http was refused (or a Secret written with
+	// kubectl) fails here, permanently, with a message that names no URL.
+	if err := netguard.RequireHTTPS(rawURL); err != nil {
+		return fmt.Errorf("sink url: %w: %w", err, errPermanent)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build request: %w: %w", sanitizeErr(err), errPermanent)
@@ -111,7 +116,9 @@ func (n *Notifier) sendHTTPHeaders(ctx context.Context, rawURL string, headers m
 	}
 	resp, err := n.client.Do(req)
 	if err != nil {
-		if errors.Is(err, netguard.ErrBlockedAddr) {
+		// A blocked address and a redirect to a non-https URL are refused
+		// by our own client: retrying cannot succeed.
+		if errors.Is(err, netguard.ErrBlockedAddr) || errors.Is(err, netguard.ErrNotHTTPS) {
 			return fmt.Errorf("post: %w: %w", sanitizeErr(err), errPermanent)
 		}
 		return fmt.Errorf("post: %w", sanitizeErr(err))

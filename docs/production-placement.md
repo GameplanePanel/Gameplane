@@ -77,9 +77,12 @@ Each Deployment also supports `pdb.enabled` and either `pdb.minAvailable` or
 both the component name and Helm release. Disabled components get no PDB. Hook
 Jobs have placement settings but no disruption budget.
 
-The API remains one process for both SQLite and PostgreSQL. Its optional PDB
-only permits `maxUnavailable: 1`, so a voluntary node drain can evict it and will
-cause API downtime. A PDB is not an availability guarantee and does not prevent
+The API is one process with SQLite, on a standalone panel, and by default with
+PostgreSQL. Its optional PDB only permits `maxUnavailable: 1`, so a voluntary
+node drain can evict it and will cause API downtime. A combined install on
+PostgreSQL can run two or more API replicas with `api.postgresHA.enabled`; the
+chart then always installs the API PDB and places each replica on a different
+node. See [API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability). A PDB is not an availability guarantee and does not prevent
 node failures. The persistent telemetry receiver is also a singleton; avoid a
 zero-unavailable budget unless intentionally accepting a blocked drain.
 
@@ -209,6 +212,35 @@ Local or node-bound volumes cannot move just because a pod has a new selector.
 Check API/receiver PVC node affinity before selecting management workers, and
 game PVC topology before backups or moving game pods. Restic scheduling and
 source preparation are separate from management placement.
+
+### Recovering volumes on a former game worker pool
+
+Once a game's claims are bound, Restic restore and wipe Jobs let the scheduler
+follow the PVs' node affinity. The Jobs tolerate the current game pool's exact
+`NoSchedule` taint, so a local volume can stay on its original worker even if
+the GameServer's current selectors or executable architecture have changed.
+For archive upload restores, the receiver and copy Pods also tolerate the pool
+taint when all target claims are bound and a target PV specifies node affinity.
+
+If a volume is on a worker with a different taint, add that worker's
+`key=value` pair to the existing policy in your Helm values and upgrade the
+release before requesting recovery. This example authorizes a worker tainted
+`gameplane.local/pool=retired:NoSchedule`.
+
+```yaml
+operator:
+  gameWorkloadPolicy:
+    # Keep the current pool and resource bounds in this policy.
+    recoveryPools:
+      - gameplane.local/pool=retired
+```
+
+Each entry grants an exact `Equal` toleration with effect `NoSchedule` for
+bound-volume recovery. A missing or unbound game claim still uses the game's
+first-consumer placement. Policy changes take effect when the operator creates
+a worker. If a recovery Job was already pending on the old taint policy, cancel
+the operation, wait for its workers to drain, and request it again. Remove the
+entry once recovery from that pool is complete.
 
 ## Tenant namespace quotas
 

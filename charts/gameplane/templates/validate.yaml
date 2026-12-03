@@ -138,3 +138,19 @@
 {{- fail "api.standalone cannot host gateway.enabled; install the gateway in the remote game cluster" }}
 {{- end }}
 {{- end }}
+{{- /* URLs that carry credentials must be https (plain HTTP removed, no opt-in). */}}
+{{- $oidcIssuer := .Values.api.oidc.issuer | default "" | toString }}
+{{- if and .Values.api.oidc.enabled $oidcIssuer (not (hasPrefix "https://" (lower $oidcIssuer))) }}
+{{- fail "api.oidc.issuer must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName)" }}
+{{- end }}
+{{- $auditWebhookURL := (((.Values.api.audit | default dict).webhook | default dict).url) | default "" | toString | trim }}
+{{- if and $auditWebhookURL (not (regexMatch "^https://[^/?#@]+" (lower $auditWebhookURL))) }}
+{{- fail "api.audit.webhook.url must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the bundled syslogBridge needs no url)" }}
+{{- end }}
+{{- $telemetryEndpoint := (((.Values.api.telemetry | default dict).endpoint)) | default "" | toString | trim }}
+{{- if and $telemetryEndpoint (not (regexMatch "^https://[^/?#@]+" (lower $telemetryEndpoint))) }}
+{{- fail "api.telemetry.endpoint must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the bundled receiver needs no endpoint)" }}
+{{- end }}
+{{- if (((.Values.api.audit | default dict).s3 | default dict).insecure) }}
+{{- fail "api.audit.s3.insecure was removed: the S3 audit endpoint must use https (for a private CA, set api.trustedCA.configMapName); remove the value" }}
+{{- end }}

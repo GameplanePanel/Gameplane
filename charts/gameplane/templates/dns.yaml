@@ -1,0 +1,591 @@
+{{- if eq (include "gameplane.dnsEnabled" .) "true" }}
+{{- /*
+  DNS record managers (spec 046). Off by default.
+
+  One hub Deployment reconciles DNSZone and DNSRecordSet objects and calls each
+  manager over HTTPS with mutual TLS (TLS 1.3, port 8443). Each enabled manager
+  is its own Deployment with its own ServiceAccount (OD-7), so the hub pod has no
+  access to any Secret and one broken manager restarts nothing else. One hub per
+  game cluster (OD-8): it is installed with this cluster's chart.
+
+  Nothing listens on plain HTTP: every link, internal ones included, is HTTPS,
+  and the kubelet probes are TCP checks of the HTTPS ports.
+*/}}
+{{- $dns := .Values.dns }}
+{{- $hub := $dns.hub | default dict }}
+{{- $ns := .Release.Namespace }}
+{{- $adminNS := include "gameplane.dnsNamespace" . }}
+{{- $secretNamespaces := include "gameplane.dnsSecretNamespaces" . | fromJsonArray }}
+{{- $managers := include "gameplane.dnsManagers" . | fromJsonArray }}
+{{- $clusterID := include "gameplane.dnsClusterID" . }}
+{{- $networkPolicies := .Values.networkPolicies.enabled }}
+{{- $metrics := .Values.serviceMonitors.enabled }}
+{{- $nativeAPI := and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.standalone) }}
+{{- $tlsChecksum := include (print .Template.BasePath "/dns-tls.yaml") . | sha256sum }}
+{{- $zoneDNSPort := 5353 }}
+{{- /* Who manages zones: the native API, or on a remote operator-only install the central
+  panel's identity on this cluster (dns.panelSubjects). */}}
+{{- $apiSubjects := list }}
+{{- if $nativeAPI }}
+{{- $apiSubjects = list (dict "kind" "ServiceAccount" "name" "gameplane-api" "namespace" $ns) }}
+{{- else if not (eq (include "gameplane.apiEnabled" .) "true") }}
+{{- $apiSubjects = $dns.panelSubjects | default list }}
+{{- end }}
+{{- range $secretNS := $secretNamespaces }}
+# DNS Secrets only (OD-10): the hosted zones' TSIG keys ("-dns"), or one provider's credentials
+# ("-dns-<provider>", review 3 F14). The API writes them and one manager reads them. Kept on
+# uninstall so a reinstall finds the zones' credentials again.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $secretNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
+{{- end }}
+# The cluster identity written into every ownership marker. Stored so it never changes by
+# accident (see gameplane.dnsClusterID); kept on uninstall with the records it marks.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-dns-identity
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  clusterID: {{ $clusterID | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gameplane-dns-hub
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+---
+# The hub reads and writes only the DNS custom resources. It has no rule on Secrets
+# (FR-012): provider credentials never reach it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-dns-hub
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["gameplane.local"]
+    resources: [dnszones, dnsrecordsets]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: ["gameplane.local"]
+    resources: [dnszones/status, dnsrecordsets/status]
+    verbs: [get, update, patch]
+  - apiGroups: ["gameplane.local"]
+    resources: [dnszones/finalizers, dnsrecordsets/finalizers]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-dns-hub
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Name }}-dns-hub }
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-dns-hub
+    namespace: {{ $ns }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gameplane-dns-hub
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # One writer at a time: the hub runs without leader election, so a rolling
+  # update must never overlap two pods.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app.kubernetes.io/name: gameplane-dns-hub }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gameplane-dns-hub
+        app.kubernetes.io/component: dns-hub
+        {{- include "gameplane.labels" . | nindent 8 }}
+      annotations:
+        checksum/dns-tls: {{ $tlsChecksum }}
+    spec:
+      {{- include "gameplane.placement" $dns | nindent 6 }}
+      serviceAccountName: gameplane-dns-hub
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: hub
+          image: {{ include "gameplane.dnsImage" (list . "dns-hub" $hub.image) }}
+          imagePullPolicy: {{ include "gameplane.dnsPullPolicy" (list . $hub.image) }}
+          args:
+            - --cluster-id={{ $clusterID }}
+            - --namespace={{ $adminNS }}
+            {{- range $provider := $managers }}
+            - {{ printf "--manager-url=%s=https://gameplane-dns-%s.%s.svc:8443" $provider $provider $ns | quote }}
+            {{- end }}
+            - --tls-cert=/etc/gameplane/dns/tls.crt
+            - --tls-key=/etc/gameplane/dns/tls.key
+            - --tls-ca=/etc/gameplane/dns/ca.crt
+            # HTTPS only, with the hub's own certificate (same directory as the client pair).
+            - --metrics-bind-address=:8443
+            # No plain-HTTP listener at all: the health endpoint is off and the kubelet
+            # probes the HTTPS metrics port with a TCP check, like the managers.
+            - --health-probe-bind-address=0
+          ports:
+            - { name: metrics, containerPort: 8443 }
+          livenessProbe:  { tcpSocket: { port: metrics }, initialDelaySeconds: 10, periodSeconds: 20 }
+          readinessProbe: { tcpSocket: { port: metrics }, initialDelaySeconds: 5, periodSeconds: 10 }
+          {{- with $hub.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tls, mountPath: /etc/gameplane/dns, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: gameplane-dns-hub-tls
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+              - { key: ca.crt, path: ca.crt }
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if $metrics }}
+---
+# In-cluster scrape target for the hub's HTTPS metrics. The certificate is signed
+# by the chart's DNS CA and names this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gameplane-dns-hub
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: gameplane-dns-hub
+    {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: gameplane-dns-hub }
+  ports:
+    - { name: metrics, port: 8443, targetPort: metrics, protocol: TCP }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: gameplane-dns-hub
+  namespace: {{ $ns }}
+  labels:
+    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitors.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: gameplane-dns-hub }
+  endpoints:
+    - port: metrics
+      interval: 30s
+      path: /metrics
+      scheme: https
+      tlsConfig:
+        serverName: gameplane-dns-hub
+        ca:
+          secret: { name: gameplane-dns-hub-tls, key: ca.crt }
+{{- end }}
+{{- if $networkPolicies }}
+---
+# Hub: reachable only for kubelet probes and (when scraped) Prometheus on the HTTPS
+# metrics port. Egress is DNS, the kube-apiserver and the managers' mTLS port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-dns-hub
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: gameplane-dns-hub }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- include "gameplane.dnsKubeletPeers" . | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 8443 }
+    {{- if $metrics }}
+    {{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
+    - from:
+        - namespaceSelector:
+            {{- toYaml . | nindent 12 }}
+      ports:
+        - { protocol: TCP, port: 8443 }
+    {{- end }}
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        {{- include "gameplane.apiServerEgressPeers" . | trim | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 6443 }
+    {{- if $managers }}
+    - to:
+        {{- range $provider := $managers }}
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: {{ printf "gameplane-dns-%s" $provider }} }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 8443 }
+    {{- end }}
+{{- end }}
+{{- range $provider := $managers }}
+{{- $name := printf "gameplane-dns-%s" $provider }}
+{{- $cfg := index $dns.managers $provider }}
+{{- $credNS := include "gameplane.dnsManagerNamespace" (list $ $provider) }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+---
+# A manager reads DNSZone objects (cluster-scoped, cached) and nothing else cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["gameplane.local"]
+    resources: [dnszones]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $.Release.Name }}-{{ $name }} }
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $ns }}
+---
+# Credential Secrets, in this manager's own namespace and nowhere else: get (the manager
+# reads the named Secret through an uncached reader, so it never lists or watches), and for
+# a provider manager also delete, so it can remove the Secret the API created once that zone
+# is disconnected (the hub never touches Secrets). The zone manager only reads TSIG keys.
+# Each provider has its own namespace (review 3, F14) holding that provider's Secrets only,
+# so this Role reaches no other provider's credentials. RBAC cannot filter by label or by a
+# name that is not known at install time, so inside that namespace the label
+# gameplane.io/dns-credentials={{ $provider }} and the zone's delete-credentials annotation
+# are still enforced in the manager before it reads or deletes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}-credentials
+  namespace: {{ $credNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: {{ if eq $provider "zone" }}[get]{{ else }}[get, delete]{{ end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}-credentials
+  namespace: {{ $credNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $.Release.Name }}-{{ $name }}-credentials }
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $ns }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: {{ $name }} }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/component: dns-manager
+        gameplane.local/dns-provider: {{ $provider }}
+        {{- include "gameplane.labels" $ | nindent 8 }}
+      annotations:
+        checksum/dns-tls: {{ $tlsChecksum }}
+    spec:
+      {{- include "gameplane.placement" $dns | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: manager
+          image: {{ include "gameplane.dnsImage" (list $ "dns-manager" $dns.image) }}
+          imagePullPolicy: {{ include "gameplane.dnsPullPolicy" (list $ $dns.image) }}
+          args:
+            - --provider={{ $provider }}
+            - --namespace={{ $credNS }}
+            - --listen=:8443
+            - --tls-cert=/etc/gameplane/dns/tls.crt
+            - --tls-key=/etc/gameplane/dns/tls.key
+            - --tls-ca=/etc/gameplane/dns/ca.crt
+            - --hub-cn=gameplane-dns-hub
+            {{- if eq $provider "zone" }}
+            # Unprivileged port; the public Service maps 53 to it. No capabilities needed.
+            - --dns-listen=:{{ $zoneDNSPort }}
+            {{- end }}
+          ports:
+            - { name: mtls, containerPort: 8443, protocol: TCP }
+            {{- if eq $provider "zone" }}
+            - { name: dns-udp, containerPort: {{ $zoneDNSPort }}, protocol: UDP }
+            - { name: dns-tcp, containerPort: {{ $zoneDNSPort }}, protocol: TCP }
+            {{- end }}
+          # The mTLS listener has no plain-HTTP health endpoint; the probes only open the TCP connection.
+          livenessProbe:  { tcpSocket: { port: mtls }, initialDelaySeconds: 10, periodSeconds: 20 }
+          readinessProbe: { tcpSocket: { port: mtls }, initialDelaySeconds: 5, periodSeconds: 10 }
+          {{- with ($cfg).resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tls, mountPath: /etc/gameplane/dns, readOnly: true }
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $name }}-tls
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+              - { key: ca.crt, path: ca.crt }
+      {{- with $.Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+# Hub-facing Service: HTTPS with mutual TLS on 8443, cluster-internal only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "gameplane.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: {{ $name }} }
+  ports:
+    - { name: mtls, port: 8443, targetPort: mtls, protocol: TCP }
+{{- if eq $provider "zone" }}
+{{- $zone := $cfg }}
+{{- $zoneType := $zone.serviceType | default "LoadBalancer" }}
+---
+# Zone transfers and change notices for the secondaries (hidden primary). Port 53 TCP and UDP,
+# on a Service of its own so the mTLS port is never exposed. externalTrafficPolicy Local keeps
+# the client source address, which the zone manager checks against each zone's secondary CIDRs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gameplane-dns-zone-dns
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: gameplane-dns-zone-dns
+    {{- include "gameplane.labels" $ | nindent 4 }}
+spec:
+  type: {{ $zoneType }}
+  {{- if and (eq $zoneType "LoadBalancer") $zone.loadBalancerIP }}
+  loadBalancerIP: {{ $zone.loadBalancerIP | quote }}
+  {{- end }}
+  externalTrafficPolicy: Local
+  selector: { app.kubernetes.io/name: gameplane-dns-zone }
+  ports:
+    - name: dns-udp
+      port: 53
+      targetPort: dns-udp
+      protocol: UDP
+      {{- if and (eq $zoneType "NodePort") $zone.nodePort }}
+      nodePort: {{ int $zone.nodePort }}
+      {{- end }}
+    - name: dns-tcp
+      port: 53
+      targetPort: dns-tcp
+      protocol: TCP
+      {{- if and (eq $zoneType "NodePort") $zone.nodePort }}
+      nodePort: {{ int $zone.nodePort }}
+      {{- end }}
+{{- end }}
+{{- if $networkPolicies }}
+---
+# Ingress: the hub on the mTLS port, kubelet probes on the same port, and for the zone manager
+# port 53 from anywhere (the secondaries' addresses are not known here; the manager filters by
+# TSIG key and CIDR in-process). Egress: DNS and the kube-apiserver, plus what the provider needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ $name }} }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: gameplane-dns-hub }
+      ports:
+        - { protocol: TCP, port: 8443 }
+    - from:
+        {{- include "gameplane.dnsKubeletPeers" $ | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 8443 }
+    {{- if eq $provider "zone" }}
+    - ports:
+        - { protocol: UDP, port: {{ $zoneDNSPort }} }
+        - { protocol: TCP, port: {{ $zoneDNSPort }} }
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        {{- include "gameplane.apiServerEgressPeers" $ | trim | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 6443 }
+    {{- if has $provider (list "cloudflare" "ovh" "hetzner") }}
+    # The provider's HTTPS API, on public addresses only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ $.Values.networkPolicies.gameEgress.privateCIDRs | default (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16") | toJson }}
+        - ipBlock:
+            cidr: ::/0
+            except: ["fc00::/7", "fe80::/10"]
+      ports:
+        - { protocol: TCP, port: 443 }
+    {{- else if eq $provider "rfc2136" }}
+    # The dynamic-update server named in each zone's credentials Secret; its address is not known
+    # here, so only its port is restricted (dns.managers.rfc2136.ports).
+    - ports:
+        {{- range (($cfg).ports | default (list 53)) }}
+        - { protocol: UDP, port: {{ int . }} }
+        - { protocol: TCP, port: {{ int . }} }
+        {{- end }}
+    {{- else if eq $provider "zone" }}
+    # NOTIFY to the allowed secondaries (UDP 53), whose addresses are not known here.
+    - ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- if $apiSubjects }}
+---
+# The API manages zones, the Admin record set and credential Secrets for the dashboard (spec 046).
+# Zones are cluster-scoped; game record sets are listed cluster-wide and only read.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-api-dns
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["gameplane.local"]
+    resources: [dnszones]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["gameplane.local"]
+    resources: [dnsrecordsets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-api-dns
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Name }}-api-dns }
+subjects: {{- toYaml $apiSubjects | nindent 2 }}
+---
+# Control-plane namespace: the Admin DNSRecordSet of each zone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-api-dns
+  namespace: {{ $adminNS }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["gameplane.local"]
+    resources: [dnsrecordsets]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-api-dns
+  namespace: {{ $adminNS }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-api-dns }
+subjects: {{- toYaml $apiSubjects | nindent 2 }}
+{{- range $secretNS := $secretNamespaces }}
+---
+# A DNS Secret namespace: the provider credential or TSIG Secrets of the zones. They are
+# written (never listed) by name, so the verbs carry no list or watch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Release.Name }}-api-dns-credentials
+  namespace: {{ $secretNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-api-dns-credentials
+  namespace: {{ $secretNS }}
+  labels: {{- include "gameplane.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $.Release.Name }}-api-dns-credentials }
+subjects: {{- toYaml $apiSubjects | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}

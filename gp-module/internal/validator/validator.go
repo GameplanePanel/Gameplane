@@ -3,6 +3,7 @@ package validator
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,10 +50,19 @@ func ValidateDirectory(dirPath string, opts ValidateOptions) (*ModuleReport, err
 			}
 			continue
 		}
+		// A module checked in CI may come from an untrusted pull request: a
+		// symbolic link would read a file outside the module, and a pipe or
+		// device would block or never end.
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("symbolic link not allowed in module directory: %s", entry.Name())
+		}
+		if !entry.Type().IsRegular() {
+			continue
+		}
 		path := filepath.Join(absPath, entry.Name())
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := readModuleFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("failed to read file %q: %w", path, err)
+			return nil, err
 		}
 		files[entry.Name()] = data
 		totalSize += int64(len(data))
@@ -91,13 +101,35 @@ func readLocaleFiles(absPath string, files map[string][]byte) error {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := readModuleFile(path)
 		if err != nil {
-			return fmt.Errorf("failed to read file %q: %w", path, err)
+			return err
 		}
 		files["locales/"+entry.Name()] = data
 	}
 	return nil
+}
+
+// maxModuleFileSize bounds one file read for validation. It is far above the
+// recommended bundle size, so it only stops a file that is not module content.
+const maxModuleFileSize = 16 << 20
+
+// readModuleFile reads one regular module file, refusing a file over
+// maxModuleFileSize.
+func readModuleFile(path string) ([]byte, error) {
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read file %q: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxModuleFileSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read file %q: %w", path, err)
+	}
+	if len(data) > maxModuleFileSize {
+		return nil, fmt.Errorf("file %q is larger than %d MiB", path, maxModuleFileSize>>20)
+	}
+	return data, nil
 }
 
 // ValidateFiles executes all validation rules against an in-memory map of file contents.
@@ -171,6 +203,7 @@ func ValidateFiles(dirName string, files map[string][]byte, opts ValidateOptions
 			findings = append(findings, validateSecurityRisky(node)...)
 			findings = append(findings, validateSecurityOwnershipCheck(node)...)
 			findings = append(findings, validatePlayerQuery(node)...)
+			findings = append(findings, validateSRV(node)...)
 		}
 	}
 

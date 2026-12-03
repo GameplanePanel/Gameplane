@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 1c59a38e683f141325539af9127d1ead8bd9b0d16c28877f66774ece9aa1867f
+    gameplane.local/crd-bundle-sha256: d2a182206fa891cd653b77253c480b5e25a37a255b0866c020f1d9eee3cea2fb
     controller-gen.kubebuilder.io/version: v0.22.0
   name: restores.gameplane.local
 spec:
@@ -111,6 +111,14 @@ spec:
                     format: int64
                     minimum: 1
                     type: integer
+                  dropTopFolder:
+                    description: |-
+                      DropTopFolder is the user's choice for a plain archive whose files all
+                      sit in one top folder (status.upload.topFolder): true copies the
+                      folder's contents to the top of the data volume, false or unset keeps
+                      the folder. It is set together with confirmed and ignored when the
+                      archive has no top folder.
+                    type: boolean
                   fileName:
                     description: FileName as uploaded, for audit and display only.
                     maxLength: 255
@@ -130,11 +138,16 @@ spec:
                 - message: confirmed cannot be cleared
                   rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.confirmed)
                     && self.confirmed)'
-                - message: upload fields other than confirmed are immutable
+                - message: upload fields other than confirmed and dropTopFolder are
+                    immutable
                   rule: self.fileName == oldSelf.fileName && self.format == oldSelf.format
                     && self.declaredBytes == oldSelf.declaredBytes && (has(self.confirmedTemplate)
                     == has(oldSelf.confirmedTemplate)) && (!has(self.confirmedTemplate)
                     || self.confirmedTemplate == oldSelf.confirmedTemplate)
+                - message: dropTopFolder cannot change after confirmation
+                  rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.dropTopFolder)
+                    == has(oldSelf.dropTopFolder) && (!has(self.dropTopFolder) ||
+                    self.dropTopFolder == oldSelf.dropTopFolder))'
             required:
             - serverRef
             type: object
@@ -225,6 +238,39 @@ spec:
                 - Succeeded
                 - Failed
                 type: string
+              preRestoreSnapshot:
+                description: |-
+                  PreRestoreSnapshot is the recovery point taken of the target's current
+                  data before the restore wrote to it. Set once the recovery point
+                  succeeded; the restore Job (or upload copy Pod) is created only after
+                  that. The RecoveryPoint condition says when none was taken.
+                properties:
+                  repoSecretName:
+                    description: |-
+                      RepoSecretName names the Secret, in the Restore's namespace, that holds
+                      the repository the snapshot is stored in: the source Backup's
+                      repository, or for an upload restore the server's own backup repository
+                      (spec.backupPolicy.repoRef) or else the namespace's backup destination.
+                    minLength: 1
+                    type: string
+                  snapshotID:
+                    description: |-
+                      SnapshotID is the restic snapshot of the target's data from before this
+                      restore. It carries the tags gameplane, gameplane-pre-restore and
+                      restore-uid-<restore UID>.
+                    minLength: 1
+                    type: string
+                  takenAt:
+                    description: |-
+                      TakenAt is when the recovery point finished. The operator forgets the
+                      snapshot after the configured number of days from then
+                      (backups.preRestoreRecoveryPoint.keepDays).
+                    format: date-time
+                    type: string
+                required:
+                - repoSecretName
+                - snapshotID
+                type: object
               recoveryPlan:
                 description: RestoreRecoveryPlan pins a validated target mapping before
                   any power mutation.
@@ -243,6 +289,31 @@ spec:
                   gameVersion:
                     type: string
                   manifestDigest:
+                    type: string
+                  runtime:
+                    description: Runtime records the target evidence available before
+                      copying.
+                    properties:
+                      gameBuild:
+                        description: GameBuild identifies the installed game independently
+                          of its wrapper image.
+                        type: string
+                      image:
+                        description: Image is the game container's image reference,
+                          including a server override.
+                        type: string
+                      imageID:
+                        description: ImageID is the runtime's opaque image identifier
+                          for the observed game container.
+                        type: string
+                    type: object
+                  runtimeCompatibility:
+                    description: RuntimeCompatibility is Unknown when either the image
+                      or installed build lacks evidence.
+                    enum:
+                    - Unknown
+                    - Verified
+                    - Mismatch
                     type: string
                   targetUID:
                     type: string
@@ -312,6 +383,143 @@ spec:
                   referenced Backup at Pending → Suspending transition and pinned
                   here so retention can't surprise us mid-run.
                 type: string
+              source:
+                description: |-
+                  Source is the copy of what a restic restore needs from its source
+                  Backup, recorded together with snapshotID. Absent for CSI and upload
+                  restores and for restores pinned before this field existed; those still
+                  need the Backup (upload restores have none).
+                properties:
+                  backupUID:
+                    description: BackupUID is the UID of the source Backup when the
+                      snapshot was pinned.
+                    type: string
+                  captureFormat:
+                    description: CaptureFormat is the Backup's capture-format annotation,
+                      if any.
+                    type: string
+                  captureManifest:
+                    description: CaptureManifest is the Backup's status.captureManifest,
+                      if any.
+                    properties:
+                      formatVersion:
+                        description: FormatVersion 2 uses validated disjoint roots.
+                          Absent means legacy /data.
+                        format: int32
+                        type: integer
+                      gameVersion:
+                        type: string
+                      layoutSource:
+                        description: LayoutSource identifies the frozen workload used
+                          for mount paths.
+                        type: string
+                      quiesceOutcome:
+                        description: |-
+                          QuiesceOutcome records verified-freeze, already-stopped, flush-only or
+                          a weaker observation independently of copy success. Historical confirmed
+                          records lack pod-bound proof of a write freeze.
+                        type: string
+                      recordedAt:
+                        format: date-time
+                        type: string
+                      runtime:
+                        description: Runtime records the game image and available
+                          installed-build evidence.
+                        properties:
+                          gameBuild:
+                            description: GameBuild identifies the installed game independently
+                              of its wrapper image.
+                            type: string
+                          image:
+                            description: Image is the game container's image reference,
+                              including a server override.
+                            type: string
+                          imageID:
+                            description: ImageID is the runtime's opaque image identifier
+                              for the observed game container.
+                            type: string
+                        type: object
+                      serverUID:
+                        type: string
+                      state:
+                        description: |-
+                          State is Recorded for new captures, LegacyUnknown for an existing worker
+                          whose original layout was never recorded.
+                        enum:
+                        - Recorded
+                        - LegacyUnknown
+                        type: string
+                      strategy:
+                        type: string
+                      templateName:
+                        type: string
+                      templateRevision:
+                        type: string
+                      volumePolicy:
+                        type: string
+                      volumes:
+                        items:
+                          description: |-
+                            BackupVolumeCoverage describes one persistent claim. Extra and loader/mod
+                            claims remain uncovered even when mounted beneath the primary data directory.
+                          properties:
+                            claimName:
+                              type: string
+                            claimUID:
+                              description: ClaimUID is empty if the claim did not
+                                yet exist at admission.
+                              type: string
+                            classification:
+                              description: |-
+                                Classification records the module/server declaration at admission;
+                                it does not prove that the volume can actually be reconstructed.
+                              enum:
+                              - data
+                              - rebuildable
+                              - unclassified
+                              type: string
+                            included:
+                              type: boolean
+                            logicalName:
+                              description: LogicalName identifies the primary, declared
+                                extra, or active loader volume.
+                              type: string
+                            mountPaths:
+                              items:
+                                type: string
+                              type: array
+                            reason:
+                              type: string
+                            recoveryPrerequisite:
+                              description: RecoveryPrerequisite explains excluded
+                                content that must be reconstructed.
+                              type: string
+                            snapshotRoot:
+                              description: SnapshotRoot is the explicit disjoint archive
+                                root; never a glob.
+                              type: string
+                          required:
+                          - claimName
+                          - classification
+                          - included
+                          - reason
+                          type: object
+                        type: array
+                    required:
+                    - state
+                    type: object
+                  repoSecretName:
+                    description: |-
+                      RepoSecretName names the Secret that holds the restic repository
+                      (the Backup's spec.repoRef.name).
+                    minLength: 1
+                    type: string
+                  volumePolicy:
+                    description: VolumePolicy is the Backup's spec.volumePolicy.
+                    type: string
+                required:
+                - repoSecretName
+                type: object
               startTime:
                 description: StartTime / CompletionTime bracket the actual restore
                   Job.
@@ -340,6 +548,24 @@ spec:
                         type: string
                       namespace:
                         type: string
+                      runtime:
+                        description: |-
+                          RecoveryRuntimeIdentity identifies the writer independently of the template version.
+                          Missing observations are unknown, including in older recovery manifests.
+                        properties:
+                          gameBuild:
+                            description: GameBuild identifies the installed game independently
+                              of its wrapper image.
+                            type: string
+                          image:
+                            description: Image is the game container's image reference,
+                              including a server override.
+                            type: string
+                          imageID:
+                            description: ImageID is the runtime's opaque image identifier
+                              for the observed game container.
+                            type: string
+                        type: object
                       serverName:
                         type: string
                       serverUID:
@@ -365,6 +591,13 @@ spec:
                   stagingClaimName:
                     description: StagingClaimName is the temporary PVC (OD-7); deleted
                       when the restore ends.
+                    type: string
+                  topFolder:
+                    description: |-
+                      TopFolder is the single folder that holds every file of a plain
+                      archive, or empty when there is none. The user chooses before
+                      confirming whether to keep it (spec.upload.dropTopFolder).
+                    maxLength: 255
                     type: string
                   unpackedBytes:
                     format: int64

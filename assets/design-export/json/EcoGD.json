@@ -4,7 +4,7 @@
   "name": "Screen/Share Link — Starting",
   "type": "FRAME",
   "x": 4920,
-  "y": 98699,
+  "y": 115092,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],
@@ -24,9 +24,9 @@
       "name": "shareCard",
       "type": "FRAME",
       "x": 500,
-      "y": 266.5,
+      "y": 251,
       "width": 440,
-      "height": 367,
+      "height": 398,
       "fills": [{"type": "SOLID", "color": "#1C1A20"}],
       "strokes": [{"type": "SOLID", "color": "#2C2932"}],
       "strokeWeight": 1,
@@ -84,17 +84,16 @@
                   "y": 9,
                   "width": 22,
                   "height": 22,
-                  "component": "lucide/shield-check/22x22",
-                  "variables": {"fills/0/color": "accent/accent"}
+                  "component": "lucide/shield-check/22x22"
                 }
               ]
             },
             {
               "name": "logoCol",
               "type": "FRAME",
-              "x": 135,
+              "x": 103,
               "y": 60,
-              "width": 98,
+              "width": 162,
               "height": 40,
               "layout": {
                 "mode": "VERTICAL",
@@ -106,14 +105,14 @@
               },
               "children": [
                 {
-                  "name": "text",
+                  "name": "Instance name",
                   "type": "TEXT",
                   "x": 0,
                   "y": 0,
-                  "width": 98,
+                  "width": 162,
                   "height": 24,
                   "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                  "text": "gameplane",
+                  "text": "Northstar Games",
                   "font": ["JetBrains Mono", 600, 18],
                   "align": "CENTER",
                   "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
@@ -121,7 +120,7 @@
                 {
                   "name": "text",
                   "type": "TEXT",
-                  "x": 4,
+                  "x": 36,
                   "y": 26,
                   "width": 90,
                   "height": 14,
@@ -141,7 +140,7 @@
           "x": 36,
           "y": 160,
           "width": 368,
-          "height": 67,
+          "height": 98,
           "layout": {
             "mode": "VERTICAL",
             "gap": 10,
@@ -153,24 +152,40 @@
           "layoutAlignSelf": "STRETCH",
           "children": [
             {
-              "name": "text",
+              "name": "Server name",
               "type": "TEXT",
-              "x": 111,
+              "x": 0,
               "y": 0,
-              "width": 146,
+              "width": 368,
               "height": 29,
               "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
               "text": "mc-survival",
               "font": ["JetBrains Mono", 600, 22],
               "align": "CENTER",
               "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
             },
             {
+              "name": "Server description",
+              "type": "TEXT",
+              "x": 0,
+              "y": 39,
+              "width": 368,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "A survival world for our community.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 150, "unit": "PERCENT"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
               "id": "1:4543",
               "name": "statusBadge",
               "type": "FRAME",
               "x": 128.5,
-              "y": 39,
+              "y": 70,
               "width": 111,
               "height": 28,
               "fills": [{"type": "SOLID", "color": "#2C1926"}],
@@ -244,7 +259,7 @@
           "name": "startingBlock",
           "type": "FRAME",
           "x": 36,
-          "y": 251,
+          "y": 282,
           "width": 368,
           "height": 40,
           "layout": {
@@ -279,7 +294,7 @@
           "name": "playersRow",
           "type": "FRAME",
           "x": 36,
-          "y": 315,
+          "y": 346,
           "width": 109,
           "height": 16,
           "layout": {
@@ -298,8 +313,7 @@
               "y": 1,
               "width": 14,
               "height": 14,
-              "component": "lucide/users/14x14",
-              "variables": {"fills/0/color": "muted"}
+              "component": "lucide/users/14x14"
             },
             {
               "name": "text",

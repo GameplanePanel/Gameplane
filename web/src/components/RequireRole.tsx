@@ -5,6 +5,7 @@ import { APIError } from "@/lib/api";
 import { useMe, can } from "@/lib/auth";
 import { Button, Card } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { appURL } from "@/lib/appURL";
 
 function isUnauthorized(error: unknown): boolean {
   return error instanceof APIError && error.status === 401;
@@ -12,25 +13,29 @@ function isUnauthorized(error: unknown): boolean {
 
 interface PermProps {
   perm: string;
+  /** Checks the permission on this cluster only, as the API does for routes
+   *  that take ?cluster=. Without it, a binding on any cluster grants it. */
+  cluster?: string;
   children: ReactNode;
 }
 
 /**
  * RequirePermission gates a page on a single permission instead of a fixed
  * role list, so custom roles that hold the permission get access. Cluster-
- * scoped pages (Users, Settings, Audit) are the natural fit.
+ * scoped pages (Users, Settings, Audit) are the natural fit. A page about one
+ * cluster passes `cluster`, so a binding on another cluster does not open it.
  */
-export function RequirePermission({ perm, children }: PermProps) {
+export function RequirePermission({ perm, cluster, children }: PermProps) {
   const { data: me, error, isLoading, refetch } = useMe();
 
   useEffect(() => {
-    if (isUnauthorized(error)) location.assign("/login");
+    if (isUnauthorized(error)) location.assign(appURL("/login"));
   }, [error]);
 
   if (isLoading) return <RoleSkeleton />;
   if (isUnauthorized(error)) return <RoleSkeleton />;
   if (!me) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
-  if (!can(me, perm)) return <Forbidden />;
+  if (!can(me, perm, undefined, cluster)) return <Forbidden />;
   return <>{children}</>;
 }
 

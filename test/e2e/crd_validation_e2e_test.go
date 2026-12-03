@@ -80,6 +80,83 @@ spec:
 	expectAdmissionRejection(t, yaml, []string{"image", "Required value", "MinLength"})
 }
 
+func TestCRD_Validation_GameTemplateDuplicateSRV(t *testing.T) {
+	t.Parallel()
+
+	// srv is a map-type list keyed by (service, protocol); the API server
+	// rejects a second entry with the same pair. The port reference itself
+	// is deliberately not checked at admission (see GameTemplateSpec.SRV).
+	yaml := `apiVersion: gameplane.local/v1alpha1
+kind: GameTemplate
+metadata:
+  name: e2e-validation-tmpl-dup-srv
+spec:
+  displayName: "dup srv"
+  game: "busybox"
+  version: "1"
+  image: busybox:1.36
+  ports:
+    - name: game
+      containerPort: 25565
+      protocol: TCP
+  srv:
+    - service: minecraft
+      protocol: tcp
+      port: game
+    - service: minecraft
+      protocol: tcp
+      port: game
+      priority: 10
+`
+	expectAdmissionRejection(t, yaml, []string{"Duplicate value", "srv[1]"})
+}
+
+func TestCRD_Validation_DNSZoneHostedWithoutHostedSettings(t *testing.T) {
+	t.Parallel()
+
+	yaml := `apiVersion: gameplane.local/v1alpha1
+kind: DNSZone
+metadata:
+  name: e2e-validation-dnszone-hosted-no-settings
+spec:
+  zone: hosted-no-settings.e2e.example.com
+  kind: Hosted
+`
+	expectAdmissionRejection(t, yaml, []string{"hosted is required when kind is Hosted"})
+}
+
+func TestCRD_Validation_DNSZoneHostedWithoutSOA(t *testing.T) {
+	t.Parallel()
+
+	yaml := `apiVersion: gameplane.local/v1alpha1
+kind: DNSZone
+metadata:
+  name: e2e-validation-dnszone-hosted-no-soa
+spec:
+  zone: hosted-no-soa.e2e.example.com
+  kind: Hosted
+  hosted:
+    nameservers:
+      - ns1.e2e.example.com
+`
+	expectAdmissionRejection(t, yaml, []string{"hosted.soa", "soa: Required value"})
+}
+
+func TestCRD_Validation_DNSZoneProviderWithoutCredentials(t *testing.T) {
+	t.Parallel()
+
+	yaml := `apiVersion: gameplane.local/v1alpha1
+kind: DNSZone
+metadata:
+  name: e2e-validation-dnszone-provider-no-creds
+spec:
+  zone: provider-no-creds.e2e.example.com
+  kind: Provider
+  provider: cloudflare
+`
+	expectAdmissionRejection(t, yaml, []string{"provider and credentialsSecretRef are required when kind is Provider"})
+}
+
 // expectAdmissionRejection runs `kubectl apply -f -` with the given
 // YAML and asserts the apply errors out. The matchAny list is a set of
 // substrings; the assertion passes when at least one of them appears in

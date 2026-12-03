@@ -4,10 +4,12 @@ import {
   Bell,
   Boxes,
   Cog,
+  Globe,
   Info,
   Key,
   Link as LinkIcon,
   Palette,
+  Layers,
   RefreshCcw,
   ShieldCheck,
   Activity,
@@ -22,7 +24,9 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 // and /settings/sftp). It has two labelled groups, per the
 // Screen/Settings — SFTP design (assets/design-export 1006926387-249):
 // "Account" (Theme, MCP tokens, SFTP; every signed-in user) and "Server" (the admin
-// sections; only when showAdminSections). Admin settings sections are
+// sections; only when showAdminSections). "DNS zones" sits after "Mod
+// registries", per Screen/Admin Settings — DNS zones (assets/design-export
+// 440032010-1877). Admin settings sections are
 // in-page state (not routes), so ordinary entries report their key through
 // onSelect; the Account entries are real routes and render as router Links.
 
@@ -33,24 +37,28 @@ export type SettingsNavKey =
   | "sftp"
   | "auth"
   | "modules"
+  | "themeSources"
   | "modRegistries"
+  | "dnsZones"
   | "notifications"
   | "telemetry"
   | "updates"
   | "about";
 
 // Section keys handled by the admin settings page itself (every key except
-// the account routes "theme", "mcp" and "sftp").
-export type SettingsSectionKey = Exclude<SettingsNavKey, "theme" | "mcp" | "sftp">;
+// the routed entries "theme", "mcp", "sftp" and "themeSources").
+export type SettingsSectionKey = Exclude<SettingsNavKey, "theme" | "mcp" | "sftp" | "themeSources">;
 
-// Account entries navigate to their own page instead of an admin section.
-type RoutedKey = "theme" | "mcp" | "sftp";
+// Account and theme-source entries navigate to their own page instead of an admin section.
+type RoutedKey = "theme" | "mcp" | "sftp" | "themeSources";
 const routeByKey: Record<RoutedKey, string> = {
   theme: "/settings/theme",
   mcp: "/settings/mcp-tokens",
   sftp: "/settings/sftp",
+  themeSources: "/settings/theme-sources",
 };
-const isRouted = (key: SettingsNavKey): key is RoutedKey => key === "theme" || key === "mcp" || key === "sftp";
+const isRouted = (key: SettingsNavKey): key is RoutedKey =>
+  key === "theme" || key === "mcp" || key === "sftp" || key === "themeSources";
 
 const navMessages = defineMessages({
   general: { id: "web.components.ui.settings_nav.general", defaultMessage: "General", description: "Settings nav: label of the General settings section" },
@@ -61,7 +69,9 @@ const navMessages = defineMessages({
   sftp: { id: "web.components.ui.settings_nav.sftp", defaultMessage: "SFTP", description: "Settings nav: label of the personal SFTP access page; a protocol name, keep it as is" },
   auth: { id: "web.components.ui.settings_nav.authentication", defaultMessage: "Authentication", description: "Settings nav: label of the Authentication settings section" },
   modules: { id: "web.components.ui.settings_nav.module_sources", defaultMessage: "Module sources", description: "Settings nav: label of the Module sources settings section" },
+  themeSources: { id: "web.components.ui.settings_nav.theme_sources", defaultMessage: "Theme sources", description: "Settings nav: label of the Theme sources settings page (admins with themes:manage)" },
   modRegistries: { id: "web.components.ui.settings_nav.mod_registries", defaultMessage: "Mod registries", description: "Settings nav: label of the Mod registries settings section" },
+  dnsZones: { id: "web.components.ui.settings_nav.dns_zones", defaultMessage: "DNS zones", description: "Settings nav: label of the DNS zones settings section (administrators)" },
   notifications: { id: "web.components.ui.settings_nav.notifications", defaultMessage: "Notifications", description: "Settings nav: label of the Notifications settings section" },
   telemetry: { id: "web.components.ui.settings_nav.telemetry", defaultMessage: "Telemetry", description: "Settings nav: label of the Telemetry settings section" },
   updates: { id: "web.components.ui.settings_nav.updates", defaultMessage: "Updates", description: "Settings nav: label of the Updates settings section" },
@@ -80,7 +90,9 @@ const serverItems: NavItem[] = [
   { key: "general",       label: navMessages.general,       icon: Cog },
   { key: "auth",          label: navMessages.auth,          icon: ShieldCheck },
   { key: "modules",       label: navMessages.modules,       icon: Boxes },
+  { key: "themeSources",  label: navMessages.themeSources,  icon: Layers },
   { key: "modRegistries", label: navMessages.modRegistries, icon: Key },
+  { key: "dnsZones",      label: navMessages.dnsZones,      icon: Globe },
   { key: "notifications", label: navMessages.notifications, icon: Bell },
   { key: "telemetry",     label: navMessages.telemetry,     icon: Activity },
   { key: "updates",       label: navMessages.updates,       icon: RefreshCcw },
@@ -98,13 +110,25 @@ export function SettingsNav({
   active,
   onSelect,
   showAdminSections,
+  showThemeSources = false,
+  showDnsZones = true,
 }: {
   active?: SettingsNavKey;
   onSelect: (key: SettingsSectionKey) => void;
   /** false hides the Server group (it needs config:manage), leaving only the Account group. */
   showAdminSections: boolean;
+  /** true (themes:manage) lists the Theme sources entry in the Server group, with or without showAdminSections. */
+  showThemeSources?: boolean;
+  /** false hides DNS zones, which needs the admin wildcard ("*") on a cluster, not config:manage alone. */
+  showDnsZones?: boolean;
 }) {
   const intl = useOptionalIntl();
+  // Theme sources follows themes:manage only; the other Server entries follow config:manage.
+  const visibleServerItems = serverItems.filter((item) => {
+    if (item.key === "themeSources") return showThemeSources;
+    if (item.key === "dnsZones") return showAdminSections && showDnsZones;
+    return showAdminSections;
+  });
   const renderItem = ({ key, label, icon: Icon }: NavItem) =>
     isRouted(key) ? (
       <Link key={key} to={routeByKey[key]} className={itemClass(active === key)} aria-current={active === key ? "page" : undefined}>
@@ -130,10 +154,10 @@ export function SettingsNav({
         <p id="settings-nav-account" className={groupHeading}>{intl.formatMessage(navMessages.account)}</p>
         {accountItems.map(renderItem)}
       </div>
-      {showAdminSections && (
+      {visibleServerItems.length > 0 && (
         <div role="group" aria-labelledby="settings-nav-server">
           <p id="settings-nav-server" className={groupHeading}>{intl.formatMessage(navMessages.server)}</p>
-          {serverItems.map(renderItem)}
+          {visibleServerItems.map(renderItem)}
         </div>
       )}
     </nav>

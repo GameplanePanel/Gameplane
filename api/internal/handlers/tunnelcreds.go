@@ -512,7 +512,7 @@ func isServerOwnedSecretObject(sec *corev1.Secret, serverName string, gsUID type
 		return false
 	}
 	for _, ref := range sec.OwnerReferences {
-		if ref.Kind == "GameServer" && ref.Name == serverName {
+		if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
 			if ref.UID != "" && ref.UID != gsUID {
 				continue
 			}

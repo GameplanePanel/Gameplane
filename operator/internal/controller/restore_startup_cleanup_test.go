@@ -22,7 +22,7 @@ func startupCleanupFixture(t *testing.T) (*RestoreReconciler, *gameplanev1alpha1
 	op := lifecycleOperation{lifecycleIdentity: restoreLifecycleIdentity(gs, rs)}
 	op.InitialStartup = true
 	gs.Spec.Suspend = false
-	gs.Annotations = map[string]string{restoreGuardAnnotation: restoreIdentityJSON(rs.Name, rs.UID), lifecycleOperationAnnotation: lifecycleOperationJSON(op)}
+	gs.Annotations = map[string]string{annoRestoreCreatedBy: rs.Name, restoreSnapshotAnnotation: rs.Status.SnapshotID, restoreGuardAnnotation: restoreIdentityJSON(rs.Name, rs.UID), lifecycleOperationAnnotation: lifecycleOperationJSON(op)}
 	if err := r.Update(t.Context(), gs); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestRestoreStartupCleanupDrainsBeforeRelease(t *testing.T) {
 			}
 			gs := lifecycleServer(t, r)
 			if outcome == "succeeded" {
-				if gs.Spec.Suspend || gs.Annotations[lifecycleOperationAnnotation] != "" || res.RequeueAfter != 0 {
+				if gs.Spec.Suspend || gs.Annotations[lifecycleOperationAnnotation] != "" || gs.Annotations[restoreSnapshotAnnotation] != "" || res.RequeueAfter != 0 {
 					t.Fatalf("successful startup was stopped: %+v %+v", gs, res)
 				}
 				return

@@ -6,6 +6,8 @@ Gameplane supports OpenID Connect (OIDC) for single sign-on. Providers are manag
 
 Before adding a provider, set **Admin Settings → General → External URL** to your public dashboard hostname (e.g. `https://gameplane.example.com`). The API refuses to build providers without it — the redirect/callback URL is derived from this setting.
 
+The issuer must be an `https://` URL, and so must the authorization and token endpoints it advertises: the client secret is sent to the token endpoint. An `http://` issuer is refused, from the dashboard and from `api.oidc.issuer`; there is no opt-in. An in-cluster IdP (Keycloak, Authentik) must serve TLS; if its certificate comes from your own CA, set `api.trustedCA.configMapName` (see [URLs that carry credentials](security.md#urls-that-carry-credentials)).
+
 ## Adding a provider
 
 **Admin Settings → Authentication → Add provider**
@@ -349,7 +351,7 @@ Setting a role by hand and returning a user to SSO control are both written to t
 
 The Authentication page edits the rule list as an ordered list: add, remove, reorder, and pick the role from the existing roles. Saving a rule list in the dashboard replaces the old per-role form for that provider. For the Helm provider, the dashboard override replaces the whole Helm rule list and fallback; **Reset to Helm default** removes the override.
 
-The rule editor, the role-source badge and the Return to SSO control action are part of the dashboard build for this feature. Until that build ships, the API (`PUT /admin/config/auth`, `PATCH /users/{id}` with `roleSource`) and Helm behavior above applies, and the per-role override steps later in this page describe the dashboard as it works today.
+The rule editor, the role-source badge and the Return to SSO control action are in the dashboard. For the Helm provider, the dashboard override replaces the whole Helm rule list and fallback, as the steps below describe.
 
 ### Audit Log Reasons
 
@@ -406,9 +408,13 @@ Suppose you have a Keycloak realm with groups:
 
 **2. Deploy Gameplane with Helm values**:
 
+For this checkout, use the `registry` and `tag` from the
+[source checkout instructions](install.md#install-from-a-source-checkout).
+
 ```bash
 helm install gameplane ./charts/gameplane \
   --namespace gameplane \
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
   --set api.oidc.enabled=true \
   --set api.oidc.issuer="https://keycloak.example.com/realms/master" \
   --set api.oidc.clientID="gameplane" \
@@ -500,29 +506,25 @@ Once a Gameplane instance is running with Helm-seeded role mappings, admins can 
 
 2. Locate the Helm-configured provider section (displayed as read-only)
 
-3. For each role (`admin`, `operator`, `viewer`), you'll see:
-   - The **Helm-seeded value** (groups configured at install time)
-   - An option to **override** this list
+3. Find the role rule override card under the Helm-seeded provider. Before an override it shows the Helm rules and fallback read-only, with an **Override** button.
 
-4. Click the override button for a role and enter a comma-separated list of group names:
-   - Example: for the admin role, enter `gameplane-admins, infrastructure-team, devops-leads`
-   - An empty list (`[]`) is valid and means "nobody gets this role from a group match"
+4. Click **Override**. The card fills the ordered rule editor and fallback with the Helm values. Add, remove or reorder rules (each rule is a group and a role) and set the fallback.
 
-5. Click **Save**
+5. Click **Save role rules**.
 
 The override takes effect immediately on the very next OIDC login for that role — no API restart, no `helm upgrade`, no redeployment. Users who already hold that role keep it on their current session; users on new logins are assigned roles based on the updated mapping.
 
 ### Reset a Role Back to Its Helm Default
 
-If you've overridden a role's group list and later want to restore the original Helm-seeded value:
+If you've overridden the Helm rules and want to restore the Helm-seeded rules and fallback:
 
 1. Navigate to **Admin Settings → Authentication**
 
-2. For the role you want to reset, click the **reset** button (shown only if the role is currently overridden)
+2. On the override card, click **Reset to Helm default**. This changes only the draft.
 
-3. Confirm the action
+3. Click **Save role rules**.
 
-The role is immediately restored to the Helm-seeded group list. If users are currently logged in with that role, they keep it on their current session; on next login, the role assignment uses the reset mapping.
+The Helm rules and fallback apply from the next sign-in. Users already signed in keep their current role until their next sign-in.
 
 ### Precedence: Most-Privileged Match Wins (Per-Role Form Only)
 
@@ -541,7 +543,7 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 
 | Issue | Check |
 |-------|-------|
-| "issuer discovery failed" (login page won't load) | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, the API container must trust it — there is no chart value for this today, so either use a publicly-trusted certificate on the IdP or mount your CA into the API pod's system trust store. |
+| "issuer discovery failed" (login page won't load) | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, put the CA certificate in a ConfigMap and set `api.trustedCA.configMapName`. An `http://` issuer is refused: the API logs `oidc disabled` (Helm flags) or the provider's sign-in fails with the generic error (dashboard), and `helm upgrade` fails on an `http://` `api.oidc.issuer`. |
 | "redirect_uri mismatch" at login | **External URL changed after registering the app.** If you set a new `External URL` in Admin Settings, update the redirect URI in your IdP's client config to match `{new-url}/auth/oidc/{provider-name}/callback`. |
 | "state mismatch" or "nonce mismatch" (login error) | **Cookies blocked or clock skew.** Ensure your browser accepts session cookies (`gameplane_oidc_state`, `gameplane_oidc_nonce`) and that server and IdP clocks are synchronized (within 5 minutes). Check browser DevTools → Network/Cookies for blocked third-party cookies if in an iframe. |
 | Login succeeds but user is stuck at viewer role | **Without role rules, new OIDC users start as viewer.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |

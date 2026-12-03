@@ -65,6 +65,11 @@ def check_admission_policies():
               "agentCASecretNamespace": "certificates", "moduleNamespace": "modules"}}
     render(values, kube_version="1.29.99", failure="kubeVersion: >=1.30.0-0")
     objects = render(values, namespace="panel", kube_version="1.30.0")
+    waker = "gameplane-waker-wake-only"
+    policy = one(objects, "ValidatingAdmissionPolicy", waker)
+    assert policy["spec"]["failurePolicy"] == "Fail"
+    binding = one(objects, "ValidatingAdmissionPolicyBinding", waker)["spec"]
+    assert binding["policyName"] == waker and binding["validationActions"] == ["Deny"]
     secret_rule = [{"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"],
                     "resources": ["secrets"], "scope": "Namespaced"}]
     protected = games | {"panel", "certificates", "modules"}

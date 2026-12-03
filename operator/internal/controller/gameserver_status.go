@@ -67,6 +67,10 @@ func (r *GameServerReconciler) reconcileStatus(
 		return 0, ssErr
 	}
 	ssExists := ssErr == nil
+	gs.Status.LastGameImage, _, ssErr = observedGameImage(ctx, r.Client, gs, &ss)
+	if ssErr != nil {
+		return 0, ssErr
+	}
 
 	var svc corev1.Service
 	svcErr := r.Get(ctx, types.NamespacedName{Name: gs.Name, Namespace: gs.Namespace}, &svc)
@@ -309,6 +313,10 @@ func (r *GameServerReconciler) reconcileStatus(
 		(gs.Spec.Networking.Tunnel.Provider != "tailscale" || meta.IsStatusConditionTrue(gs.Status.Conditions, "TunnelReady")) {
 		gs.Status.Endpoints = append(tunnelPlan.endpoints, gs.Status.Endpoints...)
 	}
+	// DNS records (spec 046) are built from the endpoints settled above.
+	if err := r.reconcileDNSRecordSet(ctx, gs, tmpl, svcPtr); err != nil {
+		return 0, fmt.Errorf("reconcile DNS records: %w", err)
+	}
 	if phase == gameplanev1alpha1.GameServerPhaseRunning {
 		// Track the running game container's start so the dashboard's
 		// "up …" reflects the current pod, not the first time the server
@@ -362,7 +370,13 @@ func (r *GameServerReconciler) reconcileStatus(
 	}
 
 	if !reflect.DeepEqual(orig, &gs.Status) {
-		if err := r.Status().Patch(ctx, gs, client.MergeFrom(base)); err != nil {
+		patch := client.MergeFrom(base)
+		if !reflect.DeepEqual(orig.LastGameImage, gs.Status.LastGameImage) {
+			// MergeFrom sends only changed fields within lastGameImage. Never
+			// combine an old Pod's writer with a concurrently updated data revision.
+			patch = client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+		}
+		if err := r.Status().Patch(ctx, gs, patch); err != nil {
 			return 0, err
 		}
 	}

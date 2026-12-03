@@ -135,8 +135,16 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	// The API refuses a plain-http issuer, so the fixture serves https with
+	// the e2e fixture certificate (deploy/kind/e2e.sh) when one is mounted.
+	certFile, keyFile := os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE")
 	log.Print("fake OIDC issuer listening")
-	if err := httpSrv.ListenAndServe(); err != nil {
+	if certFile != "" && keyFile != "" {
+		err = httpSrv.ListenAndServeTLS(certFile, keyFile)
+	} else {
+		err = httpSrv.ListenAndServe()
+	}
+	if err != nil {
 		log.Fatalf("serve: %v", err)
 	}
 }

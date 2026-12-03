@@ -190,6 +190,35 @@ func TestBuildAgentContainer_GameLogPathArg(t *testing.T) {
 	}
 }
 
+func TestBuildAgentContainer_NestedRCONSecret(t *testing.T) {
+	for _, tc := range []struct {
+		mount, gameFile string
+		projected       bool
+	}{
+		{mount: "/etc/gameplane", projected: true},
+		{mount: "/etc", projected: true},
+		{mount: "/", projected: true},
+		{mount: "/data"},
+		{mount: "/etc/game"},
+		{mount: "/etc/gameplane", gameFile: "rcon/password"},
+	} {
+		t.Run(tc.mount+tc.gameFile, func(t *testing.T) {
+			tmpl := rconTmpl(&gameplanev1alpha1.RCONSpec{Protocol: "source", PasswordFile: tc.gameFile})
+			tmpl.Spec.Storage.MountPath = tc.mount
+			c := buildAgentContainer(rconGS(), tmpl, nil, "agent", "", "")
+			var projected bool
+			for _, e := range c.Env {
+				if e.Name == "GAMEPLANE_RCON_PROJECTED_PASSWORD" {
+					projected = e.Value == "true"
+				}
+			}
+			if projected != tc.projected {
+				t.Fatalf("projected credential signal = %t, want %t", projected, tc.projected)
+			}
+		})
+	}
+}
+
 func TestBuildAgentContainer_RconPasswordFile(t *testing.T) {
 	gs := &gameplanev1alpha1.GameServer{}
 	gs.Name = "factorio"
@@ -416,4 +445,32 @@ func TestBuildAgentContainerBindsServerUID(t *testing.T) {
 		}
 	}
 	t.Fatal("agent must receive the immutable GameServer UID")
+}
+
+func TestFilesAgentPullPolicyUsesSelectedImage(t *testing.T) {
+	const edge = "example.invalid/agent:edge"
+	r := &GameServerReconciler{
+		Scheme:               testScheme(t),
+		AgentImage:           edge,
+		AgentImagePullPolicy: string(corev1.PullNever),
+		ImagePullPolicies:    map[string]corev1.PullPolicy{edge: corev1.PullAlways},
+	}
+	for _, tc := range []struct {
+		templateImage string
+		want          corev1.PullPolicy
+	}{
+		{"", corev1.PullAlways},
+		{"example.invalid/agent:v1", corev1.PullNever},
+		{"custom.invalid/agent:edge", corev1.PullNever},
+	} {
+		tmpl := &gameplanev1alpha1.GameTemplate{}
+		tmpl.Spec.Agent = &gameplanev1alpha1.AgentSpec{Image: tc.templateImage}
+		pod, err := r.buildFilesPod(filesStartTestServer(), tmpl, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pod.Spec.Containers[0].ImagePullPolicy; got != tc.want {
+			t.Errorf("template agent %q: pull policy = %q, want %q", tc.templateImage, got, tc.want)
+		}
+	}
 }

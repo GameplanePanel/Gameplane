@@ -5,11 +5,22 @@
 //   - cluster query param threading for multi-cluster support
 
 import type {
+  ArchiveFormat,
   CaptureStatus,
   NetworkCapture,
   NetworkCaptureList,
   ShareLink,
   ShareLinkPublic,
+  DNSImportResult,
+  DNSRecordInput,
+  DNSRecordPatch,
+  DNSRecordRow,
+  DNSZoneCreate,
+  DNSZoneCreateResult,
+  DNSZoneList,
+  DNSZonePatch,
+  DNSZoneTestResult,
+  DNSZoneView,
 } from "@/types";
 
 const CSRF_COOKIE = "gameplane_csrf";
@@ -690,3 +701,177 @@ export const createClusterSftpToken = (cluster: string) =>
 // DELETE /clusters/{name}/sftp-token/{id} (cluster:manage) — 204.
 export const revokeClusterSftpToken = (cluster: string, tokenId: number) =>
   api<void>(`${clusterSftpPath(cluster)}-token/${encodeURIComponent(String(tokenId))}`, { method: "DELETE" });
+
+// ---------------------------------------------------------------------
+// DNS zones and hosted records (spec 046, contracts/rest-api.md). Admin only.
+// Each call acts on one cluster, passed as ?cluster= (never a central route).
+// The router has no /api/v1 prefix: the dev proxy strips /api (vite.config.ts).
+// ---------------------------------------------------------------------
+
+const dnsZonePath = (name: string) => `/dns/zones/${encodeURIComponent(name)}`;
+
+// GET /dns/zones (admin) — { items }.
+export const listDNSZones = (cluster?: string) => api<DNSZoneList>("/dns/zones", { cluster });
+
+// GET /dns/zones/{name} (admin) — zone view.
+export const getDNSZone = (name: string, cluster?: string) => api<DNSZoneView>(dnsZonePath(name), { cluster });
+
+// POST /dns/zones (admin) — 201. One cluster: the zone view. Several: { items }.
+// Hosted zones take one cluster only (server.dns.hosted_single_cluster).
+export const createDNSZone = (body: DNSZoneCreate, cluster?: string) =>
+  api<DNSZoneCreateResult>("/dns/zones", { method: "POST", body, cluster });
+
+// PATCH /dns/zones/{name} (admin) — zone view.
+export const updateDNSZone = (name: string, body: DNSZonePatch, cluster?: string) =>
+  api<DNSZoneView>(dnsZonePath(name), { method: "PATCH", body, cluster });
+
+// POST /dns/zones/{name}/test (admin) — current status. The check runs asynchronously.
+export const testDNSZone = (name: string, cluster?: string) =>
+  api<DNSZoneTestResult>(`${dnsZonePath(name)}/test`, { method: "POST", cluster });
+
+// DELETE /dns/zones/{name}?keep_records= (admin) — 204. keep_records=true leaves the records in the provider.
+export const deleteDNSZone = (name: string, keepRecords: boolean, cluster?: string) =>
+  api<void>(`${dnsZonePath(name)}?keep_records=${keepRecords ? "true" : "false"}`, { method: "DELETE", cluster });
+
+// GET /dns/zones/{name}/records (admin) — { items }. Hosted zones include admin records.
+export const listDNSRecords = (name: string, cluster?: string) =>
+  api<{ items: DNSRecordRow[] }>(`${dnsZonePath(name)}/records`, { cluster });
+
+// POST /dns/zones/{name}/records (admin) — 201; hosted zones only (server.dns.zone_not_hosted).
+export const createDNSRecord = (name: string, body: DNSRecordInput, cluster?: string) =>
+  api<DNSRecordRow>(`${dnsZonePath(name)}/records`, { method: "POST", body, cluster });
+
+// PUT /dns/zones/{name}/records/{id} (admin) — 200; server-owned records return 403 owned_by_gameplane.
+export const updateDNSRecord = (name: string, id: string, body: DNSRecordPatch, cluster?: string) =>
+  api<DNSRecordRow>(`${dnsZonePath(name)}/records/${encodeURIComponent(id)}`, { method: "PUT", body, cluster });
+
+// DELETE /dns/zones/{name}/records/{id} (admin) — 204.
+export const deleteDNSRecord = (name: string, id: string, cluster?: string) =>
+  api<void>(`${dnsZonePath(name)}/records/${encodeURIComponent(id)}`, { method: "DELETE", cluster });
+
+// POST /dns/zones/{name}/import (admin) — 200. Plain-text zone file body, at most 1 MiB, once per zone.
+// The body is not JSON, so raw fetch is used as for the restore upload.
+export async function importDNSZone(
+  name: string,
+  zoneFile: string,
+  cluster?: string,
+  signal?: AbortSignal,
+): Promise<DNSImportResult> {
+  const res = await fetch(withClusterParam(`${dnsZonePath(name)}/import`, cluster ?? "local"), {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: {
+      ...csrfHeaders(),
+      "Content-Type": "text/plain; charset=utf-8",
+      Accept: "application/json, application/problem+json",
+    },
+    body: zoneFile,
+    signal,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new APIError(res.status, text, res.statusText, res.headers.get("content-type") ?? undefined, res.headers.get("retry-after"));
+  }
+  return (await res.json()) as DNSImportResult;
+}
+
+// ---------------------------------------------------------------------
+// Backup archives (spec 041, contracts/api.md): download as a plain browser
+// link, upload with XHR progress, confirm an uploaded archive.
+// ---------------------------------------------------------------------
+
+// backupDownloadURL is the link target for a browser download. Authentication
+// is the session cookie, so a plain navigation works and the browser streams
+// the archive to disk without the page holding it in memory.
+export function backupDownloadURL(cluster: string, ns: string | undefined, name: string, format: ArchiveFormat): string {
+  return withClusterParam(withNS(`/backups/${encodeURIComponent(name)}:download?format=${format}`, ns), cluster);
+}
+
+export interface UploadRestoreOptions {
+  format: ArchiveFormat;
+  /** GameTemplate the user says a plain archive is for; omitted for Gameplane archives. */
+  template?: string;
+  /** Aborting cancels the request; the API then deletes the restore. */
+  signal?: AbortSignal;
+}
+
+export interface UploadRestoreResult {
+  restore: string;
+}
+
+// uploadRestore sends the raw file as the body of POST /restores:upload with
+// XMLHttpRequest, because fetch cannot report upload progress. It rejects with
+// an APIError for an HTTP error, a plain Error when no response arrives and an
+// AbortError DOMException when the signal fires.
+export function uploadRestore(
+  cluster: string,
+  ns: string | undefined,
+  server: string,
+  file: File,
+  opts: UploadRestoreOptions,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<UploadRestoreResult> {
+  return new Promise<UploadRestoreResult>((resolve, reject) => {
+    if (opts.signal?.aborted) {
+      reject(new DOMException("upload cancelled", "AbortError"));
+      return;
+    }
+    const query = new URLSearchParams({ server, format: opts.format, fileName: file.name });
+    if (opts.template) query.set("template", opts.template);
+    const url = withClusterParam(withNS(`/restores:upload?${query.toString()}`, ns), cluster);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Accept", "application/json, application/problem+json");
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    for (const [key, value] of Object.entries(csrfHeaders())) xhr.setRequestHeader(key, value);
+    xhr.upload.onprogress = (e: ProgressEvent) => {
+      if (e.lengthComputable) onProgress?.(e.loaded, e.total);
+    };
+    const onAbort = () => xhr.abort();
+    const settle = () => opts.signal?.removeEventListener("abort", onAbort);
+    xhr.onload = () => {
+      settle();
+      const contentType = xhr.getResponseHeader("Content-Type") ?? undefined;
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new APIError(xhr.status, xhr.responseText, xhr.statusText, contentType, xhr.getResponseHeader("Retry-After")));
+        return;
+      }
+      try {
+        const parsed: unknown = JSON.parse(xhr.responseText);
+        if (isRecord(parsed) && typeof parsed.restore === "string" && parsed.restore !== "") {
+          resolve({ restore: parsed.restore });
+          return;
+        }
+      } catch {
+        // fall through to the unexpected-response error below
+      }
+      reject(new APIError(xhr.status, "unexpected upload response", xhr.statusText, contentType));
+    };
+    xhr.onerror = () => {
+      settle();
+      reject(new Error("connection lost"));
+    };
+    xhr.ontimeout = () => {
+      settle();
+      reject(new Error("connection lost"));
+    };
+    xhr.onabort = () => {
+      settle();
+      reject(new DOMException("upload cancelled", "AbortError"));
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    xhr.send(file);
+  });
+}
+
+// confirmRestore confirms a checked upload restore. `generation` is the
+// restore's metadata.generation as the user reviewed it; the API refuses a
+// stale value so a changed restore cannot be confirmed by accident.
+// `dropTopFolder` is the user's choice for an archive whose files all sit in
+// one top folder (status.upload.topFolder); the API requires it there.
+export function confirmRestore(cluster: string, ns: string | undefined, name: string, generation: number, dropTopFolder?: boolean): Promise<void> {
+  const body = dropTopFolder === undefined ? { generation } : { generation, dropTopFolder };
+  return api<void>(withNS(`/restores/${encodeURIComponent(name)}:confirm`, ns), { method: "POST", body, cluster });
+}

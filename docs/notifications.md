@@ -73,7 +73,12 @@ what the API may touch:
   with `kubectl` or a GitOps pipeline are never deleted through the
   dashboard.
 
-Expected keys per kind:
+Expected keys per kind. Every `url` must be `https://`: plain `http://` is
+refused when the sink is saved and again at each delivery, so a sink saved
+before this rule fails its deliveries (and its test send answers 502) until
+its URL is changed. For a receiver with a private CA, set
+`api.trustedCA.configMapName` (see
+[URLs that carry credentials](security.md#urls-that-carry-credentials)).
 
 | Kind | Keys |
 |---|---|

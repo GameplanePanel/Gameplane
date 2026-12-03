@@ -44,7 +44,7 @@ after the Restricted upgrade and after capture completion and revocation.
 
 The `test/e2e` module is Gameplane's end-to-end test suite: it stands up a real (kind-based) Kubernetes cluster, installs the Helm chart, and drives the operator/api/agent/sentinel stack as real components rather than mocks — CRDs applied through the typed/dynamic client, HTTP calls through a real port-forward, RCON/wire-protocol joins against real game server containers. Where the other modules' test tiers (unit, envtest) prove a component's own logic in isolation, this module proves the whole product works together on a cluster shaped like the ones users actually run.
 
-It was one of three `go.work` modules without CI lint coverage until this feature (`api`, `agent`, and `test/e2e` — see FR-001); all 13 `go.work` members (`netguard`, `gameaction`, `gameproto`, `operator`, `agent`, `api`, `sentinel`, `audit-syslog-bridge`, `telemetry-receiver`, `mcp-server`, `svcutil`, `tunnel`, and `test/e2e`) are golangci-lint gated in CI now — see the `lint` job's matrix in `.github/workflows/ci.yaml`. `test/e2e` lints with `--build-tags=e2e`, same tier as `operator`/`api`'s `--build-tags=envtest`, run as their own step so the catch-all lint step excludes all three and nothing is linted twice.
+It was one of three `go.work` modules without CI lint coverage until this feature (`api`, `agent`, and `test/e2e` — see FR-001); all 14 `go.work` members (`netguard`, `gameaction`, `gameproto`, `telemetryschema`, `themepkg`, `bundlefetch`, `i18n`, `gp-module`, `operator`, `agent`, `api`, `sentinel`, `telemetry-receiver`, and `test/e2e`) are golangci-lint gated in CI now — see the `lint` job's matrix in `.github/workflows/ci.yaml`. `test/e2e` lints with `--build-tags=e2e`, same tier as `operator`/`api`'s `--build-tags=envtest`, run as their own step so the catch-all lint step excludes all three and nothing is linted twice.
 
 ### Modpack drills (spec 035)
 
@@ -75,7 +75,7 @@ complete pinned render inputs and source-template preservation for CSI restore.
 - The optional-components lifecycle's `frp-identity-health` subtest runs two same-template TCP/UDP echo GameServers through one real frps. It asserts backend identity, registration rejection, replacement isolation, invalid credentials, relay outage/recovery and secret-free logs. It shares the lifecycle's controlled fixture and serial bucket; no extra top-level test or login budget is introduced.
 
 - Boot and tear down (or reuse) a kind cluster, install the working-tree Helm chart, and wait for every component to come up healthy.
-- Exercise the full CRD lifecycle for all 8 kinds (GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource, Cluster) against a real API server and operator.
+- Exercise the full CRD lifecycle for all 10 CRD kinds (GameServer, GameTemplate, Backup, BackupExport, BackupSchedule, Restore, Module, ModuleSource, Cluster, NetworkCapture) against a real API server and operator.
 - Drive the REST + WebSocket API as a real HTTP client would: login, session/CSRF handling, RBAC matrix checks, console/PTY/log streaming, file upload/download.
 - Launch real game server containers and either speak their wire protocol directly (the CI `bot-fast` bucket: Minecraft, Terraria, Garry's Mod — narrower than `fastGameSet`'s manual/local default scope; see `test/e2e/internal/specs.md`) or query them, proving a Gameplane-managed server is genuinely playable, not merely "Running" in Kubernetes. The per-game protocol clients and the shared probe harness that does this live one level down, in `test/e2e/internal/` — see `test/e2e/internal/specs.md` for that layer's Path A / Path B contract, protocol clients, and JoinDepth model. This file does not duplicate that; it covers the outer suite that hosts and buckets those probes.
 - Validate multi-cluster dispatch, upgrade-from-previous-release, wake-on-connect, module signing/SSRF rejection, and backup/restore round trips end to end.
@@ -94,6 +94,29 @@ node to exercise the explicit unavailable/replaced-node condition. This bucket
 runs alone because it changes node scheduling. Its GameServer and template names
 are unique per run; it uses the chart-owned game namespace so the operator's
 configured Secret scope and RBAC apply. Runtime results come from CI.
+
+### DNS record managers (spec 046)
+
+The amd64 `dns` bucket owns its cluster. The first `TestDNS_*` test enables the
+DNS layer with `helm upgrade --reuse-values` (`dns.enabled`, a per-run
+`dns.clusterID`, the `rfc2136` and `zone` managers, the zone-dns Service as
+NodePort) and applies the BIND fixture in `testdata/dns/` to the namespace
+`e2e-dns`: BIND is the RFC 2136 primary of `test.lan` (TSIG `gp-update`) and the
+secondary of the hosted zone `hosted.lan` (TSIG `gp-xfr`), next to two dig
+pods, one on the hosted zone's allowed list and one not. Both zones are
+connected through `POST /dns/zones` with one admin login.
+`TestDNS_RecordManagers` checks publish, update and withdraw of a server's A and
+SRV records with their ownership markers, refusal over the hand-made
+`taken.test.lan`, the ExternalDNS hint on the Service, a manager outage that
+queues the change and keeps the records, and for the hosted zone the transfer
+to BIND, NOTIFY within 2 minutes, REFUSED for plain queries and for transfers
+from another address (logged), and the serial kept across a zone manager
+restart. `TestDNS_MinecraftJavaSRVJoin_Joined` publishes a LoadBalancer
+Minecraft Java server on Service port 25599 into the hosted zone, resolves the
+SRV and A records through BIND and completes a protocol login at the resolved
+address. `TestDNS_ProviderCloudflare`, `TestDNS_ProviderOVH` and
+`TestDNS_ProviderHetzner` skip unless their `DNS_E2E_<PROVIDER>_*` variables are
+set, and read the records back from the zone's authoritative name server.
 
 ### Standalone Helm panel
 
@@ -176,6 +199,11 @@ not application HA or storage migration.
 legacy server running. It checks that the rejected server can stop, that a
 directly submitted out-of-bounds server gets no StatefulSet, and that a
 valid partial override preserves template memory bounds on the worker Pod.
+Two disposable games bind local volumes before the workers receive their
+`NoSchedule` taints. Restic restores the original bytes on the current pool,
+and a separate wipe empties the volume on an explicitly authorized historical
+worker. The test observes where each Job Pod ran, checks its tolerations and
+selectors, and verifies the data read-only against the original PVC and PV UIDs.
 It then applies the production chart's game Pod
 admission and tenant quota to an isolated namespace. A second Pod exceeds its
 quota. When the test cordons the only game worker and evicts its game Pod, the
@@ -197,6 +225,20 @@ Kind local-path PV affinity supplies the storage placement constraint; this is
 not an attachable CSI driver or multi-attach qualification. Unit/envtest regressions
 cover stale worker/source identity, persisted budgets, delayed drainage, CSI
 abort/reclamation, retained/replaced content and raw snapshot-source rejection.
+
+### Backup archive acceptance (spec 041)
+
+The `backup-archives` bucket (`backup_archives_e2e_test.go`, amd64 only, default
+Kind profile) uses three API logins: one admin login per test and one viewer-role
+login. `TestBackupArchives_Download` downloads a restic backup as tar.gz and zip
+and checks the manifest and file checksums, a 400 for an unknown format, viewer
+download with a 403 on upload, and the volume-snapshot refusal (Kind has no CSI
+snapshots, so the test sets that Backup's status to Succeeded itself).
+`TestBackupArchives_UploadRestore` checks that wrong-game, plain-without-game,
+plain-for-another-game, unsafe (`../`) and interrupted uploads leave the server's
+pod untouched and no staging claim behind, then restores a Gameplane archive and a
+plain zip through `AwaitingConfirmation` and `:confirm`. Remote-cluster download
+is not covered.
 
 ### Server security override acceptance
 
@@ -223,9 +265,9 @@ value after each flip, and the audit rows for the flip and the refusal.
 
 ## The `//go:build e2e` boundary — why this module is invisible to ordinary tooling
 
-53 of this directory's 82 `.go` files carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence documented project-wide in `MEMORY.md`: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
+All 150 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence documented project-wide in `MEMORY.md`: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
 
-The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (only the 29 untagged files: `Dockerfile`-adjacent Go tooling, `internal/` package code not gated by the tag, fixtures, etc.).
+The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (the top-level package has no untagged files; the 45 untagged `.go` files under `internal/` and `cmd/` are separate packages).
 
 ## The bucket contract — the module's most important invariant
 
@@ -246,7 +288,7 @@ This is a name-matching contract, not a structural one:
 
 - **Anchoring matters.** `^(...)$` is deliberate — an unanchored regex would let `TestGameServer` also match `TestGameServer_Cascading`, silently running one bucket's test inside another's job.
 - **Renaming a `func Test...` breaks CI silently everywhere except the one place that catches it.** If a test is renamed without updating `buckets.sh`, the old name still matches nothing (dropping the test from every bucket) or the new name matches nothing in any bucket (same result) — either way, the compiler, `go vet`, and lint all stay green. The **only** thing that fails is `buckets.sh verify`, run as the dedicated "e2e bucket coverage" CI job: it greps `^func Test[A-Za-z0-9_]+` out of every `*_test.go` file (a flat directory, so a file grep is an exact inventory — see the comment on `suite_tests` in `buckets.sh`), diffs that set against the union of every bucket's list, and fails on any test that's in the suite but in no bucket, in more than one bucket, or bucketed but no longer present (deleted/renamed).
-- **New tests must be added to a bucket in the same change.** There is no "unbucketed but intentional" escape hatch beyond the explicit, reviewed `unbucketed()` list in `buckets.sh` (currently empty) — every addition there needs a stated reason.
+- **New tests must be added to a bucket in the same change.** There is no "unbucketed but intentional" escape hatch beyond the explicit, reviewed `unbucketed()` list in `buckets.sh` (currently the two hand-run tests `TestGameServer_Modpack_BlockedModManualDownload` and `TestGameServer_Modpack_FTBInstall`) — every addition there needs a stated reason.
 - **Buckets are cut by login pressure, not feature area.** The API's login rate limiter is per-IP (burst 10, 5/min) and per-username (burst 6, 3/min), and every test in one job shares a single client IP through the shared `kubectl port-forward` — so a bucket's budget is bounded by admin logins, not CPU. `operator` does zero logins and runs wide; each `api-*` bucket stays within roughly 7 admin logins so retries absorb overflow without exhausting the per-user burst. `ratelimit` deliberately drains the shared limiter and is intentionally its own last, non-parallel `go test` invocation so it doesn't starve every other test's logins.
 
 ## The `Env` helpers and context threading (`env.go`)
@@ -332,9 +374,9 @@ This module has no runtime HTTP/RPC surface of its own — its "interface" is th
 | Module | Version | Purpose |
 |---|---|---|
 | `github.com/coder/websocket` | v1.8.15 | WebSocket client (console, log-tail, PTY tests) |
-| `k8s.io/api` | v0.36.3 | Kubernetes core types |
-| `k8s.io/apimachinery` | v0.36.3 | K8s API machinery (metav1, schema, dynamic) |
-| `k8s.io/client-go` | v0.36.3 | Typed + dynamic Kubernetes clients |
+| `k8s.io/api` | v0.37.3 | Kubernetes core types |
+| `k8s.io/apimachinery` | v0.37.3 | K8s API machinery (metav1, schema, dynamic) |
+| `k8s.io/client-go` | v0.37.3 | Typed + dynamic Kubernetes clients |
 | `sigs.k8s.io/yaml` | v1.6.0 | YAML handling for fixture parsing |
 
 Verify from `test/e2e/go.mod`.

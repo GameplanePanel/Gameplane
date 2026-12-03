@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 1c59a38e683f141325539af9127d1ead8bd9b0d16c28877f66774ece9aa1867f
+    gameplane.local/crd-bundle-sha256: d2a182206fa891cd653b77253c480b5e25a37a255b0866c020f1d9eee3cea2fb
     controller-gen.kubebuilder.io/version: v0.22.0
   name: gameservers.gameplane.local
 spec:
@@ -1432,6 +1432,56 @@ spec:
                     maxLength: 63
                     pattern: ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
                     type: string
+                  dns:
+                    description: |-
+                      DNS controls the DNS records Gameplane publishes for this server
+                      (spec 046). Records are only published when a DNSZone matches the
+                      effective hostname and the cluster runs the DNS hub.
+                    properties:
+                      publicMappings:
+                        description: |-
+                          PublicMappings gives the public address and port of a template port
+                          when a router or edge forwards traffic to the server. A mapping wins
+                          over the address the operator would otherwise derive for that port.
+                          At most one mapping per port.
+                        items:
+                          description: DNSPublicMapping maps one template port to
+                            a public address and port.
+                          properties:
+                            address:
+                              description: Address is the public IP address or host
+                                name forwarded to the server.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            port:
+                              description: Port is the name of a template port (spec.ports[].name).
+                              minLength: 1
+                              type: string
+                            publicPort:
+                              description: PublicPort is the public port forwarded
+                                to the server.
+                              format: int32
+                              maximum: 65535
+                              minimum: 1
+                              type: integer
+                          required:
+                          - address
+                          - port
+                          - publicPort
+                          type: object
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - port
+                        x-kubernetes-list-type: map
+                      publish:
+                        default: true
+                        description: |-
+                          Publish controls whether Gameplane writes this server's records. Nil
+                          means true.
+                        type: boolean
+                    type: object
                   expose:
                     default: ClusterIP
                     description: |-
@@ -2622,6 +2672,25 @@ spec:
                       when unlimited / unknown.
                     format: int64
                     type: integer
+                  playerQuery:
+                    description: |-
+                      PlayerQuery identifies the latest successful module-declared A2S or
+                      RCON player-list query. An unsuccessful query clears the observation.
+                    properties:
+                      observedAt:
+                        description: |-
+                          ObservedAt is when the query began, so a slow reply cannot qualify a
+                          game container that restarted while the request was in flight.
+                        format: date-time
+                        type: string
+                      podUID:
+                        description: PodUID identifies the reporting game Pod across
+                          ordinal-zero replacements.
+                        type: string
+                    required:
+                    - observedAt
+                    - podUID
+                    type: object
                   playersMax:
                     description: PlayersMax is the configured max player count, if
                       known.
@@ -2747,6 +2816,69 @@ spec:
                   - type
                   type: object
                 type: array
+              dns:
+                description: DNS reports the published DNS records of this server
+                  (spec 046).
+                properties:
+                  reason:
+                    description: Reason explains why nothing (or not everything) is
+                      published.
+                    maxLength: 512
+                    type: string
+                  records:
+                    description: Records mirrors the owning DNSRecordSet's per-record
+                      status.
+                    items:
+                      description: DNSRecordStatus is the observed state of one desired
+                        record.
+                      properties:
+                        appliedValues:
+                          description: AppliedValues are the values currently in the
+                            zone.
+                          items:
+                            type: string
+                          type: array
+                        lastAppliedTime:
+                          description: LastAppliedTime is when the values were last
+                            written.
+                          format: date-time
+                          type: string
+                        name:
+                          description: Name is the owner name of the record.
+                          type: string
+                        reason:
+                          description: Reason explains a non-Published state.
+                          maxLength: 512
+                          type: string
+                        state:
+                          description: State is the publication state.
+                          enum:
+                          - Published
+                          - Present
+                          - Pending
+                          - NotPublished
+                          type: string
+                        type:
+                          description: Type is the record type.
+                          enum:
+                          - A
+                          - AAAA
+                          - CNAME
+                          - MX
+                          - TXT
+                          - SRV
+                          - CAA
+                          - NS
+                          type: string
+                        zone:
+                          description: Zone is the zone the record was routed to.
+                          type: string
+                      required:
+                      - name
+                      - type
+                      type: object
+                    type: array
+                type: object
               endpoints:
                 description: |-
                   Endpoints lists the externally reachable addresses advertised for
@@ -2842,6 +2974,31 @@ spec:
                   successful backup of this server.
                 format: date-time
                 type: string
+              lastGameImage:
+                description: LastGameImage binds the last observed writer to its workload
+                  and primary claim.
+                properties:
+                  claimUID:
+                    type: string
+                  dataRevision:
+                    description: DataRevision identifies the last in-place restore
+                      or wipe before this game ran.
+                    type: string
+                  image:
+                    type: string
+                  imageID:
+                    type: string
+                  podUID:
+                    type: string
+                  workloadUID:
+                    type: string
+                required:
+                - claimUID
+                - image
+                - imageID
+                - podUID
+                - workloadUID
+                type: object
               modpack:
                 description: |-
                   Modpack reports the progress and result of spec.modpack changes.

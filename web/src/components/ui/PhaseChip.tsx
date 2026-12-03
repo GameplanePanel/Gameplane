@@ -21,6 +21,10 @@ const phaseColorMap: Record<string, PhaseColor> = {
   Stopping: "warning",
   Suspending: "warning",
   Resuming: "warning",
+  // Restore upload: the archive is being received (in progress) or the user
+  // has to confirm it (needs attention)
+  Receiving: "success",
+  AwaitingConfirmation: "warning",
   // Stopped/idle states
   Pending: "default",
   Stopped: "default",
@@ -29,22 +33,30 @@ const phaseColorMap: Record<string, PhaseColor> = {
   Failed: "danger",
 };
 
-// Generic Chip wrapper for badge use cases
-export function Chip({ color = "default", size = "sm", children, className }: {
+// Generic Chip wrapper for badge use cases. dot renders the status-pill look
+// (soft tint, leading dot, row text size) used by PhaseChip.
+export function Chip({ color = "default", size = "sm", dot = false, children, className }: {
   color?: PhaseColor;
   size?: "sm" | "md" | "lg";
+  dot?: boolean;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <HeroChip
       color={color}
+      variant={dot ? "soft" : undefined}
       size={size}
       data-color={color}
       data-size={size}
-      className={className}
+      className={dot ? ["phase-chip", className].filter(Boolean).join(" ") : className}
     >
-      {children}
+      {dot ? (
+        <>
+          <span aria-hidden="true" className="phase-chip__dot" />
+          <span>{children}</span>
+        </>
+      ) : children}
     </HeroChip>
   );
 }
@@ -61,6 +73,8 @@ const phaseMessages = defineMessages({
   Suspending: { id: "web.components.ui.phase_chip.suspending", defaultMessage: "Suspending", description: "Phase badge: label for a server that is being suspended" },
   Suspended: { id: "web.components.ui.phase_chip.suspended", defaultMessage: "Suspended", description: "Phase badge: label for a server that is suspended" },
   Resuming: { id: "web.components.ui.phase_chip.resuming", defaultMessage: "Resuming", description: "Phase badge: label for a suspended server that is resuming" },
+  Receiving: { id: "web.components.ui.phase_chip.receiving", defaultMessage: "Receiving", description: "Phase badge: label for a restore that is receiving an uploaded archive" },
+  AwaitingConfirmation: { id: "web.components.ui.phase_chip.awaiting_confirmation", defaultMessage: "Awaiting confirmation", description: "Phase badge: label for an uploaded restore that was checked and waits for the user to confirm it" },
   Failed: { id: "web.components.ui.phase_chip.failed", defaultMessage: "Failed", description: "Phase badge: label for a resource whose last operation failed" },
   Succeeded: { id: "web.components.ui.phase_chip.succeeded", defaultMessage: "Succeeded", description: "Phase badge: label for a backup or restore that finished successfully" },
   Asleep: { id: "web.components.ui.phase_chip.asleep", defaultMessage: "Asleep", description: "Phase badge: label for a suspended server that is asleep (derived display state)" },
@@ -77,11 +91,10 @@ function phaseLabel(intl: IntlShape, value: string): string {
 // awaitingSnapshot overlays a Succeeded backup that has no snapshot ID yet
 // (see backupAwaitingSnapshot): it is not a restore point, so it shows the
 // in-transition warning color instead of success.
-export function PhaseChip({ phase, asleep, awaitingSnapshot, size = "sm", className }: {
+export function PhaseChip({ phase, asleep, awaitingSnapshot, className }: {
   phase?: string;
   asleep?: boolean;
   awaitingSnapshot?: boolean;
-  size?: "sm" | "md" | "lg";
   className?: string;
 }) {
   const intl = useOptionalIntl();
@@ -93,15 +106,14 @@ export function PhaseChip({ phase, asleep, awaitingSnapshot, size = "sm", classN
     <HeroChip
       color={color}
       variant="soft"
-      size={size}
       data-phase={p}
       data-color={color}
       data-asleep={asleep}
       data-awaiting-snapshot={awaitingSnapshot}
-      data-size={size}
-      className={className}
+      className={["phase-chip", className].filter(Boolean).join(" ")}
     >
-      {label}
+      <span aria-hidden="true" className="phase-chip__dot" />
+      <span>{label}</span>
     </HeroChip>
   );
 }

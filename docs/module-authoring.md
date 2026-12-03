@@ -114,6 +114,15 @@ In the Gameplane web dashboard:
 
 ---
 
+## Theme packages
+
+Themes (colors plus an optional sanitized CSS overlay) are a separate kind of
+package with their own authoring commands, `gp-module theme init`,
+`from-export`, `validate`, `preview` and `package`. See
+[`docs/themes.md`](themes.md).
+
+---
+
 ## Source layout
 
 The official modules live in the standalone **`GameplanePanel/module`** repo, which
@@ -540,10 +549,11 @@ log recording. The default (no `--tlog-upload`) keeps signing local/offline for
 air-gapped authoring. Signing is mandatory: a missing `COSIGN_PRIVATE_KEY`
 fails the job rather than publishing unsigned bundles.
 
-**Verifying the official source (operator).** Signing is an OCI concept, so
-switch the default source to `type: oci` and turn verification on. The official
-module-signing public key already ships in the chart's
-`defaultModuleSource.oci.verify.cosignPublicKey`, so you only flip `enabled`:
+**Verifying the official source (operator).** Signing is an OCI concept, so it
+applies to the default `type: oci` source. Verification is on by default and
+the official module-signing public key already ships in the chart's
+`defaultModuleSource.oci.verify.cosignPublicKey`, so these are the values an
+install already has:
 
 ```yaml
 # values.yaml
@@ -1085,7 +1095,7 @@ The agent automatically selects the appropriate adapter based on game identifier
 #### CLI (Container Stdin / Local Execution)
 
 Console access over the container's stdin/PTY or local process execution.
-Per the resolution recorded in `OPEN-DECISIONS.md` (Option A):
+Per the resolution recorded in `specs/done_015-top-steam-game-modules/OPEN-DECISIONS.md` (Option A):
 - The web dashboard console continues to attach directly via Kubernetes pod-attach / PTY (`consoleMode: pty`).
 - The agent executes lifecycle stop sequences, health checks, and scheduled commands locally via standard input (Unix FIFO pipe or local process execution) without requiring remote TCP networking or an external password secret:
 
@@ -1113,6 +1123,13 @@ game container via `passwordEnv`, and mounts the same value for the agent
 — the dashboard's console tab (and every RCON-backed capability) then
 works automatically.
 
+If the template's `configSchema` also has an env field that exports the
+same variable as `passwordEnv` (for example a `RCON_PASSWORD` password
+field), a value the user types there becomes the server's RCON password:
+the operator stores it in the `<server>-rcon` Secret, so the game and the
+agent still agree. The field's `default` is never used for this, and
+clearing the field switches back to a freshly generated password.
+
 #### Password source precedence
 
 When the game image manages its own RCON password file (e.g., Factorio's
@@ -1126,7 +1143,9 @@ rcon:
 ```
 
 In this mode, the operator does not generate a Secret or inject any env var.
-The agent reads the password directly from the file on every connection.
+The agent reopens the file on every connection. Use a regular file of at most
+1 MiB on the game data volume. Resolving game-managed files requires Linux 5.6+
+and any relative symlinks must stay on that volume.
 
 The password source is chosen by precedence: `passwordSecretRef` (external
 Secret) > `passwordFile` (game-managed) > operator-generated Secret (default).
@@ -1151,6 +1170,33 @@ official modules:
 - the game simply has none (Valheim, Terraria);
 - the image manages its own RCON password in a file the operator can't
   inject into — use `passwordFile` to read from the data volume.
+
+#### Authorize an external RCON Secret
+
+Before upgrading a server that uses `rcon.passwordSecretRef`, the Secret
+owner must grant that GameServer access to the selected key. Add the grant
+to the Secret in the server's namespace. For example, grant the server
+`survival` access to the `console` key of `shared-rcon`:
+
+```sh
+server_uid=$(kubectl -n games get gameserver survival -o jsonpath='{.metadata.uid}')
+kubectl -n games annotate secret shared-rcon "gameplane.local/rcon-server-${server_uid}=console" --overwrite
+```
+
+For a new GameServer, create the server first to obtain its UID. The
+operator retries until the grant matches. Each server needs its own
+annotation, including a server recreated with the same name. A template
+that explicitly references `<server>-rcon` also requires a grant. Generated
+credentials continue to work automatically.
+
+Removing the annotation blocks starts and pod-template updates that use the
+reference. An existing GameServer can still stop. Its ordinary scale-down
+keeps the existing pod template. Hostport and lifecycle recovery can still
+fence the workload during shutdown. A pending cold wake can still be parked,
+and its scheduling gate stays in place until the workload is authorized to start.
+To retire a share, switch the server to
+another credential, apply the template revision and wait for the old pods to terminate.
+Then remove the annotation and rotate the retired credential.
 
 ### Console mode and game log
 
@@ -1277,12 +1323,83 @@ template that also binds one of these loses (or wins) an arbitrary bind
 race with the sidecar container start order. Do not declare a game port
 of **8090** (the agent's mTLS control listener) or **9090** (the agent's
 plain-HTTP Prometheus metrics listener, `agent/cmd/main.go`'s
-`--metrics-addr`) in `spec.network.ports`.
+`--metrics-addr`) in `spec.ports`.
 
 If a template's game genuinely needs one of these ports, pick a
 different port for the game and remap it at the game's own config
 layer where possible — the agent's ports are not configurable per
 template today.
+
+### DNS SRV records (`spec.srv`)
+
+When the cluster runs with DNS publishing enabled (the operator's
+`--dns-enabled` flag) and a server has a DNS hostname, Gameplane publishes
+`_service._protocol.<hostname>` SRV records for that server. A client that
+looks up the record connects to the hostname without the player typing the
+port. Declare the records a template needs under `spec.srv`:
+
+```yaml
+spec:
+  ports:
+    - name: game
+      containerPort: 25565
+      protocol: TCP
+  srv:
+    - service: minecraft   # RFC 6335 service name, without the leading underscore
+      protocol: tcp        # tcp or udp
+      port: game           # name of an entry in spec.ports
+      priority: 0          # optional, 0-65535, default 0
+      weight: 0            # optional, 0-65535, default 0
+```
+
+The example publishes `_minecraft._tcp.<hostname>`, which lets a Minecraft
+Java player join with the bare hostname.
+
+Fields:
+
+- `service`: the RFC 6335 service name (for example `minecraft`).
+- `protocol`: `tcp` or `udp`, the transport the record names.
+- `port`: the name of a `spec.ports` entry that the record points at.
+- `priority` and `weight`: optional SRV values, each 0-65535.
+
+`gp-module validate` checks each entry and reports a failure as
+`template-schema-violation`, with the entry index in the message:
+
+- `service` is 1 to 15 lowercase letters, digits and hyphens, with at least
+  one letter and no leading, trailing or doubled hyphen.
+- `protocol` is `tcp` or `udp`.
+- `port` names an entry of `spec.ports` that is advertised (`advertise` is
+  not `false`).
+- `protocol` equals the protocol of that port. A port that declares no
+  protocol is TCP.
+- Each `service` and `protocol` pair appears once in the list.
+- The list holds at most 8 entries.
+- `priority` and `weight`, when set, are integers from 0 to 65535.
+
+The operator applies the same port rules when it builds the records. An entry
+that names no advertised port, or a port of the other protocol, publishes no
+record, and the reason appears in the server's `status.dns`.
+
+A server pinned to an older template revision keeps that revision's
+`spec.srv` declaration. Changes to `spec.srv` in a newer revision reach that
+server when it moves to the newer revision.
+
+### Installed game build
+
+For SteamCMD games, the backup worker can read a single
+`steamapps/appmanifest_<appid>.acf` directly beneath the primary volume root.
+It records the App ID and build ID from a completed installation. Multiple
+installations on one volume leave the writer ambiguous.
+
+A module can identify its writer by placing a regular file called
+`.gameplane-build-id` at the primary volume root. After a successful install
+or update, atomically replace the file with the build identifier or artifact
+checksum verified by the installer, before the game opens the world. Use one
+token of up to 128 characters, starting with a letter or digit and containing
+only ASCII letters, digits, dots, underscores, colons, plus signs or hyphens.
+The marker takes precedence over a Steam manifest. Use a value that changes
+when the installed artifact changes. Keep the artifact or record how to fetch
+that exact build, including how to disable automatic updates on recovery.
 
 ### Capabilities (moderation + backup quiesce)
 
@@ -1823,8 +1940,9 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 | `needsKeyImageTags` | Image tags (the part after `:` and before `@`) with no built-in CurseForge key, for example `[java8-multiarch, java8]`. Servers on these images get the provider only while key sharing is on (max 8). |
 | `missingFilesPath` | File relative to the data mount where the image lists files that need a manual download (`MODS_NEED_DOWNLOAD.txt`). The Modpacks tab shows its rows and tells the operator to upload the files to `downloads/`. No absolute path, no `..`. |
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
+| `installMarkers` | Files relative to the data mount in which the image records a finished install without checking that the mods are still there (`.ftb-installed` for itzg FTBA). The mods live on their own volume per version and loader, so removing a pack or changing the server version leaves these files next to an empty mods folder and the image would skip the install. Before each start with the pack applied, the operator deletes the listed files when the mods mount is empty (`lost+found` and its own wipe markers do not count), and the image installs the pack again. Max 4 entries, each max 128 characters, no absolute path, no `..`. Omit for installers that check their files themselves (mc-image-helper for Modrinth and CurseForge). |
 
-Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
+Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID`, `installMarkers: [.ftb-installed]` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
 
 The operator strips every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from the merged env and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
 
@@ -1845,6 +1963,7 @@ The operator strips every env name declared in any provider's `modpacks` block (
   modpacks:
     refEnv: FTB_MODPACK_ID
     versionEnv: FTB_MODPACK_VERSION_ID
+    installMarkers: [.ftb-installed]
     env: [{ name: TYPE, value: FTBA }]
 ```
 
@@ -1858,9 +1977,13 @@ probes:
     failureThreshold: 10
 ```
 
-Many game images don't expose HTTP. The `itzg/minecraft-server` image
-ships a `mc-health` exec probe; Source images usually expose nothing
-useful, so readiness falls back to TCP on the game port.
+Choose a probe that succeeds when the game has loaded its world. For example,
+the `itzg/minecraft-server` image ships the `mc-health` command for an exec
+probe. For a UDP game, a declared A2S player query or an RCON player-list
+command can supply the startup signal when the game has no readiness probe.
+A server can also set `spec.probes.readiness` for its particular image.
+Fleets with a positive `operator.wakeStartLimit` use this evidence to decide
+when another sleeping game can start. [Cold-wake qualification](wake-qualification.md)
 
 ### Storage layout
 

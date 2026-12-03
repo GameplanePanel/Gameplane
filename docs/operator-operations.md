@@ -85,6 +85,35 @@ alias one another in the archive. The API and existing coverage rows expose
 included/excluded volumes, roots and prerequisites. Captures keep that metadata
 across later template changes.
 
+For an all-data backup, inspect `status.captureManifest.runtime` alongside the
+volume list. `image` is the game container's image reference and `imageID` is
+the identifier reported by the container runtime. The operator retains the
+last observed writer for a stopped server. If the Pod disappears before the
+operator can confirm which game container terminated, a stopped backup keeps
+only a matching immutable image pin. A mutable image remains unknown in that
+case. A newly installed operator may have no observation for a server that
+was already stopped. `gameBuild` identifies
+the installed game when the primary volume provides build evidence.
+[Module build evidence](module-authoring.md#installed-game-build)
+
+Restore reports `status.recoveryPlan.runtimeCompatibility`. A known image or
+game-build mismatch stops the copy before it writes. `Verified` requires
+matching image evidence and matching installed builds. `Unknown` means that
+evidence is incomplete, as with older backups, a blank clone, or a mutable
+image tag on a stopped target. Such restores can still copy files. An installer
+can also change the build at the next boot. Use the restored-world canary
+to check the build that actually opens the world before approving a rollout.
+[Restored-world canary](template-rollouts.md)
+
+To reproduce a build, retain the pinned image and the exact server artifact or
+Steam depot manifests the installer supports, together with its configuration.
+Disable updates on boot before starting the recovered server. If the installer
+only serves the latest build, keep the source suspended and retain its backup
+and PVCs. Restore onto a dedicated, suspended GameServer with newly provisioned
+claims. Take a copy of that clone before testing a newer build, and record the
+observed build, save/load results and migration decision before directing
+players to it. A blank clone can receive data while compatibility is unknown.
+
 V2 restore preflights the saved manifest against an existing target before
 stopping it or creating a writer. Same-server recovery requires original claim
 UIDs; another existing server must match the exact logical layout, template digest
@@ -138,14 +167,21 @@ by the GameServer UID and its request token. The existing backup, restore and wi
 owner annotations remain compatibility markers. A `recovery` array identifies
 older owners whose workers or quiesce obligations must be cleaned up first.
 
-Deleting an operation requests cleanup. Restic Jobs are canceled with foreground
-deletion; live and terminating worker pods must drain before the owner is released.
-Quiesced backups also owe a successful save-on call. The existing bounded Backup
-deletion retry may release its finalizer, but an unconfirmed save-on leaves the
-durable owner behind for recovery by the next operation. Time alone never releases
-ownership. CSI cancellation or expiry first invalidates the capture, then allows
-save-on independently of driver reclamation. A late-ready aborted capture remains
-unrestorable.
+Deleting an operation requests cleanup. The operator cancels Restic Jobs with
+foreground deletion and waits for live and terminating worker pods to drain.
+If a live Backup with `powerPolicy: preserve` disappears while autosave is paused,
+the GameServer continues recovery on its own, including after an operator restart.
+It uses the deleted Backup's UID to revoke worker authorization and drain its
+workers. It then retries save-on for the original game process until the agent
+confirms the resume or the operator verifies that the process exited.
+
+The GameServer reports unresolved cleanup in its `RecoveryIntervention`
+condition. If the agent is unreachable, restoring connectivity lets the operator
+retry save-on. The GameServer keeps the workload fence and current power intent
+even after the Backup's ten-minute deletion retry expires.
+
+CSI cancellation or expiry first invalidates the capture, then allows save-on
+independently of driver reclamation. A late-ready aborted capture remains unrestorable.
 
 If an operation waits unexpectedly, inspect the referenced Backup/Restore, its
 conditions, Jobs and worker pods. Resolve terminating workers, repository failures
@@ -174,6 +210,10 @@ contents with `Delete` policy.
 
 CSI restores create a new target and reserve it for the Restore. Initial startup
 is allowed under that reservation so storage using WaitForFirstConsumer can bind.
+Choose a target whose `<server>-data` PVC name is free. If a PVC already uses
+that name, the Restore reports the claim name and UID and leaves it untouched.
+Successful restores record the bound PVC's UID, volume and source snapshot in
+the Restore's Completed condition.
 Other operations wait until the restore completes. Existing data-PVC restores
 continue to require an observed stopped workload and drained writers.
 
@@ -230,12 +270,13 @@ ownership and save-on obligations remain until worker drain is confirmed.
 The install settings are `operator.backupPreparationTimeout: 10m`,
 `operator.backupQuiesceTimeout: 5m`, and `operator.backupCSICaptureTimeout: 10m`.
 Equivalent operator flags use kebab-case names. The recorded deadlines remain
-fixed across restarts or later configuration edits. Restic's existing Job
-backoff/deadline settings remain separate; raw and already-stopped copies use
-the full Job deadline. A live quiesce attempt retains the short budget even if
-the agent reports the command unsupported. Increase the live quiesce budget
-deliberately for worlds that cannot finish within five minutes, or use a
-supported CSI capture strategy.
+fixed across restarts or later configuration edits. The Restic copy budget
+starts when the operator submits the Job. Restic uses the remaining
+Job time for raw and already-stopped copies, for an acknowledged flush-only
+checkpoint, and when the first pause attempt explicitly reports unsupported.
+If saving is paused or the pause acknowledgement is lost, the shorter freeze
+limit also applies. Copies already authorized before upgrading keep their
+original cutoff.
 
 Preparation failure leaves saving enabled. Quiesce expiry marks the copy failed,
 revokes authorization and cancels its Job. Saving is restored only after all
@@ -314,3 +355,107 @@ Roll the operator back together with its CRDs: an older operator does not
 know `spec.origin`, so its updates to a scheduled Backup would drop the field
 and the apiserver would refuse them, leaving such a Backup unable to finish
 deletion.
+
+## Backup archives: download and upload
+
+Spec 041 (`specs/041-downloadable-backup-archives/`) lets a user take a finished
+restic backup out of Gameplane as one file, and restore a server from a file.
+Restic stays the only store: no archive is kept in the cluster, and an upload is
+written straight into the server, not saved as a backup.
+
+**Download.** On the server's Backups tab or the Backups page, choose
+**Download** on a finished backup, then `.tar.gz` (the default) or `.zip`. The archive holds every
+captured volume under its own folder and a `gameplane-backup.json` manifest
+(server, namespace, template and revision, game version, capture time, restic
+snapshot ID, Gameplane version). The archive is a plain, unencrypted file and
+holds every server file, including configs that may contain passwords. Anyone
+who can view backups can download them (`backups:read`). Snapshot (CSI) backups
+cannot be downloaded; they stay inside the storage system.
+
+The download streams from a worker Pod that the operator starts for each
+download (a `BackupExport`). The panel never holds the archive in memory. At most
+`backups.maxConcurrentExports` (default 3) run per namespace, and each lasts at
+most `backups.exportTTL` (default 1h). If a backup is deleted or pruned during a
+download, or the worker fails, the browser gets a broken transfer rather than a
+file that looks complete.
+
+**Upload and restore.** On the Backups tab choose **Upload backup** and pick a
+`.tar.gz` or `.zip` file (`backups:restore`). A Gameplane archive is checked
+against the server: the game and template must match, and every volume the
+server uses must be present. A plain archive (for example a world copied from
+another host) needs you to confirm the game, and Gameplane then cannot check its
+contents beyond the safety checks. When every file of a plain archive sits in
+one folder (a zipped `world` folder, for example), the review step names that
+folder and asks where the files go: keep the folder on the data volume, or use
+only its contents. Nothing is chosen for you. Warnings (an older game version, or zip file
+permissions reset to the server's defaults) appear before you confirm.
+
+The file is received onto a temporary staging volume and unpacked there. Nothing
+on the server changes until the checks pass and you confirm. Confirmation must
+come within 30 minutes of the upload, or the restore fails. Only then is the
+server stopped and its data replaced from the staging volume. The staging volume
+is deleted when the restore ends, on success or failure.
+
+Operator notes:
+
+- The staging PVC uses `backups.uploadStagingStorageClass`. Empty uses the
+  cluster's default StorageClass. With neither, uploads are refused before the
+  server stops, and the message names this value.
+- `backups.maxUploadSize` (default `20Gi`) caps an upload. Larger files are
+  refused as soon as the upload starts, and nothing is stored.
+- Gameplane takes a recovery point of the server's current data before the
+  copy starts: into the server's own backup repository (its backup policy's
+  `repoRef`) when that Secret holds `repo` and `password`, else into the
+  namespace's backup destination (see
+  [restore one server](disaster-recovery.md#restore-one-server)). With neither
+  the upload restore runs without one, and the Restore's `RecoveryPoint`
+  condition says so.
+- A failure during the final copy can leave the server's data partly replaced.
+  The restore then ends Failed, the server stays stopped, and the message says
+  so and names the recovery point, if one was taken. Check the data before
+  starting the server again.
+- Unsafe archives are rejected with a plain reason, and nothing is written to a
+  server. The checks refuse absolute paths, `..` names, links that point outside
+  the data folder, device files, truncated or oversized content, and archives
+  whose manifest format is newer than this Gameplane.
+
+Helm values: `backups.maxUploadSize`, `backups.uploadStagingStorageClass`,
+`backups.maxConcurrentExports`, `backups.exportTTL`,
+`backups.preRestoreRecoveryPoint.enabled` (default `true`),
+`backups.preRestoreRecoveryPoint.keepDays` (default `7`, `0` keeps them).
+Operator flags: `--backup-upload-staging-storage-class`, `--backup-export-ttl`,
+`--backup-pre-restore-recovery-point`,
+`--backup-pre-restore-recovery-point-keep-days`. The BackupExport
+CRD is `backupexports.gameplane.local` (short name `bkx`); see
+`operator/specs.md` and `api/specs.md` for the contracts.
+
+## Re-attach retained data
+
+A GameServer controls its `<server>-data` claim, and deleting the server lets
+Kubernetes garbage-collect that claim. A claim that survives (the server was
+deleted with `--cascade=orphan`, the claim was created by hand, or a tool
+restored it) has no controller. The operator does not adopt it silently,
+because adoption would make the claim disappear with the server.
+
+When you create a GameServer named `smp` and an unowned `smp-data` already
+exists, the server stays `Pending`. Its `Ready` condition is `False` with
+reason `DataClaimNotOwned`, a Warning event of the same reason names the
+claim, and the operator leaves the claim unchanged. Choose one:
+
+- Reuse the data. Annotate the claim with the exact server name, then wait up
+  to 15 seconds:
+
+  ```sh
+  kubectl annotate pvc smp-data gameplane.local/reattach-to=smp
+  ```
+
+  The operator makes the server the claim's controller and emits a
+  `DataClaimReattached` event. From then on the claim is deleted with the
+  server again. A value that names another server is refused; so is a claim
+  controlled by another owner or already being deleted.
+- Start empty. Delete or rename the old claim.
+
+The claim keeps its original size and storage class; the server's
+`spec.storage` is not applied to an existing claim. Servers created by a
+volume-snapshot Restore are unaffected: they follow the Restore's own claim
+checks.

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -364,6 +365,31 @@ func (r *GameServerReconciler) recordObservedSecurity(ctx context.Context, gs *g
 	return nil
 }
 
+// setRestrictedSecurityRefused reports a server whose effective identity
+// restricted mode refuses (OD-5 A). It sets the Failed phase like setPhase and,
+// in the same patch, refreshes status.security. The reconcile pass ends here,
+// before reconcileStatus, so without this a refused override saved on a running
+// server would never show as pending. If the applied values cannot be read,
+// status.security is left as it was and the read error is returned too.
+func (r *GameServerReconciler) setRestrictedSecurityRefused(
+	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, msg string,
+) error {
+	base := gs.DeepCopy()
+	applied, readErr := readAppliedSecurity(ctx, r.wipeReader(), gs)
+	if readErr != nil {
+		readErr = fmt.Errorf("read applied security: %w", readErr)
+	} else {
+		desired := resolveGameSecurity(tmpl, gs).settings()
+		gs.Status.Security = &gameplanev1alpha1.GameServerSecurityStatus{
+			Desired: &desired,
+			Applied: applied,
+			Pending: securityPending(desired, applied),
+		}
+	}
+	markFailed(gs, msg)
+	return errors.Join(readErr, r.Status().Patch(ctx, gs, client.MergeFrom(base)))
+}
+
 // restoreContainerSecurityContext keeps the named container's run-as user and
 // group at the values it has in prior, so a running workload keeps the
 // identity it was started with. Every other SecurityContext field stays as
@@ -437,31 +463,96 @@ const backupDefaultFSGroup int64 = 65532
 // override reaches the volume only when the server restarts. The result is
 // never nil.
 func appliedBackupFSGroup(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (*int64, error) {
-	recorded, preFeature, err := securityAppliedRecorded(ctx, reader, gs)
+	_, _, group, err := appliedBackupIDs(ctx, reader, gs, tmpl)
 	if err != nil {
 		return nil, fmt.Errorf("read applied filesystem group: %w", err)
-	}
-	var applied *gameplanev1alpha1.SecuritySettings
-	if recorded {
-		applied, err = readAppliedSecurity(ctx, reader, gs)
-		if err != nil {
-			return nil, fmt.Errorf("read applied filesystem group: %w", err)
-		}
-	}
-	var group *int64
-	switch {
-	case applied != nil:
-		group = applied.FSGroup.Value
-	case preFeature:
-		group = resolveGameSecurity(tmpl, nil).FSGroup.Value
-	default:
-		group = resolveGameSecurity(tmpl, gs).FSGroup.Value
 	}
 	if group == nil {
 		def := backupDefaultFSGroup
 		return &def, nil
 	}
 	return copyInt64(*group), nil
+}
+
+// backupRunAs is the user and group a backup or restore job runs
+// as when the game server runs as a known, non-root user. Game files that only
+// their owner may read (Minecraft writes level.dat that way) are then readable
+// by the backup, and restored files belong to the game's user again.
+type backupRunAs struct {
+	User  int64
+	Group *int64
+}
+
+// appliedBackupRunAs returns the user a backup or restore job for
+// gs runs as, picked from the same record as appliedBackupFSGroup. It is nil
+// when no user applies (image default) or the user is root: those pods keep the
+// standard non-root user 65532.
+func appliedBackupRunAs(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (*backupRunAs, error) {
+	user, group, _, err := appliedBackupIDs(ctx, reader, gs, tmpl)
+	if err != nil {
+		return nil, fmt.Errorf("read applied user: %w", err)
+	}
+	if user == nil || *user <= 0 {
+		return nil, nil
+	}
+	out := &backupRunAs{User: *user}
+	if group != nil && *group > 0 {
+		out.Group = copyInt64(*group)
+	}
+	return out, nil
+}
+
+// apply makes every container of spec run as the game's user. The group is the
+// game's group when one applies, else the user's id as group. Everything else
+// (non-root, no privilege escalation, dropped capabilities, filesystem group)
+// stays as the pod was built. A nil receiver changes nothing.
+func (a *backupRunAs) apply(spec *corev1.PodSpec) {
+	if a == nil {
+		return
+	}
+	group := a.User
+	if a.Group != nil {
+		group = *a.Group
+	}
+	if spec.SecurityContext == nil {
+		spec.SecurityContext = &corev1.PodSecurityContext{}
+	}
+	spec.SecurityContext.RunAsUser = copyInt64(a.User)
+	spec.SecurityContext.RunAsGroup = copyInt64(group)
+	for _, containers := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range containers {
+			if sc := containers[i].SecurityContext; sc != nil && sc.RunAsUser != nil {
+				sc.RunAsUser = copyInt64(a.User)
+			}
+		}
+	}
+}
+
+// appliedBackupIDs returns the user, group and filesystem group the data volume
+// of gs was last set up with; see appliedBackupFSGroup for which record applies.
+// A nil id means the image default.
+func appliedBackupIDs(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (user, group, fsGroup *int64, err error) {
+	recorded, preFeature, err := securityAppliedRecorded(ctx, reader, gs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var applied *gameplanev1alpha1.SecuritySettings
+	if recorded {
+		applied, err = readAppliedSecurity(ctx, reader, gs)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	switch {
+	case applied != nil:
+		return applied.RunAsUser.Value, applied.RunAsGroup.Value, applied.FSGroup.Value, nil
+	case preFeature:
+		resolved := resolveGameSecurity(tmpl, nil)
+		return resolved.RunAsUser.Value, resolved.RunAsGroup.Value, resolved.FSGroup.Value, nil
+	default:
+		resolved := resolveGameSecurity(tmpl, gs)
+		return resolved.RunAsUser.Value, resolved.RunAsGroup.Value, resolved.FSGroup.Value, nil
+	}
 }
 
 // securityAppliedRecorded reports whether gs's own StatefulSet carries the

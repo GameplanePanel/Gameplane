@@ -6,6 +6,8 @@ export interface ObjectMeta {
   uid?: string;
   namespace?: string;
   creationTimestamp?: string;
+  // Bumped by the API server on every spec change; upload restores echo it when confirming.
+  generation?: number;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }
@@ -388,6 +390,8 @@ export interface GameTemplate {
       advertise: boolean;
       wakeProtocol?: "minecraft" | "terraria" | "generic" | "none";
     }>;
+    // DNS SRV records published for servers of this template (spec 046).
+    srv?: GameTemplateSRV[];
     logPath?: string;
     consoleMode?: "rcon" | "pty" | "none";
     // authentication: whether the console requires a password (default true).
@@ -511,6 +515,22 @@ export interface GameServerNetworking {
   // operator-side, not by the CRD.
   address?: string;
   tunnel?: GameServerTunnel;
+  // DNS publication for this server (spec 046). Absent means publish: true.
+  dns?: GameServerDNS;
+}
+
+// One template port's public address and port, when a router or edge forwards
+// traffic to the server (spec 046). Wins over the address the operator derives.
+export interface DNSPublicMapping {
+  port: string;
+  address: string;
+  publicPort: number;
+}
+
+export interface GameServerDNS {
+  // false stops Gameplane writing this server's records. Absent means true.
+  publish?: boolean;
+  publicMappings?: DNSPublicMapping[];
 }
 
 export interface GameServerStorage {
@@ -686,6 +706,7 @@ export interface GameServer {
     endpoints?: GameServerEndpoint[];
     agent?: {
       lastHeartbeat?: string;
+      playerQuery?: { podUID: string; observedAt: string };
       // null/absent means "unknown" (agent couldn't query the game, or
       // the heartbeat is stale and the API blanked it).
       playersOnline?: number | null;
@@ -736,6 +757,9 @@ export interface GameServer {
     // Observed state of the capture sidecar for this server.
     capture?: CaptureStatus;
     security?: GameServerSecurityStatus;
+    // Published DNS records of this server (spec 046). Absent when the
+    // cluster runs no DNS hub or nothing was reconciled yet.
+    dns?: GameServerDNSStatus;
   };
 }
 
@@ -752,7 +776,14 @@ export interface ServerEvent {
   count: number;
 }
 
+export interface RecoveryRuntimeIdentity {
+  image?: string;
+  imageID?: string;
+  gameBuild?: string;
+}
+
 export interface BackupCaptureManifest {
+  runtime?: RecoveryRuntimeIdentity;
   formatVersion?: number;
   volumePolicy?: "primary-only" | "all-data";
   templateName?: string;
@@ -789,6 +820,8 @@ export interface Backup {
     snapshotID?: string;
     size?: string;
     bytesAdded?: string;
+    // Bytes of server data at capture; absent = unknown (spec 042).
+    dataSize?: string;
     captureManifest?: BackupCaptureManifest;
     conditions?: Array<{ type: string; status: string; reason?: string; message?: string }>;
   };
@@ -823,16 +856,59 @@ export interface BackupSchedule {
 }
 
 export type RestorePhase =
-  | "Pending" | "Suspending" | "Running" | "Resuming" | "Succeeded" | "Failed";
+  | "Pending" | "Receiving" | "AwaitingConfirmation" | "Suspending" | "Running" | "Resuming" | "Succeeded" | "Failed";
+
+// Archive formats a backup can be downloaded as and an upload restore accepts (spec 041).
+export type ArchiveFormat = "tar.gz" | "zip";
+
+// Upload source of a Restore (spec 041); mirrors operator RestoreUpload.
+export interface RestoreUploadSpec {
+  fileName: string;
+  format: ArchiveFormat;
+  declaredBytes: number;
+  confirmedTemplate?: string;
+  // The user's choice for status.upload.topFolder: true uses the folder's contents.
+  dropTopFolder?: boolean;
+  confirmed?: boolean;
+}
+
+// Manifest fields shown before an upload restore is confirmed.
+export interface ArchiveManifestSummary {
+  runtime?: RecoveryRuntimeIdentity;
+  formatVersion?: number;
+  cluster?: string;
+  namespace?: string;
+  serverName?: string;
+  serverUID?: string;
+  templateName?: string;
+  templateRevision?: string;
+  gameVersion?: string;
+  capturedAt?: string;
+  volumes?: string[];
+}
+
+// Receive and check result of an upload restore; mirrors operator RestoreUploadStatus.
+export interface RestoreUploadStatus {
+  kind?: "gameplane" | "plain";
+  manifest?: ArchiveManifestSummary;
+  unpackedBytes?: number;
+  // The one folder that holds every file of a plain archive, when there is one.
+  topFolder?: string;
+  warnings?: string[];
+}
 
 export interface Restore {
   metadata: ObjectMeta;
+  // Exactly one of backupRef and upload is set.
   spec: {
-    backupRef: { name: string };
+    backupRef?: { name: string };
     serverRef: { name: string };
+    upload?: RestoreUploadSpec;
   };
   status?: {
     recoveryPlan?: {
+      runtime?: RecoveryRuntimeIdentity;
+      runtimeCompatibility?: "Unknown" | "Verified" | "Mismatch";
       backupUID: string;
       manifestDigest: string;
       targetUID: string;
@@ -840,8 +916,23 @@ export interface Restore {
       gameVersion: string;
       volumes: NonNullable<BackupCaptureManifest["volumes"]>;
     };
+    upload?: RestoreUploadStatus;
     phase?: RestorePhase;
     snapshotID?: string;
+    // What a restic restore keeps from its source Backup once the snapshot is pinned.
+    source?: {
+      backupUID?: string;
+      repoSecretName: string;
+      volumePolicy?: string;
+      captureFormat?: string;
+      captureManifest?: BackupCaptureManifest;
+    };
+    // Recovery point taken of the target's data before the restore wrote to it.
+    preRestoreSnapshot?: {
+      snapshotID: string;
+      repoSecretName: string;
+      takenAt?: string;
+    };
     startTime?: string;
     completionTime?: string;
     message?: string;
@@ -905,7 +996,9 @@ export interface User {
 // representation of the user_preferences row (data-model.md §2.3).
 
 // Base mode only — custom CSS is an overlay (customCssEnabled), not a mode.
-export type ThemeType = "preset" | "custom_colors";
+// "installed" applies a theme package the user installed from a theme source
+// (spec 043); its tokens come from installedTheme, never from the client.
+export type ThemeType = "preset" | "custom_colors" | "installed";
 export type ThemePresetId = "pink" | "legacy";
 export type AppearanceMode = "light" | "dark" | "system";
 
@@ -928,6 +1021,18 @@ export interface UserThemePreferences {
   // Saved dashboard language (BCP 47 tag). null or absent means no saved
   // choice: the app falls back to the browser, then the instance default.
   language?: string | null;
+  // Spec 043: the installed theme in use (themeType "installed") and, when the
+  // server sent it, the render data for that theme. Both are absent or null
+  // unless themeType is "installed".
+  installedThemeId?: number | null;
+  installedTheme?: InstalledThemeRender | null;
+}
+
+// Render data for the installed theme in use (server-computed, validated).
+export interface InstalledThemeRender {
+  tokens: ThemeModeTokens;
+  css: string | null;
+  version: string;
 }
 
 // Portable export document (FR-014, data-model.md §2.4; full schema in
@@ -935,7 +1040,386 @@ export interface UserThemePreferences {
 export interface ThemeExport {
   format: "gameplane-theme";
   version: 1;
-  preferences: Omit<UserThemePreferences, "updatedAt">;
+  // installed (spec 043) names the theme by source, name and version only:
+  // installation ids and tokens are never exported.
+  preferences: Omit<UserThemePreferences, "updatedAt" | "installedThemeId" | "installedTheme"> & {
+    installed?: ThemeExportInstalled;
+  };
+}
+
+export interface ThemeExportInstalled {
+  source: string;
+  name: string;
+  version: string;
+}
+
+// ---- Theme marketplace (spec 043, contracts/themes-api.md) ----
+
+// Token names are the 14 custom theme tokens (CUSTOM_THEME_TOKEN_NAMES).
+// Same kebab-case names as CUSTOM_THEME_TOKEN_NAMES (lib/theme-derivation.ts) and
+// themepkg/tokens.go, so a token map serializes straight into CSS variables.
+export type ThemeTokenName =
+  | "background" | "foreground" | "surface" | "surface-secondary" | "surface-tertiary"
+  | "overlay" | "accent" | "accent-foreground" | "accent-soft" | "accent-soft-foreground"
+  | "muted" | "border" | "focus" | "link";
+// "#rrggbb" values.
+export type ThemeTokens = Record<ThemeTokenName, string>;
+export interface ThemeModeTokens {
+  light?: ThemeTokens;
+  dark?: ThemeTokens;
+}
+
+export type ThemeStatus = "valid" | "invalid" | "unverified";
+export type ThemeMode = "light" | "dark";
+
+export interface ThemeCatalogInstalled {
+  version: string;
+}
+
+// One entry of GET /themes/catalog.
+export interface ThemeCatalogItem {
+  id: number;
+  source: string;
+  name: string;
+  displayName: string;
+  author: string;
+  description: string;
+  tags: string[];
+  license: string;
+  version: string;
+  modes: ThemeMode[];
+  status: ThemeStatus;
+  lowContrast: boolean;
+  installed?: ThemeCatalogInstalled;
+  updateAvailable: boolean;
+}
+
+// A theme-source problem reported alongside the catalog.
+export interface ThemeCatalogSourceError {
+  name: string;
+  lastError: string;
+}
+
+// GET /themes/catalog. themes is never null; sources lists enabled sources
+// whose last refresh failed (empty when none).
+export interface ThemeCatalogResponse {
+  themes: ThemeCatalogItem[];
+  sources: ThemeCatalogSourceError[];
+}
+
+export interface ThemeProblem {
+  rule: string;
+  detail: string;
+  line?: number;
+}
+
+// GET /themes/catalog/{id}. tokens and css are present only for status "valid".
+export interface ThemeCatalogDetail extends ThemeCatalogItem {
+  changelog: string;
+  homepage: string;
+  problems: ThemeProblem[];
+  tokens?: ThemeModeTokens;
+  css?: string;
+}
+
+export interface InstalledTheme {
+  id: number;
+  source: string;
+  name: string;
+  displayName: string;
+  version: string;
+  modes: string[];
+  updateAvailable: boolean;
+  sourceRemoved: boolean;
+  selected: boolean;
+}
+
+// POST /users/me/themes (201), GET /users/me/themes/{id}, POST .../update.
+export interface InstalledThemeDetail extends InstalledTheme {
+  tokens: ThemeModeTokens;
+  css: string | null;
+}
+
+export interface ThemeInstallBody {
+  catalogId: number;
+  select?: boolean;
+}
+
+// Theme source (admin). refreshInterval is in seconds (>= 300).
+export type ThemeSourceType = "oci" | "git" | "http" | "local";
+
+export interface ThemeSourceOCISpec {
+  url: string;
+  themes: string[];
+  insecure: boolean;
+}
+
+export interface ThemeSourceGitSpec {
+  url: string;
+  ref?: string;
+  path?: string;
+}
+
+export interface ThemeSourceSpec {
+  oci?: ThemeSourceOCISpec;
+  git?: ThemeSourceGitSpec;
+  http?: { url: string };
+  local?: { path: string };
+  allow?: string[];
+}
+
+export interface ThemeSourceVerifyKeyless {
+  issuer: string;
+  identity: string;
+}
+
+export interface ThemeSourceVerify {
+  key?: string;
+  keyless?: ThemeSourceVerifyKeyless;
+  requireTransparencyLog?: boolean;
+}
+
+export interface ThemeSource {
+  name: string;
+  type: ThemeSourceType;
+  spec: ThemeSourceSpec;
+  verify: ThemeSourceVerify | null;
+  // Name of the admin-made credential Secret in the credentials namespace,
+  // like a module source's secretRef; never a Secret value.
+  credentialSecret: string | null;
+  refreshInterval: number;
+  enabled: boolean;
+  builtin: boolean;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  themeCount: number;
+}
+
+// POST /themes/sources and PUT /themes/sources/{name} body. name is taken
+// from the path on PUT and ignored in the body.
+export interface ThemeSourceInput {
+  name: string;
+  type: ThemeSourceType;
+  spec: ThemeSourceSpec;
+  verify?: ThemeSourceVerify | null;
+  // Omitted keeps the stored Secret name on PUT; null clears it.
+  credentialSecret?: string | null;
+  refreshInterval?: number;
+  enabled?: boolean;
+}
+
+// ---------------------------------------------------------------------
+// DNS zones and hosted records (spec 046). The REST shapes of
+// contracts/rest-api.md come first; the CRD mirrors (DNSZone, DNSRecordSet,
+// operator/api/v1alpha1/dns*_types.go, T010) follow them.
+// ---------------------------------------------------------------------
+
+export type DNSZoneKind = "Provider" | "Hosted";
+export type DNSProvider = "cloudflare" | "ovh" | "hetzner" | "rfc2136";
+export type DNSZoneState =
+  | "Connected"
+  | "ManagerUnreachable"
+  | "CredentialsRejected"
+  | "ZoneNotFound"
+  | "NoWritePermission"
+  | "Pending";
+export type DNSRecordType = "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "CAA" | "NS";
+export type DNSRecordState = "Published" | "Present" | "Pending" | "NotPublished";
+
+export interface DNSZoneSOA {
+  mname: string;
+  rname: string;
+  refresh: number;
+  retry: number;
+  expire: number;
+  minimum: number;
+}
+
+export interface DNSZoneSecondary {
+  address: string;
+  /** Name of the Secret holding the TSIG key (name, algorithm, secret). */
+  tsigSecretRef: string;
+}
+
+export interface DNSZoneHosted {
+  soa: DNSZoneSOA;
+  nameservers: string[];
+  secondaries?: DNSZoneSecondary[];
+}
+
+/** One zone as returned by GET/POST/PATCH /dns/zones. Credential values are never returned. */
+export interface DNSZoneView {
+  name: string;
+  zone: string;
+  kind: DNSZoneKind;
+  /** Omitted for Hosted zones. */
+  provider?: DNSProvider;
+  state: DNSZoneState;
+  message: string;
+  lastSyncTime: string | null;
+  ownedRecords: number;
+  credentialsSet: boolean;
+  defaultTTL: number;
+  paused: boolean;
+  hosted?: DNSZoneHosted;
+  /** Hosted zones only. */
+  serial?: number;
+  cluster: string;
+}
+
+/** Provider credentials, keyed by the provider's required keys. Write-only. */
+export type DNSCredentials = Record<string, string>;
+
+/** POST /dns/zones body. clusters[] overrides ?cluster= when given. */
+export interface DNSZoneCreate {
+  zone: string;
+  kind: DNSZoneKind;
+  provider?: DNSProvider;
+  credentials?: DNSCredentials;
+  defaultTTL?: number;
+  hosted?: DNSZoneHosted;
+  clusters?: string[];
+}
+
+/** PATCH /dns/zones/{name} body. At least one field. Zone and kind cannot change. */
+export interface DNSZonePatch {
+  defaultTTL?: number;
+  credentials?: DNSCredentials;
+  hosted?: DNSZoneHosted;
+  paused?: boolean;
+}
+
+/** One cluster's zone in a multi-cluster create response. */
+export interface DNSZoneClusterView {
+  cluster: string;
+  zone: DNSZoneView;
+}
+
+/** POST /dns/zones response: the zone view for one cluster, or { items } for several. */
+export type DNSZoneCreateResult = DNSZoneView | { items: DNSZoneClusterView[] };
+
+export interface DNSZoneList {
+  items: DNSZoneView[];
+}
+
+export interface DNSZoneTestResult {
+  state: DNSZoneState;
+  message: string;
+}
+
+/** One record row. owner "admin" is an Admin record, "gameplane" a GameServer or hub-owned record. */
+export interface DNSRecordRow {
+  id: string;
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+  owner: "admin" | "gameplane";
+  /** The owning GameServer's name, on gameplane rows only. */
+  server?: string;
+  state: DNSRecordState;
+}
+
+/** POST /dns/zones/{name}/records body. */
+export interface DNSRecordInput {
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+/** PUT /dns/zones/{name}/records/{id} body. name and type keep their value when omitted. */
+export interface DNSRecordPatch {
+  name?: string;
+  type?: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+export interface DNSImportRejected {
+  line: number;
+  text: string;
+  reason: string;
+}
+
+/** POST /dns/zones/{name}/import response. */
+export interface DNSImportResult {
+  parsed: number;
+  ignored: number;
+  rejected: DNSImportRejected[];
+}
+
+// One SRV record a GameTemplate declares for a template port (spec.srv[]).
+export interface GameTemplateSRV {
+  /** RFC 6335 service name without the leading underscore, e.g. "minecraft". */
+  service: string;
+  protocol: "tcp" | "udp";
+  /** Name of an advertised spec.ports entry. */
+  port: string;
+  priority?: number;
+  weight?: number;
+}
+
+/** One desired record of a DNSRecordSet: FQDN name without a trailing dot. */
+export interface DNSRecord {
+  name: string;
+  type: DNSRecordType;
+  ttl: number;
+  values: string[];
+}
+
+/** Observed state of one desired record (DNSRecordSet.status.records[], GameServer.status.dns.records[]). */
+export interface DNSRecordStatus {
+  name: string;
+  type: DNSRecordType;
+  zone?: string;
+  state?: DNSRecordState;
+  /** Explains a state other than Published. */
+  reason?: string;
+  appliedValues?: string[];
+  lastAppliedTime?: string;
+}
+
+export interface GameServerDNSStatus {
+  /** Explains why nothing (or not everything) is published. */
+  reason?: string;
+  records?: DNSRecordStatus[];
+}
+
+export interface DNSRecordSet {
+  metadata: ObjectMeta;
+  spec: {
+    owner: { kind: "GameServer" | "Admin"; name?: string };
+    /** Admin record sets only. */
+    zone?: string;
+    records?: DNSRecord[];
+  };
+  status?: {
+    observedGeneration?: number;
+    records?: DNSRecordStatus[];
+  };
+}
+
+export interface DNSZone {
+  metadata: ObjectMeta;
+  spec: {
+    zone: string;
+    kind: DNSZoneKind;
+    provider?: DNSProvider;
+    credentialsSecretRef?: string;
+    defaultTTL?: number;
+    paused?: boolean;
+    hosted?: DNSZoneHosted;
+  };
+  status?: {
+    state?: DNSZoneState;
+    message?: string;
+    lastSyncTime?: string;
+    ownedRecords?: number;
+    /** Hosted zones only. */
+    serial?: number;
+    conditions?: Array<{ type: string; status: string; reason?: string; message?: string; lastTransitionTime?: string }>;
+  };
 }
 
 // A named set of catalog permissions.
@@ -1093,6 +1577,10 @@ export interface AuditEvent {
   target?: string;
   status: number;
   ip?: string;
+  /** Why the row was written, such as a security override's before and after (spec 030). */
+  reason?: string;
+  /** "sftp" for a request made through the SFTP endpoint (spec 040), absent otherwise. */
+  source?: string;
 }
 
 export interface AuditVerifyResult {
@@ -1292,11 +1780,11 @@ export interface ShareAddr {
 
 // ShareLinkPublic mirrors the sharePublicResp response shape from the API
 // (api/internal/handlers/shares.go), returned by GET /shares/{token} without
-// authentication. Contains only the minimal public view: server name, status,
-// address (if exposed), and player count (if exposed). Never reveals cluster,
-// namespace, version, user names, or other internal metadata.
+// authentication. Older APIs omit the instance name and server description.
 export interface ShareLinkPublic {
   serverName: string;
+  instanceName?: string;
+  description?: string;
   status: string; // e.g. "Running", "Asleep", "Failed"
   /** Explicit owner stop; optional for older API versions. */
   manuallyStopped?: boolean;

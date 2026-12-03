@@ -8,16 +8,19 @@ import (
 	"io"
 	"log"
 	"net"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/GameplanePanel/gameplane/sentinel/internal/readiness"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
@@ -636,12 +639,28 @@ func proxiedRunConfig(t *testing.T, upstreamAddr string, drain time.Duration) (C
 func TestRunDrainsProxiedSessionAfterContextCancel(t *testing.T) {
 	upstreamAddr, accepted := startLoopbackUpstream(t)
 	cfg, port := proxiedRunConfig(t, upstreamAddr, 30*time.Second)
+	if goruntime.GOOS == "linux" {
+		cfg.readinessAddress = "@gameplane-ready-drain-" + strconv.Itoa(port)
+	}
+	awaitReadiness := func(want bool) {
+		t.Helper()
+		if cfg.readinessAddress == "" {
+			return
+		}
+		if err := wait.PollUntilContextTimeout(t.Context(), 10*time.Millisecond, 3*time.Second, true, func(ctx context.Context) (bool, error) {
+			ready := readiness.Check(ctx, cfg.readinessAddress) == nil
+			return ready == want, nil
+		}); err != nil {
+			t.Fatalf("expected listener readiness %t: %v", want, err)
+		}
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runErr := make(chan error, 1)
 	go func() { runErr <- run(ctx, cfg, newCountingWaker(nil)) }()
 
+	awaitReadiness(true)
 	client := dialSentinel(t, port)
 	defer client.Close()
 	if _, err := client.Write([]byte("ping")); err != nil {
@@ -660,9 +679,9 @@ func TestRunDrainsProxiedSessionAfterContextCancel(t *testing.T) {
 	if _, err := io.ReadFull(game, buf); err != nil || string(buf) != "ping" {
 		t.Fatalf("upstream read = %q, %v; want \"ping\"", buf, err)
 	}
-
 	// The game pod went Ready: the operator deletes the waker pod.
 	cancel()
+	awaitReadiness(false)
 
 	// New connections are refused once the listener has closed.
 	dialer := &net.Dialer{Timeout: 500 * time.Millisecond}

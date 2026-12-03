@@ -25,6 +25,11 @@ set -euo pipefail
 
 log() { printf "\n\033[1;34m[devcontainer]\033[0m %s\n" "$*"; }
 die() { printf "\n\033[1;31m[devcontainer] ERROR:\033[0m %s\n" "$*" >&2; exit 1; }
+# fetch downloads a URL to a file and retries any failure: GitHub release
+# downloads sometimes answer with a one-off error page (seen: HTTP 618).
+fetch() {
+	curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 20 -o "$1" "$2"
+}
 
 if [ "$#" -ne 1 ]; then
 	echo "usage: setup.sh <setup.env>" >&2
@@ -110,8 +115,7 @@ step_kind() {
 	arch="$(dpkg --print-architecture)"   # amd64 | arm64
 	log "installing kind ${KIND_VERSION}"
 	tmp="$(mktemp)"
-	curl -fsSL -o "$tmp" \
-		"https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-${arch}"
+	fetch "$tmp" "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-${arch}"
 	sudo install -m 0755 "$tmp" /usr/local/bin/kind
 	rm -f "$tmp"
 }
@@ -126,7 +130,7 @@ step_oras() {
 	arch="$(dpkg --print-architecture)"   # amd64 | arm64
 	log "installing oras ${ORAS_VERSION}"
 	tmp="$(mktemp -d)"
-	curl -fsSL -o "$tmp/oras.tar.gz" \
+	fetch "$tmp/oras.tar.gz" \
 		"https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_${arch}.tar.gz"
 	sudo tar -C /usr/local/bin -xzf "$tmp/oras.tar.gz" oras
 	sudo chmod 0755 /usr/local/bin/oras
@@ -194,7 +198,11 @@ step_uv() {
 		return 0
 	fi
 	log "installing uv"
-	curl -LsSf https://astral.sh/uv/install.sh | sh
+	local tmp
+	tmp="$(mktemp)"
+	fetch "$tmp" https://astral.sh/uv/install.sh
+	sh "$tmp"
+	rm -f "$tmp"
 }
 
 # ---------- specify (spec-kit CLI for GitHub specs) ----------

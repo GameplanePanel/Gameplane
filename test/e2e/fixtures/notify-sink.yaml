@@ -3,6 +3,27 @@
 # appends each request's query string and JSON body to /tmp/hooks.log and
 # answers 204, so a successful test-send implies the log line was written.
 # The test reads the log with `kubectl exec ... cat /tmp/hooks.log`.
+# The API refuses plain-http sink URLs, so an nginx sidecar terminates https
+# on 8443 with the e2e fixture certificate (deploy/kind/e2e.sh) and proxies
+# to busybox httpd on loopback.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-notify-sink-tls-proxy
+  namespace: gameplane-system
+data:
+  default.conf: |
+    server {
+      listen 8443 ssl;
+      ssl_certificate /tls/tls.crt;
+      ssl_certificate_key /tls/tls.key;
+      location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+      }
+    }
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -55,10 +76,33 @@ spec:
           volumeMounts:
             - { name: cgi, mountPath: /www/cgi-bin, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+        - name: tls-proxy
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          securityContext:
+            # The image's nginx user (the pod default 65534 is for busybox).
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: https, containerPort: 8443, protocol: TCP }
+          readinessProbe:
+            tcpSocket: { port: https }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: tls-proxy-conf, mountPath: /etc/nginx/conf.d, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: proxy-tmp, mountPath: /tmp }
       volumes:
         - name: cgi
           configMap: { name: e2e-notify-sink-cgi, defaultMode: 0755 }
         - name: tmp
+          emptyDir: {}
+        - name: tls-proxy-conf
+          configMap: { name: e2e-notify-sink-tls-proxy }
+        - name: tls
+          secret: { secretName: gameplane-e2e-fixture-tls }
+        - name: proxy-tmp
           emptyDir: {}
 ---
 apiVersion: v1
@@ -69,4 +113,4 @@ metadata:
 spec:
   selector: { app.kubernetes.io/name: e2e-notify-sink }
   ports:
-    - { name: http, port: 8080, targetPort: http, protocol: TCP }
+    - { name: https, port: 8443, targetPort: https, protocol: TCP }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -36,6 +37,10 @@ const (
 // errSizeLimit reports that the unpacked content exceeds the configured cap.
 var errSizeLimit = errors.New("unpacked size limit exceeded")
 
+// errEntryLimit reports that the archive has more entries than the staging
+// volume has inodes for.
+var errEntryLimit = errors.New("archive entry limit exceeded")
+
 // UnpackOptions configures one Unpack run.
 type UnpackOptions struct {
 	// Format is the archive format: "tar.gz" or "zip".
@@ -58,6 +63,9 @@ type UnpackResult struct {
 	Volumes []string
 	// ZipPermissionsReset is true when zip entry permissions were replaced.
 	ZipPermissionsReset bool
+	// TopFolder is the single top-level folder every entry of a plain archive
+	// sits under, or "". It is kept in the unpacked tree.
+	TopFolder string
 }
 
 // entryKind classifies one archive entry.
@@ -95,7 +103,9 @@ type entryStream interface {
 //
 // A Gameplane archive (its first entry is the manifest) is laid out as
 // volumes/<name>/ per its manifest. Any other archive is placed under
-// volumes/data/, with one wrapping folder stripped when every entry shares it.
+// volumes/data/ exactly as archived. When every entry of such an archive sits
+// under one top folder, the result names it: the user chooses before the copy
+// whether that folder or its contents fill the data volume.
 func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) {
 	if opts.MaxBytes <= 0 {
 		return UnpackResult{}, errors.New("unpack size limit must be positive")
@@ -115,12 +125,24 @@ func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) 
 	}
 	defer func() { _ = unix.Close(rootFD) }()
 
+	// The staging volume holds at most as many entries as it has inodes. A
+	// filesystem that reports none gets no cap.
+	var st unix.Statfs_t
+	if err := unix.Fstatfs(rootFD, &st); err != nil {
+		return UnpackResult{}, fmt.Errorf("statfs unpack root: %w", err)
+	}
+	// A count beyond int64 cannot be reached by an archive; treat it as no cap.
+	var maxEntries int64
+	if st.Files <= math.MaxInt64 {
+		maxEntries = int64(st.Files)
+	}
 	x := &extractor{
-		rootFD: rootFD,
-		max:    opts.MaxBytes,
-		zip:    opts.Format == "zip",
-		files:  map[string]int64{},
-		dirs:   map[string]fs.FileMode{},
+		rootFD:     rootFD,
+		max:        opts.MaxBytes,
+		maxEntries: maxEntries,
+		zip:        opts.Format == "zip",
+		files:      map[string]int64{},
+		dirs:       map[string]fs.FileMode{},
 	}
 	if lay.plain {
 		// A plain archive always has its volume, even when it is empty.
@@ -143,6 +165,7 @@ func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) 
 		UnpackedBytes:       x.written,
 		Volumes:             volumeDirs(root, sc, lay),
 		ZipPermissionsReset: opts.Format == "zip",
+		TopFolder:           sc.wrapper,
 	}
 	return res, nil
 }
@@ -222,12 +245,10 @@ type layout struct {
 	legacy    bool
 	// folders lists the capture format 2 volume folders ("volumes/<name>").
 	folders []string
-	// strip is the wrapping folder removed from plain archive names.
-	strip string
 }
 
 func newLayout(sc scanResult) layout {
-	l := layout{plain: sc.kind == kindPlain, strip: sc.wrapper}
+	l := layout{plain: sc.kind == kindPlain}
 	if sc.kind != kindGameplane {
 		return l
 	}
@@ -256,14 +277,7 @@ func (l layout) dest(name string, dir bool) (string, bool, error) {
 		}
 		dst = d
 	} else {
-		switch {
-		case l.strip != "" && name == l.strip:
-			return "", false, nil
-		case l.strip != "" && strings.HasPrefix(name, l.strip+"/"):
-			dst = path.Join("volumes", plainVolume, strings.TrimPrefix(name, l.strip+"/"))
-		default:
-			dst = path.Join("volumes", plainVolume, name)
-		}
+		dst = path.Join("volumes", plainVolume, name)
 	}
 	if !dir && (dst == "volumes" || path.Dir(dst) == "volumes") {
 		return "", false, fmt.Errorf("entry %q must be a directory", name)
@@ -300,6 +314,10 @@ type extractor struct {
 	max     int64
 	zip     bool
 	written int64
+	// maxEntries caps the entries written (files, directories, links); zero
+	// means no cap. entries counts the entries written so far.
+	maxEntries int64
+	entries    int64
 	// files maps the destination of every regular file written to its size,
 	// which is what a later hard link may refer to.
 	files map[string]int64
@@ -339,6 +357,10 @@ func (x *extractor) extractAll(archivePath, format string, lay layout) error {
 		}
 		if !keep {
 			continue
+		}
+		x.entries++
+		if x.maxEntries > 0 && x.entries > x.maxEntries {
+			return fmt.Errorf("%w (%d entries)", errEntryLimit, x.maxEntries)
 		}
 		if err := x.entry(s, e, dst, lay); err != nil {
 			return fmt.Errorf("entry %q: %w", e.name, err)
@@ -462,6 +484,7 @@ func (x *extractor) mkdir(dst string, mode fs.FileMode) error {
 		return err
 	}
 	_ = unix.Close(fd)
+	delete(x.files, dst)
 	x.dirs[dst] = mode
 	return nil
 }
@@ -524,6 +547,33 @@ func (x *extractor) file(dst string, mode fs.FileMode, body io.Reader) error {
 // cannot be replaced by a later entry, so a validated ".." chain stays inside
 // the root.
 func (x *extractor) checkLinkTarget(dst, target string) error {
+	// pos holds the directories from the root to the current position. The
+	// link's own directory exists (parentFD created it) and is a real directory.
+	pos := dirPos(dst)
+	// floor keeps a link inside its own volume: under volumes/<name>/ a ".."
+	// may not climb above that folder, because each volume is copied to its
+	// own target claim and a link into a sibling volume would point outside it.
+	floor := 0
+	if len(pos) >= 2 && pos[0] == "volumes" {
+		floor = 2
+	}
+	return x.checkTargetFrom(pos, floor, target)
+}
+
+// dirPos returns the directories of the slash-separated path p, from the root
+// down to its parent. A name at the top level has none.
+func dirPos(p string) []string {
+	if d := path.Dir(p); d != "." {
+		return strings.Split(d, "/")
+	}
+	return nil
+}
+
+// checkTargetFrom checks the symlink target from the directory pos, which is
+// below the root descriptor x.rootFD. A ".." may not climb to floor or above.
+// checkLinkTarget applies it to a link being extracted; the copy of a dropped
+// top folder applies it with floor 0 to the links already in the staged tree.
+func (x *extractor) checkTargetFrom(pos []string, floor int, target string) error {
 	if target == "" {
 		return errors.New("symlink with an empty target")
 	}
@@ -532,19 +582,6 @@ func (x *extractor) checkLinkTarget(dst, target string) error {
 	}
 	if strings.HasPrefix(target, "/") {
 		return fmt.Errorf("absolute symlink target %q", target)
-	}
-	// pos holds the directories from the root to the current position. The
-	// link's own directory exists (parentFD created it) and is a real directory.
-	var pos []string
-	if d := path.Dir(dst); d != "." {
-		pos = strings.Split(d, "/")
-	}
-	// floor keeps a link inside its own volume: under volumes/<name>/ a ".."
-	// may not climb above that folder, because each volume is copied to its
-	// own target claim and a link into a sibling volume would point outside it.
-	floor := 0
-	if len(pos) >= 2 && pos[0] == "volumes" {
-		floor = 2
 	}
 	// stable is true while every component of pos is an existing directory.
 	stable := true
@@ -604,6 +641,9 @@ func (x *extractor) symlink(dst, target string) error {
 	if err != nil {
 		return fmt.Errorf("create symlink: %w", err)
 	}
+	// The name now holds a symlink: a later hard link must not reuse the
+	// regular file recorded earlier under the same name.
+	delete(x.files, dst)
 	return nil
 }
 
@@ -644,6 +684,13 @@ func (x *extractor) hardlink(dst, rawTarget string, lay layout) error {
 	}
 	defer func() { _ = unix.Close(pfd) }()
 	tbase := path.Base(td)
+	var st unix.Stat_t
+	if err := unix.Fstatat(tfd, tbase, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("hard link target %q is not a regular file: %w", rawTarget, err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("hard link target %q is not a regular file", rawTarget)
+	}
 	err = unix.Linkat(tfd, tbase, pfd, base, 0)
 	if errors.Is(err, unix.EEXIST) {
 		if err := unix.Unlinkat(pfd, base, 0); err != nil {
@@ -756,6 +803,22 @@ func (s *tarStream) next() (rawEntry, error) {
 	for {
 		h, err := s.tr.Next()
 		if errors.Is(err, io.EOF) {
+			// Read the gzip stream to its end so the CRC32 and size
+			// trailer are verified, and refuse non-zero trailing data.
+			// The drain is capped: zero runs compress about 1000:1, so an
+			// unbounded drain would let a small upload cost gigabytes of
+			// decompression before extraction even starts.
+			var zc zeroChecker
+			n, derr := io.Copy(&zc, io.LimitReader(s.gz, maxTarTrailerBytes+1))
+			if derr != nil {
+				return rawEntry{}, fmt.Errorf("read archive: %w", derr)
+			}
+			if n > maxTarTrailerBytes {
+				return rawEntry{}, fmt.Errorf("read archive: more than %d bytes after tar end marker", maxTarTrailerBytes)
+			}
+			if zc.dirty {
+				return rawEntry{}, errors.New("read archive: unexpected data after tar end marker")
+			}
 			return rawEntry{}, io.EOF
 		}
 		if err != nil {
@@ -783,6 +846,24 @@ func (s *tarStream) next() (rawEntry, error) {
 		e.kind = entrySpecial
 	}
 	return e, nil
+}
+
+// maxTarTrailerBytes caps the zero padding accepted after the tar end
+// marker. tar writers pad to their record size (10 KiB by default); 1 MiB
+// leaves room for large blocking factors.
+const maxTarTrailerBytes = 1 << 20
+
+// zeroChecker discards writes and records whether any byte was non-zero.
+type zeroChecker struct{ dirty bool }
+
+func (z *zeroChecker) Write(p []byte) (int, error) {
+	for _, b := range p {
+		if b != 0 {
+			z.dirty = true
+			break
+		}
+	}
+	return len(p), nil
 }
 
 func (s *tarStream) body() (io.Reader, error) {

@@ -468,7 +468,7 @@ If you want to avoid reconnects on wake, consider:
    egress to DNS and the template's advertised container ports, plus
    provider-specific relay ports:
    - **frp:** the frp server's `ServerAddr:ServerPort` (default TCP 7000).
-   - **tailscale:** the control plane on TCP 443 and DERP relays on UDP 41641.
+   - **tailscale:** the control plane and DERP relays on TCP 443, and direct connections on UDP 41641.
    - **playit:** an egress rule for all ports and protocols, limited to public
      addresses (private and link-local ranges stay closed through
      `networkPolicies.tunnelEgress.exceptCIDRs`), in addition to the

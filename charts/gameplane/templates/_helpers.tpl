@@ -1,46 +1,78 @@
 {{- /*
-gameplane.imageTag resolves the shared image tag: an explicit image.tag wins,
-otherwise it falls back to the chart's appVersion so a released chart vX always
-pulls images vX with no per-install override. Set image.tag (e.g. "edge") to
-track a rolling channel.
+The release workflow removes the checkout annotation when it packages the
+chart alongside matching release images. A checkout can contain newer flags.
 */}}
+{{- define "gameplane.sourceEdge" -}}
+{{- if and (not .Values.image.tag) (index .Chart.Annotations "gameplane.local/source-checkout") -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "gameplane.imageTag" -}}
-{{- .Values.image.tag | default .Chart.AppVersion -}}
+{{- if include "gameplane.sourceEdge" . -}}edge
+{{- else -}}{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end -}}
+{{- end -}}
+
+{{- define "gameplane.imagePullPolicy" -}}
+{{- if include "gameplane.sourceEdge" . -}}Always
+{{- else -}}{{ .Values.image.pullPolicy }}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+gameplane.componentImage renders one first-party image reference. Takes
+(list <root context> <component>). With image.digests.<component> set, the
+reference is <registry>/<component>@<digest>: the kubelet then pulls exactly
+that content, whatever a tag points at. Without it, <registry>/<component>:<tag>.
+*/}}
+{{- define "gameplane.componentImage" -}}
+{{- $root := index . 0 -}}
+{{- $name := index . 1 -}}
+{{- $digest := index ($root.Values.image.digests | default dict) $name | default "" -}}
+{{- if $digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
+{{- fail (printf "image.digests.%s must be sha256:<64 hex characters>, got %q" $name $digest) -}}
+{{- end -}}
+{{- printf "%s/%s@%s" $root.Values.image.registry $name $digest -}}
+{{- else -}}
+{{- printf "%s/%s:%s" $root.Values.image.registry $name (include "gameplane.imageTag" $root) -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "gameplane.operatorImage" -}}
-{{- printf "%s/operator:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "operator") -}}
 {{- end -}}
 
 {{- define "gameplane.apiImage" -}}
-{{- printf "%s/api:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "api") -}}
 {{- end -}}
 
 {{- define "gameplane.webImage" -}}
-{{- printf "%s/web:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "web") -}}
 {{- end -}}
 
 {{- define "gameplane.agentImage" -}}
 {{- if .Values.operator.agentImage -}}
 {{- .Values.operator.agentImage -}}
 {{- else -}}
-{{- printf "%s/agent:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "agent") -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "gameplane.auditSyslogBridgeImage" -}}
-{{- printf "%s/audit-syslog-bridge:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "audit-syslog-bridge") -}}
 {{- end -}}
 
 {{- define "gameplane.telemetryReceiverImage" -}}
-{{- printf "%s/telemetry-receiver:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "telemetry-receiver") -}}
 {{- end -}}
 
 {{- define "gameplane.sentinelImage" -}}
 {{- if .Values.operator.sentinelImage -}}
 {{- .Values.operator.sentinelImage -}}
 {{- else -}}
-{{- printf "%s/sentinel:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "sentinel") -}}
 {{- end -}}
 {{- end -}}
 
@@ -48,7 +80,7 @@ track a rolling channel.
 {{- if .Values.operator.tunnelImages.frp -}}
 {{- .Values.operator.tunnelImages.frp -}}
 {{- else -}}
-{{- printf "%s/tunnel-frp:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "tunnel-frp") -}}
 {{- end -}}
 {{- end -}}
 
@@ -56,7 +88,7 @@ track a rolling channel.
 {{- if .Values.operator.tunnelImages.tailscale -}}
 {{- .Values.operator.tunnelImages.tailscale -}}
 {{- else -}}
-{{- printf "%s/tunnel-tailscale:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "tunnel-tailscale") -}}
 {{- end -}}
 {{- end -}}
 
@@ -64,25 +96,25 @@ track a rolling channel.
 {{- if .Values.operator.tunnelImages.playit -}}
 {{- .Values.operator.tunnelImages.playit -}}
 {{- else -}}
-{{- printf "%s/tunnel-playit:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "tunnel-playit") -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "gameplane.mcpServerImage" -}}
-{{- printf "%s/mcp-server:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "mcp-server") -}}
 {{- end -}}
 
 {{- define "gameplane.captureImage" -}}
 {{- if .Values.capture.image -}}
 {{- .Values.capture.image -}}
 {{- else -}}
-{{- printf "%s/capture-sidecar:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}
+{{- include "gameplane.componentImage" (list . "capture-sidecar") -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "gameplane.sftpImage" -}}
 {{- if .Values.sftp.image -}}{{- .Values.sftp.image -}}
-{{- else -}}{{- printf "%s/sftp:%s" .Values.image.registry (include "gameplane.imageTag" .) -}}{{- end -}}
+{{- else -}}{{- include "gameplane.componentImage" (list . "sftp") -}}{{- end -}}
 {{- end -}}
 
 {{- /* gameplane.quantityBytes converts a Kubernetes quantity (Ki Mi Gi Ti Pi, k K M G T P, or digits) to an

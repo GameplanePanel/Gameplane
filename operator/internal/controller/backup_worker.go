@@ -198,7 +198,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	// Existing Jobs use their original execution protocol. Never replace a
 	// running pre-upgrade Job with a gated worker or claim it was prepared.
 	var job batchv1.Job
-	err := r.backupAPIReader().Get(ctx, client.ObjectKeyFromObject(b), &job)
+	err := r.backupAPIReader().Get(ctx, backupJobKey(b), &job)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
@@ -232,14 +232,14 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	if b.Annotations[backupAuthorizedWorkerAnnotation] == "" && time.Now().After(preparation) {
 		return r.abortResticCopy(ctx, b, "worker preparation deadline exceeded before copy authorization")
 	}
-	if value := b.Annotations[backupQuiesceDeadlineAnnotation]; value != "" {
-		deadline, err := time.Parse(time.RFC3339Nano, value)
-		if err != nil {
-			return r.abortResticCopy(ctx, b, "invalid persisted quiesce deadline")
-		}
+	deadline, err := resticCopyDeadline(b)
+	if err != nil {
+		return r.abortResticCopy(ctx, b, err.Error())
+	}
+	if !deadline.IsZero() {
 		finishedInTime := job.Status.Succeeded > 0 && job.Status.CompletionTime != nil && !job.Status.CompletionTime.After(deadline)
 		if time.Now().After(deadline) && !finishedInTime {
-			return r.abortResticCopy(ctx, b, "maximum quiesce duration exceeded; copy invalidated")
+			return r.abortResticCopy(ctx, b, "backup copy deadline exceeded; copy invalidated")
 		}
 	}
 	if res, err := r.prepareBackupWorkload(ctx, b); err != nil || res.RequeueAfter > 0 {
@@ -294,7 +294,8 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	}); err != nil {
 		return ctrl.Result{}, err
 	}
-	if job.Name == "" {
+	createJob := job.Name == ""
+	if createJob {
 		// Existing workers retain their immutable layout and must continue
 		// through authorization/completion even if the template disappears.
 		tmpl, err := effectiveGameTemplate(ctx, r.backupAPIReader(), bound)
@@ -306,13 +307,19 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+		// It reads as the game's user, so files only their owner may read are included.
+		runAs, err := appliedBackupRunAs(ctx, r.backupAPIReader(), bound, tmpl)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 		backoff, deadline := resolveJobLimits(r.JobBackoffLimit, r.JobActiveDeadlineSeconds)
-		job = batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: b.Name, Namespace: b.Namespace, Annotations: map[string]string{backupWorkerProtocolAnnotation: "v1"}}, Spec: batchv1.JobSpec{BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline,
+		job = batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: backupJobName(b.Name), Namespace: b.Namespace, Annotations: map[string]string{backupWorkerProtocolAnnotation: "v1"}}, Spec: batchv1.JobSpec{BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline,
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{backupRestoreJobLabel: backupRestoreJobValue, backupUIDLabel: string(b.UID)}}, Spec: r.buildPreparedBackupPodSpec(b, tmpl, source, bound.UID, preparation, appliedFSGroup)}}}
+		runAs.apply(&job.Spec.Template.Spec)
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
 		if source.NodeName == "" {
 			// A scheduled game Pod has already bound its mounted claims.
-			if err := r.GameWorkloadPolicy.placeFirstVolumeConsumer(ctx, r.backupAPIReader(), bound, tmpl, &job.Spec.Template.Spec); err != nil {
+			if err := r.GameWorkloadPolicy.placeVolumeWorker(ctx, r.backupAPIReader(), bound, tmpl, &job.Spec.Template.Spec, nil); err != nil {
 				var rejected workloadPolicyRejection
 				if errors.As(err, &rejected) {
 					return r.abortResticCopy(ctx, b, rejected.Error())
@@ -323,6 +330,18 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		if err := controllerutil.SetControllerReference(b, &job, r.Scheme); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	// Pin the budget before submitting the first Job. If a preparing Job
+	// disappears, its replacement inherits the time left on this Backup.
+	// In-flight Backups with a single legacy deadline keep that cutoff.
+	if deadline.IsZero() {
+		deadline = r.resticJobDeadline(&job)
+		patchBackupAnnotations(b, map[string]string{backupCopyDeadlineAnnotation: deadline.UTC().Format(time.RFC3339Nano)})
+		if err := r.Update(ctx, b); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if createJob {
 		if err := r.Create(ctx, &job); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -346,30 +365,8 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		}
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 	}
-	// Raw and already-stopped copies have no save-off window. Their tokens use
-	// the full Job deadline, preserving long-copy support independently.
-	_, copySeconds := resolveJobLimits(r.JobBackoffLimit, r.JobActiveDeadlineSeconds)
-	if job.Spec.ActiveDeadlineSeconds != nil && *job.Spec.ActiveDeadlineSeconds > 0 {
-		copySeconds = *job.Spec.ActiveDeadlineSeconds
-	}
-	const maxDurationSeconds = int64((1<<63 - 1) / time.Second)
-	if copySeconds > maxDurationSeconds {
-		copySeconds = maxDurationSeconds
-	}
-	copyBudget := time.Duration(copySeconds) * time.Second
-	protected := b.Spec.Quiesce && agentQuiesceAvailable(r.AgentClient)
-	if prepared, err := parseBackupPreparation(b); err != nil {
-		return ctrl.Result{}, err
-	} else if prepared != nil && prepared.Outcome == "already-stopped" {
-		protected = false
-	}
-	deadlineKey := backupQuiesceDeadlineAnnotation
-	if protected {
-		copyBudget = backupTimeout(r.QuiesceTimeout, DefaultBackupQuiesceTimeout)
-	}
-	deadline, err := r.backupDeadline(ctx, b, deadlineKey, copyBudget)
-	if err != nil {
-		return ctrl.Result{}, err
+	if !time.Now().Before(deadline) {
+		return r.abortResticCopy(ctx, b, "backup copy deadline exceeded before checkpoint")
 	}
 	if res, err := r.prepareBackupQuiesce(ctx, b); err != nil || res.RequeueAfter > 0 {
 		return res, err
@@ -389,11 +386,26 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	if current == nil || current.UID != worker.UID {
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 	}
+	deadline, err = resticCopyDeadline(b)
+	if err != nil {
+		return r.abortResticCopy(ctx, b, err.Error())
+	}
 	if !time.Now().Before(deadline) {
-		return r.abortResticCopy(ctx, b, "maximum quiesce duration exceeded before start authorization")
+		return r.abortResticCopy(ctx, b, "backup copy deadline exceeded before start authorization")
 	}
 	if err := r.finalizeBackupCaptureOutcome(ctx, b); err != nil {
 		return ctrl.Result{}, err
+	}
+	if b.Spec.VolumePolicy == "all-data" {
+		changed, err := pinBackupGameBuild(b, current)
+		if err != nil {
+			return r.abortResticCopy(ctx, b, err.Error())
+		}
+		if changed {
+			if err := r.Status().Update(ctx, b); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 	}
 	if b.Annotations[backupAuthorizedWorkerAnnotation] != string(worker.UID) {
 		patchBackupAnnotations(b, map[string]string{backupAuthorizedWorkerAnnotation: string(worker.UID)})

@@ -76,12 +76,16 @@ func PostgresRuntime(ctx context.Context, store *db.Store) (func(http.Handler) h
 // next_us is the database time at which all previously spent tokens refill.
 // An exhausted bucket leaves its timestamp unchanged. Losing a database never
 // creates a new local budget.
+//
+// The key is hashed to a fixed-size SHA-256 hex digest before use, on both the
+// PostgreSQL and the local path, so a caller-supplied value of any length (for
+// example a username) cannot grow the in-memory bucket map by its own size.
 func (t *TokenBucket) check(r *http.Request, key string) (bool, error) {
+	subject := bucketKey(key)
 	state, _ := r.Context().Value(runtimeKey{}).(*sharedAuth)
 	if state == nil {
-		return t.Allow(key), nil
+		return t.Allow(subject), nil
 	}
-	sum := sha256.Sum256([]byte(key))
 	step := int64(math.Round(float64(time.Second/time.Microsecond) / t.rate))
 	var next int64
 	err := state.store.DB.QueryRowContext(r.Context(), `
@@ -90,11 +94,19 @@ func (t *TokenBucket) check(r *http.Request, key string) (bool, error) {
 		ON CONFLICT (budget,subject_hash) DO UPDATE
 		SET next_us=GREATEST(api_rate_buckets.next_us+CAST(? AS bigint), EXCLUDED.next_us)
 		WHERE api_rate_buckets.next_us <= EXCLUDED.next_us+CAST(? AS bigint)
-		RETURNING next_us`, t.name, hex.EncodeToString(sum[:]), step, step, (int64(t.burst)-2)*step).Scan(&next)
+		RETURNING next_us`, t.name, subject, step, step, (int64(t.burst)-2)*step).Scan(&next)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// bucketKey is the fixed-size identity of a budget key: the lowercase hex
+// SHA-256 digest. check and AllowUser both use it, so a bucket drained through
+// AllowUser is the one check consults.
+func bucketKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
 }
 
 func (t *TokenBucket) requestBudget(w http.ResponseWriter, r *http.Request, key string) bool {

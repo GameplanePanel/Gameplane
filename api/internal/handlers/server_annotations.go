@@ -13,18 +13,30 @@ import (
 // as do annotations in other domains. On creation there is no
 // controller state to restore; the API stamps ownership after this function.
 func protectServerAnnotations(desired, live *unstructured.Unstructured) {
+	protectAnnotations(desired, live, isGameplaneAnnotation)
+}
+
+func protectBackupRestoreAnnotations(resource string, desired, live *unstructured.Unstructured) {
+	if resource == "backups" || resource == "restores" {
+		protectAnnotations(desired, live, func(key string) bool {
+			return strings.HasPrefix(key, "backup.gameplane.local/") || strings.HasPrefix(key, "restore.gameplane.local/")
+		})
+	}
+}
+
+func protectAnnotations(desired, live *unstructured.Unstructured, reserved func(string) bool) {
 	annotations := desired.GetAnnotations()
 	if annotations == nil {
 		annotations = map[string]string{}
 	}
 	for key := range annotations {
-		if isGameplaneAnnotation(key) {
+		if reserved(key) {
 			delete(annotations, key)
 		}
 	}
 	if live != nil {
 		for key, value := range live.GetAnnotations() {
-			if isGameplaneAnnotation(key) {
+			if reserved(key) {
 				annotations[key] = value
 			}
 		}

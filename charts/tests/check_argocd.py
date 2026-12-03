@@ -14,7 +14,7 @@ BINDING = ADMISSION + "ValidatingAdmissionPolicyBinding"
 
 def render(*flags, capabilities=(POLICY, BINDING), failure=None):
     cmd = ["helm", "template", "gameplane", str(CHART), "--namespace", "gameplane-system",
-           "--kube-version", "1.34.0", "--values", str(PROFILE)]
+           "--kube-version", "1.34.0", "--set-string", "image.tag=dev", "--values", str(PROFILE)]
     for capability in capabilities:
         cmd.extend(["--api-versions", capability])
     result = subprocess.run(cmd + list(flags), capture_output=True, check=False)

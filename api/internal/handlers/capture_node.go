@@ -96,15 +96,9 @@ func (h *captureHandler) proxyNodeCaptureDownload(w http.ResponseWriter, req *ht
 		return http.StatusServiceUnavailable
 	}
 	u := url.URL{Scheme: "https", Host: string(host), Path: "/v1/targets/" + bound.UID + "/captures/" + bound.Capture + "/uids/" + bound.CaptureUID + "/file"}
-	up, err := http.NewRequestWithContext(req.Context(), http.MethodGet, u.String(), nil)
+	resp, err := h.getCaptureFile(req, u.String())
 	if err != nil {
-		httperr.Write(w, req, err)
-		return http.StatusInternalServerError
-	}
-	copyProxyHeaders(up.Header, req.Header)
-	resp, err := h.tlsClient.Do(up)
-	if err != nil {
-		return writeUpstreamError(w, req, err)
+		return writeCaptureFetchError(w, req, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return streamCaptureResponse(w, req, resp, nc.Name)

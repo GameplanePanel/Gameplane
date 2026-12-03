@@ -5,7 +5,12 @@ For a central dashboard/API on a host without Kubernetes, use the
 panel-only Helm profile. The instructions below describe the default combined
 installation, with an operator and a local game cluster.
 
-For an offline Helm renderer, see the [Argo CD delivery guide](argocd.md).
+For an offline Helm renderer, see the [Argo CD delivery guide](argocd.md). For Flux, see the [Flux CD delivery guide](flux.md).
+
+For a single machine at home, the [homelab install](homelab.md) is the short
+path. For hosting other people's servers, read
+[hardened multi-tenant hosting](hardened-multi-tenant.md) as well. Supported
+versions are listed in [version compatibility](compatibility.md).
 
 ## Prerequisites
 
@@ -31,9 +36,9 @@ The chart's `appVersion` pins matching component images under
 `ghcr.io/gameplanepanel/gameplane/<name>:<version>`, so no image overrides are
 needed for a released version. A default install pulls four of them:
 `operator`, `api`, `web`, and `agent` (the last is pulled per-GameServer, on
-demand). The remaining nine — `audit-syslog-bridge`, `telemetry-receiver`,
+demand). The remaining eleven — `audit-syslog-bridge`, `telemetry-receiver`,
 `sentinel`, `tunnel-frp`, `tunnel-tailscale`, `tunnel-playit`, `mcp-server`,
-`capture-sidecar`, and `sftp` — are only pulled when the optional component they
+`capture-sidecar`, `sftp`, `dns-hub`, and `dns-manager` — are only pulled when the optional component they
 belong to is enabled (and, for `sentinel` and `capture-sidecar`, only for
 GameServers that opt in). See each component's values block for its enable
 flag.
@@ -59,8 +64,8 @@ flowchart TD
 
 ### Edge channel (latest edge build)
 
-Every push to `master` publishes rolling `:edge` images. To track them, install
-the chart and point images at the edge tag:
+When an image's inputs change on `master`, CI publishes that component under
+the rolling `:edge` tag. To try the edge images with a released chart, run:
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -69,8 +74,8 @@ helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   --set ingress.host=gameplane.your-domain.test
 ```
 
-`:edge` moves with `master`; pin a specific commit with `image.tag=sha-<short>`
-when you need reproducibility.
+Only rebuilt components receive a `sha-<short>` tag for that commit. For a
+complete set of images from one revision, follow the checkout instructions below.
 
 ### Verifying image signatures
 
@@ -91,13 +96,40 @@ trust continuity proof. Module bundles are verified the same way; the chart
 carries the key, so bundle verification is just a values flip — see
 [`module-authoring.md`](module-authoring.md#signing-official-bundles).
 
-From source (during development), the chart in this repo always renders against
-the local default image path:
+### Install from a source checkout
+
+With `image.tag` empty, the checkout chart uses the rolling `:edge` images
+and pulls them on each container start. This fallback matches only current
+`master` after its edge images have been published. For a checkout of a
+release tag, pass `--set-string image.tag=<release-tag>`. For any other
+pinned commit, set `image.tag` to a complete set of images built from that
+commit.
+
+To publish images for a pinned commit, build for your workers' Linux
+architecture and choose a registry your cluster can pull from. This example
+uses the Git commit as the tag and assumes the build host and workers share
+an architecture.
 
 ```sh
+registry=registry.example.com/gameplane  # replace with your registry and repository prefix
+tag=checkout-$(git rev-parse HEAD)
+make images REGISTRY="$registry" TAG="$tag"
+make dev-push REGISTRY="$registry" TAG="$tag"
+
 helm upgrade --install gameplane ./charts/gameplane \
-  --namespace gameplane-system --create-namespace
+  --namespace gameplane-system --create-namespace \
+  --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
+  --set api.telemetry.receiver.enabled=true
+kubectl -n gameplane-system rollout status deployment/gameplane-operator --timeout=5m
+kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
 ```
+
+When upgrading between pinned checkouts, pass the new image tag even when using
+`--reuse-values`. For a local kind cluster, follow the
+[development quickstart](../README.md#quickstart-local-dev) to initialize the
+submodules and build and load the checkout images with `make dev-up`.
+To use published release images,
+install the OCI chart at the matching release version as shown above.
 
 > **Note:** GHCR packages are private on first publish. The maintainer makes the
 > `gameplane/operator`, `gameplane/api`, `gameplane/agent`, `charts/gameplane` and
@@ -231,7 +263,12 @@ These additional namespaces receive operator workload RBAC. Provision their
 Restricted admission labels and any required API/gateway access before use.
 The [tenant network profile](security.md#tenant-network-profile) installs the
 chart's baseline NetworkPolicies in every managed namespace. With the compatibility
-defaults, provision additional namespaces' NetworkPolicies separately. Registering a
+defaults, the chart installs only the control-plane access rules there
+(`allow-api-to-agent`, `allow-api-to-files`, `allow-api-to-archive-workers`, and the
+capture and Prometheus rules when those are enabled), so the dashboard, SFTP and backups
+reach the servers; provision any default-deny or egress policy for those namespaces
+separately. For dashboard and SFTP access to an additional namespace, also list it in
+`nativeRBAC.additionalAPIGameNamespaces` (see [Native Kubernetes permissions](native-rbac.md)). Registering a
 remote cluster does not add local namespaces or extend Secret authority: remote
 health checks use discovery only, while each remote operator has its own scope.
 
@@ -285,13 +322,24 @@ Top-level knobs (see `values.yaml` for the full list):
 - `api.storage.existingClaim` — pre-existing PVC for the API's SQLite database (default `""`). PostgreSQL standalone deployments create no local database PVC or mount. The chart annotates `gameplane-api-data` with `helm.sh/resource-policy: keep` so switching to an existing claim preserves the previous PVC.
 - `api.panelKey.storage.existingClaim` — pre-existing key-only PVC for generated standalone encryption keys; independent of database storage. `api.panelKey.storage.size` and `storageClassName` configure a new key PVC when no existing claim is selected.
 - `api.panelKey.existingSecret` — mount an externally provisioned standalone key read-only instead of a key PVC. `api.panelKey.secretKey` selects the Secret entry (default `panel.key`); `api.panelKey.fileName` selects its mounted filename. Back up the database and matching key separately under different access policies. See [key custody](standalone-panel.md#central-panel-on-kubernetes).
+- `api.trustedCA.configMapName` — name of a ConfigMap in the release namespace
+  whose keys hold PEM CA certificates (default `""` = system roots only). The
+  API adds them to its system roots for outbound https, for an OIDC issuer,
+  notification sink or S3 audit endpoint whose certificate comes from a private
+  CA (an in-cluster Keycloak, ntfy or MinIO). TLS verification is never
+  skipped. Create the ConfigMap before `helm upgrade`: the API pod does not
+  start while it is missing. The API reads the certificates once at start,
+  so restart it after you change them
+  (`kubectl rollout restart deploy/gameplane-api -n <namespace>`).
 - `api.oidc.enabled` + the following settings — wire OIDC login from Helm (shows
   up as the read-only `helm` provider). Providers can also be added at runtime
   under **Admin Settings → Authentication** — no Helm values or restart needed;
   see [security](security.md#dashboard-managed-providers). Settings:
   - Core connection: `issuer` / `clientID` / `clientSecretRef` / `redirectURL` /
     `displayName` — OIDC provider credentials and endpoints. Per-IdP walkthroughs
-    (Keycloak, Authentik, Google) live in [oidc.md](oidc.md)
+    (Keycloak, Authentik, Google) live in [oidc.md](oidc.md). `issuer` must be
+    an `https://` URL: an `http://` issuer fails the chart render (see
+    [URLs that carry credentials](security.md#urls-that-carry-credentials))
   - Role mapping (new, seeded at install time) (since v0.3.0): <!-- doc-versions: historical -->
     - `groupsClaim` — OIDC claim name containing group memberships (default `""`).
       Typically `"groups"` or `"roles"` depending on your IdP. Empty/omitted =
@@ -325,7 +373,11 @@ Top-level knobs (see `values.yaml` for the full list):
   fit; the agent defaults to 256 MiB per mod file. When upgrading with
   reused values or custom annotations, replace an existing `64m` limit
   with `512m` to permit those uploads. Other ingress controllers need
-  their equivalent body-size setting.
+  their equivalent body-size setting. Dashboard file uploads
+  (`/servers/<name>/files/stream`) follow `files.maxUploadSize` instead: the
+  dashboard nginx and a separate `gameplane-files-stream` Ingress raise the
+  limit for that route only. Other ingress controllers need an equivalent
+  per-route body-size setting.
 - `ingress.shareLinks.disableAccessLog` — default `true`. Share links carry
   their token in the URL path (`/share/<token>`, `/shares/<token>`), so an
   ingress access log would hold working tokens. The chart routes those two
@@ -358,7 +410,15 @@ Top-level knobs (see `values.yaml` for the full list):
 - `mcpServer.enabled` — optional strictly read-only MCP (Model Context Protocol) server [optional] for AI assistants to read cluster state and propose fixes (default off); see [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)
   - `mcpServer.replicas` — MCP server replicas (default 1)
 - `sftp.enabled` — optional SFTP endpoint for game server files (default off); see [sftp.md](sftp.md)
+- `dns.enabled` — optional DNS record managers (default off, spec 046): a hub plus one pod per enabled manager, talking over HTTPS with mutual TLS generated by the chart, and the operator flag `--dns-enabled`. The chart creates namespaces for DNS Secrets alone and keeps them on uninstall: one per enabled provider manager, named after the control-plane namespace plus `-dns-<provider>` (by default `<release namespace>-credentials-dns-cloudflare` and so on), and one for the zone manager's TSIG keys, plus `-dns`; each manager can read Secrets in its own namespace only
+  - `dns.clusterID` — stable cluster identity in ownership markers; empty uses `gateway.clusterID`, then the `kube-system` UID read from the live cluster (an offline render must set it)
+  - `dns.managers.<cloudflare|ovh|hetzner|rfc2136|zone>.enabled` — one Deployment per enabled manager; at least one is required, and none may be enabled while `dns.enabled` is off
+  - `dns.managers.zone.serviceType` / `loadBalancerIP` / `nodePort` — the hidden-primary zone manager's public Service on port 53 TCP and UDP (`LoadBalancer` or `NodePort`; `externalTrafficPolicy: Local` keeps the secondaries' source addresses)
+  - `dns.panelSubjects` — remote operator-only installs (`api.enabled=false`): the subjects of the central panel's kubeconfig for this cluster, granted what the API needs to manage zones here (DNSZone objects, the Admin record sets in the control-plane namespace, the credential Secrets in the DNS namespace); empty grants nothing and the panel cannot manage zones on this cluster
+  - `dns.managers.rfc2136.ports` — egress ports of the dynamic-update server when network policies are on (default 53)
+  - `dns.hub.image`, `dns.image` — `{repository, tag}` of the hub and manager images; empty means `{image.registry}/dns-hub` and `dns-manager` at the chart's image tag
 - `updates.channel` — informational release-channel label (e.g., `stable`, `edge`) shown read-only in the dashboard's Admin Settings → Updates section; purely informational (Gameplane upgrades via Helm, not auto-update)
+- `image.digests` — optional map of image name to `sha256:` digest. A listed image is pulled by digest instead of by tag. Each GitHub release carries a ready-made `image-digests.yaml`; pass it with `-f`. See [Released images](security.md#released-images-digests-sbom-and-provenance) and the [hardened hosting profile](security.md#hardened-hosting-profile).
 - `podSecurity.enforceRestricted` — defaults to true on new installs. Enables the Restricted game/config-init profile and namespace admission. Templates require positive `security.runAsUser` and `security.fsGroup`; verify image compatibility and migrate existing file ownership before upgrading. Enabling it rolls existing Pods once.
   - `podSecurity.version` — pinned PSA minor, default `v1.34`; administrator override for a tested cluster version.
   - `operator.agentTokenExpirationSeconds` — projected agent-only token lifetime, 600–3600 seconds (default 3600); rotation is handled by client-go.
@@ -377,7 +437,7 @@ Top-level knobs (see `values.yaml` for the full list):
     - `oci.insecure` — use plain HTTP (no TLS) for local registries such as kind/k3d; TLS verification is never skipped
     - `oci.modules` — which modules to pull from the registry
     - `oci.pullSecretName` — optional kubernetes.io/dockerconfigjson Secret for private registries
-    - `oci.verify.enabled` — enable cosign signature verification for official bundles (default off)
+    - `oci.verify.enabled` — cosign signature verification for official bundles (default on; set `false` only for a registry that holds unsigned bundles, such as a mirror copied without its signatures)
     - `oci.verify.cosignPublicKey` — cosign public key for verification (official key shipped in values.yaml)
 - `uploadModuleSource.enabled` — the `uploads` source backing dashboard bundle uploads (default on)
   - `uploadModuleSource.name` — name of the upload `ModuleSource` (default `uploads`)
@@ -546,14 +606,27 @@ a slow or down sink never blocks or fails a request.
 
 - `api.audit.retentionDays` — prune events older than N days (`0` = keep
   forever, the default).
+- `api.audit.retentionKeepUndelivered` — set `true` so retention never deletes
+  an event the audit webhook has not delivered yet, however old. A long
+  receiver outage then grows the audit table instead of losing events; they
+  are counted as `retained`. Off by default; no effect without a webhook.
 - `api.audit.stdout` — also emit each event as a structured JSON log line, for a
   cluster log aggregator (Loki/ELK/CloudWatch) scraping the pod's stdout.
-- `api.audit.webhook.url` — POST each event as JSON to an HTTP receiver (a log
-  aggregator's push endpoint, a SIEM, or your own collector). Delivery is
-  best-effort from a bounded in-memory buffer; if the endpoint stalls, events
-  are dropped rather than queued unboundedly. Watch
+- `api.audit.webhook.url` — POST each event as JSON to an HTTPS receiver (a log
+  aggregator's push endpoint, a SIEM, or your own collector). The URL must be
+  `https://`: an `http://` URL fails the chart render (for a private CA, set
+  `api.trustedCA.configMapName`). Events are
+  delivered in order from the audit table and retried until the receiver
+  accepts them, so an outage or an API restart delays events instead of
+  losing them. An event can arrive twice after a restart: each carries its
+  row `id` and `hash` (also sent as the `Idempotency-Key` header) so the
+  receiver can drop repeats. Watch
   `gameplane_audit_webhook_events_total{result="sent|failed|dropped"}` on
-  `/metrics` to confirm the mirror is healthy.
+  `/metrics`: a growing `failed` count means the receiver is refusing or
+  unreachable and events are waiting, `dropped` counts events that
+  `api.audit.retentionDays` removed before the receiver took them, and
+  `retained` counts events a retention sweep kept for the receiver because
+  `api.audit.retentionKeepUndelivered` is on.
 - `api.audit.webhook.authSecretRef` — optional `Authorization` header for the
   webhook, sourced from a Secret (never a flag — see [security](security.md)).
 - `api.audit.webhook.syslogBridge.enabled` — deploy the bundled
@@ -579,13 +652,17 @@ a slow or down sink never blocks or fails a request.
   for delivery health. Works with AWS S3, MinIO, Backblaze, Wasabi, or any
   S3-compatible endpoint.
   - `api.audit.s3.endpoint` — S3 endpoint `host:port` (e.g.,
-    `minio:9000` for a local MinIO, `s3.amazonaws.com` for AWS).
+    `minio:9000` for a local MinIO, `s3.amazonaws.com` for AWS). The API
+    always connects over https with verified TLS; for a private CA, set
+    `api.trustedCA.configMapName`.
   - `api.audit.s3.bucket` — bucket name (required when endpoint is set).
   - `api.audit.s3.prefix` — optional object key prefix (e.g.,
     `gameplane-audit`; empty = root).
   - `api.audit.s3.region` — S3 region (e.g., `us-east-1`; empty defaults to
     `us-east-1`).
-  - `api.audit.s3.insecure` — `true` to use plain HTTP instead of HTTPS (no TLS at all; for local S3-compatible endpoints on dev/homelab clusters).
+  - `api.audit.s3.insecure` — removed. Plain HTTP to the S3 endpoint is
+    refused, and setting it to `true` fails the chart render (see
+    [URLs that carry credentials](security.md#urls-that-carry-credentials)).
   - `api.audit.s3.credentialsSecretRef` — reference to a Secret holding S3
     credentials (see [security](security.md)); leave `name` empty to disable S3.
 
@@ -598,12 +675,17 @@ a slow or down sink never blocks or fails a request.
     --from-literal=access-key=minioadmin \
     --from-literal=secret-key=minioadmin
 
+  # MinIO must serve TLS. If its certificate comes from your own CA, put the
+  # CA certificate in a ConfigMap and let the API trust it.
+  kubectl create configmap gameplane-trusted-ca -n gameplane-system \
+    --from-file=ca.crt=./my-ca.crt
+
   # Enable S3 sink pointing at local MinIO.
   helm upgrade ... \
+    --set api.trustedCA.configMapName=gameplane-trusted-ca \
     --set api.audit.s3.endpoint="minio.gameplane-system:9000" \
     --set api.audit.s3.bucket="gameplane-audit" \
     --set api.audit.s3.prefix="events" \
-    --set api.audit.s3.insecure=true \
     --set api.audit.s3.credentialsSecretRef.name=gameplane-s3-creds \
     --set api.audit.s3.credentialsSecretRef.accessKeyKey=access-key \
     --set api.audit.s3.credentialsSecretRef.secretKeyKey=secret-key
@@ -700,8 +782,8 @@ expire after 90 days without a report) is at
   project's default receiver, `https://telemetry.gameplane.net/ingest`. Set a
   URL to send them to your own receiver instead (e.g.
   `https://telemetry.example.com/ingest`); it replaces the default and never
-  also sends to it. An install whose endpoint was already
-  set keeps working unchanged.
+  also sends to it. The URL must be `https://`: an `http://` endpoint fails
+  the chart render (the bundled receiver below needs no endpoint).
 - `api.telemetry.receiver.enabled` — deploy the bundled
   [telemetry-receiver](../telemetry-receiver/README.md) [optional] next to
   the API and point the API at it automatically (when `endpoint` is
@@ -998,7 +1080,8 @@ kubectl apply --server-side --field-manager=helm -f charts/gameplane/crd-manifes
 ```
 
 The same CRDs are published on their own as the
-`oci://ghcr.io/gameplanepanel/charts/gameplane-crds` chart.
+`oci://ghcr.io/gameplanepanel/charts/gameplane-crds` chart. The
+[Flux CD delivery guide](flux.md#a-separate-crd-release) uses it.
 
 ```mermaid
 flowchart TD

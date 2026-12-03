@@ -2,7 +2,7 @@
 
 Gameplane is split across long-lived components — dashboard, API, operator,
 and [optional] audit-syslog-bridge / telemetry-receiver / mcp-server / gateway
-satellites — plus per-server workloads: the agent sidecar in every game pod and
+satellites and the DNS hub and managers — plus per-server workloads: the agent sidecar in every game pod and
 the optional sentinel, tunnel and capture-sidecar.
 
 The default Helm installation runs the panel and operator together. A
@@ -21,6 +21,7 @@ flowchart TB
     operator["Operator (operator/)<br/>controller-runtime reconcilers"]
     sats["audit-syslog-bridge,<br/>telemetry-receiver [optional]"]
     mcp["mcp-server [optional]<br/>read-only, stdio via kubectl exec"]
+    dns["DNS hub + managers [optional]<br/>publish server DNS records"]
   end
   kube[("Kubernetes API<br/>Gameplane CRDs")]
   subgraph games["gameplane-games namespace"]
@@ -41,6 +42,7 @@ flowchart TB
   pod -- "status.agent heartbeat" --> kube
   api -. "audit webhook, daily report" .-> sats
   mcp -. "get / list / watch" .-> kube
+  dns -. "DNSZone, DNSRecordSet" .-> kube
 ```
 
 Remote clusters add a private gateway in front of their agents; see
@@ -59,6 +61,23 @@ The operator runs one reconciler per CRD:
 | `ModuleSource` | an index of the bundles in one store |
 | `Cluster` | health of a registered remote cluster |
 | `NetworkCapture` | a capture-sidecar ephemeral container and its PCAPNG output |
+| `BackupExport` | export worker Pod and ClusterIP Service that stream a restic `Backup` out as a `.tar.gz` or `.zip` archive (spec 041) |
+
+The optional DNS layer (`dns.enabled`; see [dns.md](dns.md)) adds two more CRDs
+and three kinds of component. The operator builds a `DNSRecordSet` for each
+GameServer that has a hostname, but it does not reconcile `DNSZone` or
+`DNSRecordSet`. The DNS hub does.
+
+| Component | Role |
+| --- | --- |
+| DNS hub (`dns-hub`) | One Deployment per game cluster. Reconciles `DNSZone` and `DNSRecordSet`, routes each record to the zone with the longest matching suffix, checks ownership markers, queues and retries changes, and writes the status the dashboard shows. It has no access to Secrets. |
+| DNS manager (`dns-manager`) | One Deployment per enabled provider type: Cloudflare, OVH, Hetzner or RFC 2136. Holds the credentials of its zones and creates, replaces and deletes records at that provider for the hub, over HTTPS with mutual TLS. |
+| Zone manager (`dns-manager --provider zone`) | The hidden primary of a hosted zone. Holds the whole zone, serves AXFR and IXFR to the allowed secondaries and sends them NOTIFY. It never answers public queries. |
+
+| CRD | Hub reconciler output |
+| --- | --- |
+| `DNSZone` | A zone Gameplane may publish into. The hub checks it with a write test and reports its state. |
+| `DNSRecordSet` | The desired records of one owner (a GameServer, or admin records in a hosted zone), and the state of each record. |
 
 
 ## Dashboard component layer
@@ -431,7 +450,7 @@ can be loaded from anywhere:
   hand).
 - The **ModuleSource controller** indexes each source through a
   `modsrc.Fetcher` (operator/internal/modsrc — one implementation per
-  type over a shared fs scanner) and caches the catalog into
+  type; the fetch code lives in `bundlefetch/source`, spec 043) and caches the catalog into
   `status.modules`, each entry carrying a content digest (OCI manifest
   digest, git commit, or sha256 over the module dir).
 - A **Module** CR installs one entry: the controller pulls the bundle
@@ -635,6 +654,10 @@ flowchart LR
   required-ness. Both importers (the agent's RCON path and the API's stdin
   pod-attach) call it independently; each is its own trust boundary, so
   validation is never skipped because the other side already checked. The agent's player-moderation reason (kick/ban) uses the same policy function (gameaction.CheckText).
+- **DNS hub → managers [optional]**: HTTPS with mutual TLS (TLS 1.3, port 8443)
+  from the hub to each DNS manager, with certificates from a chart-generated CA.
+  Provider credentials are read only by the manager of that provider and never
+  reach the hub. See [security.md](security.md#dns-layer-spec-046-optional).
 - **Operator → sentinel [optional]**: holds advertised ports while a GameServer
   is asleep and wakes it on a genuine connection attempt (opt-in via
   `spec.idle.wakeOnConnect`). Runs as a small 1-replica Deployment per armed

@@ -121,6 +121,9 @@ type BackupReconciler struct {
 	// operator flag so air-gapped installs can point it at a private
 	// registry mirror. Empty falls back to DefaultResticImage.
 	ResticImage string
+	// AgentImage is the operator-selected image for inspecting installed builds.
+	AgentImage           string
+	AgentImagePullPolicy corev1.PullPolicy
 	// BackupResources replaces resources for backup/init and repository cleanup
 	// workers. Nil uses defaults; an explicit empty object clears them.
 	BackupResources    *corev1.ResourceRequirements
@@ -192,10 +195,16 @@ func (r *BackupReconciler) retrySnapshotScrape(
 	ctx context.Context, b *gameplanev1alpha1.Backup,
 ) (ctrl.Result, error) {
 	var job batchv1.Job
-	if err := r.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: b.Name}, &job); err != nil {
+	if err := r.Get(ctx, backupJobKey(b), &job); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
+		return r.failUnrestorable(ctx, b)
+	}
+	// A Job at this name that another object controls (a Backup literally
+	// named like this one's shortened Job name) is not ours: mirroring it
+	// would record the other Backup's status and snapshot id here.
+	if owner := metav1.GetControllerOf(&job); owner != nil && owner.UID != b.UID {
 		return r.failUnrestorable(ctx, b)
 	}
 	return r.mirrorJobStatus(ctx, b, &job)
@@ -322,7 +331,7 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// trying to acquire exclusive ownership first would deadlock their cleanup.
 	if legacyBackupOwesUnquiesce(&b) && b.Spec.Strategy != "volume-snapshot" {
 		var existing batchv1.Job
-		err := r.backupAPIReader().Get(ctx, client.ObjectKeyFromObject(&b), &existing)
+		err := r.backupAPIReader().Get(ctx, backupJobKey(&b), &existing)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
@@ -475,6 +484,10 @@ func (r *BackupReconciler) maybeQuiesce(ctx context.Context, b *gameplanev1alpha
 	if err := r.setLifecycleUnquiesceIntent(ctx, b, true); err != nil {
 		return err
 	}
+	if b.Annotations[backupCopyDeadlineAnnotation] != "" && b.Annotations[backupQuiesceDeadlineAnnotation] == "" {
+		freezeUntil := time.Now().UTC().Add(backupTimeout(r.QuiesceTimeout, DefaultBackupQuiesceTimeout))
+		patchBackupAnnotations(b, map[string]string{backupQuiesceDeadlineAnnotation: freezeUntil.Format(time.RFC3339Nano)})
+	}
 	patchBackupAnnotations(b, map[string]string{annoQuiesceAttempted: "pending"})
 	if err := r.Update(ctx, b); err != nil {
 		return err
@@ -501,6 +514,11 @@ func (r *BackupReconciler) maybeQuiesce(ctx context.Context, b *gameplanev1alpha
 		})
 		if err := r.setLifecycleUnquiesceIntent(ctx, b, false); err != nil {
 			return err
+		}
+		// Retire the freeze limit with the confirmed outcome. Older workers
+		// have only one persisted deadline, which must remain in force.
+		if b.Annotations[backupCopyDeadlineAnnotation] != "" {
+			delete(b.Annotations, backupQuiesceDeadlineAnnotation)
 		}
 	default:
 		// Hard failure (network, RCON down). Surface as Failed: a
@@ -584,6 +602,8 @@ func (r *BackupReconciler) mirrorJobStatus(
 			if summary.TotalBytesProcessed > 0 {
 				q := resource.MustParse(strconv.FormatInt(summary.TotalBytesProcessed, 10))
 				b.Status.Size = &q
+				dq := q.DeepCopy()
+				b.Status.DataSize = &dq
 			}
 			if b.Status.Message != "" {
 				b.Status.Message = "" // clear any transient scrape error
@@ -716,13 +736,6 @@ func (r *BackupReconciler) runUnquiesce(ctx context.Context, b *gameplanev1alpha
 		}
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
-	// Confirmed save-on or confirmed original-process exit clears the
-	// "world might be frozen" signal, with distinct condition reasons.
-	if _, ok := b.Annotations[annoUnquiescedAt]; ok {
-		if cerr := r.setUnquiescedCondition(ctx, b, true, ""); cerr != nil {
-			return ctrl.Result{}, cerr
-		}
-	}
 	return ctrl.Result{}, r.releaseBackupTarget(ctx, b)
 }
 
@@ -772,7 +785,10 @@ func (r *BackupReconciler) setUnquiescedCondition(
 // target is still around but the agent stays unreachable, the retry is
 // bounded by maxUnquiesceFinalizeRetry so a persistently broken agent can't
 // block deletion forever either; past that window a Warning event is
-// recorded and the finalizer releases anyway.
+// recorded and the finalizer releases anyway. The save-on debt is not dropped
+// with it: the owner stays on the GameServer, whose reconciler keeps retrying
+// without a time limit (recoverOrphanBackupOwner in backup_stop.go) and
+// reports the wait in its RecoveryIntervention condition.
 func (r *BackupReconciler) finalizeUnquiesce(ctx context.Context, b *gameplanev1alpha1.Backup) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(b, gameplanev1alpha1.BackupFinalizer) {
 		return ctrl.Result{}, nil
@@ -806,8 +822,9 @@ func (r *BackupReconciler) finalizeUnquiesce(ctx context.Context, b *gameplanev1
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
 			r.recordEvent(b, corev1.EventTypeWarning, "UnquiesceAbandoned", fmt.Sprintf(
-				"giving up on unquiesce after %s of retries; the world may still have "+
-					"auto-save off if its pod is still running: %s", maxUnquiesceFinalizeRetry, unquiesceErr))
+				"releasing the backup after %s of failed save-on retries; the world may still have "+
+					"auto-save off while its pod runs. The GameServer keeps retrying and reports it in "+
+					"its RecoveryIntervention condition: %s", maxUnquiesceFinalizeRetry, unquiesceErr))
 		}
 
 		reason := "unquiesce target no longer exists"
@@ -839,6 +856,21 @@ func (r *BackupReconciler) finalizeUnquiesce(ctx context.Context, b *gameplanev1
 // unquiesceTargetGone requires evidence that the original process has exited.
 // A deleted/deleting GameServer alone is insufficient: its pod can still run.
 func (r *BackupReconciler) unquiesceTargetGone(ctx context.Context, b *gameplanev1alpha1.Backup) (bool, error) {
+	gs, err := r.ownedBackupTarget(ctx, b)
+	if err != nil {
+		return false, err
+	}
+	if gs != nil {
+		op, _, err := lifecycleOwner(gs)
+		if err != nil {
+			return false, err
+		}
+		if op.NeedsUnquiesce {
+			state, err := backupGameState(ctx, r.backupAPIReader(), b.Namespace, gs.Name,
+				op.QuiescePodUID, op.QuiesceContainerID, op.QuiesceRestartCount)
+			return state == gameGone, err
+		}
+	}
 	targetName := b.Spec.ServerRef.Name
 	if value := b.Annotations[backupTargetAnnotation]; value != "" {
 		identity, err := parseBackupIdentity(value)
@@ -913,25 +945,43 @@ func missingRepoSecretKeys(s *corev1.Secret) []string {
 	return missing
 }
 
-// maybeUnquiesce reverses the earlier quiesce. It is only called once
-// the Backup is in a terminal phase, and it skips when:
-//   - quiesce was never attempted (no annotation),
-//   - quiesce was attempted but the game didn't support it,
-//   - unquiesce already succeeded on a prior pass.
+// The live owner records the process that might have received save-off. Older
+// Backups can have missing or inconsistent annotations after an upgrade.
 func (r *BackupReconciler) maybeUnquiesce(ctx context.Context, b *gameplanev1alpha1.Backup) error {
-	state := b.Annotations[annoQuiesceAttempted]
-	if state == "" || state == "unsupported" {
-		return nil
+	gs, err := r.ownedBackupTarget(ctx, b)
+	if err != nil {
+		return err
 	}
-	if _, ok := b.Annotations[annoUnquiescedAt]; ok {
+	if gs != nil {
+		op, _, err := lifecycleOwner(gs)
+		if err != nil {
+			return err
+		}
+		if op.NeedsUnquiesce {
+			gone, err := r.prepareOwnedResume(ctx, b, gs, &op)
+			if err == nil && !gone {
+				gone, err = resumeBackupProcess(ctx, r.backupAPIReader(), r.AgentClient, b.Namespace, gs.Name,
+					op.QuiescePodUID, op.QuiesceContainerID, op.QuiesceRestartCount)
+			}
+			if err != nil {
+				return err
+			}
+			if err := r.recordBackupUnquiesced(ctx, b, gone); err != nil {
+				return err
+			}
+			// Clear this exact owner's debt with the resourceVersion read before
+			// the RPC. A conflict leaves a new leader free to retry save-on.
+			op.NeedsUnquiesce = false
+			op.ResumeStarted = false
+			gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(op)
+			return r.Update(ctx, gs)
+		}
+	}
+	if !backupCleanupPending(b) {
 		return nil
 	}
 	targetName := b.Spec.ServerRef.Name
 	if b.Annotations[backupTargetAnnotation] != "" {
-		gs, err := r.ownedBackupTarget(ctx, b)
-		if err != nil {
-			return err
-		}
 		if gs == nil {
 			return nil // Replaced target or another Backup owns save-on.
 		}
@@ -957,20 +1007,44 @@ func (r *BackupReconciler) maybeUnquiesce(ctx context.Context, b *gameplanev1alp
 	if err != nil {
 		return err
 	}
+	return r.recordBackupUnquiesced(ctx, b, gone)
+}
+
+// Before the first resume RPC, corroborate the owner's Pod UID with the
+// original preparation. Legacy captures without that binding may retire on
+// process exit. A lost reply retries the already bound operation.
+func (r *BackupReconciler) prepareOwnedResume(ctx context.Context, b *gameplanev1alpha1.Backup, gs *gameplanev1alpha1.GameServer, op *lifecycleOperation) (gone bool, err error) {
+	if op.ResumeStarted {
+		return false, nil
+	}
+	preparation, parseErr := parseBackupPreparation(b)
+	if parseErr == nil && preparation != nil && preparation.Outcome == "live" &&
+		preparation.TargetUID == gs.UID && preparation.PodUID == op.QuiescePodUID {
+		op.ResumeStarted = true
+		gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(*op)
+		return false, r.Update(ctx, gs)
+	}
+	state, err := backupGameState(ctx, r.backupAPIReader(), b.Namespace, gs.Name,
+		op.QuiescePodUID, op.QuiesceContainerID, op.QuiesceRestartCount)
+	if err != nil || state == gameGone {
+		return state == gameGone, err
+	}
+	if parseErr != nil {
+		return false, parseErr
+	}
+	return false, fmt.Errorf("waiting for the original process to exit: backup preparation does not confirm the resume target")
+}
+
+func (r *BackupReconciler) recordBackupUnquiesced(ctx context.Context, b *gameplanev1alpha1.Backup, gone bool) error {
+	delete(b.Annotations, backupCleanupOutcomeAnnotation)
 	if gone {
 		patchBackupAnnotations(b, map[string]string{backupCleanupOutcomeAnnotation: "source-gone"})
 	}
-	return r.recordBackupUnquiesced(ctx, b)
-}
-
-func (r *BackupReconciler) recordBackupUnquiesced(ctx context.Context, b *gameplanev1alpha1.Backup) error {
-	if err := r.setLifecycleUnquiesceIntent(ctx, b, false); err != nil {
+	patchBackupAnnotations(b, map[string]string{annoUnquiescedAt: time.Now().UTC().Format(time.RFC3339)})
+	if err := r.Update(ctx, b); err != nil {
 		return err
 	}
-	patchBackupAnnotations(b, map[string]string{
-		annoUnquiescedAt: time.Now().UTC().Format(time.RFC3339),
-	})
-	return r.Update(ctx, b)
+	return r.setUnquiescedCondition(ctx, b, true, "")
 }
 
 // readResticSummary fetches the restic container's logs and parses the
@@ -984,7 +1058,7 @@ func (r *BackupReconciler) readResticSummary(ctx context.Context, b *gameplanev1
 		}
 		reader = &clientsetLogReader{cs: r.Clientset}
 	}
-	rc, err := reader.BackupLogs(ctx, b.Namespace, b.Name)
+	rc, err := reader.BackupLogs(ctx, b.Namespace, backupJobName(b.Name))
 	if err != nil {
 		return nil, fmt.Errorf("read restic logs: %w", err)
 	}
@@ -1121,6 +1195,7 @@ func (r *BackupReconciler) buildBackupPodSpec(b *gameplanev1alpha1.Backup, tmpl 
 	}
 	if b.Spec.VolumePolicy == "all-data" && b.Status.CaptureManifest != nil {
 		recoveryWorkerVolumes(&spec, b.Status.CaptureManifest.Volumes, true)
+		addRecoveryBuildReader(&spec, r.AgentImage, r.AgentImagePullPolicy, true)
 		roots := []string{"backup"}
 		for _, volume := range b.Status.CaptureManifest.Volumes {
 			if volume.Included {

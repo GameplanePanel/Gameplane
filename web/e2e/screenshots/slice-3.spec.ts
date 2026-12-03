@@ -211,6 +211,8 @@ test.describe("Slice 3: Create Server, Modules, Backups (Desktop — 1440x900) @
   test("zhLZN: Backup Detail Drawer", async ({ page }) => {
     // Design PNG is light theme — see setTheme()'s note.
     await setTheme(page, "light");
+    // The drawer fills the window height; design.fig draws it at 440x760.
+    await page.setViewportSize({ width: 1440, height: 760 });
     // Freeze the clock so BackupDetailDrawer's formatRelative(startTime) /
     // formatRelative(completionTime) read "3h ago" (assets/design-export/json/
     // zhLZN.json) instead of drifting with the real wall clock. The
@@ -245,7 +247,7 @@ test.describe("Slice 3: Create Server, Modules, Backups (Desktop — 1440x900) @
     const dialog = page.getByRole("dialog", { name: /backup details/i });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText("a1b2c3d4e5f6", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("14 KB added", { exact: true }).locator("..")).toContainText("1.4 GiB");
+    await expect(dialog.getByText("14 KB added", { exact: true }).locator("..")).toContainText("1.4 GB");
     await expect(dialog.getByText("Consistency has not been reported.")).toBeVisible();
     await expect(dialog.getByText("Capture-time volume metadata is unavailable.", { exact: false })).toBeVisible();
     await expect(dialog.getByText("14 KB added", { exact: true })).toBeVisible();

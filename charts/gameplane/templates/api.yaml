@@ -297,7 +297,7 @@ spec:
       containers:
         - name: api
           image: {{ include "gameplane.apiImage" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
           args:
             {{- if $ha }}
             # An old image must exit during flag parsing, before opening the
@@ -366,6 +366,9 @@ spec:
             {{- if gt (int .Values.api.audit.retentionDays) 0 }}
             - --audit-retention-days={{ .Values.api.audit.retentionDays }}
             {{- end }}
+            {{- if .Values.api.audit.retentionKeepUndelivered }}
+            - --audit-retention-keep-undelivered
+            {{- end }}
             {{- if .Values.api.audit.stdout }}
             - --audit-stdout
             {{- end }}
@@ -384,9 +387,6 @@ spec:
             {{- end }}
             {{- if .Values.api.audit.s3.region }}
             - --audit-s3-region={{ .Values.api.audit.s3.region }}
-            {{- end }}
-            {{- if .Values.api.audit.s3.insecure }}
-            - --audit-s3-insecure
             {{- end }}
             {{- end }}
             {{- $telemetryURL := .Values.api.telemetry.endpoint }}
@@ -409,17 +409,12 @@ spec:
             - --official-module-source={{ .Values.defaultModuleSource.name | default "default" }}
             {{- end }}
             {{- /*
-            An explicit updates.channel always wins. Otherwise derive it so
-            the dashboard doesn't lie: "edge" when the images actually
-            deployed track the rolling :edge build (image.tag=edge, or —
-            when image.tag is left empty so it falls back to the chart's
-            appVersion — an appVersion carrying the "edge" marker), "stable"
-            for everything else, including versioned pre-releases (e.g.
-            "0.2.0-beta.5") that went through the signed release pipeline.
+            Honor an explicit channel. A checkout using its default images and
+            a release packaged with an edge appVersion both track edge.
             */}}
             {{- $channel := .Values.updates.channel }}
             {{- if not $channel }}
-            {{- if or (eq .Values.image.tag "edge") (and (not .Values.image.tag) (contains "edge" .Chart.AppVersion)) }}
+            {{- if or (eq (include "gameplane.imageTag" .) "edge") (and (not .Values.image.tag) (contains "edge" .Chart.AppVersion)) }}
             {{- $channel = "edge" }}
             {{- else }}
             {{- $channel = "stable" }}
@@ -438,6 +433,14 @@ spec:
             {{- if not .Values.api.standalone }}
             - name: GAMEPLANE_CREDENTIALS_NAMESPACE
               value: {{ include "gameplane.credentialsNamespace" . | quote }}
+            {{- end }}
+            {{- /* The API acts only in its allow-list: the primary games namespace plus this list
+                   (api/internal/scope). Without it the Roles above are granted but every request
+                   that names an additional namespace is refused. */}}
+            {{- $extraAPINamespaces := without (uniq $rbac.additionalAPIGameNamespaces) .Values.gamesNamespace }}
+            {{- if and (not .Values.api.standalone) $extraAPINamespaces }}
+            - name: GAMEPLANE_EXTRA_NAMESPACES
+              value: {{ join "," $extraAPINamespaces | quote }}
             {{- end }}
             # Mirror --db-driver/--db-dsn for subcommands run with
             # `kubectl exec deploy/gameplane-api -- /api bootstrap-admin`:
@@ -458,6 +461,23 @@ spec:
             - name: GAMEPLANE_CLUSTER_OPS
               value: "true"
             {{- end }}
+            {{- /* Theme marketplace (spec 043): the official source is seeded and reconciled on every start unless themes.officialSource.enabled is false. */}}
+            {{- $themes := .Values.themes | default dict }}
+            {{- $official := $themes.officialSource | default dict }}
+            {{- $officialVerify := $official.verify | default dict }}
+            {{- if and $officialVerify.enabled (not $officialVerify.cosignPublicKey) }}
+            {{- fail "themes.officialSource.verify.enabled is true but themes.officialSource.verify.cosignPublicKey is empty — provide the signing public key (PEM)" }}
+            {{- end }}
+            - name: GAMEPLANE_THEMES_OFFICIAL_SOURCE
+              value: {{ ne (toString $official.enabled) "false" | ternary "true" "false" | quote }}
+            - name: GAMEPLANE_THEMES_OFFICIAL_URL
+              value: {{ $official.url | default "" | quote }}
+            - name: GAMEPLANE_THEMES_OFFICIAL_THEMES
+              value: {{ $official.themes | default list | join "," | quote }}
+            - name: GAMEPLANE_THEMES_OFFICIAL_VERIFY
+              value: {{ ternary "true" "false" (eq (toString $officialVerify.enabled) "true") | quote }}
+            - name: GAMEPLANE_THEMES_OFFICIAL_COSIGN_KEY
+              value: {{ $officialVerify.cosignPublicKey | default "" | quote }}
             {{- /* Local SFTP endpoint (spec 040): the API seeds this service token so the in-cluster pod can log in. */}}
             {{- if and (.Values.sftp | default dict).enabled (not (.Values.sftp | default dict).apiURL) }}
             - name: GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN
@@ -474,6 +494,11 @@ spec:
               value: "true"
             - name: GAMEPLANE_SFTP_PORT
               value: {{ printf "%d" (int (.Values.sftp).port) | quote }}
+            {{- end }}
+            {{- /* api.trustedCA: Go adds every certificate file in these directories to the system roots. */}}
+            {{- if (.Values.api.trustedCA | default dict).configMapName }}
+            - name: SSL_CERT_DIR
+              value: "/etc/ssl/certs:/etc/gameplane/trusted-ca"
             {{- end }}
             {{- if .Values.api.oidc.enabled }}
             - name: GAMEPLANE_OIDC_CLIENT_SECRET
@@ -501,6 +526,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.api.audit.s3.credentialsSecretRef.name }}
                   key:  {{ .Values.api.audit.s3.credentialsSecretRef.secretKeyKey }}
+            {{- end }}
+            {{- if and (not .Values.api.audit.webhook.url) .Values.api.audit.webhook.syslogBridge.enabled }}
+            - name: GAMEPLANE_AUDIT_WEBHOOK_BUNDLED
+              value: "true"
             {{- end }}
             {{- if and (not .Values.api.telemetry.endpoint) .Values.api.telemetry.receiver.enabled }}
             - name: GAMEPLANE_TELEMETRY_BUNDLED
@@ -601,6 +630,9 @@ spec:
             - { name: agent-ca, mountPath: /etc/gameplane/agent-ca, readOnly: true }
             - { name: agent-client, mountPath: /etc/gameplane/agent-client, readOnly: true }
             {{- end }}
+            {{- if (.Values.api.trustedCA | default dict).configMapName }}
+            - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
+            {{- end }}
       volumes:
         {{- if or (not .Values.api.standalone) (eq .Values.api.db.driver "sqlite") }}
         - name: data
@@ -633,6 +665,10 @@ spec:
               - { key: ca.crt, path: ca.crt }
         - name: agent-client
           secret: { secretName: {{ .Values.api.agentMTLS.clientCertRef.name }} }
+        {{- end }}
+        {{- with (.Values.api.trustedCA | default dict).configMapName }}
+        - name: trusted-ca
+          configMap: { name: {{ . | quote }} }
         {{- end }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}

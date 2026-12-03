@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 1c59a38e683f141325539af9127d1ead8bd9b0d16c28877f66774ece9aa1867f
+    gameplane.local/crd-bundle-sha256: d2a182206fa891cd653b77253c480b5e25a37a255b0866c020f1d9eee3cea2fb
     controller-gen.kubebuilder.io/version: v0.22.0
   name: backups.gameplane.local
 spec:
@@ -219,6 +219,23 @@ spec:
                   recordedAt:
                     format: date-time
                     type: string
+                  runtime:
+                    description: Runtime records the game image and available installed-build
+                      evidence.
+                    properties:
+                      gameBuild:
+                        description: GameBuild identifies the installed game independently
+                          of its wrapper image.
+                        type: string
+                      image:
+                        description: Image is the game container's image reference,
+                          including a server override.
+                        type: string
+                      imageID:
+                        description: ImageID is the runtime's opaque image identifier
+                          for the observed game container.
+                        type: string
+                    type: object
                   serverUID:
                     type: string
                   state:
@@ -348,6 +365,17 @@ spec:
                   - type
                   type: object
                 type: array
+              dataSize:
+                anyOf:
+                - type: integer
+                - type: string
+                description: |-
+                  DataSize is the size of the server's data when the backup was
+                  captured: Restic's total bytes processed, or the agent's game data
+                  directory usage for a CSI snapshot. Absent means unknown; it is never
+                  the volume capacity.
+                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                x-kubernetes-int-or-string: true
               message:
                 description: Message is a human-readable reason when Phase=Failed.
                 type: string

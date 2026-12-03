@@ -22,6 +22,9 @@ Owner: `operator/internal/controller/` (new file `gameserver_modpack.go`).
    `status.modpack.applied` and the remove annotation, so the API can accept a retry. Backup CRs created here have no owner (OD-11 A), so
    they survive deleting the server, like scheduled backups. They are named `<gs>-modpack-<generation>` and carry the
    `gameplane.local/modpack-change` label and `spec.serverRef`; the GameServer reconciler watches them through that label.
+   While a change is `Applying`, an old pod that is not ready is evicted even when it has not failed (the failed-pod recovery
+   otherwise acts only on a crash-loop or an image that cannot be pulled): a pack server that hangs without becoming ready
+   would otherwise keep the StatefulSet from rolling and hold the change in `Applying`.
 4. **Mods wipe** (R5): on a removal only (OD-7 B), add the one-shot
    init step for the active loader's mods mount, guarded by the marker file.
 5. **Key sharing** (R2, OD-9 A, OD-10 A): read the managed key Secret `gameplane-modreg-curseforge`

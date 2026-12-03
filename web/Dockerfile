@@ -54,25 +54,34 @@ LABEL org.opencontainers.image.version="${VERSION}"
 # /etc/nginx/conf.d/). The chart sets it to the in-cluster API service; this
 # default keeps a bare `docker run` from failing to start.
 ENV API_UPSTREAM=http://gameplane-api.gameplane-system.svc.cluster.local
+# Body-size limit for dashboard file uploads (bytes), rendered into
+# conf.d/files-upload-limit.inc. The chart sets it from files.maxUploadSize.
+ENV FILES_MAX_UPLOAD_BYTES=21474836480
 
 # The base image (last rebuilt 2026-10-19) ships brotli-libs 1.2.0-r1
 # (CVE-2026-111497) and curl/libcurl 8.22.0-r0 (CVE-2026-92392); Trivy fails
 # the publish on both. It also ships libexpat 2.9.0-r0 (CVE-2026-113351,
 # CVE-2026-115506, CVE-2026-117610, CVE-2026-118370), musl/musl-utils 1.2.6-r2
 # (CVE-2026-107891), zlib 1.3.2-r0 (CVE-2026-85091), libxslt 1.1.43-r3
-# (CVE-2026-87636, CVE-2026-9947) and libxml2 2.13.9-r2 (CVE-2026-86144).
-# Upgrade them all to the
+# (CVE-2026-87636, CVE-2026-9947), libxml2 2.13.9-r2 (CVE-2026-86144),
+# libcrypto3/libssl3 3.5.9-r0 (CVE-2026-124709) and busybox, busybox-binsh,
+# ssl_client 1.37.0-r31 (CVE-2026-140044). Upgrade them all to the
 # Alpine 3.24 fixes as root, then drop back to the base image's unprivileged
 # nginx user (uid 101).
 USER root
 RUN apk add --no-cache brotli-libs~=1.2.1 curl~=8.23.0 libcurl~=8.23.0 \
       'libexpat>=2.10.0-r0' 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' \
-      'zlib>=1.3.2-r1' 'libxslt>=1.1.43-r4' 'libxml2>=2.13.9-r3'
+      'zlib>=1.3.2-r1' 'libxslt>=1.1.43-r4' 'libxml2>=2.13.9-r3' \
+      'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
+      'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 USER 101
 
 # Replace the base image's default server block with ours.
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY web/nginx.conf.template /etc/nginx/templates/gameplane.conf.template
+# Rendered by the same envsubst step to conf.d/files-upload-limit.inc (the
+# base image strips ".template"; only *.conf is auto-included by nginx).
+COPY web/files-upload-limit.inc.template /etc/nginx/templates/files-upload-limit.inc.template
 
 # Sourced at start (before envsubst) to export NGINX_RESOLVER from the pod's
 # /etc/resolv.conf — see the file and nginx.conf.template for why. The nginx

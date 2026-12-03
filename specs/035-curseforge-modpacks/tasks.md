@@ -192,6 +192,18 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T070 Update contracts/api-modpack.md, contracts/ui-modpacks-tab.md, api/specs.md and web/specs.md for FR-014; add the changelog/unreleased entry
 ---
 
+## Phase 10: Reinstall a pack whose mods are gone (research R5a)
+
+- [X] T071 Add `installMarkers` to `ModpackSpec` in operator/api/v1alpha1/gametemplate_types.go, regenerate deepcopy and CRDs, and render the `modpack-markers` init step in operator/internal/controller/gameserver_modpack.go
+- [X] T072 Unit and envtest coverage for the `modpack-markers` init step (operator/internal/controller/)
+- [X] T073 Document `installMarkers` in docs/module-authoring.md and data-model.md; add the changelog/unreleased entry
+- [X] T074 Declare `installMarkers: [.ftb-installed]` on the ftb provider of the minecraft-java module (GameplanePanel/module) and bump the `modules` pointer
+
+## Phase 11: Fixes from the quickstart walk of 2026-11-28
+
+- [X] T075 Filter Modrinth modpack versions by loader in the API (Modrinth ignores the `loaders` parameter for modpacks, so a Forge server was offered Fabric-only versions; scenario 11), in api/internal/registry/modrinth.go; correct quickstart scenarios 5, 10 and 11; add the changelog/unreleased entry
+- [X] T076 Evict an old pod that is not ready while a modpack change is Applying, so Remove or a version change on a server that hangs without crashing does not stay Applying (walk round 2, valgul's choice 2026-11-30: pack changes only), in operator/internal/controller/gameserver_rollout_recovery.go; contracts/operator-modpack.md rule 3
+
 ## Dependencies & execution order
 
 - Phase 1 → Phase 2. T003–T004 → T005 → T006 → T007 → T008. T009 needs T005 (CRD enum). T010 needs T005.
