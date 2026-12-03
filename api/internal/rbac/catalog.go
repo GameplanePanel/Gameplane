@@ -17,7 +17,9 @@ type PermGroup struct {
 	Permissions []Permission `json:"permissions"`
 }
 
-// Catalog is the single source of truth for which permissions exist.
+// Catalog lists permissions accepted by the live role editor. Spec 039 also
+// registers fleet operations whose handlers are still being introduced. Add
+// those keys here only together with their enforcement and projections.
 // The RBAC rule table (rbac.go) and the seeded built-in roles
 // (migrations/sqlite/003_roles.sql and its postgres/ twin) must only reference keys that appear here;
 // the cross-checks in the tests enforce that.
@@ -100,5 +102,8 @@ func ValidPermission(key string) bool {
 // default, since cluster-scoped permissions require a cluster-wide
 // binding.
 func Namespaced(key string) bool {
+	if p, ok := fleetRegistry[key]; ok {
+		return p.Scope == FleetNamespace
+	}
 	return permIndex[key].Namespaced
 }
