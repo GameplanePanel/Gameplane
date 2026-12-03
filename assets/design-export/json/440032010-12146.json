@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zone detail · Import zone file dialog",
   "type": "FRAME",
   "x": 13120,
-  "y": 108316,
+  "y": 108624,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

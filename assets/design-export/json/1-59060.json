@@ -4,7 +4,7 @@
   "name": "Screen/Mobile — Theme detail",
   "type": "FRAME",
   "x": 3280,
-  "y": 93491,
+  "y": 93799,
   "width": 390,
   "height": 1272,
   "fills": [{"type": "SOLID", "color": "#121114"}],

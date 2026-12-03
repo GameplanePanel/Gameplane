@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zone detail · Edit record dialog",
   "type": "FRAME",
   "x": 11480,
-  "y": 108316,
+  "y": 108624,
   "width": 1440,
   "height": 979,
   "fills": [{"type": "SOLID", "color": "#121114"}],

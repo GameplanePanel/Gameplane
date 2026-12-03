@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zones (Row menu open)",
   "type": "FRAME",
   "x": 6560,
-  "y": 106616,
+  "y": 106924,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

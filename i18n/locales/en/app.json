@@ -7760,12 +7760,44 @@
     "description": "Admin settings: label of the optional Authorization header field for a webhook notification sink"
   },
   "web.routes.admin_settings.azure_account_container": {
-    "defaultMessage": "azure:account/container",
+    "defaultMessage": "azure:container:/path",
     "description": "Admin settings: example Restic URL format for Azure"
   },
+  "web.routes.admin_settings.azure_account_key": {
+    "defaultMessage": "Account key",
+    "description": "Admin settings: label of the Azure storage account key field of a backup destination"
+  },
+  "web.routes.admin_settings.azure_credentials": {
+    "defaultMessage": "Azure credentials",
+    "description": "Admin settings: heading of the Azure credential fields in the backup destination form"
+  },
+  "web.routes.admin_settings.azure_credentials_hint": {
+    "defaultMessage": "The storage account that holds the container, and one of its access keys.",
+    "description": "Admin settings: help under the Azure credentials heading of the backup destination form"
+  },
+  "web.routes.admin_settings.azure_storage_account_name": {
+    "defaultMessage": "Storage account name",
+    "description": "Admin settings: label of the Azure storage account name field of a backup destination"
+  },
+  "web.routes.admin_settings.b2_application_key": {
+    "defaultMessage": "Application key",
+    "description": "Admin settings: label of the Backblaze B2 application key field of a backup destination"
+  },
   "web.routes.admin_settings.b2_bucket": {
-    "defaultMessage": "b2:bucket",
+    "defaultMessage": "b2:bucket:/path",
     "description": "Admin settings: example Restic URL format for Backblaze B2"
+  },
+  "web.routes.admin_settings.b2_credentials": {
+    "defaultMessage": "B2 credentials",
+    "description": "Admin settings: heading of the Backblaze B2 credential fields in the backup destination form"
+  },
+  "web.routes.admin_settings.b2_credentials_hint": {
+    "defaultMessage": "An application key from Backblaze with access to this bucket.",
+    "description": "Admin settings: help under the B2 credentials heading of the backup destination form"
+  },
+  "web.routes.admin_settings.b2_key_id": {
+    "defaultMessage": "Key ID",
+    "description": "Admin settings: label of the Backblaze B2 application key ID field of a backup destination"
   },
   "web.routes.admin_settings.backup_destinations": {
     "defaultMessage": "Backup destinations",
@@ -8291,9 +8323,9 @@
     "defaultMessage": "Restic URL",
     "description": "Admin settings: label of the field for the Restic repository URL (Restic: technical term, usually left untranslated)"
   },
-  "web.routes.admin_settings.restic_url_hint": {
-    "defaultMessage": "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, etc.",
-    "description": "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2} and {azure} are example Restic URL formats"
+  "web.routes.admin_settings.restic_url_hint_sftp": {
+    "defaultMessage": "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, {sftp}, etc.",
+    "description": "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2}, {azure} and {sftp} are example Restic URL formats"
   },
   "web.routes.admin_settings.role_rule_override": {
     "defaultMessage": "Role rule override",
@@ -8307,13 +8339,33 @@
     "defaultMessage": "Overrides the whole Helm rule list and fallback. Until you override, sign-in uses the Helm values shown here.",
     "description": "Admin settings: subtitle of the Role rule override card before any override: sign-in uses the Helm values shown in the card"
   },
+  "web.routes.admin_settings.s3_access_key_id": {
+    "defaultMessage": "Access key ID",
+    "description": "Admin settings: label of the S3 access key ID field of a backup destination"
+  },
+  "web.routes.admin_settings.s3_credentials": {
+    "defaultMessage": "S3 credentials",
+    "description": "Admin settings: heading of the S3 credential fields in the backup destination form"
+  },
+  "web.routes.admin_settings.s3_credentials_hint": {
+    "defaultMessage": "The access key restic signs in with. Leave both empty only when the cluster already gives pods access to the bucket, for example an AWS node role.",
+    "description": "Admin settings: help under the S3 credentials heading of the backup destination form"
+  },
   "web.routes.admin_settings.s3_host_bucket": {
     "defaultMessage": "s3:host/bucket",
     "description": "Admin settings: example Restic URL format for S3"
   },
+  "web.routes.admin_settings.s3_region_optional": {
+    "defaultMessage": "Region (optional)",
+    "description": "Admin settings: label of the optional S3 region field of a backup destination"
+  },
   "web.routes.admin_settings.s3_s3_example_com_gameplane_bucket": {
     "defaultMessage": "s3:s3.example.com/gameplane-bucket",
     "description": "Admin settings: grey example Restic URL inside the URL field, pointing at an S3 bucket (S3: technical term, usually left untranslated)"
+  },
+  "web.routes.admin_settings.s3_secret_access_key": {
+    "defaultMessage": "Secret access key",
+    "description": "Admin settings: label of the S3 secret access key field of a backup destination"
   },
   "web.routes.admin_settings.save": {
     "defaultMessage": "Save",
@@ -8386,6 +8438,10 @@
   "web.routes.admin_settings.set_verb": {
     "defaultMessage": "Set",
     "description": "Admin settings: verb on the button that sets an API key for the first time"
+  },
+  "web.routes.admin_settings.sftp_user_host_path": {
+    "defaultMessage": "sftp:user@host:/path",
+    "description": "Admin settings: example Restic URL format for an SFTP server reached over SSH"
   },
   "web.routes.admin_settings.share_curseforge_key": {
     "defaultMessage": "Share the CurseForge key with game servers",
@@ -8470,6 +8526,38 @@
   "web.routes.admin_settings.space_or_comma_separated": {
     "defaultMessage": ". Space- or comma-separated.",
     "description": "Admin settings: end of the scopes hint telling the user to separate several scopes with spaces or commas"
+  },
+  "web.routes.admin_settings.ssh_connection": {
+    "defaultMessage": "SSH connection",
+    "description": "Admin settings: heading of the SSH fields shown in the backup destination form when the Restic URL is an sftp: address"
+  },
+  "web.routes.admin_settings.ssh_connection_hint": {
+    "defaultMessage": "sftp: repositories log in with an SSH key. Gameplane only connects to a server whose host key is listed under Known hosts.",
+    "description": "Admin settings: text under the SSH connection heading of the backup destination form; sftp: is part of a URL and not translated"
+  },
+  "web.routes.admin_settings.ssh_known_hosts": {
+    "defaultMessage": "Known hosts",
+    "description": "Admin settings: label of the field for the known_hosts lines that pin the SSH host key of an sftp: backup destination"
+  },
+  "web.routes.admin_settings.ssh_known_hosts_hint": {
+    "defaultMessage": "One or more known_hosts lines for this server, for example the output of ssh-keyscan. Check the fingerprint against the server before you save.",
+    "description": "Admin settings: help under the Known hosts field; known_hosts and ssh-keyscan are technical names and not translated"
+  },
+  "web.routes.admin_settings.ssh_known_hosts_placeholder": {
+    "defaultMessage": "nas.lan ssh-ed25519 AAAAC3NzaC1lZDI1NTE5…",
+    "description": "Admin settings: grey example known_hosts line inside the Known hosts field; not translated"
+  },
+  "web.routes.admin_settings.ssh_private_key": {
+    "defaultMessage": "Private key",
+    "description": "Admin settings: label of the field for the SSH private key of an sftp: backup destination"
+  },
+  "web.routes.admin_settings.ssh_private_key_hint": {
+    "defaultMessage": "An OpenSSH or PEM private key without a passphrase. Add its public key to the user's authorized_keys on the server.",
+    "description": "Admin settings: help under the SSH private key field; authorized_keys is a file name and not translated"
+  },
+  "web.routes.admin_settings.ssh_private_key_placeholder": {
+    "defaultMessage": "-----BEGIN OPENSSH PRIVATE KEY-----",
+    "description": "Admin settings: grey example inside the SSH private key field, the first line of a key file; not translated"
   },
   "web.routes.admin_settings.strong_unique_passphrase": {
     "defaultMessage": "Strong, unique passphrase",

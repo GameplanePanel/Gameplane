@@ -3,7 +3,7 @@
   "name": "Screen/Mobile — Admin Settings — DNS zones",
   "type": "FRAME",
   "x": 18040,
-  "y": 106616,
+  "y": 106924,
   "width": 390,
   "height": 897,
   "fills": [{"type": "SOLID", "color": "#121114"}],

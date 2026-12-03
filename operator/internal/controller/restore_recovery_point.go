@@ -393,6 +393,9 @@ func (r *RestoreReconciler) createRecoveryPointJob(
 	}
 	podSpec := r.buildRecoveryPointPodSpec(rs, gs, tmpl, want, appliedFSGroup)
 	runAs.apply(&podSpec)
+	if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, want.RepoSecretName, &podSpec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+		return false, ctrl.Result{}, err
+	}
 	policy := r.GameWorkloadPolicy
 	if err := policy.placeVolumeWorker(ctx, r.apiReader(), gs, tmpl, &podSpec, policy.boundRecoveryTolerations()); err != nil {
 		var rejected workloadPolicyRejection

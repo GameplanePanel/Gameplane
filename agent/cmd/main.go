@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,6 +34,7 @@ import (
 	"github.com/GameplanePanel/gameplane/agent/internal/players"
 	"github.com/GameplanePanel/gameplane/agent/internal/quiesce"
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
+	"github.com/GameplanePanel/gameplane/agent/internal/sshshim"
 	"github.com/GameplanePanel/gameplane/agent/internal/status"
 	"github.com/GameplanePanel/gameplane/agent/internal/target"
 	"github.com/GameplanePanel/gameplane/agent/internal/usage"
@@ -42,6 +45,18 @@ var Version = "dev"
 
 // main is the entrypoint for the Gameplane sidecar agent process.
 func main() {
+	// The operator installs this binary as "ssh" in restic pods for sftp:
+	// backup repositories (see internal/sshshim).
+	if filepath.Base(os.Args[0]) == "ssh" {
+		os.Exit(sshshim.Main(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 2 && os.Args[1] == "install-ssh" {
+		if err := sshshim.Install(os.Args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "install-ssh: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "recovery-build" {
 		os.Exit(recoveryBuild(os.Args[2:], os.Stdout, os.Stderr, "/dev"))
 	}

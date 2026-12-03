@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input as HeroInput } from "@heroui/react";
+import { Button, Input as HeroInput, TextArea } from "@heroui/react";
 import { Archive, Plus, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorCard } from "@/components/ui/ErrorCard";
@@ -119,9 +119,27 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { BackupDestinations } = createResourceClient({ cluster, namespace });
-  const [form, setForm] = useState({ name: "", url: "", password: "" });
+  const [form, setForm] = useState({ name: "", url: "", password: "", sshPrivateKey: "", knownHosts: "" });
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
+  // restic's sftp: repositories log in over SSH: the key and the pinned host
+  // keys are asked for only then, and sent only then.
+  const sftp = form.url.trim().startsWith("sftp:");
+  // s3:, b2: and azure: credentials reach restic only through its
+  // environment; the fields shown and sent follow the URL's scheme.
+  const scheme = form.url.trim().split(":", 1)[0] ?? "";
+  const credentialFields = credentialFieldsFor(scheme, intl);
+  const filled = (key: string) => (credentials[key] ?? "").trim().length > 0;
+  const sentCredentials = Object.fromEntries(credentialFields.filter((f) => filled(f.key)).map((f) => [f.key, (credentials[f.key] ?? "").trim()]));
+  const credentialsValid = credentialFields.filter((f) => f.pair).every((f, _, pair) => pair.every((p) => filled(p.key) === filled(f.key)))
+    && credentialFields.filter((f) => f.pair === "required").every((f) => filled(f.key));
   const create = useMutation({
-    mutationFn: () => BackupDestinations.upsert(form),
+    mutationFn: () => BackupDestinations.upsert({
+      name: form.name,
+      url: form.url,
+      password: form.password,
+      ...(sftp ? { sshPrivateKey: form.sshPrivateKey, knownHosts: form.knownHosts } : {}),
+      ...(Object.keys(sentCredentials).length > 0 ? { credentials: sentCredentials } : {}),
+    }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["backup-destinations", cluster, namespace] });
       onClose();
@@ -130,11 +148,13 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
   const valid =
     /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(form.name) &&
     form.url.length > 0 &&
-    form.password.length > 0;
+    form.password.length > 0 &&
+    (!sftp || (form.sshPrivateKey.trim().length > 0 && form.knownHosts.trim().length > 0)) &&
+    credentialsValid;
   return (
     <div className="space-y-3 rounded-md border border-border bg-surface/30 p-4">
       <div className="text-sm font-medium">{intl.formatMessage({ id: "web.routes.admin_settings.add_destination", defaultMessage: "Add destination", description: "Admin settings: button that opens the form to add a backup destination, and the heading of that form; keep it short" })}</div>
-      <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.restic_url_hint", defaultMessage: "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, etc.", description: "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2} and {azure} are example Restic URL formats" }, { secret: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.gameplane_local_backup_destination_true", defaultMessage: "gameplane.local/backup-destination=true", description: "Admin settings: the Secret label example in the backup destination hint" })}</span>, s3: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.s3_host_bucket", defaultMessage: "s3:host/bucket", description: "Admin settings: example Restic URL format for S3" })}</span>, b2: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.b2_bucket", defaultMessage: "b2:bucket", description: "Admin settings: example Restic URL format for Backblaze B2" })}</span>, azure: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.azure_account_container", defaultMessage: "azure:account/container", description: "Admin settings: example Restic URL format for Azure" })}</span> })}</p>
+      <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.restic_url_hint_sftp", defaultMessage: "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, {sftp}, etc.", description: "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2}, {azure} and {sftp} are example Restic URL formats" }, { secret: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.gameplane_local_backup_destination_true", defaultMessage: "gameplane.local/backup-destination=true", description: "Admin settings: the Secret label example in the backup destination hint" })}</span>, s3: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.s3_host_bucket", defaultMessage: "s3:host/bucket", description: "Admin settings: example Restic URL format for S3" })}</span>, b2: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.b2_bucket", defaultMessage: "b2:bucket:/path", description: "Admin settings: example Restic URL format for Backblaze B2" })}</span>, azure: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.azure_account_container", defaultMessage: "azure:container:/path", description: "Admin settings: example Restic URL format for Azure" })}</span>, sftp: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.sftp_user_host_path", defaultMessage: "sftp:user@host:/path", description: "Admin settings: example Restic URL format for an SFTP server reached over SSH" })}</span> })}</p>
       <div className="grid gap-3 md:grid-cols-2">
         <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.name_dns_label", defaultMessage: "Name (DNS label)", description: "Admin settings: label of the destination name field, which must be a DNS label of lowercase letters, digits and dashes (DNS label: technical term, usually left untranslated)" })}>
           <HeroInput
@@ -159,6 +179,54 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
           />
         </ClusterField>
       </div>
+      {sftp && (
+        <div className="space-y-3">
+          <div className="text-sm font-medium">{intl.formatMessage({ id: "web.routes.admin_settings.ssh_connection", defaultMessage: "SSH connection", description: "Admin settings: heading of the SSH fields shown in the backup destination form when the Restic URL is an sftp: address" })}</div>
+          <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.ssh_connection_hint", defaultMessage: "sftp: repositories log in with an SSH key. Gameplane only connects to a server whose host key is listed under Known hosts.", description: "Admin settings: text under the SSH connection heading of the backup destination form; sftp: is part of a URL and not translated" })}</p>
+          <ClusterField
+            label={intl.formatMessage({ id: "web.routes.admin_settings.ssh_private_key", defaultMessage: "Private key", description: "Admin settings: label of the field for the SSH private key of an sftp: backup destination" })}
+            hint={intl.formatMessage({ id: "web.routes.admin_settings.ssh_private_key_hint", defaultMessage: "An OpenSSH or PEM private key without a passphrase. Add its public key to the user's authorized_keys on the server.", description: "Admin settings: help under the SSH private key field; authorized_keys is a file name and not translated" })}
+          >
+            <TextArea
+              rows={5}
+              className="font-mono text-xs"
+              placeholder={intl.formatMessage({ id: "web.routes.admin_settings.ssh_private_key_placeholder", defaultMessage: "-----BEGIN OPENSSH PRIVATE KEY-----", description: "Admin settings: grey example inside the SSH private key field, the first line of a key file; not translated" })}
+              value={form.sshPrivateKey}
+              onChange={(e) => setForm({ ...form, sshPrivateKey: e.target.value })}
+            />
+          </ClusterField>
+          <ClusterField
+            label={intl.formatMessage({ id: "web.routes.admin_settings.ssh_known_hosts", defaultMessage: "Known hosts", description: "Admin settings: label of the field for the known_hosts lines that pin the SSH host key of an sftp: backup destination" })}
+            hint={intl.formatMessage({ id: "web.routes.admin_settings.ssh_known_hosts_hint", defaultMessage: "One or more known_hosts lines for this server, for example the output of ssh-keyscan. Check the fingerprint against the server before you save.", description: "Admin settings: help under the Known hosts field; known_hosts and ssh-keyscan are technical names and not translated" })}
+          >
+            <TextArea
+              rows={3}
+              className="font-mono text-xs"
+              placeholder={intl.formatMessage({ id: "web.routes.admin_settings.ssh_known_hosts_placeholder", defaultMessage: "nas.lan ssh-ed25519 AAAAC3NzaC1lZDI1NTE5…", description: "Admin settings: grey example known_hosts line inside the Known hosts field; not translated" })}
+              value={form.knownHosts}
+              onChange={(e) => setForm({ ...form, knownHosts: e.target.value })}
+            />
+          </ClusterField>
+        </div>
+      )}
+      {credentialFields.length > 0 && (
+        <div className="space-y-3">
+          <div className="text-sm font-medium">{credentialHeading(scheme, intl)}</div>
+          <p className="text-xs text-muted">{credentialHint(scheme, intl)}</p>
+          <div className="grid gap-3 md:grid-cols-2">
+            {credentialFields.map((f) => (
+              <ClusterField key={f.key} label={f.label}>
+                <HeroInput
+                  type={f.secret ? "password" : "text"}
+                  autoComplete="off"
+                  value={credentials[f.key] ?? ""}
+                  onChange={(e) => setCredentials({ ...credentials, [f.key]: e.target.value })}
+                />
+              </ClusterField>
+            ))}
+          </div>
+        </div>
+      )}
       {create.error && <ErrorBanner err={create.error} />}
       <div className="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onPress={onClose}>{intl.formatMessage({ id: "web.routes.admin_settings.cancel", defaultMessage: "Cancel", description: "Admin settings: button that closes an add or set form without saving; keep it short" })}</Button>
@@ -173,3 +241,50 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
   );
 }
 
+
+type FormIntl = ReturnType<typeof useOptionalIntl>;
+
+// One credential input: key is the restic environment variable the API stores
+// it under. pair "optional" fields are given together or not at all (an s3:
+// bucket the cluster already reaches through a node role); "required" ones
+// must be given.
+interface CredentialField { key: string; label: string; secret: boolean; pair?: "optional" | "required" }
+
+function credentialFieldsFor(scheme: string, intl: FormIntl): CredentialField[] {
+  switch (scheme) {
+    case "s3":
+      return [
+        { key: "AWS_ACCESS_KEY_ID", pair: "optional", secret: false, label: intl.formatMessage({ id: "web.routes.admin_settings.s3_access_key_id", defaultMessage: "Access key ID", description: "Admin settings: label of the S3 access key ID field of a backup destination" }) },
+        { key: "AWS_SECRET_ACCESS_KEY", pair: "optional", secret: true, label: intl.formatMessage({ id: "web.routes.admin_settings.s3_secret_access_key", defaultMessage: "Secret access key", description: "Admin settings: label of the S3 secret access key field of a backup destination" }) },
+        { key: "AWS_DEFAULT_REGION", secret: false, label: intl.formatMessage({ id: "web.routes.admin_settings.s3_region_optional", defaultMessage: "Region (optional)", description: "Admin settings: label of the optional S3 region field of a backup destination" }) },
+      ];
+    case "b2":
+      return [
+        { key: "B2_ACCOUNT_ID", pair: "required", secret: false, label: intl.formatMessage({ id: "web.routes.admin_settings.b2_key_id", defaultMessage: "Key ID", description: "Admin settings: label of the Backblaze B2 application key ID field of a backup destination" }) },
+        { key: "B2_ACCOUNT_KEY", pair: "required", secret: true, label: intl.formatMessage({ id: "web.routes.admin_settings.b2_application_key", defaultMessage: "Application key", description: "Admin settings: label of the Backblaze B2 application key field of a backup destination" }) },
+      ];
+    case "azure":
+      return [
+        { key: "AZURE_ACCOUNT_NAME", pair: "required", secret: false, label: intl.formatMessage({ id: "web.routes.admin_settings.azure_storage_account_name", defaultMessage: "Storage account name", description: "Admin settings: label of the Azure storage account name field of a backup destination" }) },
+        { key: "AZURE_ACCOUNT_KEY", pair: "required", secret: true, label: intl.formatMessage({ id: "web.routes.admin_settings.azure_account_key", defaultMessage: "Account key", description: "Admin settings: label of the Azure storage account key field of a backup destination" }) },
+      ];
+    default:
+      return [];
+  }
+}
+
+function credentialHeading(scheme: string, intl: FormIntl): string {
+  switch (scheme) {
+    case "s3": return intl.formatMessage({ id: "web.routes.admin_settings.s3_credentials", defaultMessage: "S3 credentials", description: "Admin settings: heading of the S3 credential fields in the backup destination form" });
+    case "b2": return intl.formatMessage({ id: "web.routes.admin_settings.b2_credentials", defaultMessage: "B2 credentials", description: "Admin settings: heading of the Backblaze B2 credential fields in the backup destination form" });
+    default: return intl.formatMessage({ id: "web.routes.admin_settings.azure_credentials", defaultMessage: "Azure credentials", description: "Admin settings: heading of the Azure credential fields in the backup destination form" });
+  }
+}
+
+function credentialHint(scheme: string, intl: FormIntl): string {
+  switch (scheme) {
+    case "s3": return intl.formatMessage({ id: "web.routes.admin_settings.s3_credentials_hint", defaultMessage: "The access key restic signs in with. Leave both empty only when the cluster already gives pods access to the bucket, for example an AWS node role.", description: "Admin settings: help under the S3 credentials heading of the backup destination form" });
+    case "b2": return intl.formatMessage({ id: "web.routes.admin_settings.b2_credentials_hint", defaultMessage: "An application key from Backblaze with access to this bucket.", description: "Admin settings: help under the B2 credentials heading of the backup destination form" });
+    default: return intl.formatMessage({ id: "web.routes.admin_settings.azure_credentials_hint", defaultMessage: "The storage account that holds the container, and one of its access keys.", description: "Admin settings: help under the Azure credentials heading of the backup destination form" });
+  }
+}
