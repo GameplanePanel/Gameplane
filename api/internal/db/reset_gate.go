@@ -18,14 +18,23 @@ func (s *Store) ResetSchema(ctx context.Context, q Reader) (fresh, migrated bool
 		query = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='schema_migrations'"
 	}
 	var n int
-	if err = q.QueryRowContext(ctx, query).Scan(&n); err != nil || n == 0 {
-		return n == 0, false, err
+	if err = q.QueryRowContext(ctx, query).Scan(&n); err != nil {
+		return false, false, fmt.Errorf("locate schema migrations table: %w", err)
 	}
-	if err = q.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil || n == 0 {
-		return n == 0, false, err
+	if n == 0 {
+		return true, false, nil
+	}
+	if err = q.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
+		return false, false, fmt.Errorf("count applied migrations: %w", err)
+	}
+	if n == 0 {
+		return true, false, nil
 	}
 	migrated, err = migrationApplied(ctx, q, "029_server_access.sql")
-	return false, migrated, err
+	if err != nil {
+		return false, false, fmt.Errorf("read server access migration marker: %w", err)
+	}
+	return false, migrated, nil
 }
 
 // PrepareServing migrates fresh and already activated installations. An old
@@ -41,7 +50,7 @@ func (s *Store) PrepareServing(ctx context.Context) error {
 		}
 		var active int
 		if err := s.DB.QueryRowContext(ctx, "SELECT active FROM access_reset_state WHERE id=1").Scan(&active); err != nil {
-			return err
+			return fmt.Errorf("read access reset state: %w", err)
 		}
 		if active != 1 {
 			return ErrResetRequired
@@ -65,12 +74,12 @@ func OpenInspection(ctx context.Context, driver, dsn string) (*Store, error) {
 	}
 	conn, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open SQLite database for inspection: %w", err)
 	}
 	conn.SetMaxOpenConns(1)
 	if err := conn.PingContext(ctx); err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, fmt.Errorf("ping SQLite database for inspection: %w", err)
 	}
 	return &Store{DB: conn, Driver: driver}, nil
 }

@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -60,7 +61,7 @@ func ReadClusterSFTPPolicy(ctx context.Context, rt *access.Runtime, u *auth.User
 	}
 	rows, err := rt.Store.DB.QueryContext(ctx, `SELECT u.role,p.permission,r.builtin FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*' JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name WHERE u.id=? AND u.suspended=0`, u.ID)
 	if err != nil {
-		return p, err
+		return p, fmt.Errorf("read SFTP registration policy: %w", err)
 	}
 	for rows.Next() {
 		var role, key string
@@ -80,10 +81,13 @@ func ReadClusterSFTPPolicy(ctx context.Context, rt *access.Runtime, u *auth.User
 	}
 	_ = rows.Close()
 	if err != nil {
-		return p, err
+		return p, fmt.Errorf("read SFTP registration duties: %w", err)
 	}
 	p.workload, err = auth.ReadWorkloadGrants(ctx, rt.Store.DB, u.ID)
-	return p, err
+	if err != nil {
+		return p, fmt.Errorf("read SFTP workload grants: %w", err)
+	}
+	return p, nil
 }
 
 func (p ClusterSFTPPolicy) allows(cluster, uid, key string) bool {

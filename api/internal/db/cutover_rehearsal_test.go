@@ -1,7 +1,9 @@
 package db_test
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +18,31 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
 )
+
+func TestCutoverGateReportsDatabaseErrors(t *testing.T) {
+	ctx := t.Context()
+	s, err := db.Open(ctx, "sqlite", "file:"+filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	fresh, migrated, err := s.ResetSchema(canceled, s.DB)
+	if fresh || migrated || !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "locate schema migrations table") {
+		t.Fatalf("canceled inspection returned fresh=%v migrated=%v err=%v", fresh, migrated, err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, "DELETE FROM access_reset_state WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	err = s.PrepareServing(ctx)
+	if !errors.Is(err, sql.ErrNoRows) || !strings.Contains(err.Error(), "read access reset state") {
+		t.Fatalf("missing access reset state: %v", err)
+	}
+}
 
 func TestSQLiteAccessCutover(t *testing.T) {
 	open := func(path string) *db.Store {

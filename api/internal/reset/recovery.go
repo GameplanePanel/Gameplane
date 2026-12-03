@@ -41,21 +41,21 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 	}
 	tx, err := store.DB.BeginTx(ctx, opts)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("begin recovery checkpoint: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := credential.Admin(ctx, tx, true); err != nil {
 		return result, err
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT recovery_point FROM access_reset_state WHERE active=1 AND id=1").Scan(&result.Boundary); err != nil {
-		return result, err
+		return result, fmt.Errorf("read active recovery point: %w", err)
 	}
 	if result.Boundary == "" {
 		result.Boundary = "fresh"
 	}
 	err = tx.QueryRowContext(ctx, "SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&result.AuditID, &result.AuditHash)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return result, err
+		return result, fmt.Errorf("read recovery audit position: %w", err)
 	}
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
@@ -85,23 +85,23 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 	for _, query := range queries {
 		rows, err := tx.QueryContext(ctx, query)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("query recovery policy (%s): %w", query, err)
 		}
 		records, err := canonicalRows(rows)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("read recovery policy (%s): %w", query, err)
 		}
 		if err := encoder.Encode([]any{query, records}); err != nil {
-			return result, err
+			return result, fmt.Errorf("encode recovery policy records: %w", err)
 		}
 	}
 	for _, s := range scopes {
 		if err := encoder.Encode([]any{s.Cluster, s.Registration, s.Namespace, s.NamespaceUID, s.Unknown}); err != nil {
-			return result, err
+			return result, fmt.Errorf("encode recovery scope identity: %w", err)
 		}
 		for _, server := range s.Servers {
 			if err := encoder.Encode([]string{server.UID, server.Owner, server.HistoryDigest}); err != nil {
-				return result, err
+				return result, fmt.Errorf("encode recovery server identity: %w", err)
 			}
 		}
 	}
@@ -113,7 +113,7 @@ func canonicalRows(rows *sql.Rows) ([]string, error) {
 	defer func() { _ = rows.Close() }()
 	cols, err := rows.Columns()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read recovery record columns: %w", err)
 	}
 	var records []string
 	values := make([]any, len(cols))
@@ -123,7 +123,7 @@ func canonicalRows(rows *sql.Rows) ([]string, error) {
 	}
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan recovery record: %w", err)
 		}
 		for i, v := range values {
 			if b, ok := v.([]byte); ok {

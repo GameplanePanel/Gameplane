@@ -121,7 +121,7 @@ func (c Credential) Admin(ctx context.Context, q db.Reader, migrated bool) (int6
 	sum := sha256.Sum256([]byte(c.session))
 	epoch, err := db.HasMigration(ctx, q, "019_session_epoch.sql")
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read session epoch migration marker: %w", err)
 	}
 	query := `SELECT u.id,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id
 	 JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role JOIN roles r ON u.role=r.name
@@ -160,7 +160,7 @@ func (c Credential) localAdmin(ctx context.Context, q db.Reader, migrated bool) 
 			return 0, refused
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+		return 0, fmt.Errorf("read authentication configuration for access reset: %w", err)
 	}
 	query := `SELECT u.id,u.pw_hash FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role
 		JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name
@@ -192,7 +192,7 @@ func Inspect(ctx context.Context, store *db.Store, credential Credential, scopes
 	}
 	tx, err := store.DB.BeginTx(ctx, opts)
 	if err != nil {
-		return Report{}, err
+		return Report{}, fmt.Errorf("begin access reset inspection: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	_, migrated, err := store.ResetSchema(ctx, tx)
@@ -208,7 +208,7 @@ func Inspect(ctx context.Context, store *db.Store, credential Credential, scopes
 func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Report, error) {
 	out := Report{Scopes: scopes, People: []Person{}, Items: []Item{}}
 	if err := q.QueryRowContext(ctx, "SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&out.AuditID, &out.AuditHash); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return out, err
+		return out, fmt.Errorf("read access reset audit position: %w", err)
 	}
 	filter := ""
 	if migrated {
@@ -216,7 +216,7 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 	}
 	hasSource, err := db.HasMigration(ctx, q, "022_user_role_source.sql")
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("read role source migration marker: %w", err)
 	}
 	source := "u.role_source"
 	if !hasSource {
@@ -226,7 +226,7 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 	rows, err := q.QueryContext(ctx, "SELECT u.id,u.username,u.role,"+source+`,(SELECT COUNT(*) FROM user_role_bindings b
 		WHERE b.user_id=u.id AND b.role_name=u.role AND b.cluster='local' AND b.namespace='*'`+filter+") FROM users u ORDER BY u.id")
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("list accounts for access reset: %w", err)
 	}
 	users := map[int64]int{}
 	for rows.Next() {
@@ -234,31 +234,31 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 		var n int
 		if err := rows.Scan(&p.ID, &p.Name, &p.Role, &p.Source, &n); err != nil {
 			_ = rows.Close()
-			return out, err
+			return out, fmt.Errorf("scan access reset account: %w", err)
 		}
 		p.Bound = n == 1
 		users[p.ID] = len(out.People)
 		out.People = append(out.People, p)
 	}
 	if err := finishRows(rows); err != nil {
-		return out, err
+		return out, fmt.Errorf("finish reading access reset accounts: %w", err)
 	}
 	for i := range out.People {
 		p := &out.People[i]
 		rows, err := q.QueryContext(ctx, "SELECT permission FROM role_permissions WHERE role_name=? ORDER BY permission", p.Role)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("list primary role permissions: %w", err)
 		}
 		for rows.Next() {
 			var key string
 			if err := rows.Scan(&key); err != nil {
 				_ = rows.Close()
-				return out, err
+				return out, fmt.Errorf("scan primary role permission: %w", err)
 			}
 			p.Permissions = append(p.Permissions, key)
 		}
 		if err := finishRows(rows); err != nil {
-			return out, err
+			return out, fmt.Errorf("finish reading primary role permissions: %w", err)
 		}
 		p.Expands = p.Role == "admin" && p.Bound && slices.Contains(p.Permissions, "*")
 		p.MissingViews = missingViews(p.Permissions)
@@ -321,13 +321,13 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 	}
 	rows, err = q.QueryContext(ctx, "SELECT b.user_id,b.role_name,b.cluster,b.namespace FROM user_role_bindings b JOIN users u ON b.user_id=u.id "+where+" ORDER BY b.user_id,b.role_name,b.cluster,b.namespace")
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("list supplemental role bindings: %w", err)
 	}
 	for rows.Next() {
 		it := Item{Source: "supplemental", Future: true, Unknown: true}
 		if err := rows.Scan(&it.Subject, &it.PriorRole, &it.Cluster, &it.Namespace); err != nil {
 			_ = rows.Close()
-			return out, err
+			return out, fmt.Errorf("scan supplemental role binding: %w", err)
 		}
 		found := false
 		for _, s := range scopes {
@@ -348,12 +348,12 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 		add(it)
 	}
 	if err := finishRows(rows); err != nil {
-		return out, err
+		return out, fmt.Errorf("finish reading supplemental role bindings: %w", err)
 	}
 	sort.Slice(out.Items, func(i, j int) bool { return out.Items[i].ID < out.Items[j].ID })
 	data, err := json.Marshal(out)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("encode access reset report: %w", err)
 	}
 	digest := sha256.Sum256(data)
 	out.Digest = hex.EncodeToString(digest[:])

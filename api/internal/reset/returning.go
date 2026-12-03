@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,13 +40,13 @@ func InventoryMarker(ctx context.Context, q db.Reader, id string) (Item, error) 
 		WHERE source='inventory' AND id=? AND EXISTS
 		(SELECT 1 FROM access_reset_state WHERE id=1 AND active=1 AND recovery_point<>'')`, id).Scan(&raw, &status)
 	if err != nil {
-		return item, err
+		return item, fmt.Errorf("read cutover inventory marker: %w", err)
 	}
 	if status != "pending" {
 		return item, db.ErrAccessConflict
 	}
 	if err := json.Unmarshal([]byte(raw), &item); err != nil {
-		return item, err
+		return item, fmt.Errorf("decode cutover inventory evidence: %w", err)
 	}
 	if item.Source != "inventory" || !item.Unknown || item.ID != id || itemID(item) != id {
 		return item, errors.New("invalid cutover inventory evidence")
@@ -77,7 +78,7 @@ func InspectReturning(ctx context.Context, q db.Reader, id string, live []Scope)
 	rows, err := q.QueryContext(ctx, `SELECT evidence FROM access_reset_review WHERE cluster=?
 		AND source IN ('collaborator','returning-observation') AND registration_uid=?`, marker.Cluster, marker.Registration)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("list recorded registration observations: %w", err)
 	}
 	seen := map[observationKey]bool{}
 	for rows.Next() {
@@ -85,16 +86,16 @@ func InspectReturning(ctx context.Context, q db.Reader, id string, live []Scope)
 		var it Item
 		if err := rows.Scan(&raw); err != nil {
 			_ = rows.Close()
-			return out, err
+			return out, fmt.Errorf("scan registration observation: %w", err)
 		}
 		if err := json.Unmarshal([]byte(raw), &it); err != nil {
 			_ = rows.Close()
-			return out, err
+			return out, fmt.Errorf("decode registration observation: %w", err)
 		}
 		seen[observation(it)] = true
 	}
 	if err := finishRows(rows); err != nil {
-		return out, err
+		return out, fmt.Errorf("finish reading registration observations: %w", err)
 	}
 	for _, s := range live {
 		if s.Cluster != marker.Cluster || marker.Namespace != "*" && s.Namespace != "*" && marker.Namespace != s.Namespace {
@@ -161,7 +162,7 @@ func collectReturning(ctx context.Context, q db.Reader, marker Item, s Scope, se
 				var role string
 				err = q.QueryRowContext(ctx, "SELECT role FROM users WHERE id=?", subject).Scan(&role)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
+					return fmt.Errorf("read returning collaborator role: %w", err)
 				}
 				if err == nil {
 					it.Subject, it.Primary, it.Invalid = subject, role, ""

@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -35,14 +36,14 @@ func ReadRegistrationPolicy(ctx context.Context, q db.Reader, id int64) (Registr
  LEFT JOIN workload_permission_targets t ON t.role_name=r.name AND t.permission=p.permission
  WHERE u.id=? AND u.suspended=0 AND (p.permission='*' OR p.permission LIKE 'cluster:%')`, id)
 	if err != nil {
-		return p, err
+		return p, fmt.Errorf("read registration policy: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var role, key, uid string
 		var builtin int
 		if err := rows.Scan(&role, &builtin, &key, &uid); err != nil {
-			return p, err
+			return p, fmt.Errorf("scan registration policy selection: %w", err)
 		}
 		if key == "*" && role == "admin" && builtin != 0 {
 			p.admin = true
@@ -57,7 +58,10 @@ func ReadRegistrationPolicy(ctx context.Context, q db.Reader, id int64) (Registr
 			p.selections[key][uid] = true
 		}
 	}
-	return p, rows.Err()
+	if err := rows.Err(); err != nil {
+		return p, fmt.Errorf("iterate registration policy selections: %w", err)
+	}
+	return p, nil
 }
 
 func (p RegistrationPolicy) has(key, uid string) bool {

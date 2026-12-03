@@ -58,7 +58,7 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 	}
 	tx, err := store.BeginUserManagement(ctx)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("begin access reset transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	id, err := credential.Admin(ctx, tx, true)
@@ -68,7 +68,7 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 	var active int
 	var point string
 	if err := tx.QueryRowContext(ctx, "SELECT active,recovery_point FROM access_reset_state WHERE id=1").Scan(&active, &point); err != nil {
-		return false, err
+		return false, fmt.Errorf("read access reset recovery point: %w", err)
 	}
 	if active != 0 {
 		var prior Fence
@@ -89,10 +89,13 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind) SELECT ?,name,'local','*','primary' FROM roles WHERE name=?`, p.ID, p.Role); err != nil {
-			return false, err
+			return false, fmt.Errorf("restore primary role binding: %w", err)
 		}
 		var verified int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_role_bindings WHERE binding_kind='primary' AND user_id=? AND role_name=?", p.ID, p.Role).Scan(&verified); err != nil || verified != 1 {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_role_bindings WHERE binding_kind='primary' AND user_id=? AND role_name=?", p.ID, p.Role).Scan(&verified); err != nil {
+			return false, fmt.Errorf("verify primary role binding for account %d: %w", p.ID, err)
+		}
+		if verified != 1 {
 			return false, fmt.Errorf("primary role could not be preserved for account %d", p.ID)
 		}
 	}
@@ -100,25 +103,25 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM user_role_bindings WHERE binding_kind='legacy'"); err != nil {
-		return false, err
+		return false, fmt.Errorf("retire legacy role bindings: %w", err)
 	}
 	raw, err := json.Marshal(f)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("encode access reset fence: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET active=1,activated_at=?,recovery_point=?,revision=revision+1 WHERE id=1 AND active=0", report.Observed, string(raw)); err != nil {
-		return false, err
+		return false, fmt.Errorf("activate access reset state: %w", err)
 	}
 	var name string
 	if err := tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id=?", id).Scan(&name); err != nil {
-		return false, err
+		return false, fmt.Errorf("read access reset actor: %w", err)
 	}
 	change, err := json.Marshal(map[string]any{"actorId": id, "operationId": f.Digest, "fence": f, "reviewItems": report.Items, "retainedPrimary": report.People})
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("encode access reset audit event: %w", err)
 	}
 	if err := audit.New(store).CommitChange(ctx, tx, audit.Event{Actor: name, Method: "ACTIVATE", Path: "/access/reset", Target: f.Window, Reason: string(change), Status: 200}); err != nil {
-		return false, err
+		return false, fmt.Errorf("commit access reset audit event: %w", err)
 	}
 	return true, nil
 }
@@ -139,12 +142,12 @@ func enqueue(ctx context.Context, tx *sql.Tx, r Report) error {
 	for _, it := range r.Items {
 		raw, err := json.Marshal(it)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode access reset review evidence: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,prior_role,evidence,observed_at)
 			VALUES (?,?,NULLIF(?,0),?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO NOTHING`,
 			it.ID, it.Source, it.Subject, it.Cluster, it.Namespace, it.Server, it.Registration, it.NamespaceUID, it.UID, it.PriorRole, string(raw), r.Observed); err != nil {
-			return err
+			return fmt.Errorf("insert access reset review item: %w", err)
 		}
 	}
 	return nil

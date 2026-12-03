@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -39,7 +40,7 @@ func observe(ctx context.Context, reg *kube.Registry, secretNamespace, only stri
 	}
 	list, err := home.Clusters().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list registrations for access reset: %w", err)
 	}
 	regs := map[string]string{}
 	if !home.IsStandalone() {
