@@ -45,11 +45,18 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 		copyProjection(out, obj, []string{"spec", "serverRef", "name"})
 	}
 	switch kind {
+	case "backups":
+		// Expose readiness without disclosing the repository snapshot identifier.
+		_ = unstructured.SetNestedField(out.Object, strAt(obj, "status", "snapshotID") != "", "status", "snapshotReady")
+		for _, key := range []string{"startTime", "completionTime", "size", "dataSize", "bytesAdded"} {
+			copyProjection(out, obj, []string{"status", key})
+		}
 	case "schedules":
 		for _, key := range []string{"schedule", "suspend", "startingDeadlineSeconds", "powerPolicy", "volumePolicy", "quiesce", "retention", "concurrencyPolicy"} {
 			copyProjection(out, obj, []string{"spec", key})
 		}
 	case "restores":
+		out.Object["accessTarget"] = map[string]any{"name": b.Server.Target.Name, "uid": b.Server.Target.UID}
 		for _, p := range [][]string{{"status", "upload", "kind"}, {"status", "upload", "topFolder"}, {"spec", "upload", "confirmed"}, {"spec", "upload", "format"}} {
 			copyProjection(out, obj, p)
 		}
@@ -118,8 +125,22 @@ func approvedRepository(ctx context.Context, k *kube.Client, b access.Binding, o
 	return uid, err == nil && selected[uid]
 }
 
-// admitRecovery authorizes each effect before writing a child CRD. Rebuild
-// authority-bearing pins from server-side reads at admission.
+// preserveScheduleInputs retains hidden values when a caller submits a projected schedule.
+func preserveScheduleInputs(obj, live *unstructured.Unstructured) {
+	if live == nil {
+		return
+	}
+	for _, key := range []string{"repoRef", "volumeSnapshotClassName"} {
+		if _, found, err := unstructured.NestedFieldNoCopy(obj.Object, "spec", key); err != nil || found {
+			continue
+		}
+		if old, found, err := unstructured.NestedFieldCopy(live.Object, "spec", key); err == nil && found {
+			_ = unstructured.SetNestedField(obj.Object, old, "spec", key)
+		}
+	}
+}
+
+// admitRecovery checks every effect before writing a child and rebuilds its pins from live reads.
 func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unstructured.Unstructured) bool {
 	ctx := r.Context()
 	rt := access.RuntimeFrom(ctx)
@@ -136,6 +157,9 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		return false
 	}
 	if live != nil {
+		if kind == "schedules" {
+			preserveScheduleInputs(obj, live)
+		}
 		if (kind == "restores" || obj.GetUID() != "") && obj.GetUID() != live.GetUID() {
 			return false
 		}

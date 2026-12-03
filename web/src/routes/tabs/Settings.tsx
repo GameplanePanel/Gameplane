@@ -40,6 +40,9 @@ import { NetworkCaptureSection } from "./settings/NetworkCapture";
 import { AccessSection } from "./settings/Access";
 import { ShareLinksSection } from "./settings/ShareLinks";
 import { DangerSection } from "./settings/Danger";
+import { ScopedSettings } from "./settings/ScopedSettings";
+import { BackupsTab } from "./Backups";
+import { CaptureWidget } from "@/components/CaptureWidget";
 import { SecuritySection, needsFileAccessWarning } from "./settings/Security";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -107,7 +110,59 @@ export interface SettingsTabProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function SettingsTab({ gs, name, ns, initialSection = "general", onDirtyChange }: SettingsTabProps) {
+export function SettingsTab(props: SettingsTabProps) {
+  const access = useResourceAccess();
+  const target = useResourceTarget({ name: props.name, namespace: props.ns });
+  if (access?.availableActions !== undefined && access.fullSettings !== true) {
+    const sectionActions: Partial<Record<SectionKey, string>> = { config: "game", env: "environment" };
+    const sections = SECTIONS.filter(({ key }) => {
+      switch (key) {
+        case "danger":
+          return access.canDelete;
+        case "sharelinks":
+          return access.isOwner;
+        case "access":
+          return access.canViewMembers;
+        case "backups":
+          return access.availableActions?.includes("schedules.view");
+        case "capture":
+          return ["captures:manage", "captures:server:read", "captures:node:read"].some((k) =>
+            resourceCan(access.permissions ?? [], k),
+          );
+        default:
+          return access.availableActions?.includes("settings." + (sectionActions[key] ?? key) + ".view");
+      }
+    }).map(({ key, label }) => ({ key: sectionActions[key] ?? key, label }));
+    const extraPanel = (key: string) => {
+      switch (key) {
+        case "danger":
+          return <DangerSection name={props.name} ns={props.ns} />;
+        case "sharelinks":
+          return <ShareLinksSection name={props.name} ns={props.ns} />;
+        case "access":
+          return <AccessSection gs={props.gs} />;
+        case "backups":
+          return <BackupsTab name={props.name} ns={props.ns} />;
+        case "capture":
+          return <CaptureWidget name={props.name} ns={props.ns} gs={props.gs} />;
+      }
+      return null;
+    };
+    return (
+      <ScopedSettings
+        key={JSON.stringify(target)}
+        target={target}
+        sections={sections}
+        initialSection={sectionActions[props.initialSection ?? "general"] ?? props.initialSection}
+        extraPanel={extraPanel}
+        onDirtyChange={props.onDirtyChange}
+      />
+    );
+  }
+  return <FullSettingsTab {...props} />;
+}
+
+function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChange }: SettingsTabProps) {
   const mobile = useMediaQuery("(max-width: 767px)");
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });

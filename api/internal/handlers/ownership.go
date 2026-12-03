@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -105,7 +106,7 @@ const ownerOnlyPatchAttempts = 3
 // already written.
 func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Registry, k *kube.Client, ns, name string,
 	obj *unstructured.Unstructured, build func(obj *unstructured.Unstructured) (map[string]any, error),
-	result func(*unstructured.Unstructured, error),
+	result func(context.Context, *unstructured.Unstructured, error),
 ) bool {
 	uid := obj.GetUID()
 	for attempt := 1; ; attempt++ {
@@ -127,7 +128,7 @@ func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Regi
 			Namespace(ns).
 			Patch(req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{})
 		if result != nil {
-			result(updated, err)
+			result(req.Context(), updated, err)
 		}
 		if err == nil {
 			return true
@@ -220,10 +221,10 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 				"annotations": annotations,
 			},
 		}, nil
-	}, func(obj *unstructured.Unstructured, patchErr error) {
+	}, func(ctx context.Context, obj *unstructured.Unstructured, patchErr error) {
 		updated = obj
 		if h.auditor != nil && (apierrors.IsConflict(patchErr) || apierrors.IsInvalid(patchErr) || apierrors.IsForbidden(patchErr) || apierrors.IsNotFound(patchErr)) {
-			if _, err := h.db.DB.ExecContext(req.Context(), "DELETE FROM access_owner_transfer_journal WHERE operation_id=?", operationID); err != nil {
+			if _, err := h.db.DB.ExecContext(ctx, "DELETE FROM access_owner_transfer_journal WHERE operation_id=?", operationID); err != nil {
 				slog.Warn("retain uncommitted ownership review", "operation", operationID, "err", err)
 			}
 		}

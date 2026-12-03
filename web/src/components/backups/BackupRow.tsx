@@ -22,7 +22,7 @@ export function BackupRow({ backup, showServer, onSelect, onRestore, onDownload,
   const intl = useOptionalIntl();
   const permissions = useResourcePermissions(explicitPermissions);
   const restorable =
-    backup.status?.phase === "Succeeded" && Boolean(backup.status.snapshotID);
+    backup.status?.phase === "Succeeded" && !backupAwaitingSnapshot(backup.status);
   return (
     <Table.Row
       className="cursor-pointer"

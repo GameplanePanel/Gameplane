@@ -51,6 +51,9 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const canControl = access?.canControl === true;
   const canReadOperators = hasServerAction(access,"players.operators",resourceCan(useResourcePermissions(),"servers:read") || access?.isOwner===true || access?.isCollaborator===true);
   const projected=access?.availableActions!==undefined;
+  const mayCount = hasServerAction(access,"players.count",true);
+  const mayRoster = hasServerAction(access,"players.roster",true);
+  const snapshotAllowed = mayCount || mayRoster;
   const mayAdd=hasServerAction(access,"allowlist.add",canControl);
   const mayRemove=hasServerAction(access,"allowlist.remove",canControl);
   const resourceTarget = useResourceTarget({ name, namespace: ns });
@@ -67,9 +70,9 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const { data, error: snapshotError, refetch, isFetching } = useQuery({
-    queryKey: resourceKey(resourceTarget, "players", name, ns),
+    queryKey: resourceKey(resourceTarget, "players", name, ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.snapshot(name, ns),
-    enabled: !projected || hasServerAction(access,"players.count",false) || hasServerAction(access,"players.roster",false),
+    enabled: snapshotAllowed,
     refetchInterval: 5_000,
   });
   const caps=projected ? {
@@ -78,18 +81,23 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
     unban:hasServerAction(access,"players.bans",false),whitelist:hasServerAction(access,"allowlist.view",false),
     operators:canReadOperators,
   } : data?.capabilities;
-  const rows = playerRows(data);
+  const rows = mayRoster ? playerRows(data) : [];
+  // Keep the original operation-bound reference when a roster refresh issues
+  // a fresh one. The API checks its expiry and the current target on submit.
+  const pendingVisible = pending && (!projected || (caps?.[pending.action] && rows.some(
+    (row) => row.id === pending.player && row.label === pending.label && !!row.targets?.["players." + pending.action],
+  )));
 
   // Banned + whitelist are fetched whenever the game supports them so the
   // summary tiles always have counts; the sections below just toggle the
   // list's visibility, not the fetch.
   const { data: banned, isFetching: bannedFetching, refetch: refetchBanned } = useQuery({
-    queryKey: resourceKey(resourceTarget, "banned", name, ns),
+    queryKey: resourceKey(resourceTarget, "banned", name, ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.banned(name, ns),
     enabled: caps?.unban ?? false,
   });
   const { data: whitelist, isFetching: whitelistFetching, refetch: refetchWhitelist } = useQuery({
-    queryKey: resourceKey(resourceTarget, "whitelist", name, ns, projected),
+    queryKey: resourceKey(resourceTarget, "whitelist", name, ns, projected,access?.availableActions),
     queryFn: async ({ signal }) => {
       const client=resourceClient.withSignal(signal).Players;
       return projected ? client.whitelistEntries(name,ns) : (await client.whitelist(name,ns)).map(value=>({name:value,displayName:value,targets:undefined}));
@@ -104,7 +112,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const readOperators = canReadOperators && !snapshotDenied &&
     (caps?.operators === true || (!data && snapshotError !== null));
   const { data: operatorData, error: operatorsError, isFetching: operatorsFetching, refetch: refetchOperators } = useQuery({
-    queryKey: resourceKey(resourceTarget, "operators", name, ns),
+    queryKey: resourceKey(resourceTarget, "operators", name, ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.operators(name, ns),
     enabled: (query) => readOperators && !(query.state.error instanceof APIError && [401, 403, 404, 501].includes(query.state.error.status)),
     retry: false,
@@ -115,7 +123,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const refreshing = isFetching || bannedFetching || whitelistFetching || operatorsFetching;
   const refreshPlayers = () => {
     void Promise.all([
-      ...(!projected || hasServerAction(access,"players.count",false) || hasServerAction(access,"players.roster",false) ? [refetch()] : []),
+      ...(snapshotAllowed ? [refetch()] : []),
       ...(caps?.unban ? [refetchBanned()] : []),
       ...(caps?.whitelist ? [refetchWhitelist()] : []),
       ...(readOperators ? [refetchOperators()] : []),
@@ -168,11 +176,11 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
       <div className={cn("grid grid-cols-2 gap-3", hasOperators
         ? caps?.whitelist && caps?.unban ? "sm:grid-cols-4" : caps?.whitelist || caps?.unban ? "sm:grid-cols-3" : "sm:grid-cols-2"
         : "sm:grid-cols-3")}>
-        <StatCard
+        {mayCount && <StatCard
           label={intl.formatMessage({ id: "web.routes.tabs.players.online", defaultMessage: "Online", description: "Players tab: stat card label for the number of online players; keep it short" })}
           value={data && data.online >= 0 ? (data.max >= 0 ? intl.formatMessage({ id: "web.routes.tabs.players.online_of_max", defaultMessage: "{online} / {max}", description: "Players: online player count against the server maximum; {online} is the current count, {max} the maximum" }, { online: String(data.online), max: String(data.max) }) : String(data.online)) : intl.formatMessage(PLAYERS_TEXT.empty_value)}
           accent="success"
-        />
+        />}
         {caps?.whitelist && (
           <StatCard label={intl.formatMessage({ id: "web.routes.tabs.players.whitelisted", defaultMessage: "Whitelisted", description: "Players tab: stat card label for the number of whitelisted players; shown only when the game supports a whitelist" })} value={whitelist?.length ?? intl.formatMessage(PLAYERS_TEXT.empty_value)} accent="primary" />
         )}
@@ -185,7 +193,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
       </div>
 
       <header className="flex items-center justify-between">
-        <h2 className="text-sm text-muted">
+        {mayCount && <h2 className="text-sm text-muted">
           {data
             ? data.online < 0
               ? intl.formatMessage({ id: "web.routes.tabs.players.count_unknown", defaultMessage: "Player count unknown", description: "Players: heading when the online player count is unknown" })
@@ -195,7 +203,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
             : snapshotError
               ? intl.formatMessage({ id: "web.routes.tabs.players.unavailable", defaultMessage: "Player information is unavailable.", description: "Players: shown when live player information could not be loaded" })
               : intl.formatMessage({ id: "web.routes.tabs.players.loading", defaultMessage: "Loading…", description: "Players: shown while the player list is loading" })}
-        </h2>
+        </h2>}
         <Button
           isIconOnly
           variant="ghost"
@@ -223,14 +231,14 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
         </div>
       )}
 
-      {noModeration && (
+      {!projected && noModeration && (
         <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.players.player_moderation_isn_t_supported_for", defaultMessage: "Player moderation isn't supported for this game.", description: "Players tab: text shown when this game does not support player moderation such as bans" })}</p>
       )}
 
       <ul className="grid gap-1 md:grid-cols-2 lg:grid-cols-3">
-        {rows.map((r) => (
+        {rows.map((r, index) => (
           <li
-            key={r.id}
+            key={`${r.id}-${index}`}
             className="flex items-center justify-between gap-2 rounded border border-border bg-surface/30 px-3 py-2 font-mono text-sm"
           >
             <div className="flex min-w-0 items-center gap-3">
@@ -277,10 +285,10 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
             )}
           </li>
         ))}
-        {data && rows.length === 0 && <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.players.nobody_online", defaultMessage: "Nobody online.", description: "Players tab: empty-state text in the player list when nobody is online" })}</p>}
+        {mayRoster && data && rows.length === 0 && <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.players.nobody_online", defaultMessage: "Nobody online.", description: "Players tab: empty-state text in the player list when nobody is online" })}</p>}
       </ul>
 
-      {pending && (
+      {pending && pendingVisible && (
         <ConfirmAction
           player={pending.label}
           playerId={pending.player}

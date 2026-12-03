@@ -10,6 +10,47 @@ const observer={id:"observer",name:"Observer",grants:[{action:"server.view"}],re
 const base={...observer,id:"viewer",name:"Viewer"};
 const referee={...observer,id:"referee",name:"Match referee",templateIdentity:"trusted-cs2"};
 
+it("saves an exact field and a named game command after previewing a new reusable role", async () => {
+  const user = userEvent.setup();
+  const saved = vi.fn();
+  const actions = [{id: "settings.general.view", selectorKind: "field"}, {id: "actions.run", selectorKind: "action"}, {id: "power.restart"}];
+  let previewed: unknown;
+  server.use(
+    http.get("/access/roles", () => HttpResponse.json({roles: [base], actions})),
+    http.post("/access/roles/game-lead/preview", async ({request}) => {
+      previewed = await request.json();
+      return HttpResponse.json({preview: "exact-role", impact: {before: null, after: {...observer, id: "game-lead", name: "Game lead"},
+        references: [], targets: [], partial: false, future: false}});
+    }),
+    http.put("/access/roles/game-lead", async ({request}) => { saved(await request.json()); return HttpResponse.json({}); }),
+  );
+  renderWithQuery(<ServerRoleLibrary />);
+  await user.click(await screen.findByRole("button", {name: "Create role"}));
+  await user.type(screen.getByLabelText("Role ID"), "game-lead");
+  await user.type(screen.getByLabelText("Role name"), "Game lead");
+  await user.click(screen.getByLabelText("power.restart"));
+  await user.click(screen.getByLabelText("power.restart"));
+  await user.click(screen.getByLabelText("settings.general.view"));
+  await user.click(screen.getByRole("button", {name: "Add selector"}));
+  await user.type(screen.getByLabelText("Field", {exact: true}), "description");
+  await user.type(screen.getByLabelText("Find an action"), "actions.run");
+  await user.click(screen.getByLabelText("actions.run"));
+  await user.click(screen.getByRole("button", {name: "Add selector"}));
+  await user.type(screen.getByLabelText("Game action ID"), "pause");
+  await user.type(screen.getByLabelText("Template identity"), "cs2");
+  await user.type(screen.getByLabelText("Definition"), "definition-7");
+  await user.click(screen.getByRole("button", {name: "Preview impact"}));
+  await screen.findByRole("button", {name: "Confirm change"});
+  const body = {operation: "create", name: "Game lead", grants: [
+    {action: "settings.general.view", selectors: [{field: "description"}]},
+    {action: "actions.run", selectors: [{actionId: "pause", template: "cs2", definition: "definition-7"}]},
+  ]};
+  expect(previewed).toEqual(body);
+  expect(saved).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", {name: "Confirm change"}));
+  await waitFor(() => expect(saved).toHaveBeenCalledWith({...body, preview: "exact-role"}));
+});
+
 it("distinguishes permanent and template-managed roles while previewing retirement of a live custom role", async()=>{
   const user=userEvent.setup(),save=vi.fn();
   let retired=false;

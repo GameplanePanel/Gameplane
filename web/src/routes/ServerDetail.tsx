@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { createResourceClient, type LifecycleVerb } from "@/lib/endpoints";
 import { useGameCodes } from "@/lib/useGameCodes";
+import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { fileRequest } from "./tabs/fileActionPreview";
 import { resolveConsoleMode, serverHasMods, serverHasModpacks } from "@/lib/capabilities";
 import { getServerTemplate } from "@/lib/serverTemplate";
 import { useMe } from "@/lib/auth";
@@ -159,12 +161,17 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
 
   const templateName = gs?.spec.templateRef.name;
   const { data: tmpl } = useQuery({
-    queryKey: resourceKey(target, "template", templateName),
-    queryFn: ({ signal }) => getServerTemplate(client.withSignal(signal), name, ns, templateName as string),
+    queryKey: resourceKey(target, "template", templateName, access?.availableActions),
+    queryFn: ({ signal }) => access?.availableActions !== undefined
+      ? client.withSignal(signal).Servers.effectiveTemplate(name, ns)
+      : getServerTemplate(client.withSignal(signal), name, ns, templateName as string),
     enabled: !!templateName,
   });
 
-  const { gameCodes } = useGameCodes(clusterId);
+  const catalogVisible = access?.availableActions === undefined || resourceCan(access.permissions ?? [], "templates:read");
+  const { gameCodes } = useGameCodes(clusterId, catalogVisible);
+  const directFile = file && !file.endsWith("/") && hasServerAction(access, "files.read", false) ? file : undefined;
+  const directFileAccess = useServerActionDecisions(target, directFile ? { read: fileRequest("read", directFile, "file") } : {});
 
   const act = useMutation({
     mutationFn: (verb: LifecycleVerb) => Servers.lifecycle(name, verb, ns, clusterId),
@@ -226,13 +233,13 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   // after it failed, permissions are unknown: keep the tab reachable so the
   // widget can show its checking / identity-unavailable (retry) state, with
   // the capture controls still closed.
-  const captureTabVisible = !me || ["captures:manage", "captures:server:read", "captures:node:read"].some((key) => resourceCan(access?.permissions ?? [], key));
+  const captureTabVisible = !me || (access?.capture?.read ?? resourceCan(access?.permissions ?? [], "captures:manage"));
   const visibleTabs = tabs.filter((t) => {
     if (t.key === "console") return consoleAvailable;
     if (t.key === "events") return can("events.view");
     if (t.key === "logs") return can("logs.live") || can("logs.history");
-    if (t.key === "files") return can("files.list");
-    if (t.key === "players") return can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
+    if (t.key === "files") return can("files.list") || (!!directFile && directFileAccess("read"));
+    if (t.key === "players") return can("players.count") || can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
     if (t.key === "backups") return can("backups.view") || can("restores.view") || can("schedules.view");
     if (t.key === "mods") return modsAvailable && (can("content.view") || can("content.browse"));
     if (t.key === "modpacks") return modpacksAvailable && can("content.view");
@@ -257,7 +264,8 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   if (!autoTabApplied && gs) {
     setAutoTabApplied(true);
     const st = gs.status;
-    if (can("logs.live") && (st?.phase === "Pending" || st?.phase === "Starting") && !st.startedAt) {
+    if (!openMembers && file === undefined && requestedTab === "overview" && can("logs.live") &&
+      (st?.phase === "Pending" || st?.phase === "Starting") && !st.startedAt) {
       setTab("logs");
     }
   }
@@ -270,7 +278,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
             <GameIcon
               game={gs?.spec.templateRef.name}
               icon={tmpl?.spec.icon}
-              code={gameCodes.get(gs?.spec.templateRef.name ?? "")}
+              code={catalogVisible ? gameCodes.get(gs?.spec.templateRef.name ?? "") : undefined}
               accentColor={tmpl?.spec.accentColor}
               size="lg"
             />
@@ -389,7 +397,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
               name={name}
               tmpl={tmpl}
               ns={ns}
-              onViewAllEvents={() => setTab("events")}
+              onViewAllEvents={can("events.view") ? () => setTab("events") : undefined}
               onOpenConsole={consoleAvailable ? () => setTab("console") : undefined}
             />
           )}

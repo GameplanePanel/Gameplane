@@ -126,6 +126,10 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				}
 				return
 			}
+			if expected := r.Header.Values("X-Gameplane-Server-UID"); len(expected) != 0 && (len(expected) != 1 || expected[0] != server.Target.UID) {
+				http.Error(w, "server identity changed", http.StatusConflict)
+				return
+			}
 			ops, dispatch := serverRoute(r, name)
 			permitted := func(s access.Snapshot, srv access.Server, check context.Context) bool {
 				g := srv.Gates(check)
@@ -267,7 +271,7 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 	if tail == "/access/members" || strings.HasPrefix(tail, "/access/members/") {
 		return []access.Request{{Action: "members.view", Operation: access.Projection("members.view")}}, "typed"
 	}
-	if tail == "/access" || strings.HasPrefix(tail, "/access/") || strings.HasPrefix(tail, "/settings/") {
+	if (method == "GET" && tail == "/template") || tail == "/access" || strings.HasPrefix(tail, "/access/") || strings.HasPrefix(tail, "/settings/") {
 		return nil, "typed"
 	}
 	op := sa.Operation{Transport: "HTTP", Name: method + " /servers/{name}" + tail}
@@ -325,7 +329,7 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 	case strings.HasPrefix(tail, "/files/"):
 		return nil, "fleet"
 	case method == "GET" && tail == "/capabilities":
-		return nil, "fleet"
+		return nil, "typed"
 	}
 	return nil, "deny"
 }

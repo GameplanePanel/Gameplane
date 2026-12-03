@@ -41,7 +41,9 @@ func contribution(role *workloadRole, uid, duty, view string) credentialGrant {
 	}
 	broad := slices.Contains(role.Permissions, "cluster:manage")
 	applies := func(key string) bool {
-		if uid=="" && (rbac.RegistrationSelectionKey(key) || !broad) { return false }
+		if uid == "" && (rbac.RegistrationSelectionKey(key) || !broad) {
+			return false
+		}
 		if broad {
 			return true
 		}
@@ -91,7 +93,9 @@ func (h *roleHandler) issuanceScope(ctx context.Context, needed bool) (scope.Wor
 	}
 	// An external management plane has no local workload on which to issue a join token or certificate.
 	// Its historical cluster-management role can still issue SFTP tokens for registered remote workloads.
-	if registry,ok:=h.clusters.(*kube.Registry); ok && registry.Management().IsStandalone() { return scope.WorkloadIdentity{Cluster:local,Namespace:"*"},nil }
+	if registry, ok := h.clusters.(*kube.Registry); ok && registry.Management().IsStandalone() {
+		return scope.WorkloadIdentity{Cluster: local, Namespace: "*"}, nil
+	}
 	return resolver.ResolveWorkloadScope(ctx, local, "*")
 }
 

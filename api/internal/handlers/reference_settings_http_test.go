@@ -103,6 +103,16 @@ func TestReferencePalworldSettingsAndPortMappingsThroughHTTP(t *testing.T) {
 	call("PUT", "game", map[string]any{"PLAYERS": "18", "SERVER_PASSWORD": "new"}, 403)
 	call("PUT", "game", map[string]any{"PLAYERS": "invalid"}, 403)
 	call("PUT", "game", map[string]any{"PLAYERS": "18"}, 200)
+	var fields sectionData
+	if err := json.Unmarshal([]byte(call("GET", "game?expectedUid=world-uid", nil, 200)), &fields); err != nil ||
+		len(fields.Controls) != 1 || !fields.Controls["PLAYERS"].Editable || fields.Controls["PLAYERS"].Kind != "numeric-string" {
+		t.Fatal("incorrect scoped field controls", fields.Controls, err)
+	}
+	call("GET", "game?expectedUid=replacement", nil, 404)
+	assign(grant("settings.game.view", "PLAYERS"))
+	if err := json.Unmarshal([]byte(call("GET", "game", nil, 200)), &fields); err != nil || fields.Controls["PLAYERS"].Editable {
+		t.Fatal("read-only field was editable", fields.Controls, err)
+	}
 	live, err := resource.Get(t.Context(), "world", metav1.GetOptions{})
 	if err != nil || strAt(live, "spec", "config", "PLAYERS") != "18" || strAt(live, "spec", "config", "SERVER_PASSWORD") != "secret-value" {
 		t.Fatal("game field write escaped selection", err)

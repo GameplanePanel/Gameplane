@@ -163,9 +163,18 @@ func (s Snapshot) reviewedCommand(sel sa.Selector) bool {
 // MetricIDs returns the finite declared selectors. Each readout must be
 // authorized before returning its display label, value or unit.
 func (s Server) MetricIDs() []string {
+	return s.capabilityIDs("capabilities", "status", "metrics")
+}
+
+// CommandIDs lists the module's candidate action IDs for permission checks.
+func (s Server) CommandIDs() []string {
+	return s.capabilityIDs("capabilities", "actions")
+}
+
+func (s Server) capabilityIDs(path ...string) []string {
 	var ids []string
-	metrics, _, _ := unstructured.NestedSlice(s.templateSpec, "capabilities", "status", "metrics")
-	for _, m := range metrics {
+	rows, _, _ := unstructured.NestedSlice(s.templateSpec, path...)
+	for _, m := range rows {
 		row, _ := m.(map[string]any)
 		id, _ := row["id"].(string)
 		if id != "" && !slices.Contains(ids, id) {

@@ -29,7 +29,7 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { describeStorageProvisioned, formatBytes, cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/media";
 import type { GameServer, GameServerPhase, GameTemplate } from "@/types";
-import { Servers, type LifecycleVerb } from "@/lib/endpoints";
+import { createResourceClient, type LifecycleVerb } from "@/lib/endpoints";
 import { countByState } from "@/lib/servers";
 import { connectionAddress } from "@/lib/connectionAddress";
 import { useFleetLocation, Fleet, inventoryTotals, playerCoverage, templateKey, useFleetGameCodes, located, resourceTarget, targetKey, targetLabel, targetSearch, useFleetPlacements, useFleetServerSelection, useFleetServers, type FleetTarget, type Located } from "@/lib/fleet";
@@ -74,7 +74,7 @@ export function ServersPage() {
   const { gameCodes, byName, templatesByCluster } = useFleetGameCodes(fleet?.items);
   const act = useMutation({
     mutationFn: (args: { target: FleetTarget; verb: LifecycleVerb }) =>
-      Servers.lifecycle(args.target.name, args.verb, args.target.namespace, args.target.cluster),
+      createResourceClient(args.target).Servers.lifecycle(args.target.name, args.verb),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["fleet", "servers"] }),
   });
 
@@ -552,7 +552,7 @@ function ServerLifecycleActions({
       {asleep ? (
         <ActionButton
           title={intl.formatMessage({ id: "web.routes.servers.wake", defaultMessage: "Wake", description: "Servers: tooltip of the icon button that wakes a sleeping server; keep it short" })}
-          disabled={pending || !gs.fleetAccess?.canControl}
+          disabled={pending || !(gs.fleetAccess?.power?.includes("wake") ?? gs.fleetAccess?.canControl)}
           tone="start"
           onClick={() => onAct({ target: gs.fleetTarget, verb: "wake" })}
         >
@@ -562,7 +562,7 @@ function ServerLifecycleActions({
         <ActionButton
           title={intl.formatMessage({ id: "web.routes.servers.start", defaultMessage: "Start", description: "Servers: tooltip of the icon button that starts a stopped server; keep it short" })}
           tone="start"
-          disabled={pending || !gs.fleetAccess?.canControl || phase === "Running" || phase === "Starting"}
+          disabled={pending || !(gs.fleetAccess?.power?.includes("start") ?? gs.fleetAccess?.canControl) || phase === "Running" || phase === "Starting"}
           onClick={() => onAct({ target: gs.fleetTarget, verb: "start" })}
         >
           <Play className="h-4 w-4" />
@@ -574,7 +574,7 @@ function ServerLifecycleActions({
         // action there — it patches spec.suspend=true, which the operator
         // honors immediately, distinct from an idle sleep a wake window
         // would otherwise resurrect.
-        disabled={pending || !gs.fleetAccess?.canControl || (!asleep && (phase === "Stopped" || phase === "Suspended"))}
+        disabled={pending || !(gs.fleetAccess?.power?.includes("stop") ?? gs.fleetAccess?.canControl) || (!asleep && (phase === "Stopped" || phase === "Suspended"))}
         tone="stop"
         onClick={() => onAct({ target: gs.fleetTarget, verb: "stop" })}
       >
@@ -582,7 +582,7 @@ function ServerLifecycleActions({
       </ActionButton>
       <ActionButton
         title={intl.formatMessage({ id: "web.routes.servers.restart", defaultMessage: "Restart", description: "Servers: tooltip of the icon button that restarts a server; keep it short" })}
-        disabled={pending || !gs.fleetAccess?.canControl}
+        disabled={pending || !(gs.fleetAccess?.power?.includes("restart") ?? gs.fleetAccess?.canControl)}
         onClick={() => onAct({ target: gs.fleetTarget, verb: "restart" })}
       >
         <RotateCw className="h-4 w-4" />

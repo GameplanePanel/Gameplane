@@ -30,6 +30,7 @@ export function ModpackConfirmDialog({
   backupAvailable,
   backupDestination,
   pending,
+  canConfirm = true,
   error,
   serverVersionChange,
   onConfirm,
@@ -46,6 +47,7 @@ export function ModpackConfirmDialog({
   // Name of the backup destination the backup goes to, when known.
   backupDestination?: string;
   pending: boolean;
+  canConfirm?: boolean;
   error?: string;
   // Set when the picked pack version makes the server switch its version:
   // from is the server's current version name, to the one it switches to.
@@ -211,7 +213,7 @@ export function ModpackConfirmDialog({
               <Button variant="outline" isDisabled={pending} onPress={() => onOpenChange(false)}>
                 {intl.formatMessage({ id: "web.components.modpack_confirm_dialog.cancel", defaultMessage: "Cancel", description: "Modpack confirm dialog: button that closes the dialog without changing the modpack" })}
               </Button>
-              <Button variant={isRemove ? "danger" : "primary"} isDisabled={pending} onPress={() => onConfirm({ backupFirst })}>
+              <Button variant={isRemove ? "danger" : "primary"} isDisabled={pending || !canConfirm} onPress={() => onConfirm({ backupFirst })}>
                 {primaryLabel}
               </Button>
             </ModalFooter>

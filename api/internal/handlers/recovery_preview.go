@@ -158,6 +158,7 @@ func previewRecoveryChange(r *http.Request, b access.Binding, rq access.Request,
 		before, _, _ = unstructured.NestedMap(live.Object, "spec")
 	}
 	if kind == "schedules" {
+		preserveScheduleInputs(&job, live)
 		after, _, _ := unstructured.NestedMap(job.Object, "spec")
 		changes, ok := access.ScheduleChanges(before, after)
 		if !ok || !slices.Contains(changes, rq.Action) {

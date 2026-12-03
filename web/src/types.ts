@@ -588,6 +588,7 @@ export type CapturePhase = "Pending" | "Running" | "Completed" | "Failed" | "Exp
 // capture has completed. startedAt/completedAt are "" (not null) until set
 // — the API's formatOptionalTime never emits null.
 export interface NetworkCapture {
+  controls?: { stop: boolean; download: boolean; delete: boolean };
   captureId: string;
   phase: CapturePhase;
   serverName: string;
@@ -818,6 +819,7 @@ export interface Backup {
     startTime?: string;
     completionTime?: string;
     snapshotID?: string;
+    snapshotReady?: boolean;
     size?: string;
     bytesAdded?: string;
     // Bytes of server data at capture; absent = unknown (spec 042).
@@ -899,6 +901,7 @@ export interface RestoreUploadStatus {
 
 export interface Restore {
   metadata: ObjectMeta;
+  accessTarget?: { name: string; uid: string };
   // Exactly one of backupRef and upload is set.
   spec: {
     backupRef?: { name: string };

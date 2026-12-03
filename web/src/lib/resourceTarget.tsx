@@ -11,6 +11,7 @@ export interface ResourceTarget extends ResourceScope {
 }
 
 export interface ServerAccess {
+  capture?: { read: boolean; enabled?: boolean; enable: boolean; disable: boolean; start: boolean };
   availableActions?: string[];
   fullSettings?: boolean;
   canViewMembers?: boolean;
@@ -78,14 +79,16 @@ export function useResourceTarget(fallback: { name: string; namespace?: string }
   return useMemo(() => Object.freeze({ cluster, namespace, name, uid }), [cluster, namespace, name, uid]);
 }
 
-export function useResourceClient(explicit?: ResourceScope): ResourceClient {
+export function useResourceClient(explicit?: ResourceScope & Partial<ResourceTarget>): ResourceClient {
   const context = useContext(ResourceContext);
   const cluster = explicit?.cluster;
   const namespace = explicit?.namespace;
+  const name = explicit?.name;
+  const uid = explicit?.uid;
   const client = context?.client;
   return useMemo(
-    () => cluster !== undefined ? endpoints.createResourceClient({ cluster, namespace }) : client ?? endpoints.createResourceClient({ cluster: "local" }),
-    [cluster, namespace, client],
+    () => cluster !== undefined ? endpoints.createResourceClient({ cluster, namespace, name, uid }) : client ?? endpoints.createResourceClient({ cluster: "local" }),
+    [cluster, namespace, name, uid, client],
   );
 }
 

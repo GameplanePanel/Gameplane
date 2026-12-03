@@ -590,7 +590,7 @@ function RestoresTabPanel({ location, onLocationChange, locations }: LocationFil
       if (server && !matchesServer(r, server, serversList.items)) return false;
       if (phase && r.status?.phase !== phase) return false;
       if (q) {
-        const hay = `${r.metadata.name} ${r.spec.serverRef.name} ${restoreSourceName(r)}`.toLowerCase();
+        const hay = `${r.metadata.name} ${r.spec?.serverRef?.name ?? ""} ${restoreSourceName(r)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -645,7 +645,7 @@ function RestoresTabPanel({ location, onLocationChange, locations }: LocationFil
                     <Table.Cell>
                       <span className="font-mono text-xs">{restoreSourceName(r)}</span>
                     </Table.Cell>
-                    <Table.Cell>{r.spec.serverRef.name}</Table.Cell>
+                    <Table.Cell>{r.spec?.serverRef?.name}</Table.Cell>
                     <Table.Cell>
                       <PhaseChip phase={r.status?.phase} />
                     </Table.Cell>

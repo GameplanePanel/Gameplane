@@ -92,13 +92,18 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	MountServerSettings(r, reg, nil)
 	MountLifecycle(r, reg)
 	MountFleet(r, reg, store)
+	MountCapture(r, reg, audit.New(store), CaptureConfig{FeatureEnabled: true}, "", "", "")
+	MountServerCapabilities(r, reg, nil, CaptureConfig{FeatureEnabled: true})
 	MountNamespaces(r, reg)
 	MountOwnership(r, reg, store)
-	call := func(method, path, body string, want int) string {
+	call := func(method, path, body string, want int, expectedUID ...string) string {
 		t.Helper()
 		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
 		req.Header.Set("X-Gameplane-CSRF", csrf)
+		for _, id := range expectedUID {
+			req.Header.Add("X-Gameplane-Server-UID", id)
+		}
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		if w.Code != want {
@@ -106,7 +111,58 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	call("POST", "/servers/survival:restart", "", 202)
+	call("POST", "/servers/survival:restart", "", 409, "previous-uid")
+	call("POST", "/servers/production:restart", "", 404, "previous-uid")
+	if got, err := k.GetServer(ctx, ns, "survival"); err != nil || got.GetAnnotations()[restartRequestedAnnotation] != "" {
+		t.Fatalf("stale dashboard restart changed the server: %v", err)
+	}
+	call("POST", "/servers/survival:restart", "", 202, "uid-survival")
+	call("GET", "/servers/survival/capabilities", "", 200)
+	call("GET", "/servers/production/capabilities", "", 404)
+	controls := call("GET", "/servers/staging/access", "", 200)
+	if !strings.Contains(controls, `"settings.networking.view"`) || strings.Contains(controls, `"power.restart"`) || strings.Contains(controls, `"fullSettings":true`) {
+		t.Fatalf("wrong dashboard controls for Staging: %s", controls)
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, 39, "local", "assigned-only"); err != nil {
+		t.Fatal(err)
+	}
+	exec("INSERT INTO role_permissions(role_name, permission) VALUES ('assigned-only','captures:server:read')")
+	if _, err := k.Typed.CoreV1().Pods(ns).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "staging-0", Namespace: ns}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct{ name, backend, owner string }{
+		{"server-cap", "server", "uid-staging"}, {"node-cap", "node", "uid-staging"}, {"old-cap", "server", "old-uid"},
+	} {
+		nc := newCompletedNetworkCapture(t, item.name, "staging", time.Minute, 3600)
+		nc.SetUID(types.UID(item.name))
+		nc.SetAnnotations(map[string]string{kube.CaptureBackendAnnotation: item.backend})
+		nc.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "staging", UID: types.UID(item.owner)}})
+		if err := unstructured.SetNestedField(nc.Object, "host 192.0.2.39", "spec", "filter"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := k.Dynamic.Resource(kube.GVRNetworkCapture).Namespace(ns).Create(ctx, nc, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var projectedCapture struct{ Capture captureControls }
+	if data := call("GET", "/servers/staging/access", "", 200); json.Unmarshal([]byte(data), &projectedCapture) != nil || !projectedCapture.Capture.Read || projectedCapture.Capture.Enabled == nil || projectedCapture.Capture.Enable || projectedCapture.Capture.Start {
+		t.Fatalf("capture metadata reader controls: %s", data)
+	}
+	history := call("GET", "/servers/staging:captures", "", 200)
+	var captures captureListResp
+	if json.Unmarshal([]byte(history), &captures) != nil || captures.Total != 1 || len(captures.Captures) != 1 || captures.Captures[0].CaptureID != "server-cap" || captures.Captures[0].Controls == nil || *captures.Captures[0].Controls != (captureItemControls{}) || strings.Contains(history, "192.0.2.39") {
+		t.Fatalf("capture history disagreed with read-only controls: %s", history)
+	}
+	call("GET", "/servers/staging:capture-file?id=server-cap", "", 403)
+	call("GET", "/servers/staging:capture?id=node-cap", "", 404)
+	exec("INSERT INTO role_permissions(role_name, permission) VALUES ('assigned-only','captures:server:delete')")
+	history = call("GET", "/servers/staging:captures", "", 200)
+	if json.Unmarshal([]byte(history), &captures) != nil || len(captures.Captures) != 1 || captures.Captures[0].Controls == nil || *captures.Captures[0].Controls != (captureItemControls{Delete: true}) {
+		t.Fatalf("independent delete control not refreshed: %s", history)
+	}
+	call("DELETE", "/servers/staging:capture?id=node-cap", "", 404)
+	call("DELETE", "/servers/staging:capture?id=old-cap", "", 404)
+	call("DELETE", "/servers/staging:capture?id=server-cap", "", 200)
 	call("GET", "/servers/survival/activity", "", 403)
 	exec("DELETE FROM server_access_member_roles WHERE user_id=39 AND server_uid='uid-survival'")
 	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='survival'", `[{"action":"activity.view"},{"action":"server.view"}]`)
@@ -195,12 +251,13 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	schedule := fleetObject("BackupSchedule", ns, "nightly", "schedule-uid")
 	schedule.SetResourceVersion("18")
 	schedule.SetAnnotations(map[string]string{access.RecoveryServerUID: "uid-staging"})
-	schedule.Object["spec"] = map[string]any{"schedule": "0 2 * * *", "strategy": "volume-snapshot", "suspend": true, "serverRef": map[string]any{"name": "staging"}}
+	schedule.Object["spec"] = map[string]any{"schedule": "0 2 * * *", "strategy": "volume-snapshot", "volumeSnapshotClassName": "retained-class", "suspend": true, "serverRef": map[string]any{"name": "staging"}}
 	if _, err := k.Dynamic.Resource(kube.GVRs["schedules"]).Namespace(ns).Create(ctx, schedule, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	scheduleBody := func(cron string) string {
 		next := schedule.DeepCopy()
+		unstructured.RemoveNestedField(next.Object, "spec", "volumeSnapshotClassName")
 		_ = unstructured.SetNestedField(next.Object, false, "spec", "suspend")
 		_ = unstructured.SetNestedField(next.Object, cron, "spec", "schedule")
 		data, err := json.Marshal(next.Object)
@@ -229,6 +286,10 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	call("GET", "/schedules/nightly", "", 200)
 	call("PUT", "/schedules/nightly", scheduleBody("0 3 * * *"), 403)
 	call("PUT", "/schedules/nightly", scheduleBody("0 2 * * *"), 200)
+	savedSchedule, err := k.Dynamic.Resource(kube.GVRs["schedules"]).Namespace(ns).Get(ctx, "nightly", metav1.GetOptions{})
+	if err != nil || strAt(savedSchedule, "spec", "volumeSnapshotClassName") != "retained-class" {
+		t.Fatalf("resume changed the undisclosed snapshot class: %v, %v", savedSchedule, err)
+	}
 	exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors) VALUES('schedule',39,'local','cluster-live',?,'ns-live','staging','uid-staging','schedules.view','[]')`, ns)
 	call("GET", "/schedules/nightly", "", 404)
 	if entries := call("GET", "/fleet/schedules", "", 200); strings.Contains(entries, "nightly") {

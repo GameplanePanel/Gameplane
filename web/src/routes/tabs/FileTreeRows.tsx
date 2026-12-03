@@ -1,4 +1,6 @@
 import { useState } from "react";
+import {useServerActionDecisions, type ActionRequest} from "@/lib/useServerActionDecisions";
+import {fileRequest} from "./fileActionPreview";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, File, Folder, Trash2 } from "lucide-react";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
@@ -18,10 +20,17 @@ interface TreeProps {
 }
 
 export function FileTreeRows({ entries, ...tree }: TreeProps & {entries: FileEntry[]}) {
-  return entries.map((entry) => <FileRow key={entry.path} entry={entry} {...tree} />);
+  const requests:Record<string,ActionRequest>={};
+  for(const e of entries) {
+    requests["open"+e.path]=fileRequest(e.dir?"list":"read", e.path,e.dir?"directory":"file");
+    if(e.dir) requests["delete"+e.path]=fileRequest("delete",e.path,"directory");
+  }
+  const allow=useServerActionDecisions(tree.target,requests);
+  return entries.map((entry) => <FileRow key={entry.path} entry={entry} {...tree}
+    mayOpen={allow("open"+entry.path,true)} mayDelete={allow("delete"+entry.path,tree.canControl)} />);
 }
 
-function FileRow({ entry, ...tree }: TreeProps & {entry: FileEntry}) {
+function FileRow({ entry, mayOpen, mayDelete, ...tree }: TreeProps & {entry: FileEntry;mayOpen:boolean;mayDelete:boolean}) {
   const intl = useOptionalIntl();
   const [expanded, setExpanded] = useState(false);
   const selected = tree.checked.some((item) => item.path === entry.path);
@@ -33,20 +42,20 @@ function FileRow({ entry, ...tree }: TreeProps & {entry: FileEntry}) {
       <input type="checkbox" checked={selected} disabled={!selected && tree.checked.length >= 256}
         aria-label={intl.formatMessage({ id: "web.routes.tabs.files.select_path", defaultMessage: "Select {path}", description: "Select a path for file actions." }, {path: entry.path})}
         onChange={() => tree.onToggle(entry)} />
-      {entry.dir && <button type="button" aria-label={title} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {entry.dir && <button type="button" aria-label={title} disabled={!mayOpen} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <ChevronRight className={cn("h-3 w-3", expanded && "rotate-90")} />
       </button>}
-      <button type="button" onClick={() => tree.onOpen(entry)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+      <button type="button" disabled={!mayOpen} onClick={() => tree.onOpen(entry)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
         {entry.dir ? <Folder className="h-3 w-3 shrink-0" /> : <File className="h-3 w-3 shrink-0" />}
         <span className="truncate" title={entry.name}>{entry.name}</span>
       </button>
-      {entry.dir ? <button type="button" disabled={!tree.canControl} onClick={() => tree.onDelete(entry)}
+      {entry.dir ? <button type="button" disabled={!mayDelete} onClick={() => tree.onDelete(entry)}
         className="p-1 text-danger md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
         aria-label={intl.formatMessage({ id: "web.routes.tabs.files.delete_entry_aria", defaultMessage: "Delete {name}", description: "Files: aria-label of the delete button on a file or folder row; {name} is the file or folder name" }, {name:entry.name})}>
         <Trash2 className="h-3 w-3" />
       </button> : <span className="ml-auto text-xs text-default-500">{formatBytes(entry.size)}</span>}
     </div>
-    {expanded && entry.dir && <FolderChildren entry={entry} {...tree} />}
+    {expanded && mayOpen && entry.dir && <FolderChildren entry={entry} {...tree} />}
   </li>;
 }
 

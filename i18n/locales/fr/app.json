@@ -1319,6 +1319,10 @@
     "defaultMessage": "Portée du chemin",
     "description": "Choose exact path or subtree"
   },
+  "web.access.pause_schedule": {
+    "defaultMessage": "Suspendre la planification",
+    "description": "Pause future runs of this backup schedule"
+  },
   "web.access.person": {
     "defaultMessage": "Accès",
     "description": "View a person's three layers of access"
@@ -1370,6 +1374,10 @@
   "web.access.reset_review": {
     "defaultMessage": "Examiner les accès retirés pendant la mise à niveau",
     "description": "Breaking access reset review banner for primary administrators"
+  },
+  "web.access.resume_schedule": {
+    "defaultMessage": "Reprendre la planification",
+    "description": "Resume future runs of this backup schedule"
   },
   "web.access.retains_owner": {
     "defaultMessage": "Le propriétaire conserve le serveur.",
@@ -9208,8 +9216,8 @@
     "description": "Network capture: link at the bottom of the capture section that opens the capture documentation"
   },
   "web.routes.tabs.settings.network_capture.network_packet_capture_requires_admin": {
-    "defaultMessage": "La capture de paquets réseau nécessite un accès administrateur. Les captures contiennent des données réelles des joueurs (adresses IP, chat, identifiants) et ne sont pas anonymisées.",
-    "description": "Network capture: warning under the capture status saying packet capture needs admin access and captures hold real player data that is not redacted"
+    "defaultMessage": "Le téléchargement d’une capture expose le trafic brut des joueurs, y compris leurs adresses IP, leurs messages et leurs identifiants. Il nécessite une autorisation de téléchargement pour le type de capture concerné.",
+    "description": "Network capture: explains the sensitivity of raw player traffic and the independent download permission"
   },
   "web.routes.tabs.settings.network_capture.records_raw_network_protocol_traffic": {
     "defaultMessage": "Enregistre le trafic brut du protocole réseau depuis un conteneur sidecar, pour téléchargement et analyse ultérieurs.",
@@ -9738,6 +9746,38 @@
   "web.routes.tabs.settings.saving": {
     "defaultMessage": "Enregistrement…",
     "description": "Settings: label of the save button while the save is running"
+  },
+  "web.routes.tabs.settings.scoped.configured": {
+    "defaultMessage": "Configuré",
+    "description": "Server tunnel credential is present."
+  },
+  "web.routes.tabs.settings.scoped.conflict": {
+    "defaultMessage": "Ce serveur a changé. Abandonnez vos modifications pour charger ses paramètres actuels.",
+    "description": "Server settings: the displayed server UID or resource version no longer matches."
+  },
+  "web.routes.tabs.settings.scoped.denied": {
+    "defaultMessage": "Cette modification est indisponible pour le serveur sélectionné.",
+    "description": "A server field or the operation required by the proposed value is unavailable."
+  },
+  "web.routes.tabs.settings.scoped.image": {
+    "defaultMessage": "Utiliser la valeur de l’image",
+    "description": "Security setting: select the container image's default user or group."
+  },
+  "web.routes.tabs.settings.scoped.inherit": {
+    "defaultMessage": "Utiliser la valeur par défaut",
+    "description": "Server setting: remove the field override and use the configured default."
+  },
+  "web.routes.tabs.settings.scoped.provider": {
+    "defaultMessage": "Fournisseur",
+    "description": "Tunnel provider for a credential replacement."
+  },
+  "web.routes.tabs.settings.scoped.status": {
+    "defaultMessage": "Souhaité : {desired} · Appliqué : {applied}",
+    "description": "Security setting: desired and current applied values for this field only."
+  },
+  "web.routes.tabs.settings.scoped.unconfigured": {
+    "defaultMessage": "Non configuré",
+    "description": "Server tunnel credential is absent."
   },
   "web.routes.tabs.settings.section_danger_zone": {
     "defaultMessage": "Zone dangereuse",

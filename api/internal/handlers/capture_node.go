@@ -9,6 +9,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,6 +47,10 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 	}
 	if gs.GetDeletionTimestamp() != nil {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("server is terminating"))
+		return
+	}
+	if rbac.ValidateServerIdentity(req.Context(), scope.RequestedCluster(req), ns, name, string(gs.GetUID())) != nil {
+		http.NotFound(w, req)
 		return
 	}
 	reason := "node_diagnostics_opt_out"

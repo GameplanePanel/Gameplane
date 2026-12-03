@@ -648,12 +648,11 @@ installed until cleanup finishes. Disabling the deployment option deletes the
 diagnostics namespace and retained files. No games-namespace or RuntimeClass
 exemption is used.
 
-**Data sensitivity**: Captures contain binary game protocols, player IP addresses,
-and may include sensitive data like in-game chat or credentials. An admin with
-`captures:manage` permission can start a capture and read all traffic reaching
-that pod, including other players' packets. This access is admin-only and fully
-audited (every capture operation is logged). Default capture retention is 24 hours,
-reducing the exposure window for captured data.
+Captures contain player IP addresses and may contain chat or credentials. Exporting
+packet contents requires download and read permission on the capture's actual
+server or node backend. Collection, stopping and deletion have separate duties.
+The capture history exposes metadata to authorized readers and redacts packet
+filters in their granular view. The default retention window is 24 hours.
 
 ### Server security overrides
 

@@ -377,6 +377,7 @@ components:
       type: "object"
       required: ["requests"]
       properties:
+        expectedUid: { type: "string", description: "Immutable UID of the server displayed when the controls were loaded." }
         requests:
           type: "array"
           minItems: 1
@@ -388,7 +389,7 @@ components:
               action: { type: "string" }
               selector: { "$ref": "#/components/schemas/AccessSelector" }
               operation: { "$ref": "#/components/schemas/ServerOperation" }
-              value: { description: "Proposed setting value, or complete proposed recovery object for create and update operations." }
+              value: { description: "Proposed setting value or complete recovery object. For a file intent supply file, directory, new or browse-targets along with the exact path selector. The worker checks the actual entry and all touched paths during execution." }
               resource:
                 type: "object"
                 description: "For recovery actions, identify the existing Backup, Restore or Schedule. Archive confirmation also takes the reviewed generation and any required top-folder choice. Staging uses the server in the URL."
@@ -1240,7 +1241,35 @@ paths:
           description: "Capabilities of the caller on the live UID"
           content:
             "application/json":
-              schema: { type: "object", additionalProperties: true }
+              schema:
+                type: "object"
+                properties:
+                  target:
+                    type: "object"
+                    required: ["cluster","namespace","name","uid"]
+                    properties:
+                      cluster: { type: "string" }
+                      namespace: { type: "string" }
+                      name: { type: "string" }
+                      uid: { type: "string" }
+                  availableActions:
+                    description: "Navigation and immediate operations available on this UID. Value, path and child-specific requests are evaluated with their exact inputs."
+                    type: "array"
+                    items: { type: "string" }
+                  fullSettings: { type: "boolean", description: "The complete settings representation is available for this caller." }
+                  power: { type: "array", items: { type: "string", enum: ["start", "stop", "restart", "wake"] } }
+                  capture:
+                    type: "object"
+                    description: "Capture duties on the current workload backend. Each visible history item supplies its own controls."
+                    required: ["read", "enable", "disable", "start"]
+                    properties:
+                      read: { type: "boolean" }
+                      enabled: { type: "boolean", description: "Current opt-in state when visible." }
+                      enable: { type: "boolean" }
+                      disable: { type: "boolean" }
+                      start: { type: "boolean" }
+                  permissions: { type: "array", items: { type: "string" } }
+                additionalProperties: true
         "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/access/members':
     parameters:
@@ -2634,9 +2663,12 @@ paths:
           description: OK
   '/servers/{name}/template':
     get:
+      summary: Read the effective template for this server
       responses:
         '200':
-          description: OK
+          description: "Catalog readers receive the effective template. A server reader receives display metadata for authorized actions, metrics and content controls."
+        '404':
+          description: "The server is hidden or the effective template is unavailable."
   '/servers/{name}:capture':
     delete:
       responses:

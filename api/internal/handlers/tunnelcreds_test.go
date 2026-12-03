@@ -135,6 +135,30 @@ func TestTunnelCreds_PutFrp(t *testing.T) {
 	}
 }
 
+func TestTunnelCredentialChangesPinTheDisplayedServer(t *testing.T) {
+	gs := newGameServer(scope.DefaultNamespace, "test-server")
+	gs.SetResourceVersion("7")
+	k := fakeKubeClient(gs)
+	router := newTunnelCredsRouter(k)
+	path := "/servers/test-server:tunnel-credentials"
+	body := putReq{Provider: "frp", Values: map[string]string{"token": "reviewed"}}
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		if status, _ := doTunnelReq(t, router, method, path+"?expectedUid=replacement", body); status != 404 {
+			t.Fatalf("%s replacement returned %d", method, status)
+		}
+		if status, _ := doTunnelReq(t, router, method, path+"?expectedUid=test-uid-12345&resourceVersion=6", body); status != 409 {
+			t.Fatalf("%s stale version returned %d", method, status)
+		}
+	}
+	secrets, err := k.Typed.CoreV1().Secrets(scope.DefaultNamespace).List(t.Context(), metav1.ListOptions{})
+	if err != nil || len(secrets.Items) != 0 {
+		t.Fatal("rejected credential change wrote a Secret", err)
+	}
+	if status, _ := doTunnelReq(t, router, http.MethodPut, path+"?expectedUid=test-uid-12345&resourceVersion=7", body); status != 204 {
+		t.Fatal("current credential change", status)
+	}
+}
+
 func TestTunnelCreds_PutTailscale(t *testing.T) {
 	gs := newGameServer("gameplane-games", "ts-server")
 	k := fakeKubeClient(gs)

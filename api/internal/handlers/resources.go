@@ -85,10 +85,8 @@ func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.
 // Effective templates can differ from the catalog while a server's rollout
 // is pending. Resolve the snapshot through its authorized server identity.
 //
-// The caller needs templates:read on the cluster, or must own or collaborate
-// on this server: owners and collaborators manage the server's mods, modpacks
-// and console, and the dashboard needs its template to show those tabs
-// (#1063). The grant covers only the template of a server they hold.
+// The live server binding limits ordinary readers to display metadata for
+// approved controls. A cluster catalog reader can retrieve the full template.
 func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		u := auth.UserFromContext(req.Context())
@@ -106,6 +104,10 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 		}
 		server, ok := authorizedServer(w, req, k, ns, chi.URLParam(req, "name"))
 		if !ok {
+			return
+		}
+		if b, ok := access.ServerFrom(req.Context()); ok && !b.Snapshot.PrimaryAdmin && !u.Can("templates:read", false, b.Server.Target.Cluster, "") {
+			writeJSON(w, b.Server.DisplayTemplate(req.Context(), b.Snapshot))
 			return
 		}
 		if cl := scope.RequestedCluster(req); !u.Can("templates:read", false, cl, "") {

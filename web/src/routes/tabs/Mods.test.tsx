@@ -150,6 +150,43 @@ function gsVer(version: string): GameServer {
 }
 
 describe("ModsTab", () => {
+  it("permits a selected registry artifact while withholding adjacent URL, upload, and remove actions", async () => {
+    const installs: unknown[] = [];
+    route({
+      mods:[{name:"installed.jar",size:1}], registry:[{id:"chosen",title:"Chosen mod",provider:"modrinth"}],
+      versions:[{id:"v2",files:[{filename:"chosen.jar",downloadUrl:"https://cdn.modrinth.com/chosen.jar",primary:true}]}],
+      onInstall:body=>installs.push(body),
+    });
+    const original=fetchMock.getMockImplementation()!, choices:unknown[]=[];
+    fetchMock.mockImplementation((url:string,opts?:{method?:string;body?:string})=>{
+      if (!url.includes("/access/preview")) return original(url,opts);
+      const body=JSON.parse(opts!.body!) as {expectedUid:string;requests:{action:string;value?:{project:string;version:string}}[]};
+      expect(body.expectedUid).toBe("s1-uid");
+      return Promise.resolve(jsonRes(body.requests.map(r=>{
+        if(r.value) choices.push(r.value);
+        const allowed=r.action==="content.browse" || r.action==="content.install" && r.value?.project==="chosen" && r.value.version==="v2";
+        return {status:allowed?"permitted":"denied"};
+      })));
+    });
+    baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",cluster:"west",namespace:"games",uid:"s1-uid"}} access={{
+      canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+      availableActions:["content.view","content.browse","content.install"],
+    }}><ModsTab name="s1" tmpl={tmpl(withBrowse)} /></ResourceTargetProvider>);
+    expect(await screen.findByText("installed.jar")).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Remove installed.jar"})).toBeNull();
+    const open=screen.getByRole("button",{name:/install mod/i});
+    await waitFor(()=>expect(open).toBeEnabled());
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByText("Chosen mod"));
+    expect(screen.queryByRole("button",{name:"From URL"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Upload file"})).toBeNull();
+    const install=await screen.findByRole("button",{name:"Install"});
+    await waitFor(()=>expect(install).toBeEnabled());
+    fireEvent.click(install);
+    await waitFor(()=>expect(installs).toHaveLength(1));
+    expect(choices).toContainEqual({provider:"modrinth",project:"chosen",version:"v2"});
+  });
+
   it("queries and installs a retained project's actual provider while switching registries", async () => {
     let finishSearch!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => { finishSearch = resolve; });

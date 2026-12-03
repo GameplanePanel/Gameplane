@@ -21,22 +21,28 @@ import (
 
 // MountServerSettings registers typed field reads and writes. The middleware
 // binds the caller and the live UID; each handler still checks its selectors.
-func MountServerSettings(r chi.Router, reg *kube.Registry, auditor *audit.Auditor) {
+func MountServerSettings(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, providers ...registrySet) {
 	h := settingsAccess{reg: reg, auditor: auditor}
+	if len(providers) > 0 {
+		h.providers = providers[0]
+	}
 	r.Get("/servers/{name}/settings/{section}", h.get)
 	r.Put("/servers/{name}/settings/{section}", h.put)
 	r.Post("/servers/{name}/access/preview", h.preview)
+	r.Get("/servers/{name}/access/recovery-options", h.recoveryOptions)
 	r.Get("/servers/{name}/activity", serverActivity)
 }
 
 type settingsAccess struct {
-	reg     *kube.Registry
-	auditor *audit.Auditor
+	providers registrySet
+	reg       *kube.Registry
+	auditor   *audit.Auditor
 }
 type sectionData struct {
 	UID             string                    `json:"uid"`
 	ResourceVersion string                    `json:"resourceVersion"`
 	Fields          map[string]any            `json:"fields"`
+	Controls        map[string]settingControl `json:"controls,omitempty"`
 	SecurityStatus  map[string]map[string]any `json:"securityStatus,omitempty"`
 }
 
@@ -47,8 +53,12 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	section := chi.URLParam(r, "section")
+	if expected := r.URL.Query().Get("expectedUid"); expected != "" && expected != b.Server.Target.UID {
+		http.NotFound(w, r)
+		return
+	}
 	action := "settings." + section + ".view"
-	resp := sectionData{UID: b.Server.Target.UID, ResourceVersion: b.Server.Object.GetResourceVersion(), Fields: map[string]any{}}
+	resp := sectionData{UID: b.Server.Target.UID, ResourceVersion: b.Server.Object.GetResourceVersion(), Fields: map[string]any{}, Controls: map[string]settingControl{}}
 	var rules configRules
 	if section == "game" || section == "environment" {
 		k, ok := h.reg.Get(b.Server.Target.Cluster)
@@ -69,6 +79,10 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 		}
 		path := fieldPath(section, field)
 		if len(path) == 0 {
+			if section == "networking" && field == "tunnel.credentials" {
+				resp.Fields[field] = nil
+				resp.Controls[field] = settingControl{Kind: "credentials"}
+			}
 			continue
 		}
 		val, _, _ := unstructured.NestedFieldCopy(b.Server.Object.Object, path...)
@@ -76,6 +90,7 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 			val = configRedactedMarker
 		}
 		resp.Fields[field] = val
+		resp.Controls[field] = describeSetting(r, b, section, field, (section == "game" || section == "environment") && rules.redacts(field))
 		if section == "security" {
 			if resp.SecurityStatus == nil {
 				resp.SecurityStatus = map[string]map[string]any{}
@@ -136,8 +151,8 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 	if !readTyped(w, r, &in) {
 		return
 	}
-	if in.SecurityStatus != nil {
-		http.Error(w, "security status is read-only", http.StatusBadRequest)
+	if in.SecurityStatus != nil || in.Controls != nil {
+		http.Error(w, "field metadata is read-only", http.StatusBadRequest)
 		return
 	}
 	live := b.Server.Object
@@ -286,26 +301,54 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Requests []previewRequest `json:"requests"`
-		ExpectedUID string `json:"expectedUid,omitempty"`
+		Requests    []previewRequest `json:"requests"`
+		ExpectedUID string           `json:"expectedUid,omitempty"`
 	}
 	if !readTyped(w, r, &in) {
 		return
 	}
-	if in.ExpectedUID!="" && b.Server.Target.UID!=in.ExpectedUID {http.NotFound(w,r);return}
+	if in.ExpectedUID != "" && b.Server.Target.UID != in.ExpectedUID {
+		http.NotFound(w, r)
+		return
+	}
 	if len(in.Requests) == 0 || len(in.Requests) > 256 {
 		http.Error(w, "invalid number of requests", http.StatusBadRequest)
 		return
 	}
 	out := make([]access.Decision, 0, len(in.Requests))
+	var policy *sa.FilePolicy
 	for _, item := range in.Requests {
 		rq := b.Server.Request(item.Action, item.Selector, item.Operation)
 		d := b.Snapshot.Decide(rq, b.Server.Gates(r.Context()))
+		if kind, ok := item.Value.(string); ok && strings.HasPrefix(item.Action, "files.") {
+			if policy == nil {
+				current, _ := b.Snapshot.FilePolicy(r.Context(), b.Server, false)
+				policy = &current
+			}
+			d = access.FileIntent(*policy, rq, kind)
+		}
+		if decision, ok := h.previewContent(r, b, rq, item.Value); ok {
+			d = decision
+		}
 		if decision, ok := previewRecovery(r, b, rq, item); ok {
 			d = decision
 		}
 		if strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".edit") {
 			d = settingDecision(r, b, rq, item.Value)
+			if rq.Action == "settings.security.edit" && d.Status == access.Permitted {
+				live := b.Server.Object
+				next := live.DeepCopy()
+				path := fieldPath("security", rq.Selector.Field)
+				if item.Value == nil {
+					unstructured.RemoveNestedField(next.Object, path...)
+				} else if err := unstructured.SetNestedField(next.Object, item.Value, path...); err != nil {
+					d.Status = access.Unavailable
+				}
+				if validateSecurityOverride(r.Context(), b.Server.Target.Cluster, live.GetNamespace(), next, live) != nil ||
+					validateSecurityRootRule(r.Context(), h.reg, b.Server.Target.Cluster, next, live) != nil {
+					d.Status = access.Denied
+				}
+			}
 		}
 		if !b.Snapshot.PrimaryAdmin {
 			// The current user can inspect their operation; review inventory

@@ -469,8 +469,14 @@ export interface ResourceScope {
 }
 
 /** Immutable request scope for a resource, independent of list filters and storage. */
-export function createRequestClient(input: ResourceScope, signal?: AbortSignal) {
+export function createRequestClient(input: ResourceScope & { name?: string; uid?: string }, signal?: AbortSignal) {
   const scope = Object.freeze({ cluster: input.cluster, namespace: input.namespace });
+  const prefix = input.name && input.uid ? "/servers/" + encodeURIComponent(input.name) : undefined;
+  const expectedUid = input.uid;
+  const serverUid = (path: string) => {
+    const base = path.split("?", 1)[0];
+    return prefix && (base === prefix || base.startsWith(prefix + "/") || base.startsWith(prefix + ":")) ? expectedUid : undefined;
+  };
   if (!scope.cluster) throw new Error("A resource cluster is required.");
   const url = (path: string): string => {
     if (!path.startsWith("/") || path.startsWith("//")) throw new Error("Expected an API path.");
@@ -498,11 +504,16 @@ export function createRequestClient(input: ResourceScope, signal?: AbortSignal) 
       throw new Error("The request cluster does not match its resource.");
     }
     const requestSignal = signal && options.signal ? AbortSignal.any([signal, options.signal]) : options.signal ?? signal;
-    return api<T>(url(path), { ...options, cluster: scope.cluster, signal: requestSignal });
+    const uid = serverUid(path);
+    const headers = uid ? { ...options.headers, "X-Gameplane-Server-UID": uid } : options.headers;
+    return api<T>(url(path), { ...options, headers, cluster: scope.cluster, signal: requestSignal });
   };
   const raw = (path: string, init: RequestInit = {}): Promise<Response> => {
     const requestSignal = signal && init.signal ? AbortSignal.any([signal, init.signal]) : init.signal ?? signal;
-    return fetch(url(path), { credentials: "include", cache: "no-store", ...init, signal: requestSignal });
+    const headers = new Headers(init.headers);
+    const uid = serverUid(path);
+    if (uid) headers.set("X-Gameplane-Server-UID", uid);
+    return fetch(url(path), { credentials: "include", cache: "no-store", ...init, headers, signal: requestSignal });
   };
   return { scope, api: request, url, raw, Captures: makeCaptures(request, url, raw), Shares: makeShares(request) };
 }

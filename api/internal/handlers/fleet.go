@@ -62,13 +62,14 @@ type fleetTarget struct {
 }
 
 type fleetServerAccess struct {
-	CanWrite       bool `json:"canWrite"`
-	CanControl     bool `json:"canControl"`
-	CanConsole     bool `json:"canConsole"`
-	CanViewMembers bool `json:"canViewMembers"`
-	CanDelete      bool `json:"canDelete"`
-	IsOwner        bool `json:"isOwner"`
-	IsCollaborator bool `json:"isCollaborator"`
+	Power          *[]string `json:"power,omitempty"`
+	CanWrite       bool      `json:"canWrite"`
+	CanControl     bool      `json:"canControl"`
+	CanConsole     bool      `json:"canConsole"`
+	CanViewMembers bool      `json:"canViewMembers"`
+	CanDelete      bool      `json:"canDelete"`
+	IsOwner        bool      `json:"isOwner"`
+	IsCollaborator bool      `json:"isCollaborator"`
 }
 
 type fleetResource struct {
@@ -664,12 +665,13 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	if b, bound := serverpolicy.ServerFrom(req.Context()); bound {
 		writeJSON(w, struct {
 			fleetServerAccess
-			Target           fleetTarget `json:"target"`
-			Permissions      []string    `json:"permissions"`
-			AvailableActions []string    `json:"availableActions"`
-			FullSettings     bool        `json:"fullSettings"`
+			Target           fleetTarget     `json:"target"`
+			Permissions      []string        `json:"permissions"`
+			AvailableActions []string        `json:"availableActions"`
+			FullSettings     bool            `json:"fullSettings"`
+			Capture          captureControls `json:"capture"`
 		}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(u, cl, ns),
-			detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write")})
+			detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"), workloadCaptureControls(req.Context(), k, u, b)})
 		return
 	}
 	obj, err := k.GetServer(req.Context(), ns, name)

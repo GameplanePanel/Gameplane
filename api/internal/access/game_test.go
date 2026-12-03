@@ -1,9 +1,13 @@
 package access
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func TestKickOnlyModuleDoesNotOfferBan(t *testing.T) {
@@ -26,6 +30,7 @@ func TestKickOnlyModuleDoesNotOfferBan(t *testing.T) {
 func TestNamedActionChecksExactReviewedEffectAndPostBlockViews(t *testing.T) {
 	p := map[string]any{"id": "discipline", "command": "/ban {{.Params.player}} {{.Params.reason}}"}
 	server := Server{image: "image", dataRoot: "/data", Target: target("game"), templateSpec: map[string]any{"rcon": map[string]any{"protocol": "source"}, "capabilities": map[string]any{"actions": []any{p}, "players": map[string]any{"banList": map[string]any{"command": "banlist"}}}}}
+	server.templateSpec["image"] = "registry.example/private/image"
 	server.Target.Template = "origin"
 	selector := server.Request("actions.run", sa.Selector{ActionID: "discipline"}, Projection("actions.run"))
 	s := Snapshot{enabled: true, PrimaryAdmin: true, UserID: 1, Target: server.Target, approved: map[string]approved{"discipline": {grant: sa.Grant{Action: "actions.run", Selectors: []sa.Selector{selector.Selector}}}}}
@@ -34,8 +39,24 @@ func TestNamedActionChecksExactReviewedEffectAndPostBlockViews(t *testing.T) {
 	if d := s.Decide(selector, gates); d.Status != Permitted {
 		t.Fatal(d)
 	}
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
+	server.Object = &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"templateRef": map[string]any{"name": "installed"}}}}
+	display := func(snapshot Snapshot) string {
+		t.Helper()
+		raw, err := json.Marshal(server.DisplayTemplate(ctx, snapshot))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if result := display(s); !strings.Contains(result, "discipline") || strings.Contains(result, ".Params") || strings.Contains(result, "registry.example") {
+		t.Fatalf("named action display: %s", result)
+	}
 	blocked := s
 	blocked.blocks = []block{{action: "players.ban", id: "moderation-block"}}
+	if result := display(blocked); strings.Contains(result, "discipline") {
+		t.Fatalf("blocked action displayed: %s", result)
+	}
 	ban := req("players.ban")
 	raw := req("console.send")
 	for i, d := range Preview(s, blocked, []Request{selector, ban, raw}, gates) {

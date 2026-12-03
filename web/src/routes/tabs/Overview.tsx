@@ -1,4 +1,4 @@
-import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
+import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, useResourceAccess } from "@/lib/resourceTarget";
 import { useEffect, useState, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, Cpu, HardDrive, MemoryStick, AlertCircle } from "lucide-react";
@@ -40,10 +40,14 @@ export function OverviewTab({
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
+  const access = useResourceAccess();
+  const mayCount = hasServerAction(access, "players.count", true);
+  const maySeePlayers = mayCount || hasServerAction(access, "players.roster", true);
+  const maySeeEvents = hasServerAction(access,"events.view",true);
   const { data: roster } = useQuery({
-    queryKey: resourceKey(resourceTarget, "players", name, "overview", ns),
+    queryKey: resourceKey(resourceTarget, "players", name, "overview", ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.snapshot(name, ns),
-    enabled: !!name && (gs?.status?.phase === "Running"),
+    enabled: maySeePlayers && !!name && (gs?.status?.phase === "Running"),
     refetchInterval: 10_000,
     retry: false,
   });
@@ -54,7 +58,7 @@ export function OverviewTab({
   const { data: rawEvents } = useQuery({
     queryKey: resourceKey(resourceTarget, "events", name, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.events(name, ns),
-    enabled: !!name,
+    enabled: maySeeEvents && !!name,
     refetchInterval: gs?.status?.phase === "Running" ? 30_000 : 5_000,
     retry: false,
   });
@@ -179,7 +183,7 @@ export function OverviewTab({
             />
           </div>
 
-          <Card className="border border-border bg-card p-0">
+          {maySeeEvents && <Card className="border border-border bg-card p-0">
             <CardHeader className="flex flex-col gap-0 border-b border-border px-6 pb-5 pt-5">
               <div className="flex items-center justify-between">
                 <h3 className="text-[11px] font-semibold uppercase tracking-[1px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.recent_events", defaultMessage: "Recent events", description: "Overview tab: small uppercase heading of the recent events card" })}</h3>
@@ -195,7 +199,7 @@ export function OverviewTab({
                 emptyMessage={intl.formatMessage({ id: "web.routes.tabs.overview.no_events_yet_lifecycle_backup_and", defaultMessage: "No events yet. Lifecycle, backup, and agent activity will appear here.", description: "Overview tab: empty-state text in the recent events card shown when there are no events yet" })}
               />
             </CardContent>
-          </Card>
+          </Card>}
         </div>
 
         <div className="space-y-6">
@@ -290,7 +294,7 @@ export function OverviewTab({
             </CardContent>
           </Card>
 
-          <PlayersCard roster={roster} fallbackOnline={players} />
+          {maySeePlayers && <PlayersCard roster={roster} fallbackOnline={mayCount ? players : -1} />}
 
           <ServerStatusCard name={name} ns={ns} tmpl={tmpl} running={running} gs={gs} />
 
@@ -411,7 +415,7 @@ function PlayersCard({
       <CardContent className="px-6 pb-6">
         {!supported ? (
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.player_list_not_supported_for_this_game", defaultMessage: "Player list not supported for this game.", description: "Overview tab: text in the players card saying this game does not provide a player list" })}</p>
-        ) : onlineUnknown ? (
+        ) : onlineUnknown && rows.length === 0 ? (
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.player_count_unknown", defaultMessage: "Player count unknown.", description: "Overview tab: text in the players card shown when the online player count cannot be read" })}</p>
         ) : online === 0 ? (
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.no_players_connected", defaultMessage: "No players connected.", description: "Overview tab: text in the players card shown when no player is connected" })}</p>

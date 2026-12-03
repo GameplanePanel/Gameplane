@@ -589,9 +589,19 @@ describe("ServersPage", () => {
     expect(screen.queryByText("val-running")).not.toBeInTheDocument();
   });
 
-  // The asleep flag threads through serverRowData -> ServerRow ->
-  // ServerLifecycleActions untested before this — cover the Wake/Start
-  // swap and the :wake call the same way ServerDetail.test.tsx does.
+  it("allows only the restart verb granted to this fleet row", async () => {
+    const target = {cluster: "local", namespace: "gameplane-games", name: "survival", uid: "survival-uid"};
+    const item = { target, resource: makeServer({metadata: {name: "survival", namespace: target.namespace}, status: {phase: "Running"}}),
+      permissions: [], access: {power: ["restart"], canControl: true, canConsole: false, canWrite: false, canDelete: false, isOwner: false, isCollaborator: false} };
+    const restart = vi.fn(({request}: {request: Request}) => new HttpResponse(null, {status: request.headers.get("X-Gameplane-Server-UID") === target.uid ? 202 : 409}));
+    server.use(http.get("/fleet/servers", () => HttpResponse.json({items:[item], totalReturned:1, partial:false, issues:[]})), http.post(/\/servers\/survival:restart$/, restart));
+    renderWithQuery(<ServersPage />);
+    const row = (await screen.findByText("survival")).closest("tr")!;
+    expect(within(row).getByTitle("Stop")).toBeDisabled();
+    await userEvent.click(within(row).getByTitle("Restart"));
+    await waitFor(() => expect(restart.mock.calls[0]?.[0].request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid));
+  });
+
   it("shows Wake (not Start) on an asleep row and calls the :wake endpoint when clicked", async () => {
     const wakeHandler = vi.fn(() => new HttpResponse(null, { status: 202 }));
     server.use(

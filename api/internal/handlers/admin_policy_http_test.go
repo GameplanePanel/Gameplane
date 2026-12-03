@@ -176,6 +176,16 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	invite := map[string]any{"operation": "invite", "userId": reader.id, "roleIds": []string{"match-observer"}}
 	call(first, admin, "POST", members+"/preview", map[string]any{"operation": "invite", "userId": reader.id}, 400)
 	preview(members, invite)
+	// A controller heartbeat does not change the assignment under review.
+	live, err := k.GetServer(ctx, ns, "survival")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.SetResourceVersion("7")
+	live.Object["status"] = map[string]any{"phase": "Running"}
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).UpdateStatus(ctx, live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	call(second, admin, "POST", members, invite, 204)
 	call(first, reader, "GET", "/servers/survival", nil, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 403)

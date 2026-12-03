@@ -98,6 +98,8 @@ describe("ClustersPage SFTP drawer", () => {
   });
 
   it("shows the token once after creation and then closes it", async () => {
+    const user = userEvent.setup();
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     server.use(
       http.get("/clusters/remote-lab/sftp", () => HttpResponse.json(remoteView())),
       http.post("/clusters/remote-lab/sftp-token", () => HttpResponse.json({ ...tokenB, token: TOKEN }, { status: 201 })),
@@ -107,6 +109,9 @@ describe("ClustersPage SFTP drawer", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("heading", { name: "Endpoint token created" })).toBeInTheDocument();
     expect(screen.getByTestId("cluster-sftp-token-value")).toHaveTextContent(TOKEN);
+    await user.click(screen.getByRole("button",{name:"Copy"}));
+    expect(await screen.findByRole("button",{name:"Copied"})).toBeVisible();
+    expect(copy).toHaveBeenCalledWith(TOKEN);
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Endpoint token created" })).not.toBeInTheDocument());
   });

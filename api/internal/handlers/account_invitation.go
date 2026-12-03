@@ -173,7 +173,8 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 					nameInvitedSource(&impact.Changes[j].After, account.Username)
 				}
 			}
-			digest = append(digest, s.Target, s.Object.GetResourceVersion(), impact)
+			// Status updates during provisioning do not change the reviewed grant.
+			digest = append(digest, s.Target, s.Object.GetGeneration(), impact)
 			events[i] = map[string]any{"scope": targetScope(s.Target), "serverUid": s.Target.UID,
 				"before": impact.Before, "after": change.DirectAssignment, "decisions": impact.Changes}
 			changes := impact.Changes

@@ -287,7 +287,10 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
 - `type CaptureConfig struct { FeatureEnabled bool; GatewayNamespace string; DefaultRetentionSeconds, MaxRetentionSeconds int64; DefaultMaxDurationSecs int; DefaultMaxSizeBytes int64 }` — local capture settings plus the central namespace for remote gateway credential lookup; passed from `cmd/main.go`
 - Registered in api/cmd/main.go's `run()` with CaptureConfig fields bound from: `--capture-enabled` and `--capture-default-max-duration` (CLI flags), plus `GAMEPLANE_CAPTURE_DEFAULT_RETENTION`, `GAMEPLANE_CAPTURE_MAX_RETENTION`, and `GAMEPLANE_CAPTURE_DEFAULT_MAX_SIZE` (env-only, no corresponding flag)
 
-**Implemented endpoints (cluster-dispatch via `?cluster=`, all require `captures:manage` RBAC permission, all authenticate via session, audit all writes synchronously before response):**
+**Capture endpoints**
+
+Use `?cluster=` and `?namespace=` to select a workload. Each operation checks
+the matching duty on its actual backend and audits writes synchronously.
 
 - **POST `/servers/{name}:capture-start`** — Create a NetworkCapture CR and transition to Pending; request body: `{filter?: string, maxDurationSeconds: int, maxSizeBytes: int64, ttlSecondsAfterFinished?: int64}`; response: `{captureId, phase, serverName, filter, maxDurationSeconds, maxSizeBytes, ttlSecondsAfterFinished, createdAt, startedAt?, completedAt?, bytesWritten, packetsWritten}` (HTTP 202 Accepted)
   - The selected Kubernetes identity needs `create` on `networkcaptures` and `update` on `networkcaptures/status` for the initial Pending phase. A status-write denial can follow a successful CR create; callers must inspect existing captures instead of blindly repeating start.
@@ -310,10 +313,10 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
   - Audit: `WriteSync()` before response; reason field records "missing_id", "not_found", "not_running", "stop_failed", or "" on success
 
 - **GET `/servers/{name}:captures`** — List all NetworkCaptures for a server (active and historical); response: `{captures: [...], total: int, limit: 100, offset: 0}`
-  - Filters to captures whose `spec.serverRef.name` matches the server
+  - Filters by server owner UID, namespace, name and permitted backend before computing the total
   - Excludes Expired captures (phase == Expired)
   - Includes Pending/Running/Completed/Failed; client can filter by phase
-  - Each item includes metadata, phase, timestamps, packet/byte counts, and computed `expiresAt` field (when the capture will auto-delete if TTL is set)
+  - Each item includes phase, timestamps, packet and byte counts, retention expiry, and independent `controls.stop`, `controls.download` and `controls.delete` decisions for that capture. The granular metadata view redacts the packet filter.
   - Audit: `WriteSync()` before response (non-GET auditing, rare but required for capture list due to FR-006 gap on GET operations)
 
 - **GET `/servers/{name}:capture`** — Fetch a single capture's metadata, status, and counts; query param `id={captureId}`; response: capture object with full details (HTTP 200)
@@ -344,13 +347,13 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
 - **POST `/servers/{name}:capture-enable`** — Enable capture sidecar injection on a GameServer (sets `spec.capture.enabled = true`, triggers live injection)
   - Enable and start use the selected cluster's feature flag. For a remote cluster, authenticated gateway capabilities supply that flag plus retention/default duration/default size settings; an incompatible or unreachable gateway fails closed before mutation.
   - Patches GameServer spec directly; operator watches and injects sidecar as ephemeral container live into running pod (rule 10: operator is authoritative)
-  - Gated by `captures:manage` permission
+  - Requires enable and read on the selected workload backend, or its historical capture-management grant
   - Audit: synchronous write before response with reason "feature_disabled", "server_not_found", "terminating", "patch_failed", or "" on success
 
 - **POST `/servers/{name}:capture-disable`** — Disable capture on a GameServer (sets `spec.capture.enabled = false`)
   - First requests a stop of every Pending/Running capture (the `gameplane.local/stop-requested` annotation, see "Network capture stop flow" under `:capture-stop`), then patches GameServer spec directly; operator stops any running capture and rejects new ones, but the ephemeral container remains in place until the next pod recreation (Kubernetes design constraint: ephemeral containers cannot be removed without pod recreation)
   - **ASYMMETRY (US2 central design point):** Disabling stops accepting new capture-start requests and stops any running capture but the container lingers until the pod is next recreated (e.g., on node drain, replica restart, or manual delete)
-  - Gated by `captures:manage` permission
+  - Requires disable and read on the selected workload backend, or its historical capture-management grant
   - Audit: synchronous write before response with reason "feature_disabled", "server_not_found", "terminating", "patch_failed", or "" on success
 
 ### SFTP access (spec 040)
@@ -533,33 +536,19 @@ Routes and payloads: `specs/046-dns-record-managers/contracts/rest-api.md`. Hand
 
 - WriteSync passes the reason field to all configured external sinks (webhook, S3, stdout) via the Event struct (the Event type, api/internal/audit/audit.go:1018, and the webhook payload at line 186), enabling external audit systems to capture structured failure reasons alongside the HTTP status code
 
-**Captures:manage permission model** (api/internal/rbac/ and api/internal/db/migrations/):
+**Capture permissions**
 
-- **Permission key:** `captures:manage` (defined in api/internal/rbac/catalog.go:75, namespaced)
-- **Label:** "Enable, start, stop, download, and delete packet captures"
-- **Seeding:** Only the **admin role** has this permission, via the wildcard admin permission `*` (admin holds `perm: "*"` in 003_roles.sql:44, which covers all permissions including captures:manage)
-- **Migration 008 (008_captures_rbac.sql):** This migration deliberately does NOT explicitly INSERT captures:manage into role_permissions for the admin role, because admin's permission set must remain exactly `['*']` as verified by the test TestRoles_ListIncludesBuiltins
-- **Grantability:** captures:manage is a normal catalog permission that *could technically* be granted to custom roles via the roles API (it has no structural restriction like the `*` wildcard does). However, the default seeding keeps it admin-only; future phases may decide to allow operator or custom-role grantability (T012 in research.md left that as an open decision)
-- Capture metadata, file download and lifecycle operations have independent checks. For server captures the selected server must be visible. Node capture duties apply to the selected cluster and node.
-
-**RBAC rule-table ordering (critical security constraint)**:
-
-- **Constraint:** All ten capture permission rows in `api/internal/rbac/rbac.go` (lines 340-349, including `:capture-node-enable` and `:capture-node-disable`) MUST precede the `servers:read` rule (line 353) and the `servers:write` catch-all rule (line 354)
-- **Why it matters:** Path matching is done on the first segment, stripped of any verb suffix ("servers"). So `/servers/{name}:capture-start` matches segment "servers" just like `/servers/{name}` (ordinary CRUD). An unordered insertion of capture rules after the `servers:write` catch-all (which the operator role holds via 003_roles.sql:48) would silently grant all 10 capture endpoints to the operator role, **breaking the security requirement that only admin has capture permissions (FR-005/SC-005) with no test failure, no log line, no observable error — just silent escalation**
-- **What breaks if reordered:**
-  - Any HTTP verb on any path matching `/servers/{name}:capture-*` would resolve to `servers:write` permission instead of `captures:manage`
-  - The operator role holds `servers:write`, so operators would gain full capture access, undermining admin-only isolation
-  - Capture audit entries would still flow through the audit middleware, but the RBAC denial that should have fired never happens
-  - No CI test currently detects this regression
-- **Regression test guards** (api/internal/handlers/capture_test.go and rbac_test.go):
-  - Test TestCapture_OnlyAdminCanAccess (or similar) verifies that operator role gets 403 on the 8 server capture endpoints; `:capture-node-enable` and `:capture-node-disable` are not yet in that matrix or in `TestCaptures_RuleOrdering`
-  - Test TestRBACRuleOrdering (or similar) validates that capture rules appear before servers:write in the rule table (structural assertion on rule slice ordering)
-  - These tests prevent accidental reordering in future edits
+A namespace role can grant individual server capture duties. A whole-cluster
+role can grant node capture duties. Each mutation requires the same backend's
+read permission. The historical `captures:manage` permission retains its
+original scope. Node diagnostic opt-in or opt-out also requires cluster-wide
+administrative authority. The compatibility router matches the ten capture
+routes before its generic server routes. The runtime resolves the actual
+workload or stored capture before dispatch.
 
 **Security & invariants:**
 
 - **Asymmetry clarity:** Enable is live and restart-free. Disable is similarly live but not truly "off"  — the container remains in the pod until recreation. Spec.md documents this precisely; dashboa will surface it to users (e.g., "Capture disabled but sidecar remains until pod restart").
-- **RBAC ordering (critical):** All 10 capture permission rows in `api/internal/rbac/rbac.go` (lines 340-349) MUST precede the `servers:read` rule and the `servers:write` catch-all. Path matching is done on segment "servers" (via chi's `{name}` segment stripping), so a /servers/{name}:verb verb routes as "servers" segment. An unordered insertion after servers:write would silently grant capture access to the operator role (which holds servers:write), breaking the security requirement that only admin has capture permissions (FR-005/SC-005). CI does not currently detect this regression; future edits must preserve order or add a structural test.
 - **Concurrent capture limit (API + operator):** API enforces at creation time (rejects 409); operator enforces again at reconciliation time. Two independent gates prevent race conditions and eventual-consistency lag.
 - **Sidecar authentication:** mTLS only; both client cert+key and server CA are passed from cmd/main.go to MountCapture and built into an http.Client. No sidecar auth tokens in URLs (SSRF risk), no secrets echoed in logs.
 
@@ -590,6 +579,7 @@ The API resolves the actual server or node capture backend before authorizing th
 - Generic GameServer POST/PUT reserve annotations under `gameplane.local` and its subdomains for authorized API operations and controllers, except the editable `gameplane.local/description` and unused legacy `gameplane.local/grace-period-seconds` hints: POST strips protected supplied values before stamping the creator; PUT restores their live values, including omitted keys. This protects ownership, wipe/restart/wake requests, acknowledgements and lifecycle guards without restricting ordinary settings or other annotation domains. Dedicated lifecycle/ownership routes retain their existing authorization and confirmation checks.
 - Setting, replacing or removing `spec.storage.dataSource` through GameServer POST/PUT requires both `servers:write` and `backups:restore` on the selected cluster and namespace. A new source must be a same-namespace, ready VolumeSnapshot controlled by a live successful Backup with the exact owner UID and matching snapshot ID; orphaned, foreign, replaced, deleting, unfinished and aborted captures are rejected. This also applies to clone. A durable abort marker on either object rejects late driver readiness even before the Backup status update. Unchanged sources do not block ordinary edits after the original snapshot expires. The Restore reconciler's direct creation path is unchanged.
 - Read the current panel policy and the live server UID for each operation. Direct membership, scope inheritance, retained fleet rights and ownership can independently supply an allow. Applicable Blocks take precedence.
+- The dashboard binds server HTTP requests to the UID returned by discovery with `X-Gameplane-Server-UID`. A visible replacement returns 409 and a hidden target returns 404. Fleet rows report their permitted power verbs. Server detail access returns navigation actions and the capture controls for this workload. File paths, proposed setting values and backup or schedule identities require a matching operation preview.
 - Whole-server delete, wipe and transfer require effective `server.view` plus ownership or target-admin authority. The primary administrator can review and remove a Block through `/access/blocks`.
 - Membership writes, role edits and Blocks require a fresh impact preview. Confirmation is checked again against the current target, policy and reviewer. A stale preview returns 409.
 - The API and operator pin typed recovery requests to their authorized backup, source and destination identities. Archive staging and existing-target confirmation are separate operations.
@@ -619,8 +609,8 @@ The API resolves the actual server or node capture backend before authorizing th
 11. **Secure error handling:** internal errors (DB failures, K8s API errors) logged in full; safe generic messages sent to clients
 12. **Cluster dispatch validation:** `?cluster=` matched against registered Cluster CRDs via registry; unknown cluster is a 400
 13. **WebSocket/HTTP proxy path validation:** `api/internal/ws/dialer.go` takes the namespace and pod name from the request path before building the agent's upstream URL. Both are validated as DNS-1123 labels (`isDNS1123Label`) and rejected with a 400 before any URL is constructed — gosec's taint analysis doesn't model a custom validator as a sanitizer, hence the scoped G704 exclusion on that file.
-14. **Capture rule-table ordering:** All 10 capture permission rows (POST `:capture-enable`, `:capture-node-enable`, `:capture-node-disable`, `:capture-disable`, `:capture-start`, `:capture-stop`; GET `:captures`, `:capture`, `:capture-file`; DELETE `:capture`) **MUST precede** the `servers:read` rule and the `servers:write` catch-all rule in `api/internal/rbac/rbac.go` (lines 340-349; `servers:read` at line 353, catch-all at line 354). Because all `/servers/{name}:verb` paths match the segment "servers" (chi's `{name}` segment strips the verb suffix), an unordered insertion after `servers:write` (which the operator role holds) would **silently grant all 10 capture endpoints to the operator role**, breaking the security requirement that only admin has capture permissions (FR-005/SC-005). This regression is a structural bug CI does not currently catch — moving the capture rules after servers:write is a one-line security break. Any future RBAC edits must preserve this order; consider a structural test to prevent silent reordering.
-15. **Helm-seeded OIDC role mappings:** The "helm" provider is synthesized from CLI flags and the optional helmOverride overlay. No database migration carries the Helm seed; it lives only in flags. The helmOverride.roleMappings lives on the existing "auth" config row, per-role independently optional (key presence = overridden, absence = use Helm seed). Re-evaluated at login time so changes take effect without restart. Demotion guard prevents removing the last user able to manage users.
+14. Capture history filters by backend and owner UID before returning rows and counts. Each item reports its permitted actions.
+15. **Helm-seeded OIDC role mappings:** The "helm" provider is synthesized from CLI flags and the optional helmOverride overlay. No database migration carries the Helm seed; it lives only in flags. The helmOverride.roleMappings lives on the existing "auth" config row, per-role independently optional (key presence = overridden, absence = use Helm seed). Re-evaluated at login time so changes take effect without restart. Manual changes protect the last enabled primary panel administrator. A verified OIDC mapping change is authoritative even for the final primary administrator. An operator can restore control with the bootstrap-admin command.
 16. **Home-cluster-only routes:** Handlers built on the API's home-cluster client, and routes that reach agent or sidecar Services, serve the home cluster only and answer 501 not implemented (no cross-cluster agent yet) for a `?cluster=` naming any other registered cluster, so a permission granted on one cluster is never applied to another. The route list and its tests are under Authorization → Home-cluster-only routes.
 17. **GameServer config passwords never leave the API in clear:** password-type `spec.config` values are replaced by a fixed marker in every response that carries a GameServer, through the single helper in `api/internal/handlers/config_redact.go`; a PUT that echoes the marker keeps the stored value. See Security considerations → GameServer config password redaction.
 

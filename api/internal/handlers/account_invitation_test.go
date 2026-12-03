@@ -38,9 +38,11 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 	}
 	h := membershipHandler{store, audit.New(store)}
 	version := "1"
+	var generation int64 = 1
 	resolve := func(_ context.Context, cluster, ns, name string) (access.Server, error) {
 		obj := &unstructured.Unstructured{}
 		obj.SetResourceVersion(version)
+		obj.SetGeneration(generation)
 		return access.Server{Object: obj, Target: access.Target{Cluster: cluster, RegistrationUID: "cluster-uid", Namespace: ns, NamespaceUID: "ns-uid", Name: name, UID: "uid-" + name}}, nil
 	}
 	g := access.DirectAssignment{Grants: []sa.Grant{{Action: "server.view"}}}
@@ -95,7 +97,7 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 	count(users, 0)
 	count(members, 0)
 	body.Preview = probe()
-	version = "2"
+	generation++
 	if w := call(false, body); w.Code != 409 {
 		t.Fatalf("stale save %d: %s", w.Code, w.Body)
 	}
@@ -114,6 +116,7 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 		t.Fatal(err)
 	}
 	body.Preview = probe()
+	version = "2" // A status-only write must leave the reviewed invitation valid.
 	if w := call(false, body); w.Code != 200 {
 		t.Fatalf("save %d: %s", w.Code, w.Body)
 	}

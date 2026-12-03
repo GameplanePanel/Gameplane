@@ -155,6 +155,35 @@ async function renderConsole(mode: "rcon" | "pty") {
 }
 
 describe("ConsoleTab", () => {
+  it("opens only the permitted PTY transport while history and downloads remain unavailable", async () => {
+    const target={name:"alpha",cluster:"west",namespace:"games",uid:"alpha-uid"};
+    let permit = true;
+    const approvals:string[]=[];
+    server.use(
+      http.get("/servers/alpha",()=>HttpResponse.json(makeServer({spec:{templateRef:{name:"terraria"}}}))),
+      http.get("/templates/terraria",()=>HttpResponse.json(makeTemplate({spec:{...makeTemplate().spec,consoleMode:"pty",rcon:undefined}}))),
+      http.post("/servers/alpha/access/preview",async({request})=>{
+        const {expectedUid,requests}=await request.json() as {expectedUid:string;requests:{action:string;operation:{name:string}}[]};
+        expect(expectedUid).toBe(target.uid);
+        return HttpResponse.json(requests.map(r=>{
+          const allowed=permit && r.action==="console.send" && r.operation.name.endsWith("/console-pty");
+          if(allowed) approvals.push(r.operation.name);
+          return {status:allowed?"permitted":"denied"};
+        }));
+      }),
+    );
+    const {client}=renderWithQuery(<ResourceTargetProvider target={target} access={{
+      canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,availableActions:["console.send"],
+    }}><ConsoleTab name="alpha" ns="games"/></ResourceTargetProvider>);
+    await waitFor(()=>expect(mocks.wsCalls.some(c=>c.path.includes("/console-pty"))).toBe(true));
+    expect(approvals).toContain("/ws/servers/{name}/console-pty");
+    expect(screen.queryByRole("button",{name:"Download terminal buffer"})).toBeNull();
+    expect(screen.queryByRole("button",{name:/history/i})).toBeNull();
+    permit=false;
+    await act(async()=>{await client.invalidateQueries({predicate:q=>q.queryKey.includes("decisions")});});
+    await waitFor(()=>expect(mocks.wsHandle.close).toHaveBeenCalled());
+  });
+
   it("attaches the live console while a pod history request is pending", async () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });

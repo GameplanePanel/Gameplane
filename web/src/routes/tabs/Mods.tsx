@@ -1,3 +1,5 @@
+import {hasServerAction} from "@/lib/resourceTarget";
+import {httpAction, useServerActionDecisions, type ActionRequest} from "@/lib/useServerActionDecisions";
 import { useResourceClient, useResourceTarget, resourceKey, useResourceAccess } from "@/lib/resourceTarget";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -71,17 +73,27 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const access = useResourceAccess();
-  const canManage = access?.canControl === true;
+  const legacy = access?.canControl === true;
+  const allowed = useServerActionDecisions(resourceTarget, {
+    browse: httpAction("content.browse", "GET /servers/{name}/mods/registry/search"),
+    check: httpAction("content.browse", "GET /servers/{name}/mods/updates"),
+    url: httpAction("content.installUrl", "POST /servers/{name}/mods/install"),
+    upload: httpAction("content.upload", "POST /servers/{name}/mods/upload"),
+    remove: httpAction("content.remove", "DELETE /servers/{name}/mods"),
+  });
 
   const caps = tmpl?.spec.capabilities?.mods;
   // URL installs need the module's install (allowlist) block; uploads only
   // need a mods directory, so the install page is reachable whenever the
   // template declares mods at all.
-  const canInstall = !!caps?.install;
+  const canInstall = !!caps?.install && allowed("url", legacy);
+  const canUpload = allowed("upload", legacy);
+  const canInstallProject = hasServerAction(access, "content.install", legacy);
   // Browse mode is offered when the template declares a registry. The
   // server is authoritative (it 501s when its game has no registry); the
   // dialog surfaces that by letting the user fall back to "From URL".
-  const canBrowse = !!caps?.registry;
+  const canBrowse = !!caps?.registry && allowed("browse", legacy);
+  const canManage = canBrowse || canInstall || canUpload;
 
   // The active version+loader fully implies which mod volume this server
   // manages — surface it as a header label (no selector). For the legacy
@@ -113,6 +125,15 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
     for (const u of updates.data?.updates ?? []) out.set(u.name, u);
     return out;
   }, [updates.data]);
+
+  const updateRequests: Record<string, ActionRequest> = {};
+  if (hasServerAction(access, "content.update", legacy)) {
+    for (const u of updateByName.values()) updateRequests[u.name] = {
+      ...httpAction("content.update", "POST /servers/{name}/mods/install"),
+      value: {provider: u.provider, project: u.projectId, version: u.latestVersionId},
+    };
+  }
+  const updateAllowed = useServerActionDecisions(resourceTarget, updateRequests);
 
   // Install stays on the browse page (so you can add several); the banner
   // reports each result and the installed list refreshes underneath.
@@ -198,13 +219,15 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
     caps?.extensions ??
     [];
 
-  if (browsing) {
+  if (browsing && canManage) {
     return (
       <InstallPage
         name={name}
         ns={ns}
         canInstall={canInstall}
         canBrowse={canBrowse}
+        canUpload={canUpload}
+        canInstallProject={canInstallProject}
         allowedHosts={caps?.install?.allowedHosts ?? []}
         extensions={extensions}
         pending={install.isPending}
@@ -247,7 +270,7 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
           <Button variant="ghost" size="sm" onPress={() => void refetch()} isDisabled={isFetching} aria-label={intl.formatMessage({ id: "web.routes.tabs.mods.refresh", defaultMessage: "Refresh", description: "Mods tab: icon-only button that reloads the mod list and checks for updates; read by screen readers; keep it short" })}>
             <RotateCw className={cn("h-3 w-3", isFetching && "animate-spin")} />
           </Button>
-          {canInstall && (
+          {allowed("check", !!caps?.install) && (
             <Button
               variant="outline"
               size="sm"
@@ -257,7 +280,7 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
               <RotateCw className={cn("h-3 w-3", updates.isFetching && "animate-spin")} /> {updates.isFetching ? intl.formatMessage({ id: "web.routes.tabs.mods.checking", defaultMessage: "Checking…", description: "Mods: label of the check-for-updates button while checking" }) : intl.formatMessage({ id: "web.routes.tabs.mods.check_updates", defaultMessage: "Check updates", description: "Mods: label of the button that checks installed mods for updates" })}
             </Button>
           )}
-          {canInstall && canManage && updateByName.size > 0 && (
+          {updateByName.size > 0 && [...updateByName.keys()].every(id => updateAllowed(id, legacy)) && (
             <Button
               size="sm"
               variant="secondary"
@@ -356,7 +379,7 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
                     <>
                       <span className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
                         {update.latestVersionNumber || intl.formatMessage({ id: "web.routes.tabs.mods.new_version", defaultMessage: "new version", description: "Mods: stand-in for the latest version number when it is unknown" })} {intl.formatMessage({ id: "web.routes.tabs.mods.available", defaultMessage: "available", description: "Mods tab: word after the latest version number in the update badge, meaning a newer version is available; keep it short" })}</span>
-                      {canManage && (
+                      {updateAllowed(update.name, legacy) && (
                         <Button
                           size="sm"
                           onPress={() => install.mutate(upgradeBody(update))}
@@ -366,7 +389,7 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
                       )}
                     </>
                   )}
-                  {canManage && (
+                  {allowed("remove", legacy) && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -385,7 +408,7 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
       )}
 
       <ConfirmDialog
-        open={confirmRemove !== null}
+        open={confirmRemove !== null && allowed("remove", legacy)}
         onOpenChange={(o) => !o && setConfirmRemove(null)}
         title={intl.formatMessage({ id: "web.routes.tabs.mods.remove_mod", defaultMessage: "Remove mod", description: "Mods tab: title of the confirmation dialog that asks before a mod is removed from the server" })}
         description={
@@ -439,7 +462,10 @@ function ModsByIdTab({
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const access = useResourceAccess();
-  const hasManagePermission = access?.canControl === true;
+  const legacy = access?.canControl === true;
+  const allowed = useServerActionDecisions(resourceTarget, {
+    browse: httpAction("content.browse", "GET /servers/{name}/mods/registry/search"),
+  });
 
   const caps = tmpl?.spec.capabilities?.mods;
   // A registry provider (e.g. ARK declares curseforge) enables in-app
@@ -447,7 +473,7 @@ function ModsByIdTab({
   // provider is declared but unavailable (e.g. no CurseForge API key) — in
   // either case Add-by-ID below keeps working on its own.
   const provider = caps?.registry?.providers?.[0]?.provider;
-  const canBrowse = !!caps?.registry;
+  const canBrowse = !!caps?.registry && allowed("browse", legacy);
   const providerName = provider ? providerLabel(provider) : undefined;
 
   const [browsing, setBrowsing] = useState(false);
@@ -467,7 +493,14 @@ function ModsByIdTab({
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.modIDs(name, ns),
   });
   // Never offer edits against an unknown or unavailable server-side list.
-  const canManage = hasManagePermission && saved !== undefined && !isError;
+  const canAdd = saved !== undefined && !isError && hasServerAction(access, "content.install", legacy);
+  const canRemove = saved !== undefined && !isError && hasServerAction(access, "content.remove", legacy);
+  const selectedIDs = rows.filter(r => r.state !== "removed").map(({id, name: label}) => label ? {id, name: label} : {id});
+  const edits: Record<string, ActionRequest> = {};
+  if (rows.some(r => r.state === "added")) edits.add = {...httpAction("content.install", "PUT /servers/{name}/mods/ids"), value: selectedIDs};
+  if (rows.some(r => r.state === "removed")) edits.remove = {...httpAction("content.remove", "PUT /servers/{name}/mods/ids"), value: selectedIDs};
+  const editAllowed = useServerActionDecisions(resourceTarget, edits);
+  const canSave = Object.keys(edits).every(key => editAllowed(key, legacy));
 
   const dirty = useMemo(() => rows.some((r) => r.state !== "kept"), [rows]);
 
@@ -552,7 +585,7 @@ function ModsByIdTab({
   // actually drops it); the header count excludes rows marked for removal.
   const selectedCount = rows.filter((r) => r.state !== "removed").length;
 
-  if (browsing && canManage) {
+  if (browsing && canBrowse) {
     return (
       <div className="flex h-full flex-col gap-4 p-6">
         <header className="space-y-2">
@@ -575,6 +608,7 @@ function ModsByIdTab({
             renderItem={(p) => (
               <IdModCard
                 project={p}
+                allowed={canAdd}
                 added={rows.some((r) => r.id === p.id && r.state !== "removed")}
                 onAdd={() => addModID(p.id, p.title)}
               />
@@ -641,7 +675,7 @@ function ModsByIdTab({
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        {canBrowse && canManage && (
+        {canBrowse && (
           <>
             <Button
               variant="outline"
@@ -661,13 +695,13 @@ function ModsByIdTab({
               : intl.formatMessage({ id: "web.routes.tabs.mods.paste_mod_id", defaultMessage: "Paste a mod ID…", description: "Mods: placeholder of the mod ID input when the provider has no name" })}
             value={idInput}
             onChange={(e) => setIdInput(e.target.value)}
-            disabled={!canManage || save.isPending}
+            disabled={!canAdd || save.isPending}
             className="w-56"
             spellCheck={false}
           />
           <Button
             size="sm"
-            isDisabled={!canManage || save.isPending || !modIDPattern.test(idInput.trim())}
+            isDisabled={!canAdd || save.isPending || !modIDPattern.test(idInput.trim())}
             onPress={() => {
               addModID(idInput.trim());
               setIdInput("");
@@ -683,7 +717,7 @@ function ModsByIdTab({
           <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border py-12 text-center">
             <Package className="h-6 w-6 text-muted" />
             <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.mods.no_mods_selected", defaultMessage: "No mods selected.", description: "Mods tab: empty-state text in the selected mods list when no mods are selected" })}</p>
-            {canManage && <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.mods.browse", defaultMessage: "Browse", description: "Mods tab: word Browse that starts the registry browse heading and button; the registry name follows it; keep it short" })} {providerName ?? intl.formatMessage({ id: "web.routes.tabs.mods.a_registry", defaultMessage: "a registry", description: "Mods: fallback that reads 'a registry' when the provider has no name" })} {intl.formatMessage({ id: "web.routes.tabs.mods.or_add_a_mod_id", defaultMessage: "or add a mod ID.", description: "Mods tab: end of the empty-state hint that tells the user to browse a registry or add a mod ID" })}</p>}
+            {canAdd && <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.mods.browse", defaultMessage: "Browse", description: "Mods tab: word Browse that starts the registry browse heading and button; the registry name follows it; keep it short" })} {providerName ?? intl.formatMessage({ id: "web.routes.tabs.mods.a_registry", defaultMessage: "a registry", description: "Mods: fallback that reads 'a registry' when the provider has no name" })} {intl.formatMessage({ id: "web.routes.tabs.mods.or_add_a_mod_id", defaultMessage: "or add a mod ID.", description: "Mods tab: end of the empty-state hint that tells the user to browse a registry or add a mod ID" })}</p>}
           </div>
         ) : (
           <ul className="space-y-2">
@@ -713,7 +747,7 @@ function ModsByIdTab({
                   {r.state === "removed" && (
                     <Chip size="sm" color="warning" variant="soft">{intl.formatMessage({ id: "web.routes.tabs.mods.marked_for_removal", defaultMessage: "Marked for removal", description: "Mods tab: badge on a mod row showing it is marked for removal and will be removed when saved; keep it short" })}</Chip>
                   )}
-                  {canManage &&
+                  {(canRemove || r.state !== "kept") &&
                     (r.state === "removed" ? (
                       <Button
                         variant="ghost"
@@ -751,7 +785,7 @@ function ModsByIdTab({
           <Button
             size="sm"
             onPress={() => save.mutate()}
-            isDisabled={!dirty || save.isPending || !canManage}
+            isDisabled={!dirty || save.isPending || !canSave}
           >
             {save.isPending ? intl.formatMessage({ id: "web.routes.tabs.mods.saving", defaultMessage: "Saving…", description: "Mods: label of the save button while the mod list is saving" }) : intl.formatMessage({ id: "web.routes.tabs.mods.save_changes", defaultMessage: "Save changes", description: "Mods: label of the button that saves the mod list" })}
           </Button>
@@ -768,10 +802,12 @@ function ModsByIdTab({
 function IdModCard({
   project,
   added,
+  allowed,
   onAdd,
 }: {
   project: RegistryProject;
   added: boolean;
+  allowed: boolean;
   onAdd: () => void;
 }) {
   const intl = useOptionalIntl();
@@ -789,7 +825,7 @@ function IdModCard({
       <Button
         size="sm"
         variant={added ? "outline" : "primary"}
-        isDisabled={added}
+        isDisabled={added || !allowed}
         onPress={onAdd}
       >
         {added ? intl.formatMessage({ id: "web.routes.tabs.mods.added", defaultMessage: "Added", description: "Mods: shown when a mod is already in the list (chip or button label)" }) : intl.formatMessage({ id: "web.routes.tabs.mods.add", defaultMessage: "Add", description: "Mods: label of the button that adds a mod to the list" })}
@@ -810,6 +846,8 @@ function InstallPage({
   ns,
   canInstall,
   canBrowse,
+  canUpload,
+  canInstallProject,
   allowedHosts,
   extensions,
   pending,
@@ -824,6 +862,8 @@ function InstallPage({
   ns?: string;
   canInstall: boolean;
   canBrowse: boolean;
+  canUpload: boolean;
+  canInstallProject: boolean;
   allowedHosts: string[];
   extensions: string[];
   pending: boolean;
@@ -838,9 +878,10 @@ function InstallPage({
   const modes: { key: InstallMode; label: MessageDescriptor }[] = [
     ...(canBrowse ? [{ key: "search" as const, label: INSTALL_MODE_LABELS.search }] : []),
     ...(canInstall ? [{ key: "url" as const, label: INSTALL_MODE_LABELS.url }] : []),
-    { key: "upload", label: INSTALL_MODE_LABELS.upload },
+    ...(canUpload ? [{ key: "upload" as const, label: INSTALL_MODE_LABELS.upload }] : []),
   ];
-  const [mode, setMode] = useState<InstallMode>(modes[0].key);
+  const [chosenMode, setMode] = useState<InstallMode>(modes[0].key);
+  const mode = modes.some(m => m.key === chosenMode) ? chosenMode : modes[0].key;
   // Prefilled by the browse view for registry files the panel can't
   // one-click install (requiresAuth, e.g. the Factorio portal) — the user
   // appends their own credentials in the URL form.
@@ -921,7 +962,7 @@ function InstallPage({
 
       {browsing ? (
         <div className="min-h-0 flex-1">
-          <BrowseForm name={name} ns={ns} pending={pending} onInstall={onInstall} onUseUrl={useUrlForm} />
+          <BrowseForm name={name} ns={ns} pending={pending || !canInstallProject} canUseUrl={canInstall} onInstall={onInstall} onUseUrl={useUrlForm} />
         </div>
       ) : mode === "upload" ? (
         <UploadForm
@@ -1117,12 +1158,14 @@ function BrowseForm({
   pending,
   onInstall,
   onUseUrl,
+  canUseUrl,
 }: {
   name: string;
   ns?: string;
   pending: boolean;
   onInstall: (body: InstallBody) => void;
   onUseUrl: (url: string) => void;
+  canUseUrl: boolean;
 }) {
   const intl = useOptionalIntl();
   return (
@@ -1139,6 +1182,7 @@ function BrowseForm({
             project={p}
             provider={provider}
             pending={pending}
+            canUseUrl={canUseUrl}
             onInstall={onInstall}
             onUseUrl={onUseUrl}
           />
@@ -1158,6 +1202,7 @@ function ModCard({
   pending,
   onInstall,
   onUseUrl,
+  canUseUrl,
 }: {
   name: string;
   ns?: string;
@@ -1166,6 +1211,7 @@ function ModCard({
   pending: boolean;
   onInstall: (body: InstallBody) => void;
   onUseUrl: (url: string) => void;
+  canUseUrl: boolean;
 }) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
@@ -1187,6 +1233,9 @@ function ModCard({
 
   const chosen = list.find((v) => v.id === selId) ?? list[0];
   const file = chosen?.files.find((f) => f.primary) ?? chosen?.files[0];
+  const allowed = useServerActionDecisions(resourceTarget, open && file && chosen && !pending && !file.requiresAuth ? {install: {
+    ...httpAction("content.install", "POST /servers/{name}/mods/install"), value:{provider, project:project.id, version:chosen.id},
+  }} : {});
 
   return (
     <div className="rounded-md border border-border bg-surface/30">
@@ -1241,13 +1290,14 @@ function ModCard({
                   <Button
                     size="sm"
                     variant="outline"
+                    isDisabled={!canUseUrl}
                     onPress={() => onUseUrl(file.downloadUrl)}
                   >{intl.formatMessage({ id: "web.routes.tabs.mods.use_url_form", defaultMessage: "Use URL form", description: "Mods tab: button that moves a mod to the URL form so the user can add their own credentials; it is not a one-click install; keep it short" })}</Button>
                 </span>
               ) : (
                 <Button
                   size="sm"
-                  isDisabled={!file || pending}
+                  isDisabled={!file || pending || !allowed("install", true)}
                   onPress={() =>
                     file &&
                     onInstall({

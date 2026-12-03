@@ -114,6 +114,49 @@ func (p FilePolicy) Reachable(action, dir string) bool {
 	return false
 }
 
+// AllowsChild reports whether all actions cover at least one immediate child.
+// A finite set of child Blocks cannot exhaust a directory-wide subtree.
+func (p FilePolicy) AllowsChild(dir string, actions ...string) bool {
+	if len(actions) == 0 || !ValidPath(dir) {
+		return false
+	}
+	candidates := map[string]bool{}
+	openForAll := true
+	for _, action := range actions {
+		open := false
+		for _, s := range p.Allow[action] {
+			if s.Mode == "subtree" && matchesPath(s, dir) {
+				open = true
+			}
+			if s.Path != dir && path.Dir(s.Path) == dir {
+				candidates[s.Path] = true
+			}
+		}
+		for _, block := range p.Block[action] {
+			if block.Mode == "subtree" && matchesPath(block, dir) {
+				return false
+			}
+		}
+		openForAll = openForAll && open
+	}
+	if openForAll {
+		return true
+	}
+	for target := range candidates {
+		common := true
+		for _, action := range actions {
+			if !p.Allows(action, target) {
+				common = false
+				break
+			}
+		}
+		if common {
+			return true
+		}
+	}
+	return false
+}
+
 // AllowsTree proves coverage for all possible descendants. This is required for
 // atomic directory renames: another writer may add a child immediately before renameat.
 func (p FilePolicy) AllowsTree(action, dir string) bool {

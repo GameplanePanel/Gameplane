@@ -1,4 +1,5 @@
-import { useResourceAccess, useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan } from "@/lib/resourceTarget";
+import {httpAction, useServerActionDecisions, type ActionRequest} from "@/lib/useServerActionDecisions";
+import { hasServerAction, useResourceAccess, useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan } from "@/lib/resourceTarget";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, CalendarClock, Clock, HardDrive, Upload } from "lucide-react";
@@ -39,8 +40,9 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   // The access snapshot belongs to the selected cluster and namespace. Keep
   // denied results isolated from later grants and from other resource scopes.
   const accessKey = useBackupAccessKey(resourceTarget, permissions);
-  const canReadBackups = resourceCan(permissions, "backups:read");
-  const canReadSchedules = resourceCan(permissions, "schedules:read");
+  const canReadBackups = hasServerAction(access, "backups.view", resourceCan(permissions, "backups:read"));
+  const canReadSchedules = hasServerAction(access, "schedules.view", resourceCan(permissions, "schedules:read"));
+  const canReadRestores = hasServerAction(access, "restores.view", resourceCan(permissions, "backups:read"));
   const [scheduleEditor, setScheduleEditor] = useState<"new" | BackupSchedule | null>(null);
   const [deleting, setDeleting] = useState<BackupSchedule | null>(null);
   const [restoringBackup, setRestoringBackup] = useState<Backup | null>(null);
@@ -49,26 +51,27 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   // Counts started downloads; 0 hides the note. A new count remounts the note, so its timer starts over.
   const [downloadNote, setDownloadNote] = useState(0);
   const [uploading, setUploading] = useState(false);
+  const [stagedRestore, setStagedRestore] = useState<string>();
 
   const { data: backupsData, error: backupRequestError } = useQuery({
-    queryKey: [...resourceKey(resourceTarget, "backups"), "access", accessKey],
+    queryKey: [...resourceKey(resourceTarget, "backups"), "access", accessKey, resourceTarget.uid, access?.availableActions],
     ...backupReadOptions(canReadBackups, 5000),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Backups.list(ns),
   });
   const { data: schedulesData, error: scheduleRequestError } = useQuery({
-    queryKey: [...resourceKey(resourceTarget, "schedules"), "access", accessKey],
+    queryKey: [...resourceKey(resourceTarget, "schedules"), "access", accessKey, resourceTarget.uid, access?.availableActions],
     ...backupReadOptions(canReadSchedules, false),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Schedules.list(ns),
   });
   const { data: restoresData, error: restoreRequestError } = useQuery({
-    queryKey: [...resourceKey(resourceTarget, "restores"), "access", accessKey],
-    ...backupReadOptions(canReadBackups, 5000),
+    queryKey: [...resourceKey(resourceTarget, "restores"), "access", accessKey, resourceTarget.uid, access?.availableActions],
+    ...backupReadOptions(canReadRestores, 5000),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Restores.list(ns),
   });
-  const { data: destinations = [], error: destinationError, isSuccess: destinationsLoaded } = useBackupDestinations(resourceTarget, permissions);
+  const { data: destinations = [], error: destinationError, isSuccess: destinationsLoaded } = useBackupDestinations(resourceTarget, permissions, resourceTarget);
   const backupsDenied = !canReadBackups || isAuthorizationError(backupRequestError);
   const schedulesDenied = !canReadSchedules || isAuthorizationError(scheduleRequestError);
-  const restoresDenied = !canReadBackups || isAuthorizationError(restoreRequestError);
+  const restoresDenied = !canReadRestores || isAuthorizationError(restoreRequestError);
   const backupDenied = intl.formatMessage({ id: "web.routes.tabs.backups.backups_access_denied", defaultMessage: "You do not have permission to view backups in this cluster and namespace.", description: "Backups tab: access denied message for the selected server's backups" });
   const scheduleDenied = intl.formatMessage({ id: "web.routes.tabs.backups.schedules_access_denied", defaultMessage: "You do not have permission to view schedules in this cluster and namespace.", description: "Backups tab: access denied message for the selected server's schedules" });
   const restoreDenied = intl.formatMessage({ id: "web.routes.tabs.backups.restores_access_denied", defaultMessage: "You do not have permission to view restores in this cluster and namespace.", description: "Backups tab: access denied message for the selected server's restores" });
@@ -79,7 +82,9 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   const backups = backupsDenied ? undefined : backupsData;
   const schedules = schedulesDenied ? undefined : schedulesData;
   const restores = restoresDenied ? undefined : restoresData;
-  const canManageSchedules = !schedulesDenied && resourceCan(permissions, "schedules:write");
+  const writeSchedule = resourceCan(permissions, "schedules:write");
+  const canManageSchedules = !schedulesDenied && ["schedules.edit", "schedules.retention", "schedules.retarget"].some(id => hasServerAction(access, id, writeSchedule));
+  const canCreateSchedule = hasServerAction(access, "schedules.create", writeSchedule);
   const removeSchedule = useMutation({
     mutationFn: (schedule: BackupSchedule) => resourceClient.Schedules.remove(schedule.metadata.name, ns, schedule.metadata),
     onError: async error => {
@@ -111,7 +116,6 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "backups", ns) }), qc.invalidateQueries({ queryKey: ["fleet"] })]),
   });
 
-  const backupNowDisabled = !resourceCan(permissions, "backups:write") || !lone || createNow.isPending;
   const backupNowHint =
     destinationsLoaded && destinations.length === 0
       ? intl.formatMessage({ id: "web.routes.tabs.backups.backup_now_hint_no_destination", defaultMessage: "No backup destination configured. See this server’s Settings → Scheduled backups.", description: "Backups tab: directs the user to the server settings section with the destination management link" })
@@ -121,7 +125,42 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
 
   const serverBackups = backups?.items.filter((b) => b.spec.serverRef.name === name) ?? [];
   const serverSchedules = schedules?.items.filter((s) => s.spec.serverRef.name === name) ?? [];
-  const serverRestores = restores?.items.filter((r) => r.spec.serverRef.name === name) ?? [];
+  const serverRestores = restores?.items.filter(r => r.accessTarget ? r.accessTarget.uid === resourceTarget.uid : r.spec?.serverRef?.name === name) ?? [];
+
+  const requests: Record<string, ActionRequest> = {
+    upload: {...httpAction("restores.upload", "POST /restores:upload"), resource: {name, uid: resourceTarget.uid ?? ""}},
+  };
+  if (lone) requests.create = {...httpAction("backups.create", "POST /backups"), value: {
+    apiVersion: "gameplane.local/v1alpha1", kind: "Backup", metadata: {generateName: name + "-manual-"},
+    spec: {serverRef: {name}, repoRef: {name: lone.name, key: "repo"}},
+  }};
+  for (const schedule of serverSchedules) {
+    const m = schedule.metadata;
+    if (m.uid) {
+      const resource = {name: m.name, uid: m.uid, generation: m.generation};
+      requests["delete/" + m.uid] = {...httpAction("schedules.delete", "DELETE /schedules/{name}"), resource};
+      requests["toggle/" + m.uid] = {...httpAction(schedule.spec.suspend ? "schedules.resume" : "schedules.pause", "PUT /schedules/{name}"), resource, value: {...schedule, spec: {...schedule.spec, suspend: !schedule.spec.suspend}}};
+    }
+  }
+  for (const b of serverBackups) {
+    if (!b.metadata.uid) continue;
+    const resource = {name: b.metadata.name, uid: b.metadata.uid, generation: b.metadata.generation};
+    requests["download/" + resource.uid] = {...httpAction("backups.download", "GET /backups/{name}:download"), resource};
+    requests["restore/" + resource.uid] = {...httpAction(b.spec.strategy === "volume-snapshot" ? "restores.createNew" : "restores.applyExisting", "POST /restores"), resource, value: {
+      apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: {generateName: "restore-"},
+      spec: {serverRef: {name: b.spec.strategy === "volume-snapshot" ? name + "-restored" : name}, backupRef: {name: b.metadata.name}},
+    }};
+  }
+  const allowed = useServerActionDecisions(resourceTarget, requests);
+  const canUpload = allowed("upload", canUploadBackups(permissions));
+  const backupNowDisabled = !lone || createNow.isPending || !allowed("create", resourceCan(permissions, "backups:write"));
+  const toggleSchedule = useMutation({
+    mutationFn: (s: BackupSchedule) => resourceClient.Schedules.patchSpec(s.metadata.name, current => {
+      if (current.metadata.uid !== s.metadata.uid || current.spec.suspend !== s.spec.suspend) throw new APIError(409, intl.formatMessage({id:"web.components.backups.schedule_form.changed",defaultMessage:"This schedule changed. Reopen it to edit the latest version.",description:"Schedule editor: conflict while saving a changed or replaced schedule"}));
+      return {...current.spec, suspend: !s.spec.suspend};
+    }, ns),
+    onSettled: () => qc.invalidateQueries({queryKey: resourceKey(resourceTarget, "schedules")}),
+  });
 
   // Summary tiles, derived from the same lists the table renders.
   const succeeded = serverBackups.filter((b) => b.status?.phase === "Succeeded");
@@ -150,6 +189,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
       {backupsError && <ErrorBanner err={backupsError} />}
       {schedulesError && <ErrorBanner err={schedulesError} />}
       {restoresError && <ErrorBanner err={restoresError} />}
+      {toggleSchedule.error && <ErrorBanner err={toggleSchedule.error} />}
       {destinationError && <ErrorBanner err={destinationError} />}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatCard
@@ -186,14 +226,15 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
             size="sm"
             variant="outline"
             onPress={() => setScheduleEditor("new")}
-            isDisabled={scheduleEditor !== null || !resourceCan(permissions, "schedules:write")}
+            isDisabled={scheduleEditor !== null || !canCreateSchedule}
           >{intl.formatMessage({ id: "web.routes.tabs.backups.new_schedule", defaultMessage: "New schedule", description: "Backups tab: button that opens the form to create a new backup schedule; keep it short" })}</Button>
         </div>
-        {scheduleEditor && (scheduleEditor === "new" || canManageSchedules) && (
+        {scheduleEditor && (scheduleEditor === "new" ? canCreateSchedule : canManageSchedules) && (
           <ScheduleForm
             key={scheduleEditor === "new" ? "new" : scheduleEditor.metadata.name}
             existing={scheduleEditor === "new" ? undefined : scheduleEditor}
             serverName={name}
+            target={resourceTarget}
             ns={ns}
             onClose={() => setScheduleEditor(null)}
           />
@@ -224,10 +265,11 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
                     </Button>
                   ) : (
                     <>
+                      {access?.availableActions && allowed("toggle/" + s.metadata.uid) && <Button size="sm" variant="outline" isDisabled={toggleSchedule.isPending} onPress={() => toggleSchedule.mutate(s)}>{s.spec.suspend ? intl.formatMessage({id:"web.access.resume_schedule",defaultMessage:"Resume schedule",description:"Resume future runs of this backup schedule"}) : intl.formatMessage({id:"web.access.pause_schedule",defaultMessage:"Pause schedule",description:"Pause future runs of this backup schedule"})}</Button>}
                       <Button size="sm" variant="outline" isDisabled={!canManageSchedules || scheduleEditor !== null} onPress={() => setScheduleEditor(s)}>
                         {intl.formatMessage({ id: "web.routes.tabs.backups.edit", defaultMessage: "Edit", description: "Server Backups tab: opens the selected backup schedule for editing" })}
                       </Button>
-                      <Button size="sm" variant="outline" isDisabled={!canManageSchedules || scheduleEditor !== null || !s.metadata.uid || !s.metadata.resourceVersion} onPress={() => {
+                      <Button size="sm" variant="outline" isDisabled={!allowed("delete/" + s.metadata.uid, writeSchedule) || scheduleEditor !== null || !s.metadata.uid || !s.metadata.resourceVersion} onPress={() => {
                         removeSchedule.reset();
                         setDeleting(s);
                       }}>
@@ -246,7 +288,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
         {!deleting && scheduleMissingOrChanged(removeSchedule.error) && (
           <ErrorBanner err={intl.formatMessage({ id: "web.routes.tabs.backups.delete_schedule_changed", defaultMessage: "The schedule changed or was removed. Review the current schedule before deleting.", description: "Server Backups tab: the schedule changed after the user opened the delete confirmation" })} />
         )}
-        {deleting && canManageSchedules && (
+        {deleting && allowed("delete/" + deleting.metadata.uid, writeSchedule) && (
           <ConfirmDialog
             open
             onOpenChange={open => { if (!open) setDeleting(null); }}
@@ -276,6 +318,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
                 <span className="font-mono">{restoreSourceName(r)}</span>
                 <span className="text-foreground/60">
                   <PhaseChip phase={r.status?.phase} />
+                  {r.status?.phase === "AwaitingConfirmation" && hasServerAction(access, "restores.applyExisting") && <Button size="sm" variant="outline" onPress={() => setStagedRestore(r.metadata.name)}>{intl.formatMessage({id:"web.components.backups.upload_backup_dialog.confirm",defaultMessage:"Confirm restore",description:"Upload dialog: button that confirms and starts the restore; keep it short"})}</Button>}
                   {r.status?.completionTime &&
                     <> {intl.formatMessage({ id: "web.routes.tabs.backups.restore_completed_relative", defaultMessage: "· {time}", description: "Backups: restore row suffix; {time} is how long ago the restore completed" }, { time: formatRelative(r.status.completionTime, intl) })}</>}
                 </span>
@@ -303,7 +346,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
                   : intl.formatMessage({ id: "web.routes.tabs.backups.back_up_now", defaultMessage: "Back up now", description: "Backups: label of the button that starts a backup immediately" })}
               </Button>
             </span>
-            {canUploadBackups(permissions) && (
+            {canUpload && (
               <Button size="sm" variant="outline" onPress={() => setUploading(true)}>
                 <Upload className="h-4 w-4" aria-hidden="true" />
                 {intl.formatMessage({ id: "web.routes.tabs.backups.upload_backup", defaultMessage: "Upload backup", description: "Backups tab: button that opens the dialog for restoring this server from an uploaded .tar.gz or .zip archive; keep it short" })}
@@ -326,7 +369,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
               <Table.Body>
                 {serverBackups.map((b) => {
                   const restorable =
-                    b.status?.phase === "Succeeded" && Boolean(b.status?.snapshotID);
+                    b.status?.phase === "Succeeded" && !backupAwaitingSnapshot(b.status);
                   return (
                     <Table.Row
                       key={b.metadata.name}
@@ -346,10 +389,10 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
                           <Button
                             size="sm"
                             variant="outline"
-                            isDisabled={!restorable || !resourceCan(permissions, "backups:restore")}
+                            isDisabled={!restorable || !allowed("restore/" + b.metadata.uid, resourceCan(permissions, "backups:restore"))}
                             onPress={() => setRestoringBackup(b)}
                           >{intl.formatMessage({ id: "web.routes.tabs.backups.restore", defaultMessage: "Restore", description: "Backups tab: row button that opens the restore dialog for one backup; disabled when the backup cannot be restored; keep it short" })}</Button>
-                          <DownloadAction backup={b} permissions={permissions} onDownload={setDownloadingBackup} />
+                          <DownloadAction backup={b} allowed={access?.availableActions ? allowed("download/" + b.metadata.uid) : undefined} permissions={permissions} onDownload={setDownloadingBackup} />
                         </div>
                       </Table.Cell>
                     </Table.Row>
@@ -368,16 +411,18 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
         onClose={() => setDownloadingBackup(null)}
         onStarted={() => setDownloadNote((n) => n + 1)}
       />
-      {uploading && canUploadBackups(permissions) && (
-        <UploadBackupDialog serverName={name} target={resourceTarget} ns={ns} onClose={() => setUploading(false)} />
+      {((uploading && hasServerAction(access, "restores.upload", canUpload)) || stagedRestore) && (
+        <UploadBackupDialog serverName={name} stagedRestore={stagedRestore} target={resourceTarget} ns={ns} onClose={() => {setUploading(false); setStagedRestore(undefined);}} />
       )}
       <RestoreDialog
         backup={backupsDenied ? null : restoringBackup}
+        target={resourceTarget}
         defaultServer={name}
         ns={ns}
         onClose={() => setRestoringBackup(null)}
       />
       <BackupDetailDrawer
+        target={resourceTarget}
         name={backupsDenied ? null : selectedBackup}
         ns={ns}
         onClose={() => setSelectedBackup(null)}

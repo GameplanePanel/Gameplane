@@ -87,13 +87,13 @@ describe("NetworkCaptureSection", () => {
     expect(screen.queryByText(/removes the sidecar/i)).not.toBeInTheDocument();
   });
 
-  it("shows the admin-access / unredacted-data warning", async () => {
+  it("explains the separate download permission and the data a capture exposes", async () => {
     renderWithQuery(<NetworkCaptureSection draft={baseDraft} onChange={() => {}} />);
     await screen.findByRole("switch", { name: /Enable Capture/i });
     expect(
-      screen.getByText(/network packet capture requires admin access/i),
+      screen.getByText(/requires download permission for the capture backend/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/are not redacted/i)).toBeInTheDocument();
+    expect(screen.getByText(/raw player traffic, including IP addresses, chat and credentials/i)).toBeInTheDocument();
   });
 
   it("defaults the retention unit to days for the 86400s cluster default", async () => {

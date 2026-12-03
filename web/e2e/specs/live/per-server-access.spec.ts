@@ -69,6 +69,74 @@ test.describe("per-server access on a live panel", () => {
     process.env.GAMEPLANE_E2E_TARGET !== "live",
     "Requires a real API and verified Kubernetes UIDs.",
   );
+  test("Alex restarts Survival and changes only Staging's hostname while Production stays hidden", async ({ browser, request }) => {
+    test.setTimeout(240_000);
+    const stamp = Date.now().toString(36);
+    const resources: Seeded[] = [];
+    const context = await browser.newContext({
+      baseURL: "http://localhost:5173",
+      storageState: { cookies: [], origins: [] },
+    });
+    try {
+      const template = await seedTemplate(request, "access-game-" + stamp);
+      resources.push(template);
+      const actor = await seedUser(request, { username: "alex-ops-" + stamp, role: "@assigned-servers-only" });
+      resources.push(actor);
+      const targets = [];
+      for (const label of ["survival", "staging", "production"]) {
+        const server = await seedServer(request, { name: label + "-" + stamp, template: template.name });
+        resources.push(server);
+        const { metadata } = await read<{metadata: {uid: string}}>(request, location(server.name));
+        targets.push({name: server.name, uid: metadata.uid});
+      }
+      const [survival, staging, production] = targets;
+      const view = { action: "server.view" };
+      const hostname = { field: "hostname" };
+      for (const [target, grants] of [
+        [survival, [view, { action: "power.restart" }]],
+        [staging, [view, { action: "settings.networking.view", selectors: [hostname] }, { action: "settings.networking.edit", selectors: [hostname] }]],
+      ] as const) {
+        const members = "/servers/" + target.name + "/access/members";
+        const query = "?cluster=local&namespace=" + namespace;
+        await change(request, members + query, { operation: "invite", userId: actor.id, grants }, "POST", members + "/preview" + query);
+      }
+      const page = await context.newPage();
+      await page.goto("/login");
+      await new LoginPage(page).login(actor.username, actor.password);
+      await page.waitForURL(url => !url.pathname.startsWith("/login"));
+      await page.goto("/servers");
+      await expect(page.getByText(survival.name, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(staging.name, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(production.name, { exact: true })).toHaveCount(0);
+      expect((await context.request.get(location(production.name), { headers: { Accept: "application/json" } })).status()).toBe(404);
+
+      await page.goto(detail(survival.name, survival.uid));
+      const restart = page.getByRole("button", { name: "Restart", exact: true });
+      await expect(restart).toBeEnabled({ timeout: 90_000 });
+      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+      const restarted = page.waitForResponse(r => new URL(r.url()).pathname === "/servers/" + survival.name + ":restart");
+      await restart.click();
+      expect((await restarted).status()).toBe(202);
+
+      await page.goto(detail(staging.name, staging.uid));
+      await expect(page.getByRole("button", { name: "Restart", exact: true })).toBeDisabled();
+      await page.getByRole("tab", { name: "Settings", exact: true }).click();
+      const input = page.getByLabel("Hostname", { exact: true });
+      const value = staging.name + ".example.test";
+      await expect(input).toBeEditable();
+      await expect(page.getByLabel("Expose", { exact: true })).toHaveCount(0);
+      await input.fill(value);
+      const saved = page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname === "/servers/" + staging.name + "/settings/networking");
+      await page.getByRole("button", {name: "Save changes", exact: true}).click();
+      const response = await saved;
+      expect(response.status(), await response.text()).toBe(200);
+      const current = await read<{spec: {networking: {hostname: string}}}>(request, location(staging.name));
+      expect(current.spec.networking.hostname).toBe(value);
+    } finally {
+      await context.close();
+      for (const resource of resources.reverse()) await resource.cleanup(request);
+    }
+  });
   test("Alex follows distinct grants on two game templates in one namespace; role and Block changes reach the same session", async ({
     page,
     browser,

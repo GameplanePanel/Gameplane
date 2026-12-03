@@ -71,7 +71,113 @@ function deferredResponse() {
 
 const TWO_FILES = [...ROOT_ENTRIES, { name: "config.yaml", path: "/config.yaml", size: 100, dir: false }];
 
+interface FileIntent {
+  action: string;
+  selector: { path: string; mode: string };
+  value: string;
+}
+
+function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: string[]) {
+  fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+    if (url.includes("/access/preview")) {
+      const { requests } = JSON.parse(String(init?.body)) as { requests: FileIntent[] };
+      return jsonRes(requests.map((request) => ({ status: allowed(request) ? "permitted" : "denied" })));
+    }
+    if (url.includes("/files/list")) return jsonRes(TWO_FILES);
+    if (url.includes("/files/read")) return textRes("content");
+    writes.push(new URL(url, "http://localhost").pathname);
+    return new Response(null, { status: 204 });
+  });
+  return baseRenderWithQuery(
+    <ResourceTargetProvider target={{ name: "alpha", uid: "alpha-uid", namespace: "games", cluster: "remote" }}
+      access={{ availableActions: ["files.list"], canControl: false, canWrite: false, canConsole: false,
+        canDelete: false, isOwner: false, isCollaborator: false }}>
+      <FilesTab name="alpha" />
+    </ResourceTargetProvider>,
+  );
+}
+
 describe("FilesTab", () => {
+  it("checks all selected files before offering bulk actions and uploads", async () => {
+    const writes: string[] = [];
+    const checked: FileIntent[] = [];
+    renderProjectedFiles((intent) => {
+      checked.push(intent);
+      if (["files.list", "files.read"].includes(intent.action)) return true;
+      if (intent.value === "browse-targets") return intent.action === "files.upload";
+      return intent.selector.path === "server.properties";
+    }, writes);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select /server.properties" }));
+    const zip = screen.getByRole("button", { name: "Download ZIP" });
+    await waitFor(() => expect(zip).toBeEnabled());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select /config.yaml" }));
+    await waitFor(() => {
+      expect(zip).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Delete selected" })).toBeDisabled();
+    });
+    fireEvent.change(screen.getByTestId("files-upload-input"), { target: { files: [
+      new File(["one"], "server.properties"), new File(["new"], "other.txt"),
+    ] } });
+    await waitFor(() => expect(checked).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "files.upload", value: "file", selector: { path: "server.properties", mode: "exact" } }),
+      expect.objectContaining({ action: "files.upload", value: "new", selector: { path: "other.txt", mode: "exact" } }),
+    ])));
+    expect(await screen.findByText(/forbidden/i)).toBeInTheDocument();
+    expect(writes).toEqual([]);
+  });
+
+  it("checks the proposed folder name and creates only the permitted directory", async () => {
+    const writes: string[] = [];
+    renderProjectedFiles(({ action, selector, value }) =>
+      action === "files.list" || (action === "files.mkdir" && (value === "browse-targets" || selector.path === "saves")),
+    writes);
+    const button = await screen.findByRole("button", { name: "New folder" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const input = await screen.findByRole("textbox", { name: "Folder name" });
+    const submit = screen.getByRole("button", { name: "Create" });
+    fireEvent.change(input, { target: { value: "private" } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(input, { target: { value: "saves" } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/mkdir"]));
+  });
+
+  it("enables an exact file write without enabling download, deletion or a sibling edit", async () => {
+    const writes: string[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+      if (url.includes("/access/preview")) {
+        const body = JSON.parse(String(init?.body)) as {expectedUid:string;requests:{action:string;selector:{path:string}}[]};
+        expect(body.expectedUid).toBe("alpha-uid");
+        expect(url).toContain("cluster=remote");
+        return jsonRes(body.requests.map(({action,selector})=>({
+          status:action==="files.list" || action==="files.read" || (action==="files.write" && selector.path==="server.properties") ? "permitted" : "denied",
+        })));
+      }
+      if (url.includes("/files/list")) return jsonRes(TWO_FILES);
+      if (url.includes("/files/read")) return textRes("original");
+      if (url.includes("/files/write")) {writes.push(String(init?.body));return new Response(null,{status:204});}
+      throw new Error("unexpected request "+url);
+    });
+    baseRenderWithQuery(<ResourceTargetProvider target={{name:"alpha",uid:"alpha-uid",namespace:"games",cluster:"remote"}} access={{
+      availableActions:["files.list","files.read","files.write"],canControl:false,canWrite:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+    }}><FilesTab name="alpha" /></ResourceTargetProvider>);
+    const first = await screen.findByRole("button",{name:"server.properties"});
+    await waitFor(()=>expect(first).toBeEnabled());
+    fireEvent.click(first);
+    fireEvent.change(await screen.findByTestId("monaco"), {target:{value:"edited"}});
+    const save=screen.getByRole("button",{name:/Save/});
+    await waitFor(()=>expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(()=>expect(writes).toEqual(["edited"]));
+    expect(screen.getByRole("button",{name:/^Download$/})).toBeDisabled();
+    expect(screen.getByRole("button",{name:/^Delete$/})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"config.yaml"}));
+    fireEvent.change(await screen.findByTestId("monaco"), {target:{value:"denied"}});
+    expect(screen.getByRole("button",{name:/Save/})).toBeDisabled();
+  });
+
   it("clears the previous draft and cannot save until the newly selected file loads", async () => {
     const secondRead = deferredResponse();
     const writes: { url: string; body: string }[] = [];

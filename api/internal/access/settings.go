@@ -53,6 +53,16 @@ func (s Server) configField(section, id string) map[string]any {
 	return field
 }
 
+// ConfigInput describes the selected schema entry for an authorized settings
+// control. Defaults and other schema fields stay private.
+func (s Server) ConfigInput(section, id string) (kind, label string, choices []string) {
+	field := s.configField(section, id)
+	kind, _ = field["type"].(string)
+	label, _ = field["displayName"].(string)
+	choices, _, _ = unstructured.NestedStringSlice(field, "enum")
+	return kind, label, choices
+}
+
 // ValidSettingValue enforces the module's type, enum, inclusive bounds and
 // optionality at the same point for typed writes, generic writes and previews.
 func (s Server) ValidSettingValue(section, id string, val any) bool {

@@ -9,7 +9,7 @@ export function isSnapshotBackup(backup: Backup): boolean {
 
 // A backup can be downloaded once it finished and recorded its restic snapshot.
 export function isDownloadableBackup(backup: Backup): boolean {
-  return !isSnapshotBackup(backup) && backup.status?.phase === "Succeeded" && Boolean(backup.status.snapshotID);
+  return !isSnapshotBackup(backup) && backup.status?.phase === "Succeeded" && (backup.status.snapshotReady ?? Boolean(backup.status.snapshotID));
 }
 
 // Downloading needs backups:read (FR-017); uploading needs backups:restore.
@@ -33,5 +33,5 @@ export function archiveFormatFromName(fileName: string): ArchiveFormat | null {
 // restoreSourceName is what a restore row shows as its source: the backup name,
 // or the uploaded file name for an upload restore.
 export function restoreSourceName(restore: Restore): string {
-  return restore.spec.backupRef?.name ?? restore.spec.upload?.fileName ?? "";
+  return restore.spec?.backupRef?.name ?? restore.spec?.upload?.fileName ?? "";
 }

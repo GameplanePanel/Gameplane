@@ -41,6 +41,8 @@ describe("resource identity", () => {
     expect(result.current.access?.canWrite).toBe(true);
     expect(result.current.permissions).toEqual(["backups:restore"]);
     expect(result.current.client.Files.downloadURL("different", "x")).toContain("namespace=other-games");
+    expect(result.current.client.Files.downloadURL("different", "x")).toContain("expectedUID=uid-other");
+    expect(result.current.client.Files.downloadURL("sibling", "x")).not.toContain("expectedUID=");
   });
   it("uses deterministic local legacy scope and fails closed on absent authority", () => {
     setCurrentCluster("remembered-remote");

@@ -13,12 +13,14 @@ export function ModpackActiveCard({
   view,
   mcLabel,
   canManage,
+  canRemove = canManage,
   onChangeVersion,
   onRemove,
 }: {
   view: ModpackView;
   mcLabel: string;
   canManage: boolean;
+  canRemove?: boolean;
   onChangeVersion(): void;
   onRemove(): void;
 }) {
@@ -100,7 +102,7 @@ export function ModpackActiveCard({
           </Button>
         </span>
         <span title={tooltip} tabIndex={tooltip ? 0 : undefined}>
-          <Button variant="danger" size="sm" isDisabled={actionsDisabled} onPress={onRemove}>
+          <Button variant="danger" size="sm" isDisabled={!canRemove || transitional || removalBlocksActions} onPress={onRemove}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {removeLabel}
           </Button>

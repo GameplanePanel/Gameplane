@@ -1,0 +1,82 @@
+package handlers
+
+import (
+	"net/http"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+type settingControl struct {
+	Kind     string   `json:"kind"`
+	Label    string   `json:"label,omitempty"`
+	Choices  []string `json:"choices,omitempty"`
+	Editable bool     `json:"editable"`
+}
+
+// describeSetting exposes editor metadata only after the precise field view
+// passed. Actual values go through settingDecision on preview and write.
+func describeSetting(r *http.Request, b access.Binding, section, field string, secret bool) settingControl {
+	c := settingControl{Kind: "string"}
+	switch {
+	case section == "game" || section == "environment":
+		kind, label, choices := b.Server.ConfigInput(section, field)
+		c.Label, c.Choices = label, choices
+		switch {
+		case secret || kind == "password":
+			c.Kind = "password"
+		case kind == "bool":
+			c.Choices = []string{"true", "false"}
+		case kind == "int":
+			c.Kind = "numeric-string"
+		}
+	case section == "security":
+		if field == "volumeOwnershipCheck" {
+			c.Choices = []string{"EveryStart", "OnlyWhenWrong"}
+		} else {
+			c.Kind = "security-id"
+		}
+	default:
+		switch field {
+		case "portOverrides", "sourceRanges", "dns.publicMappings", "tunnel.frp.remotePorts", "tunnel.tailscale.tags", "idle.wakeWindows", "nodeSelector", "affinity", "tolerations":
+			c.Kind = "json"
+		case "tunnel.enabled", "dns.publish", "suspend", "idle.enabled", "idle.wakeOnConnect":
+			c.Kind = "boolean"
+		case "tunnel.frp.serverPort", "stopGracePeriodSeconds", "idle.afterMinutes":
+			c.Kind = "integer"
+		case "expose":
+			c.Choices = []string{"ClusterIP", "NodePort", "LoadBalancer", "Hostport"}
+		}
+	}
+	rq := b.Server.Request("settings."+section+".edit", sa.Selector{Field: field}, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/settings/" + section})
+	if section == "security" {
+		c.Editable = settingDecision(r, b, rq, nil).Status == access.Permitted
+		return c
+	}
+	if (section == "game" || section == "environment") && b.Snapshot.SettingBlocked(b.Server, field, true) {
+		return c
+	}
+	gates := b.Server.Gates(r.Context())
+	resolve := gates.Resolve
+	gates.Resolve = func(check access.Request, a sa.Action) ([]access.Request, bool) {
+		if check == rq {
+			return nil, true
+		}
+		if field == "tunnel.frp.remotePorts" && a.Check == "each-mapping-change" {
+			return nil, true
+		}
+		return resolve(check, a)
+	}
+	if field == "tunnel.frp.remotePorts" {
+		for _, action := range []string{"network.mappings.add", "network.mappings.edit", "network.mappings.remove"} {
+			d := b.Snapshot.Decide(access.Request{Action: action, Operation: rq.Operation}, gates)
+			if d.Status == access.Permitted {
+				c.Editable = true
+				break
+			}
+		}
+		return c
+	}
+	c.Editable = b.Snapshot.Decide(rq, gates).Status == access.Permitted
+	return c
+}

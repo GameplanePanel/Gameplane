@@ -121,8 +121,14 @@ func effectiveFleetAccess(ctx context.Context, b access.Binding) fleetServerAcce
 	can := func(id string) bool {
 		return b.Snapshot.Decide(access.Request{Action: id, Operation: access.Projection(id)}, g).Status == access.Permitted
 	}
+	power := []string{}
+	for _, verb := range []string{"start", "stop", "restart", "wake"} {
+		if can("power." + verb) {
+			power = append(power, verb)
+		}
+	}
 	return fleetServerAccess{
-		CanWrite: b.Snapshot.HasFleet("servers:write"), CanControl: can("power.start") || can("power.stop") || can("power.restart"),
+		CanWrite: b.Snapshot.HasFleet("servers:write"), CanControl: len(power) > 0, Power: &power,
 		CanConsole: can("console.send") || b.Snapshot.Decide(access.Request{Action: "console.send", Operation: sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"}}, g).Status == access.Permitted, CanDelete: b.Snapshot.OwnerAuthority(g), IsOwner: b.Server.Target.OwnerID == b.Snapshot.UserID,
 		CanViewMembers: can("members.view"),
 	}
@@ -140,22 +146,32 @@ func detailActions(ctx context.Context, b access.Binding) []string {
 		}
 	}
 	for _, rq := range access.PreviewRequests(b.Snapshot, b.Snapshot) {
-		if !strings.HasPrefix(rq.Action, "files.") {
+		if !strings.HasPrefix(rq.Action, "files.") && !(strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".view")) {
 			check(rq.Action, rq.Selector, rq.Operation)
 		}
 	}
 	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement", "game", "environment"} {
 		id := "settings." + section + ".view"
 		for _, field := range b.Server.SettingsFields(id) {
-			if !b.Snapshot.SettingBlocked(b.Server, field, false) || (section != "environment" && section != "game") {
+			if (section != "environment" && section != "game") || !b.Snapshot.SettingBlocked(b.Server, field, false) {
 				check(id, sa.Selector{Field: field}, access.Projection(id))
 			}
 		}
 	}
+	for _, metric := range b.Server.MetricIDs() {
+		check("metrics.view", sa.Selector{Field: metric}, access.Projection("metrics.view"))
+	}
+	for _, command := range b.Server.CommandIDs() {
+		check("actions.run", sa.Selector{ActionID: command}, access.Projection("actions.run"))
+	}
 	check("console.send", sa.Selector{}, sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"})
 	policy, ok := b.Snapshot.FilePolicy(ctx, b.Server, false)
-	if ok && policy.Reachable("files.list", ".") {
-		permitted["files.list"] = true
+	if ok {
+		for _, id := range []string{"files.list", "files.read"} {
+			if policy.Reachable(id, ".") {
+				permitted[id] = true
+			}
+		}
 	}
 	for _, kind := range []string{"backups", "restores", "schedules"} {
 		id := kind + ".view"
@@ -163,6 +179,7 @@ func detailActions(ctx context.Context, b access.Binding) []string {
 			permitted[id] = true
 		}
 	}
+	recoveryContentEntryPoints(ctx, b, permitted)
 	out := make([]string, 0, len(permitted))
 	for id := range permitted {
 		out = append(out, id)

@@ -33,7 +33,8 @@ import (
 func fleetTestClient(objects ...runtime.Object) *kube.Client {
 	kinds := map[schema.GroupVersionResource]string{
 		kube.GVRCluster: "ClusterList", kube.GVRs["servers"]: "GameServerList",
-		kube.GVRs["backups"]: "BackupList", kube.GVRs["schedules"]: "BackupScheduleList",
+		kube.GVRNetworkCapture: "NetworkCaptureList",
+		kube.GVRs["backups"]:   "BackupList", kube.GVRs["schedules"]: "BackupScheduleList",
 		kube.GVRs["restores"]: "RestoreList", kube.GVRs["templates"]: "GameTemplateList",
 	}
 	return &kube.Client{Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, objects...), Typed: kubefake.NewClientset()}

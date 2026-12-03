@@ -17,6 +17,14 @@ import (
 type CaptureDuty struct{ Server, Node bool }
 type captureKey struct{}
 
+// CaptureOperation resolves backend-specific authority including its metadata view.
+func CaptureOperation(u *auth.User, cluster, namespace, op string) CaptureDuty {
+	return CaptureDuty{
+		Server: InfrastructureAllowed(u, cluster, namespace, "captures:server:"+op, "captures:manage"),
+		Node:   InfrastructureAllowed(u, cluster, namespace, "captures:node:"+op, "captures:manage"),
+	}
+}
+
 func recordCaptureDenial(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, name, reason string, status int) bool {
 	target := name
 	if id := r.URL.Query().Get("id"); id != "" {
@@ -51,11 +59,10 @@ func captureDuty(req *http.Request, u *auth.User, name, cl, ns string) (CaptureD
 	default:
 		return CaptureDuty{}, false
 	}
-	d := CaptureDuty{}
-	if path != ":capture-node-enable" && path != ":capture-node-disable" {
-		d.Server = InfrastructureAllowed(u, cl, ns, "captures:server:"+op, "captures:manage")
+	d := CaptureOperation(u, cl, ns, op)
+	if path == ":capture-node-enable" || path == ":capture-node-disable" {
+		d.Server = false
 	}
-	d.Node = InfrastructureAllowed(u, cl, ns, "captures:node:"+op, "captures:manage")
 	return d, true
 }
 

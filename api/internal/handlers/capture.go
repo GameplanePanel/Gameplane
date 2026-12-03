@@ -692,7 +692,7 @@ func (h *captureHandler) captureStop(w http.ResponseWriter, req *http.Request) {
 		CaptureID:      stopped.Name,
 		Phase:          string(stopped.Status.Phase),
 		ServerName:     name,
-		Filter:         filterString(stopped.Spec.Filter),
+		Filter:         captureFilterView(req.Context(), stopped),
 		CreatedAt:      formatTime(stopped.CreationTimestamp.Time),
 		StartedAt:      formatOptionalTime(stopped.Status.StartTime),
 		CompletedAt:    formatOptionalTime(stopped.Status.CompletionTime),
@@ -717,16 +717,17 @@ type captureListResp struct {
 }
 
 type captureItem struct {
-	CaptureID      string `json:"captureId"`
-	Phase          string `json:"phase"`
-	ServerName     string `json:"serverName"`
-	Filter         string `json:"filter"`
-	CreatedAt      string `json:"createdAt"`
-	StartedAt      string `json:"startedAt"`
-	CompletedAt    string `json:"completedAt"`
-	BytesWritten   int64  `json:"bytesWritten"`
-	PacketsWritten int64  `json:"packetsWritten"`
-	ExpiresAt      string `json:"expiresAt,omitempty"`
+	Controls       *captureItemControls `json:"controls,omitempty"`
+	CaptureID      string               `json:"captureId"`
+	Phase          string               `json:"phase"`
+	ServerName     string               `json:"serverName"`
+	Filter         string               `json:"filter"`
+	CreatedAt      string               `json:"createdAt"`
+	StartedAt      string               `json:"startedAt"`
+	CompletedAt    string               `json:"completedAt"`
+	BytesWritten   int64                `json:"bytesWritten"`
+	PacketsWritten int64                `json:"packetsWritten"`
+	ExpiresAt      string               `json:"expiresAt,omitempty"`
 }
 
 // captureList lists captures for a server.
@@ -785,10 +786,11 @@ func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		items = append(items, captureItem{
+			Controls:       captureRowControls(req.Context(), &c),
 			CaptureID:      c.Name,
 			Phase:          string(c.Status.Phase),
 			ServerName:     name,
-			Filter:         filterString(c.Spec.Filter),
+			Filter:         captureFilterView(req.Context(), &c),
 			CreatedAt:      formatTime(c.CreationTimestamp.Time),
 			StartedAt:      formatOptionalTime(c.Status.StartTime),
 			CompletedAt:    formatOptionalTime(c.Status.CompletionTime),
@@ -878,7 +880,7 @@ func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
 		CaptureID:          nc.Name,
 		Phase:              string(nc.Status.Phase),
 		ServerName:         name,
-		Filter:             filterString(nc.Spec.Filter),
+		Filter:             captureFilterView(req.Context(), nc),
 		MaxDurationSeconds: maxDurationSecondsOf(nc.Spec.MaxDuration),
 		MaxSizeBytes:       quantityValue(nc.Spec.MaxSize),
 		CreatedAt:          formatTime(nc.CreationTimestamp.Time),

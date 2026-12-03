@@ -800,7 +800,8 @@ export const ModuleBuilder = {
 
 type RequestClient = Pick<ReturnType<typeof createRequestClient>, "api" | "url" | "raw" | "Captures" | "Shares">;
 
-function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
+function makeResourceEndpoints(request: RequestClient, target?: { name?: string; uid?: string }) {
+  const serverUID = (name: string) => target?.name === name ? target.uid : undefined;
   const api = request.api;
   const withCluster = (path: string, cluster?: string) => request.url(cluster ? withClusterParam(path, cluster) : path);
   const fetch = request.raw;
@@ -1111,8 +1112,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
   };
 
   async function filesFetch(input: string, init: RequestInit = {}): Promise<Response> {
-    const headers = { ...init.headers, ...(expectedUID && { "X-Gameplane-Server-UID": expectedUID }) };
-    const res = await fetch(withCluster(input), { credentials: "include", ...init, headers });
+    const res = await fetch(withCluster(input), { credentials: "include", ...init });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new APIError(res.status, text);
@@ -1122,9 +1122,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
 
   const Files = {
     list: (server: string, path: string, ns?: string) =>
-      api<FileEntry[]>(withNS(`${filesBase(server)}/list?path=${encodeURIComponent(path)}`, ns), {
-        headers: expectedUID ? { "X-Gameplane-Server-UID": expectedUID } : undefined,
-      }),
+      api<FileEntry[]>(withNS(`${filesBase(server)}/list?path=${encodeURIComponent(path)}`, ns)),
     read: async (server: string, path: string, ns?: string): Promise<string> => {
       const res = await filesFetch(
         withNS(`${filesBase(server)}/read?path=${encodeURIComponent(path)}`, ns),
@@ -1199,6 +1197,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     ): Promise<void> => {
       const target = dir === ROOT_PATH ? `/${file.name}` : `${dir}/${file.name}`;
       const offset = opts.offset && opts.offset > 0 ? `&offset=${opts.offset}` : "";
+      const expectedUID = serverUID(server);
       const url = withCluster(withNS(`${filesBase(server)}/stream?path=${encodeURIComponent(target)}${offset}`, ns));
       const headers: Record<string, string> = {
         ...csrfHeaders(),
@@ -1214,8 +1213,12 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
         dest ? { method: "POST", headers: csrfHeaders() } : {});
       if (!dest) return res.blob();
     },
-    downloadURL: (server: string, path: string, ns?: string) =>
-      withCluster(withNS(`${filesBase(server)}/download?path=${encodeURIComponent(path)}${expectedUID ? "&expectedUID=" + encodeURIComponent(expectedUID) : ""}`, ns)),
+    downloadURL: (server: string, path: string, ns?: string) => {
+      const query = new URLSearchParams({ path });
+      const uid = serverUID(server);
+      if (uid) query.set("expectedUID", uid);
+      return withCluster(withNS(`${filesBase(server)}/download?${query}`, ns));
+    },
   };
 
   const Logs = {
@@ -1239,10 +1242,10 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
 }
 
 /** Capture cluster/namespace once before starting any asynchronous operation. */
-export function createResourceClient(scope: ResourceScope & {uid?: string}, signal?: AbortSignal): ResourceClient {
+export function createResourceClient(scope: ResourceScope & {name?: string; uid?: string}, signal?: AbortSignal): ResourceClient {
   const captured = Object.freeze({ ...scope });
   return {
-    ...makeResourceEndpoints(createRequestClient(captured, signal), captured.uid),
+    ...makeResourceEndpoints(createRequestClient(captured, signal), captured),
     withSignal: (nextSignal: AbortSignal) => createResourceClient(captured, nextSignal),
   };
 }

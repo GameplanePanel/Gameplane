@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -16,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -265,7 +267,15 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	if copied.Candidate.Identity != "installation:reg-local/copy-uid" || len(copied.Policy.Permissions) != 0 {
 		t.Fatalf("copied template shared provenance: %+v", copied)
 	}
-	otherPanel, err := access.ReadPublication(t.Context(), newTestStore(t).DB, publicationIdentity)
+	independent, err := db.Open(t.Context(), "sqlite", filepath.Join(t.TempDir(), "independent-panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = independent.Close() })
+	if err := independent.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	otherPanel, err := access.ReadPublication(t.Context(), independent.DB, publicationIdentity)
 	if err != nil || len(otherPanel.Permissions) != 0 || len(otherPanel.Declared) != 0 {
 		t.Fatal("independent panel reused this panel's approval", err)
 	}

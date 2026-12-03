@@ -1,3 +1,4 @@
+import {httpAction, useServerActionDecisions} from "@/lib/useServerActionDecisions";
 import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +77,16 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
     (servers?.items ?? []).some((s) => s.metadata.name === target);
   const invalid = !target || nameTaken;
 
+  const sourceTarget = useResourceTarget({name: backup?.spec.serverRef.name ?? "", namespace: ns}, explicitTarget);
+  const chosen = servers?.items.find(s => s.metadata.name === target);
+  const actionTarget = isVolumeSnapshot || target === sourceTarget.name ? sourceTarget
+    : {...sourceTarget, name: target, uid: chosen?.metadata.uid};
+  const spec = {backupRef: {name: backup?.metadata.name ?? ""}, serverRef: {name: target}};
+  const allowed = useServerActionDecisions(actionTarget, backup?.metadata.uid && target ? {restore: {
+    ...httpAction(isVolumeSnapshot ? "restores.createNew" : "restores.applyExisting", "POST /restores"),
+    resource: {name: backup.metadata.name, uid: backup.metadata.uid, generation: backup.metadata.generation},
+    value: {apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: {generateName: "restore-"}, spec},
+  }} : {});
   const create = useMutation({
     mutationFn: () =>
       Restores.create(
@@ -203,7 +214,7 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
               size="sm"
               variant={isVolumeSnapshot ? "primary" : "danger"}
               className="text-xs"
-              isDisabled={invalid || create.isPending || !resourceCan(permissions, "backups:restore")}
+              isDisabled={invalid || create.isPending || !allowed("restore", resourceCan(permissions, "backups:restore"))}
               onPress={() => create.mutate()}
             >
               {create.isPending

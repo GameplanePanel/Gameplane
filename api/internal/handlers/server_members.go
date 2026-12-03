@@ -183,7 +183,7 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		token, err := policyDigest([]any{u.ID, subject, t.UID, t.NamespaceUID, t.RegistrationUID, t.Template, t.OwnerID, b.Server.Object.GetResourceVersion(), revision,
+		token, err := policyDigest([]any{u.ID, subject, t, b.Server.Object.GetGeneration(), revision,
 			before, body.DirectAssignment, body.Operation, changes, pending, body.ReviewID})
 		if err != nil {
 			httperr.Write(w, r, err)

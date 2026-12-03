@@ -31,6 +31,7 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 	k, _ := reg.Get("remote")
 	tmpl := newTemplateObj("selected", nil, nil)
 	tmpl.SetUID("selected-uid")
+	tmpl.SetGeneration(7)
 	if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Create(ctx, tmpl, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +53,9 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, rbac.NewFileAccess(reg, reg)))
 	MountResources(r, reg, store)
+	MountServerSettings(r, reg, nil)
 	MountLifecycle(r, reg)
-	post := func(path string, body any, want int) {
+	post := func(path string, body any, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		raw, err := json.Marshal(body)
 		if err != nil {
@@ -65,6 +67,7 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("POST %s: %d %s, want %d", path, rec.Code, rec.Body, want)
 		}
+		return rec
 	}
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
 	for _, tc := range []struct {
@@ -90,11 +93,13 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 		src := obj.DeepCopy()
 		src.SetName(tc.name + "-source")
 		src.SetUID(types.UID(tc.name + "-uid"))
+		src.SetGeneration(4)
 		if _, err := servers.Create(ctx, src, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		clone := tc.name + "-clone"
 		post("/servers/"+src.GetName()+":clone", map[string]string{"newName": clone}, tc.clone)
+		checkScopedCSIRecovery(t, store, k, user, src, post, tc.mixed)
 		cloned, err := servers.Get(ctx, clone, metav1.GetOptions{})
 		if tc.mixed {
 			if !apierrors.IsNotFound(err) {
