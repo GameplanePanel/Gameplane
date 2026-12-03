@@ -149,7 +149,7 @@
     "name": "Screen/Server Detail — Settings",
     "width": 1440,
     "height": 900,
-    "hash": "d2104a8d97b92dd0d9ee695aededb981a14d96c2d6617686d3a38022d848d139"
+    "hash": "619f75c218998190e8c647cf7f454150c4d5399ee1a66a3d2422b5c640f2eb97"
   },
   {
     "file": "swxkJ",
@@ -157,7 +157,7 @@
     "name": "Screen/Server Detail — Settings · Version",
     "width": 1440,
     "height": 900,
-    "hash": "68752ba2935be470415886f7f07539ad54927add7679211c107f113bbd972793"
+    "hash": "5de8badc38438add3545ab628d68556567f85b802e416c72f832f3b96e2482cd"
   },
   {
     "file": "E0ypH",
@@ -165,7 +165,7 @@
     "name": "Screen/Server Detail — Settings · Resources",
     "width": 1440,
     "height": 900,
-    "hash": "a03bec6ff3abaf50252d6202f173a50c7884434055457c882d49d90f30aa7dc6"
+    "hash": "6c10e5364a410c849688766be74bdcfa7edb6d2ec4ecae629ead59983478316d"
   },
   {
     "file": "J5pjJ3",
@@ -173,7 +173,7 @@
     "name": "Server Detail · Settings · Networking · Complete",
     "width": 1440,
     "height": 900,
-    "hash": "dd3684754463aebf23262d70362c42a5eb4aaec8d3e539d0e6355f70a074dfe7"
+    "hash": "59cf3a81018825b3d7d7cb7e335f2076aca004d63e350b340277f94083f18ed6"
   },
   {
     "file": "ugDSa",
@@ -181,7 +181,7 @@
     "name": "Screen/Server Detail — Settings · Environment",
     "width": 1440,
     "height": 900,
-    "hash": "e50965278035dc313d8146af48bed8daa20a44c8ae6d0f0411ab791bfc0bd5d7"
+    "hash": "72d9c0829aeaf08cc23ad15e37a0a2973d2cf3fe5b406b29615c2261d4755452"
   },
   {
     "file": "i1bLR",
@@ -189,7 +189,7 @@
     "name": "Screen/Server Detail — Settings · Lifecycle",
     "width": 1440,
     "height": 1620,
-    "hash": "cf8f76622d66ca6ba076e642b9e0ced6c9c2aba96d966dc4398e7a8aa5fdba03"
+    "hash": "afb347343346fc0bfbd5646653de639c0c0824e9f85131e577c825a6975a0cf2"
   },
   {
     "file": "KaRFX",
@@ -197,7 +197,7 @@
     "name": "Screen/Server Detail — Settings · Scheduled backups",
     "width": 1440,
     "height": 900,
-    "hash": "6c4dea52a0fbbc46d6e7987e2c649eac01b4e6d26211933de56177adfa764cf7"
+    "hash": "ac038cc71d93b13b9c681c6e5a6ef779d30ffea30d6c51b092da13efb3719abd"
   },
   {
     "file": "Y5cmvI",
@@ -205,7 +205,7 @@
     "name": "Screen/Server Detail — Settings · Placement",
     "width": 1440,
     "height": 900,
-    "hash": "fc3e93d64f3cf20d0de35fc8a40bbc1c2d6fda5b05ec2c9fcad340aa4748f190"
+    "hash": "e6f41f57f910e6e8348a45485f7f96abc15cc177b4f00b19652306117cece1a8"
   },
   {
     "file": "iSA6R",
@@ -221,7 +221,7 @@
     "name": "Screen/Server Detail — Membership preview",
     "width": 1440,
     "height": 900,
-    "hash": "57f94bdfd0a972264aa0e12bbeca2b9605ca386843032bd44f0806409ef2fca5"
+    "hash": "8b9a0199f1bb9e10323afec78bce0c07f8d85197eb88051874be351e277f51ba"
   },
   {
     "file": "i8wib",
@@ -229,7 +229,7 @@
     "name": "Screen/Server Detail — Settings · Danger zone",
     "width": 1440,
     "height": 900,
-    "hash": "505a890ff6a34d8a1175f2623e2323be9adf38c701efa28f46b379bc1828b850"
+    "hash": "3144f4e8e9c457504f054adf983997ff65fad1244d00a1b134648192a424fa76"
   },
   {
     "file": "W8idqY",
@@ -517,7 +517,7 @@
     "name": "Screen/Server Detail — Settings · Share links",
     "width": 1440,
     "height": 900,
-    "hash": "708ab2ab74facbd29b22fcec189d4148c384f44049a8369383b1e5608d507e1e"
+    "hash": "64012fb26e89d567d4e41b9b7a102e9684f583d5aab41982b7548416414bf840"
   },
   {
     "file": "dQV9N",
@@ -525,7 +525,7 @@
     "name": "Screen/Server Detail — Settings · Share links (Empty)",
     "width": 1440,
     "height": 900,
-    "hash": "f7d46e891109bc05bd678f2bf130463feb3b27b723e1dfcb9627405753da81ec"
+    "hash": "160d571954c8ae3f621b16bbfa5616009931a801e2a433531c6e07c2d1bd8281"
   },
   {
     "file": "C2LQE4",
@@ -637,7 +637,7 @@
     "name": "Screen/Server Detail — Settings · Network capture",
     "width": 1440,
     "height": 900,
-    "hash": "f05bb2f2f9ef53bdb7643f0b4db526c605af6f6fd51b8bdaccc88287ffaddb0a"
+    "hash": "fc609cd42429fd7dd5c26bd1dce4dfd8430588b81fe8be32d86530dd4f69bf8f"
   },
   {
     "file": "nNGDX",
@@ -765,7 +765,7 @@
     "name": "Screen/Server Detail — Settings · General",
     "width": 1440,
     "height": 900,
-    "hash": "c8e23ff290d92a53a8c792675adeacc2ef5f99f92bb5e562720908512a53d8ce"
+    "hash": "9e6d57977b83181256382f84628a37e3172701e98a9f5a184f1ccab7992ae10e"
   },
   {
     "file": "VctzT",
@@ -773,7 +773,7 @@
     "name": "Screen/Server Detail — Settings · Version",
     "width": 1440,
     "height": 900,
-    "hash": "c00b1f685e6721c44c578e7c63cc0f2a6c577e8cc995e94efe4815bc3c0ac689"
+    "hash": "100d9e88bf2df20c15dcf17d031c36dc83168c7c5501d396279bcdeffa1ffc94"
   },
   {
     "file": "iLm38",
@@ -781,7 +781,7 @@
     "name": "Screen/Server Detail — Settings · Environment",
     "width": 1440,
     "height": 900,
-    "hash": "96095026c58c46391a208eff32fc5f961dd6490bf4623cf2fb568374c3aed5e6"
+    "hash": "84fd21de2793779c6e4852bfefb9ec19054da7b2c42c4cc2561f24129ca275fa"
   },
   {
     "file": "QpEvu",
@@ -789,7 +789,7 @@
     "name": "Screen/Server Detail — Access and members",
     "width": 1440,
     "height": 900,
-    "hash": "bdfce822c246fd0c1d51809dc62813aa59a1dd9b70edb4d66a8b0e5e28730e8c"
+    "hash": "00f05e9849177b213f276f45ccbc36613eebb7bf676a7e26d899e66ccf1a6ee1"
   },
   {
     "file": "XR0f9",
@@ -797,7 +797,7 @@
     "name": "Screen/Server Detail — Settings · Danger zone",
     "width": 1440,
     "height": 900,
-    "hash": "b3118b8c9d01422b939c08e68d9dd7599ed102f27e7d219b1b757a04a736dc28"
+    "hash": "98ebec308393210f43df61244b682cff717b6f384a32a0bb55d71fe94b3fe138"
   },
   {
     "file": "QQtUD",
@@ -909,7 +909,7 @@
     "name": "Server Detail · Settings · Networking · Tunnel disabled",
     "width": 1440,
     "height": 900,
-    "hash": "36f5eedfa8984fff85b757d277eb219b6aa43d2ef45e1ccc21788017ccabb799"
+    "hash": "2db64d69f479af33f90c547483b027a59fce393a42d61e1f84b2321ddb459b95"
   },
   {
     "file": "dhPtX",
@@ -917,7 +917,7 @@
     "name": "Server Detail · Settings · Networking · Tunnel initial enable",
     "width": 1440,
     "height": 900,
-    "hash": "e4fc66a26d23cf737c858118ad4707ba8ce9d4f1fe325733e309aa88bcfc945a"
+    "hash": "f0571d4447cf7029cc0edb0a768d77005c84c9ef5fb3fd4106c6b293d0a7cf6d"
   },
   {
     "file": "tSOeI",
@@ -925,7 +925,7 @@
     "name": "Server Detail · Settings · Networking · Provider selected",
     "width": 1440,
     "height": 900,
-    "hash": "e7244cc4e4b610b803f691d3e4194a2bcb35a653884613877c6fbdbd7a713553"
+    "hash": "1f78db067e02a169cb85c83d74787b82098223e51fb46a206e537992965b0d7a"
   },
   {
     "file": "y3YcQ",
@@ -933,7 +933,7 @@
     "name": "Server Detail · Settings · Networking · Credentials entering",
     "width": 1440,
     "height": 900,
-    "hash": "dc556e68882af0e74c4cb8b84582ec7c3d748c607ade3b8aa5f75c7e341b3793"
+    "hash": "549ab91f5450b9aadb9687d0a5d3674e12714ff9d3db762a9150659ad2069927"
   },
   {
     "file": "EKJyM",
@@ -941,7 +941,7 @@
     "name": "Server Detail · Settings · Networking · Provider + credentials complete",
     "width": 1440,
     "height": 900,
-    "hash": "b8761cc270de053241d5d935d8bbb11dc5ec9858311927d8d4bbdf2409c1fc13"
+    "hash": "46addc209c56eef52f2fcf0587717ed738aa4b7d404ee8e271b26ddfa7c1e66b"
   },
   {
     "file": "akr4I",
@@ -965,7 +965,7 @@
     "name": "Screen/Server Detail — Settings · Danger zone (Owner-only)",
     "width": 1440,
     "height": 900,
-    "hash": "408843720252ac6bb6da71b259b886778e54eabc08598036bb0f473267318f73"
+    "hash": "56d4cc5a6b2040046f30190700a18d349a73df526c0e302275fa8f88f0aa7bfb"
   },
   {
     "file": "gWqMD",
@@ -973,7 +973,7 @@
     "name": "Screen/Server Detail — Access (read-only)",
     "width": 1440,
     "height": 900,
-    "hash": "1366f75a60bfec2c04be3801ca863926b4833e9a201569aa41bbe320598a4e4a"
+    "hash": "57c3cb469da8b25cca0e2b69c538ef8e236fb30fd93b86ab0dfb7202abdfe2cb"
   },
   {
     "file": "UCNBm",
@@ -1069,7 +1069,7 @@
     "name": "Screen/Server Detail — Settings · Game configuration",
     "width": 1440,
     "height": 900,
-    "hash": "1b3c8bd0f11ac936d6b56a923c69f8b8d3650c073e74c35d71796e25588a1cd5"
+    "hash": "beca7d315dbbdadd1c486d1cf8403d6ed7f480425630ec1853623be722177872"
   },
   {
     "file": "QFEg9",
@@ -1077,7 +1077,7 @@
     "name": "Screen/Server Detail — Settings · Game configuration (Invalid value)",
     "width": 1440,
     "height": 900,
-    "hash": "fcc276a082fda1354626d2eaa20b193a168aa897f156bd2a4ca17e5b243813b7"
+    "hash": "25b5285273699cab0abcfb4edefb68298575c32976f3ca05fa48efe5cee1029a"
   },
   {
     "file": "wxINm",
@@ -1085,7 +1085,7 @@
     "name": "Screen/Server Detail — Settings · Game configuration (Read-only)",
     "width": 1440,
     "height": 900,
-    "hash": "b5cd7d8cd0cb47b55c00270e6ad96eda1592c03dd0164b93e13c35d14c42f573"
+    "hash": "e5e1fcaa302a17a7a82f6261f95d291c47e1822495430b666272cc6c81a5fe87"
   },
   {
     "file": "e9FnC",
@@ -1093,7 +1093,7 @@
     "name": "Screen/Server Detail — Settings · Game configuration (Orphaned key)",
     "width": 1440,
     "height": 960,
-    "hash": "055d8059fc0c672e62c1cf9c0f57b341f09c7c5c158a6f461a1ca9ecc80af207"
+    "hash": "4e1ce9df5ee36aa2ea3618117824cca79ec7fce4cdd9f7ed749879280325535c"
   },
   {
     "file": "Ne5TA",
@@ -1333,7 +1333,7 @@
     "name": "Screen/Server Detail — Settings · Game configuration (Password will be removed)",
     "width": 1440,
     "height": 900,
-    "hash": "61ec060d5e5ac2e559d3dc7e21b409825af73c479ff41d85b7f62a2fbde6b3e8"
+    "hash": "f391898ca919f9e4a74aff38fa47227675cc240b474a0789dee2c700a8c59ef7"
   },
   {
     "file": "YN8cE",
@@ -1341,7 +1341,7 @@
     "name": "Screen/Server Detail — Settings · Game configuration (New password typed)",
     "width": 1440,
     "height": 900,
-    "hash": "5aa30a2a940046ad1e608bc9bc179929d61875cef08cdbdf9e3180604ed04ac0"
+    "hash": "18235ca43451489ab0e0d4ed0e82e906273aa6f237799ddf0658e8403878f4bb"
   },
   {
     "file": "GsofJ",
@@ -1373,7 +1373,7 @@
     "name": "Screen/Server Detail — Settings · Resources (Reserve less on)",
     "width": 1440,
     "height": 1000,
-    "hash": "70cc73c4d22a811aadc513b804688834892aba19eccca544b9c087ceb5744c39"
+    "hash": "ae7aada39ff7bb4692312987691f2b399ec8e779851150cd68115338fc024d82"
   },
   {
     "file": "NLu2I",
@@ -1389,7 +1389,7 @@
     "name": "Screen/Server Detail — Settings · Lifecycle (Wake on connect unavailable)",
     "width": 1440,
     "height": 1620,
-    "hash": "8ddb97750acd339d72ed5de5efbe037677575be24cf62ee176454a572dcb46f9"
+    "hash": "ea4a232b12525057e61060b0cef13b37f30ba43de8c8a0444a07faae6c49aad6"
   },
   {
     "file": "BdmAW",
@@ -1461,7 +1461,7 @@
     "name": "Screen/Server Detail — Settings · Minecraft JVM startup",
     "width": 1440,
     "height": 980,
-    "hash": "c18c70a2481843a1ea823b0d58eacb5171366a29f2df200dd0e8d33b893fe532"
+    "hash": "db03a3f239a7bc040bc708de4e25b39c8e511ea6da48916da4669c66a4ffce48"
   },
   {
     "file": "ZUAq1",
@@ -1469,7 +1469,7 @@
     "name": "Screen/Server Detail — Settings · Minecraft JVM heap validation",
     "width": 1440,
     "height": 980,
-    "hash": "f1605a3e00130bbb4c1cecf2dafbb938429308a115d6092af2558900fd0e5dce"
+    "hash": "0cb3819020924eb9c2d537a353440a55d32ff6b9d2b11e422d5cdfdd2e6ce83e"
   },
   {
     "file": "o1uEP",
@@ -1693,7 +1693,7 @@
     "name": "Screen/Server Detail — Settings · Security",
     "width": 1440,
     "height": 1001,
-    "hash": "b1dd75e0bee5a3618887a591e6106d238137d355b4f884b55540311e2932cd8d"
+    "hash": "ccaac234982f8e934e02f6e292a13ddfdd77c181077f0515ea6d1fe8d7744393"
   },
   {
     "file": "901437436-465",
@@ -1701,7 +1701,7 @@
     "name": "Screen/Server Detail — Settings · Security (Light)",
     "width": 1440,
     "height": 1001,
-    "hash": "585d17a1bc7f9c5537cc1773c98ce691058544845b65695ccfb55a940821c8cc"
+    "hash": "a40e79345c34646ee3aad3577acd3709e8989a4804e6c5e7c930882629075a39"
   },
   {
     "file": "901437436-929",
@@ -1709,7 +1709,7 @@
     "name": "Screen/Server Detail — Settings · Security (Image default, no effect)",
     "width": 1440,
     "height": 925,
-    "hash": "95e3f10110d350d730d308db59de4770fb22a50ba0c12546d20df0a6584b8b4d"
+    "hash": "d7c82c022bff0f313c57b0d6445d75e97a2c916676679d53a42e5a8fe9b8d0f4"
   },
   {
     "file": "901437436-1393",
@@ -1717,7 +1717,7 @@
     "name": "Screen/Server Detail — Settings · Security (Read-only)",
     "width": 1440,
     "height": 900,
-    "hash": "3b04993e6200b30ca0010553dd89d4b87c273b189979bfd8349509a4e67e02d9"
+    "hash": "44d7ca6b58b346946101fbd0e0605696b8a68c90705afae85f99b77f33feb610"
   },
   {
     "file": "901437436-1857",
@@ -1725,7 +1725,7 @@
     "name": "Screen/Server Detail — Settings · Security (Held back, stopped)",
     "width": 1440,
     "height": 1017,
-    "hash": "6da0afee768cda6db322627baa62fcbb1b7f8fd616353d3622b93b9d6a7d9007"
+    "hash": "5ced350400191e1a32544224fd54cfa591566f92cd2b9f73714ca584272549f2"
   },
   {
     "file": "901437436-2321",
@@ -1733,7 +1733,7 @@
     "name": "Screen/Server Detail — Settings · Security (Held back, running)",
     "width": 1440,
     "height": 1017,
-    "hash": "2fad0a4cd5be7aee2e1ff0bce130322cc7eb657ded2375fd08080d9682ff194a"
+    "hash": "d2cc525bd46f29c81720d57d8cec7e6ac24742fe9ec0abd04b9899a32f28023f"
   },
   {
     "file": "901437436-2785",
@@ -1741,7 +1741,7 @@
     "name": "Screen/Server Detail — Settings · Security (Refused)",
     "width": 1440,
     "height": 1041,
-    "hash": "0861cf8c1e53f312b24e66525612dacfee8d29cd246b1107957037e24dfc34ae"
+    "hash": "f0e8e9178293c05c0c2632189dab5b48e68cf8526418b52754a037da0032fcba"
   },
   {
     "file": "901437436-3249",
@@ -1749,7 +1749,7 @@
     "name": "Screen/Server Detail — Settings · Security (Forbidden)",
     "width": 1440,
     "height": 1001,
-    "hash": "90edfde7092d22e099b3ecd87cda6b40b9bc732973d4df90534d2b06680cc935"
+    "hash": "14cc8b3ffd5f593b16920f116d210816bda217c8d842336db0590c87d44ee353"
   },
   {
     "file": "901437436-3713",
@@ -1757,7 +1757,7 @@
     "name": "Screen/Server Detail — Settings · Security (File-access warning)",
     "width": 1440,
     "height": 925,
-    "hash": "95295bd5fc965c6c4580f4f894b881389887460115e43c77344f5bab949c3bb6"
+    "hash": "f3aadc1a4b482b479a0792660c7798ccab73a0db98efd015f1862a5b461711f8"
   },
   {
     "file": "1163467012-2214",
@@ -2701,7 +2701,7 @@
     "name": "Server Detail · Settings · Networking · DNS records",
     "width": 1440,
     "height": 1554,
-    "hash": "fe81806a0e69b36fa8e340d705a548e0c9ad440d66a7c5efabe865e2d930bcb5"
+    "hash": "ba679cd59bb99a262650e524e2c37e08fe4cbc1f949225ab95f9458d4a699a31"
   },
   {
     "file": "440032010-14059",
@@ -2709,7 +2709,7 @@
     "name": "Server Detail · Settings · Networking · DNS records (Pending and not published)",
     "width": 1440,
     "height": 1573,
-    "hash": "7b64260525353052919f6f7649e6175d8143799ccce22021eb3091a4e2943892"
+    "hash": "52aaed8a78599fdb3003006f2edd1432457d066f918cb4e24aac84cfe7156ebf"
   },
   {
     "file": "440032010-14469",
@@ -2717,7 +2717,7 @@
     "name": "Server Detail · Settings · Networking · DNS records (ExternalDNS hand-over)",
     "width": 1440,
     "height": 1665,
-    "hash": "a2e52d32aae61f94f4ffb4a2ffd93ca3539916dbe8746462da5528ec2d7487cd"
+    "hash": "4809e088c2f55e116999cf692a5c9034e3df2a756928553148de001bcc345ba0"
   },
   {
     "file": "440032010-14886",
@@ -2725,7 +2725,7 @@
     "name": "Server Detail · Settings · Networking · DNS records (No connected zone)",
     "width": 1440,
     "height": 1408,
-    "hash": "a534bb63702ab980c8a5adb1397a6e358af2267464ab20b0493a997afdf50b70"
+    "hash": "477f3a885ada1f618574be7c4986a4f9834e13128768f4d39a5f1584aac65d67"
   },
   {
     "file": "440032010-15296",
@@ -2733,7 +2733,7 @@
     "name": "Server Detail · Settings · Networking · DNS records (Publish off)",
     "width": 1440,
     "height": 1408,
-    "hash": "149352d26cbf60404c24f3b6289d06060a2c5b35c12aab322dd4d05a6dbc604f"
+    "hash": "b8a02f04f2c40243229582991b10d994a48c040715971a3befd87d9b4c6ca89f"
   },
   {
     "file": "440032010-15706",
@@ -2757,7 +2757,7 @@
     "name": "Server Detail · Settings · Networking · DNS records (Light)",
     "width": 1440,
     "height": 1554,
-    "hash": "164730cee88041a85938724ba8be1eb0de38475b4cd67b0b6b17315babe5f1fa"
+    "hash": "94ad67587a6aa9c0f6d5d79c74ad38440e8b4fcc70cf9b38db752172b5483702"
   },
   {
     "file": "1795781194-1",
