@@ -19,7 +19,7 @@ func panelWorkloadChoice(key string) bool {
 }
 
 type panelOptions struct {
-	Scope   scope.WorkloadIdentity
+
 	Options map[string][]fleetTargetOption
 }
 
@@ -50,7 +50,7 @@ func (h *roleHandler) optionsFor(ctx context.Context, keys []string) (panelOptio
 		if err != nil {
 			return out, err
 		}
-		out.Scope = id
+
 		options, err := (&userHandler{db: h.db, clusters: h.clusters}).fleetTargetOptions(ctx, id, local)
 		if err != nil {
 			return out, err
@@ -68,7 +68,9 @@ func (h *roleHandler) selectionOptions(w http.ResponseWriter, r *http.Request) {
 		accountDenied(w, r)
 		return
 	}
-	keys := []string{"servers:security", "templates:use", "destinations:use", "cluster:registrations:read", "cluster:remove", "cluster:configureGateway", "cluster:joinNode", "cluster:issueKubeconfig", "cluster:replaceKubeconfig"}
+	keys:=r.URL.Query()["key"]
+	if len(keys)==0{keys=[]string{"servers:security","templates:use","destinations:use","cluster:registrations:read","cluster:remove","cluster:configureGateway","cluster:joinNode","cluster:issueKubeconfig","cluster:replaceKubeconfig"}}
+	for _,key:=range keys{if !panelWorkloadChoice(key)&&!registrationSelectionKey(key){workloadError(w,r,errScopeEligibility);return}}
 	out, err := h.optionsFor(r.Context(), keys)
 	if err != nil {
 		workloadError(w, r, err)
@@ -77,25 +79,16 @@ func (h *roleHandler) selectionOptions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out.Options)
 }
 
-func (h *roleHandler) selectionInputs(ctx context.Context, role string, request *panelChoiceSet, keys []string) (panelOptions, error) {
-	former, err := readTargetSelections(ctx, h.db.DB, role)
-	if err != nil {
-		return panelOptions{}, err
-	}
-	var checks []string
-	for key := range former {
-		checks = append(checks, key)
-	}
-	if request != nil {
-		for key := range *request {
-			checks = append(checks, key)
+func (h *roleHandler) selectionInputs(ctx context.Context, role string, request *panelChoiceSet) (panelOptions,error) {
+	if request==nil{return panelOptions{},nil}
+	former,err:=readTargetSelections(ctx,h.db.DB,role);if err!=nil{return panelOptions{},err}
+	var keys []string
+	for key,ids:=range *request {
+		for _,id:=range ids{
+			if !slices.Contains(former[key],id){keys=append(keys,key);break}
 		}
 	}
-	// An unchanged, historical all-fields security grant needs no UID lookup.
-	if request != nil && slices.Contains(keys, "servers:security") && len((*request)["servers:security"]) != 0 {
-		checks = append(checks, "servers:security")
-	}
-	return h.optionsFor(ctx, dedupSorted(checks))
+	return h.optionsFor(ctx,keys)
 }
 
 func panelChoiceCeiling(ctx context.Context, tx db.Reader, u *auth.User, key string, values []string) (bool, error) {

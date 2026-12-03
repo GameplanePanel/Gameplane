@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -261,18 +262,47 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 			return false
 		}
 		template := strAt(src.Server.Object, "spec", "templateRef", "name")
-		usable := src.Snapshot.HasFleet("templates:read")
-		if !usable && template != "" {
-			choices, err := selectedUIDs(ctx, rt, auth.UserFromContext(ctx), cl, ns, "templates:use")
-			tmpl, getErr := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
-			usable = err == nil && getErr == nil && tmpl.GetUID() != "" && choices[string(tmpl.GetUID())]
-		}
-		if template == "" || !src.Snapshot.HasFleet("servers:create") && !src.Snapshot.HasFleet("servers:write") || !usable {
+		tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
+		if err != nil || tmpl.GetUID() == "" || tmpl.GetDeletionTimestamp() != nil {
 			return false
 		}
-		if err := validateSecurityOverride(ctx, cl, ns, src.Server.Object.DeepCopy(), nil); err != nil {
+		effective, err := k.EffectiveGameTemplate(ctx, src.Server.Object)
+		if err != nil || effective == nil || tmpl.GetGeneration() <= 0 || src.Server.Object.GetGeneration() <= 0 {
 			return false
 		}
+		if !src.Snapshot.HasFleet("templates:read") && (effective.GetUID() == "" || effective.GetUID() != tmpl.GetUID()) {
+			return false
+		}
+		clone := src.Server.Object.DeepCopy()
+		clone.SetName(target)
+		clone.SetUID("")
+		clone.SetResourceVersion("")
+		clone.SetAnnotations(nil)
+		clone.SetOwnerReferences(nil)
+		unstructured.RemoveNestedField(clone.Object, "status")
+		if err := permitProvision(r, k, ns, clone); err != nil {
+			return false
+		}
+		if err := newConfigRuleCache(k).validateCloneConfig(ctx, src.Server.Object, clone); err != nil {
+			return false
+		}
+		if err := validateAndProtectGameServer(ctx, k, cl, ns, target, clone, nil); err != nil {
+			return false
+		}
+		if err := validateSecurityRootRule(ctx, rt.Registry, cl, clone, nil); err != nil {
+			return false
+		}
+		// The controller clones the source spec. A create-time sanitizer must not
+		// authorize a value that the worker would subsequently copy unsanitized.
+		if !reflect.DeepEqual(src.Server.Object.Object["spec"], clone.Object["spec"]) {
+			return false
+		}
+		stampRecovery(obj, "gameplane.local/access-source-generation", strconv.FormatInt(src.Server.Object.GetGeneration(), 10))
+		stampRecovery(obj, "gameplane.local/access-template-uid", string(tmpl.GetUID()))
+		stampRecovery(obj, "gameplane.local/access-template-generation", strconv.FormatInt(tmpl.GetGeneration(), 10))
+		annotations := obj.GetAnnotations()
+		annotations["gameplane.local/access-template-revision"] = src.Server.Object.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation]
+		obj.SetAnnotations(annotations)
 		return recoveryAllowed(ctx, src, "restores.createNew", recoveryOp("POST", "/restores"), nil)
 	}
 	if strategy := strAt(backup, "spec", "strategy"); strategy != "" && strategy != "restic-snapshot" {

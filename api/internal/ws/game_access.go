@@ -178,7 +178,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				var actions []string
 				for _, verb := range []string{"kick", "ban", "unban"} {
 					id := "players." + verb
-					out.Capabilities[verb] = data.Capabilities[verb] && gameOperation(ctx, b, id, "POST", "/players/"+verb, sa.Selector{})
+					out.Capabilities[verb] = (data.Capabilities[verb] || b.Snapshot.MappedModeration(b.Server, id) != "") && gameOperation(ctx, b, id, "POST", "/players/"+verb, sa.Selector{})
 					if verb != "unban" && out.Capabilities[verb] {
 						actions = append(actions, id)
 					}
@@ -291,6 +291,26 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 	dec.DisallowUnknownFields()
 	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || (body.Target == "") == (body.Name == "") {
 		http.Error(w, "invalid player target", http.StatusBadRequest)
+		return
+	}
+	if mapped := b.Snapshot.MappedModeration(b.Server, id); mapped != "" {
+		params := map[string]string{}
+		if body.Name != "" {
+			params["player"] = body.Name
+		} else {
+			params["target"] = body.Target
+		}
+		if body.Reason != "" {
+			params["reason"] = body.Reason
+		}
+		raw, err := json.Marshal(actionRunReq{ID: mapped, Params: params})
+		if err != nil {
+			http.Error(w, "invalid moderation request", http.StatusBadRequest)
+			return
+		}
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		req.ContentLength = int64(len(raw))
+		p.runActionFor(w, req, id)
 		return
 	}
 	if strings.HasPrefix(id, "players.") {

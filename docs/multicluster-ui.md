@@ -72,19 +72,11 @@ grants for the cluster and namespace they are accessing. See
 [remote inventory permissions](gateway-install.md#remote-inventory-permissions)
 for the Kubernetes roles.
 
-To grant remote access in **Users & RBAC**:
+Open the cluster's **Access** tab to review or create a workload role for a registration or namespace. Select the infrastructure permissions the person needs. Leave server-role inheritance empty for infrastructure-only access, or select the server roles that should apply to current and future matching servers. A published template-only role applies only to servers that match its approved identity.
 
-1. Create a role in **Roles** with the required workload permissions.
-2. Edit the user and select the remote cluster for a supplemental grant.
-3. Select the role and namespace. For node inventory, use a role containing
-   `cluster:read` with **All namespaces**.
-4. Add the grant. The user's local primary role remains separate.
+Preview the assignment before confirming it. Review its affected servers, independent sources, Blocks and future coverage. An unavailable inventory is shown as partial. The same assignment appears in the person's access view alongside their primary panel role and direct server memberships. Removing a scope grant preserves independent grants on the same server.
 
-Remote all-namespace roles may contain `cluster:read`, `modules:read`,
-`modules:manage`, `templates:read`, `templates:write`, and namespaced permissions.
-Wildcard and central-administration permissions are rejected, including when an
-existing role is edited. Namespace-only server grants do not grant node inventory
-access. Changing grants revokes the user's sessions, so they must sign in again.
+The built-in primary panel administrator can reach new registrations immediately. A remote credential change or same-named namespace replacement requires comparing the actual identity with the stored grant. Use the explicit rebind preview to attach a role to a replacement. [Server permissions](security.md#per-server-access)
 
 Accounts, roles, audit and installation settings remain centrally managed. Their
 requests do not inherit the inventory selection. Combined panels manage the local

@@ -29,7 +29,7 @@ func mapOperations(actions map[string]Action) {
 	const put = "PUT " + server
 	const post = "POST " + server
 	const remove = "DELETE " + server
-	add("server.view", "HTTP", "GET /servers", read, "GET /fleet/servers", read+"/access", read+"/capabilities")
+	add("server.view", "HTTP", "GET /servers", read, "GET /fleet/servers", read+"/access", read+"/capabilities", read+"/pods")
 	add("server.view", "MCP", "server discovery", "server detail")
 	add("events.view", "HTTP", read+"/events")
 	add("server.view events.view", "SSE", "GET /events")

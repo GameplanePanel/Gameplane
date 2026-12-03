@@ -13,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -78,6 +79,7 @@ func loadTemplateSnapshot(ctx context.Context, reader client.Reader, gs *gamepla
 	if digest != revision || tmpl.Name != gs.Spec.TemplateRef.Name {
 		return nil, fmt.Errorf("template snapshot content does not match pinned revision")
 	}
+	readSnapshotOrigin(&tmpl, cm.Data)
 	return &tmpl, nil
 }
 
@@ -101,11 +103,7 @@ func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gam
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: templateSnapshotName(gs, revision), Namespace: gs.Namespace, Labels: map[string]string{templateSnapshotLabel: string(gs.UID)}}, Immutable: &immutable, Data: map[string]string{templateSnapshotKey: string(data)}}
 	// Origin is independent of the workload revision. Recording verification
 	// metadata must never roll a running game. The snapshot's data is immutable.
-	cm.Data["access-template-uid"] = string(tmpl.UID)
-	if owner := metav1.GetControllerOf(tmpl); owner != nil && owner.Kind == "Module" && owner.APIVersion == gameplanev1alpha1.GroupVersion.String() {
-		cm.Data["access-module-uid"] = string(owner.UID)
-		cm.Data["access-proof"] = tmpl.Annotations[provenance.ProofAnnotation]
-	}
+	writeSnapshotOrigin(tmpl, cm.Data)
 	if err := controllerutil.SetControllerReference(gs, cm, r.Scheme); err != nil {
 		return "", err
 	}
@@ -114,6 +112,22 @@ func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gam
 	}
 	_, err = loadTemplateSnapshot(ctx, r.wipeReader(), gs, revision)
 	return revision, err
+}
+
+func writeSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) {
+	data["access-template-uid"] = string(tmpl.UID)
+	if owner := metav1.GetControllerOf(tmpl); owner != nil && owner.Kind == "Module" && owner.APIVersion == gameplanev1alpha1.GroupVersion.String() {
+		data["access-module-uid"] = string(owner.UID)
+		data["access-proof"] = tmpl.Annotations[provenance.ProofAnnotation]
+	}
+}
+
+func readSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) {
+	tmpl.UID = types.UID(data["access-template-uid"])
+	if uid := data["access-module-uid"]; uid != "" {
+		tmpl.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: tmpl.Name, UID: types.UID(uid)}, gameplanev1alpha1.GroupVersion.WithKind("Module"))}
+		tmpl.Annotations = map[string]string{provenance.ProofAnnotation: data["access-proof"]}
+	}
 }
 
 // reconcileTemplateRevision runs before every template-dependent calculation.

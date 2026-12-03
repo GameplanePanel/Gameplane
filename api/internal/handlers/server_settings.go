@@ -47,7 +47,19 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 	section := chi.URLParam(r, "section")
 	action := "settings." + section + ".view"
 	resp := sectionData{UID: b.Server.Target.UID, ResourceVersion: b.Server.Object.GetResourceVersion(), Fields: map[string]any{}}
-	for _, field := range sa.StaticFields(action) {
+	var rules configRules
+	if section == "game" || section == "environment" {
+		k, ok := h.reg.Get(b.Server.Target.Cluster)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		rules = newConfigRuleCache(k).rulesFor(r.Context(), b.Server.Object)
+	}
+	for _, field := range b.Server.SettingsFields(action) {
+		if (section == "game" || section == "environment") && b.Snapshot.SettingBlocked(b.Server, field, false) {
+			continue
+		}
 		op := sa.Operation{Transport: "HTTP", Name: "GET /servers/{name}/settings/" + section}
 		req := b.Server.Request(action, sa.Selector{Field: field}, op)
 		if b.Snapshot.Decide(req, b.Server.Gates(r.Context())).Status != access.Permitted {
@@ -58,6 +70,9 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		val, _, _ := unstructured.NestedFieldCopy(b.Server.Object.Object, path...)
+		if (section == "game" || section == "environment") && rules.redacts(field) && val != nil && val != "" {
+			val = configRedactedMarker
+		}
 		resp.Fields[field] = val
 		if section == "security" {
 			if resp.SecurityStatus == nil {
@@ -135,7 +150,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for field, value := range in.Fields {
-		if !slices.Contains(sa.StaticFields(action), field) {
+		if !slices.Contains(b.Server.SettingsFields(action), field) {
 			http.Error(w, "field is unavailable", http.StatusForbidden)
 			return
 		}
@@ -169,6 +184,15 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		writeServerValidationError(w, r, err)
 		return
 	}
+	var writeRules configRules
+	if section == "game" || section == "environment" {
+		cache := newConfigRuleCache(k)
+		writeRules = cache.rulesFor(r.Context(), live)
+		if err := cache.protectUnpinnedConfig(r.Context(), updated, &writeRules); err != nil {
+			writeServerValidationError(w, r, err)
+			return
+		}
+	}
 	reason := securityChangeReason(r.Context(), k, updated, live)
 	if !writeSecurityChange(w, r, h.auditor, name, reason, http.StatusOK) {
 		return
@@ -180,6 +204,13 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		}
 		httperr.Write(w, r, err)
 		return
+	}
+	if section == "game" || section == "environment" {
+		for field, value := range in.Fields {
+			if writeRules.redacts(field) && value != nil && value != "" {
+				in.Fields[field] = configRedactedMarker
+			}
+		}
 	}
 	writeJSON(w, sectionData{UID: string(obj.GetUID()), ResourceVersion: obj.GetResourceVersion(), Fields: in.Fields})
 }
@@ -201,9 +232,14 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 			return base(check, a)
 		}
 		switch rq.Action {
+		case "settings.game.edit", "settings.environment.edit":
+			section := strings.TrimSuffix(strings.TrimPrefix(rq.Action, "settings."), ".edit")
+			return nil, value != configRedactedMarker && b.Server.ValidSettingValue(section, rq.Selector.Field, value) && !b.Snapshot.SettingBlocked(b.Server, rq.Selector.Field, true)
 		case "settings.security.edit":
 			return nil, security
-		case "settings.resources.edit", "settings.version.edit", "settings.placement.edit":
+		case "settings.version.edit":
+			return nil, b.Server.ValidVersion(value)
+		case "settings.resources.edit", "settings.placement.edit":
 			return nil, true
 		case "settings.networking.edit":
 			switch rq.Selector.Field {

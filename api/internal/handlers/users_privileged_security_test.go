@@ -50,7 +50,9 @@ func TestUsersPriv_CreateRoleGrantGate(t *testing.T) {
 func TestUsersPriv_UpdateGates(t *testing.T) {
 	caller := pgUser(0, "users:manage", "roles:manage")
 	srv, store, _ := newUsersServer(t, caller)
-	caller.ID = seedUser(t, store, "up-upd-manager", "viewer", "")
+	seedRole(t, store, "profile-manager", "users:manage", "roles:manage", "users:profile:read", "roles:read")
+	caller.ID = seedUser(t, store, "up-upd-manager", "profile-manager", "")
+	bindAccountActor(t, store, caller, "profile-manager")
 	seedRole(t, store, "up-upd-priv", "users:manage")
 	seedRole(t, store, "up-upd-plain", "servers:read")
 	privTarget := seedUser(t, store, "up-upd-target", "viewer", "")

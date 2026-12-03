@@ -51,9 +51,26 @@ Review the outstanding assignments in the dashboard or through `GET /access/revi
 
 Open ingress only after verifying the deployment is using the reset-aware API, authorization projections and UID-aware SFTP daemon. Retain an independently protected decision checkpoint and audit trail with each policy backup. Refresh the independent evidence after later assignments, revocations, ownership transfers, Blocks, role edits and template decisions.
 
+## Reviewing a returning cluster
+
+In **Users → Review assignments**, expand the outstanding inventory for the cluster and select **Inspect returning inventory**. Compare the registration and namespace UIDs from activation with the observed UIDs. A changed registration or namespace stays in the queue for an explicit decision. A partial list shows how many servers the panel could inspect. An empty complete list describes the present inventory only.
+
+The preview lists previously unrecorded collaborator annotations on the observed server UIDs. Each entry identifies whether the former namespace or server UID was unknown, the server was replaced, or the former relationship could not be verified. Select **Record observations for review** to retain those findings. This writes review evidence only. The original marker stays pending until a primary administrator selects **Keep access removed**. Repeating the inspection skips recorded or decided observations.
+
+The API accepts `POST /access/review/{inventoryItemId}/returning/preview` with `{}`. Confirm using `PUT /access/review/{inventoryItemId}/returning` with the returned `preview` token. Confirmation checks the live inventory again. If it changed, inspect it again before saving. For a replacement, unknown former UID, or newly observed relationship, use the ordinary access editor and preview a fresh grant on the current identity.
+
 ## Restore under a fence
 
 Restore the SQL backup and corresponding workload authorization metadata with all readers, sign-ins and writers fenced. For a pre-reset backup, repeat the fenced dry run and activation before starting an API. For a post-reset backup, verify the boundary, policy fingerprint, workload identities and audit position against independently retained evidence.
+
+If the backup's session has expired, use the existing password of a built-in primary administrator with local login enabled in that backup. All four reset commands accept `--local-admin USERNAME` and read the password from standard input. The command verifies the stored account, logical primary binding, provider and password inside the recovered database without creating a session. The following example reads a private recovery secret.
+
+```sh
+/api access-reset verify-recovery --local-admin recovery-admin \
+  --checkpoint-file independently-retained.json < /run/secrets/recovery-admin-password
+```
+
+With an unexpired primary session, read the session from the protected file.
 
 ```sh
 /api access-reset verify-recovery --checkpoint-file independently-retained.json \

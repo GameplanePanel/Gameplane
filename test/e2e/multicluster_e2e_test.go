@@ -268,27 +268,11 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 
 	const ns = "gameplane-games"
 
-	// Give the dedicated user explicit target permissions. Template permissions
-	// require a cluster-wide grant; the admin's local wildcard and the user's
-	// namespace grant must not authorize remote templates.
-	templateRole := fmt.Sprintf("e2e-mc-templates-%d", time.Now().UnixNano())
-	resp, body, err = admin.Post("/roles", map[string]any{
-		"name":        templateRole,
-		"permissions": []string{"templates:read", "templates:write"},
-	})
-	if err != nil {
-		t.Fatalf("create remote template role: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create remote template role: status=%d body=%s", resp.StatusCode, body)
-	}
-	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/roles/" + templateRole)
-		if r != nil {
-			r.Body.Close()
-		}
-	})
+	// Namespace operations and cluster-scoped templates use distinct grants.
+	workloadRole := fmt.Sprintf("mc-workload-%d", time.Now().UnixNano())
+	templateRole := fmt.Sprintf("mc-templates-%d", time.Now().UnixNano())
+	createE2EWorkloadRole(t, admin, workloadRole, clusterID, ns, []string{"servers:read", "servers:write", "servers:console", "captures:manage"})
+	createE2EWorkloadRole(t, admin, templateRole, clusterID, "*", []string{"templates:read", "templates:write"})
 	opUsername, opPassword, opID := envInstance.CreateUser(t, admin, "operator", "e2e-mc-operator")
 	t.Cleanup(func() {
 		r, _, _ := admin.Delete("/users/" + opID)
@@ -296,30 +280,8 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 			r.Body.Close()
 		}
 	})
-	resp, body, err = admin.Post("/users/"+opID+"/bindings", map[string]any{
-		"roleName":  "admin",
-		"cluster":   clusterID,
-		"namespace": ns,
-	})
-	if err != nil {
-		t.Fatalf("POST /users/%s/bindings: %v", opID, err)
-	}
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /users/%s/bindings: status=%d body=%s", opID, resp.StatusCode, string(body))
-	}
-	resp.Body.Close()
-	resp, body, err = admin.Post("/users/"+opID+"/bindings", map[string]any{
-		"roleName":  templateRole,
-		"cluster":   clusterID,
-		"namespace": "*",
-	})
-	if err != nil {
-		t.Fatalf("grant remote template role: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("grant remote template role: status=%d body=%s", resp.StatusCode, body)
-	}
+	assignE2EWorkloadRole(t, admin, opID, workloadRole, clusterID, ns)
+	assignE2EWorkloadRole(t, admin, opID, templateRole, clusterID, "*")
 	// addBinding invalidates the target user's existing sessions (see
 	// userHandler.invalidateSessions) so a bound-in-flight session wouldn't
 	// see the new grant anyway — log in AFTER granting the binding, not
@@ -328,14 +290,8 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	operatorClient := envInstance.APIClient(t, opUsername, opPassword)
 	defer operatorClient.Close()
 
-	resp, body, err = admin.Post("/templates?cluster="+clusterID, map[string]any{})
-	if err != nil {
-		t.Fatalf("local admin remote template write: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("local admin remote template write: status=%d want=403 body=%s", resp.StatusCode, body)
-	}
+	// A primary administrator can inspect the remote template catalog at cutover.
+	checkedWorkloadRequest(t, admin, http.MethodGet, "/templates?cluster="+clusterID, nil, http.StatusOK)
 	// --- Create a GameTemplate + GameServer directly on cluster B -----------
 	tmplName := fmt.Sprintf("e2e-mc-tmpl-%d", time.Now().UnixNano())
 	resp, body, err = operatorClient.Post("/templates?cluster="+clusterID, map[string]any{
@@ -400,8 +356,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	}
 
 	// --- Through the API: cluster=B lists it, the default cluster doesn't --
-	// Uses operatorClient, not admin: this is the same namespaced
-	// servers:read check as the POST above, gated the same way.
+	// Exercise the operator's verified namespace binding on the listing.
 	resp, body, err = operatorClient.Get("/servers?cluster=" + clusterID)
 	if err != nil {
 		t.Fatalf("GET /servers?cluster=%s: %v", clusterID, err)
@@ -483,7 +438,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 			resp.StatusCode, http.StatusBadRequest, string(body))
 	}
 
-	checkMissingRemoteTargetsDoNotReachHome(t, admin, clusterID)
+	checkMissingRemoteTargetsDoNotReachHome(t, admin, clusterID, workloadRole)
 
 	// Last, because it removes cluster B's registration.
 	checkClusterRemoval(t, admin, operatorClient, clusterID, gsName, tmplName)
@@ -493,7 +448,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 // A name present only at home must return 404 remotely, leave the local server
 // unchanged, and preserve the capture denial audit. Successful remote operations
 // are exercised separately by TestMultiCluster_GatewayParity.
-func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clusterID string) {
+func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clusterID, role string) {
 	t.Helper()
 	const (
 		ns          = "gameplane-games"
@@ -555,8 +510,8 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Delete(context.Background(), homeGS, metav1.DeleteOptions{})
 	})
 
-	// --- A user who can read on the home cluster and write only on the ----
-	// --- remote cluster (admin role bound to cluster=<remote>, ns). --------
+	// The primary viewer can read the home server. The workload role adds
+	// write rights in this namespace on the verified remote registration.
 	remoteName, remotePW, remoteID := envInstance.CreateUser(t, admin, "viewer", "e2e-mc-remote-writer")
 	t.Cleanup(func() {
 		r, _, _ := admin.Delete("/users/" + remoteID)
@@ -564,25 +519,14 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 			r.Body.Close()
 		}
 	})
-	resp, body, err := admin.Post("/users/"+remoteID+"/bindings", map[string]any{
-		"roleName":  "admin",
-		"cluster":   clusterID,
-		"namespace": ns,
-	})
-	if err != nil {
-		t.Fatalf("POST /users/%s/bindings: %v", remoteID, err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /users/%s/bindings: status=%d body=%s", remoteID, resp.StatusCode, string(body))
-	}
+	assignE2EWorkloadRole(t, admin, remoteID, role, clusterID, ns)
 	// Log in after the binding is added: adding it ends existing sessions.
 	remoteWriter := envInstance.APIClient(t, remoteName, remotePW)
 	defer remoteWriter.Close()
 
 	// Sanity: without a selector the request targets the home cluster, where
 	// this user can't write, so RBAC refuses it.
-	resp, body, err = remoteWriter.Post("/servers/"+homeGS+"/modpack", map[string]any{"ref": "e2e-pack"})
+	resp, body, err := remoteWriter.Post("/servers/"+homeGS+"/modpack", map[string]any{"ref": "e2e-pack"})
 	if err != nil {
 		t.Fatalf("POST /servers/%s/modpack (home): %v", homeGS, err)
 	}

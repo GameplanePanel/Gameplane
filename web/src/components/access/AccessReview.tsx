@@ -11,7 +11,9 @@ export interface ReviewItem {
   subjectId?: number;
   invalidSubject?: string;
   cluster: string;
+  registrationUid?: string;
   namespace: string;
+  namespaceUid?: string;
   server?: string;
   serverUid?: string;
   retainedPrimary?: string;
@@ -22,6 +24,7 @@ export interface ReviewItem {
   unknown: boolean;
   retainsOwner?: boolean;
   missingViews?: string[];
+  unverified?: string;
 }
 interface Report {
   items: ReviewItem[];
@@ -29,6 +32,90 @@ interface Report {
   servers: number;
   scopes: number;
   unknown: number;
+  observations: number;
+}
+
+interface ReturningPreview {
+  preview: string;
+  review: {
+    scopes: {
+      namespace: string;
+      registrationUid: string;
+      namespaceUid: string;
+      status: string;
+      partial: boolean;
+      observedServers: number;
+    }[];
+    items: ReviewItem[];
+  };
+}
+
+function IdentityStatus({ value }: { value: string }) {
+  const intl = useOptionalIntl();
+  return intl.formatMessage(
+    {
+      id: "web.access.returning_status",
+      defaultMessage: "{status, select, unavailable {Inventory unavailable} registration-changed {Registration UID changed} former-registration-unknown {Former registration UID unknown} namespace-changed {Namespace UID changed} namespace-matched {Namespace UID verified} former-namespace-unknown {Former namespace UID unknown} former-server-unknown {Former server UID unknown} server-changed {Server UID changed} relationship-unverified {Former assignment unverified} other {Unverified}}",
+      description: "Identity comparisons between returning workload inventory and cutover evidence",
+    },
+    { status: value },
+  );
+}
+
+function ReturningInventory({ row }: { row: ReviewItem }) {
+  const intl = useOptionalIntl();
+  const qc = useQueryClient();
+  const path = `/access/review/${encodeURIComponent(row.id)}/returning`;
+  const preview = useMutation({
+    mutationFn: () => api<ReturningPreview>(`${path}/preview`, { method: "POST", cluster: "local", body: {} }),
+  });
+  const save = useMutation({
+    mutationFn: (token: string) => api(path, { method: "PUT", cluster: "local", body: { preview: token } }),
+    onSuccess: async () => {
+      preview.reset();
+      await qc.invalidateQueries({ queryKey: ["access", "review"] });
+    },
+  });
+  const result = preview.data;
+  return (
+    <div className="space-y-2">
+      <Button size="sm" variant="outline" isDisabled={preview.isPending || save.isPending}
+        onPress={() => { save.reset(); preview.mutate(); }}>
+        {intl.formatMessage({
+          id: "web.access.inspect_returning",
+          defaultMessage: "Inspect returning inventory",
+          description: "Check a previously unavailable cluster against the cutover record",
+        })}
+      </Button>
+      {result && <div className="space-y-2 text-sm">
+        <ul>{result.review.scopes.map(s => <li key={s.namespace}>
+          {s.namespace} · <IdentityStatus value={s.status} /> · {[s.registrationUid, s.namespaceUid].filter(Boolean).join(" / ")}
+          {" · "}{intl.formatMessage({
+            id: "web.access.returning_count",
+            defaultMessage: "{partial, select, yes {Partial inventory} other {Inventory}} · {count, plural, one {# server observed} other {# servers observed}}",
+            description: "Observed workload count including unavailable or partial returning inventories",
+          }, { partial: s.partial ? "yes" : "no", count: s.observedServers })}
+        </li>)}</ul>
+        <p>{intl.formatMessage({
+          id: "web.access.returning_summary",
+          defaultMessage: "{count, plural, =0 {No new observations to record.} one {# new observation for review.} other {# new observations for review.}} Recording observations leaves access unchanged.",
+          description: "Result of comparing a returning cluster with historical beta permissions",
+        }, { count: result.review.items.length })}</p>
+        <ul>{result.review.items.map(it => <li key={it.id}>
+          {[it.subjectId ? "#" + it.subjectId : it.invalidSubject, it.namespace, it.server, it.serverUid].filter(Boolean).join(" / ")}
+          {" · "}<IdentityStatus value={it.unverified ?? ""} />
+        </li>)}</ul>
+        {!!result.review.items.length && <Button size="sm" isDisabled={save.isPending || preview.isPending} onPress={() => save.mutate(result.preview)}>
+          {intl.formatMessage({
+            id: "web.access.record_observations",
+            defaultMessage: "Record observations for review",
+            description: "Confirm adding inert observations to the reset review queue",
+          })}
+        </Button>}
+      </div>}
+      {(preview.error || save.error) && <p role="alert">{(save.error ?? preview.error)?.message}</p>}
+    </div>
+  );
 }
 export function AccessReview({
   onReplace,
@@ -95,6 +182,11 @@ export function AccessReview({
               },
             )}
           </p>
+          {!!data.observations && <p className="text-sm text-muted">{intl.formatMessage({
+            id: "web.access.returning_observations",
+            defaultMessage: "{count, plural, one {# unverified observation from returning inventory} other {# unverified observations from returning inventory}}",
+            description: "Outstanding reports from returning inventory, distinct from historical assignments",
+          }, { count: data.observations })}</p>}
         </div>
         <Button
           size="sm"
@@ -131,12 +223,16 @@ export function AccessReview({
                 row.source,
                 row.priorRole,
                 row.retainedPrimary,
+                row.registrationUid,
+                row.namespaceUid,
                 row.serverUid,
                 row.disposition,
               ]
                 .filter(Boolean)
                 .join(" · ")}
             </div>
+            {row.unverified && <p><IdentityStatus value={row.unverified} /></p>}
+            {row.source === "inventory" && <ReturningInventory row={row} />}
             {row.unknown && (
               <p>
                 {intl.formatMessage({
@@ -165,7 +261,9 @@ export function AccessReview({
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              {row.subjectId && (
+              {row.subjectId && !row.unverified && !!row.registrationUid &&
+                (row.namespace === "*" || !!row.namespaceUid) &&
+                (row.source === "supplemental" || (row.source === "collaborator" && !!row.serverUid)) && (
                 <Button
                   size="sm"
                   variant="outline"

@@ -29,7 +29,7 @@ The companion module change supplies the generated editor schema and declares th
 
 ## Verification and beta reset
 
-The branch now includes the shared UID evaluator, direct and scoped grants, member and Block previews, the admin reset queue and the fenced operator command. The SQLite and PostgreSQL rehearsals start from migration 028, preserve the primary binding and owner, reject unresolved primaries, retry after a new assignment and restore a pre-reset backup. The run must execute these new rehearsals before T009 or T010 can be checked. The previous checkpoint passed the PostgreSQL API suite and exposed a nullable-account fixture failure in Alex's HTTP journey. [Enforcement checkpoint](https://github.com/GameplanePanel/Gameplane/actions/runs/47023979900)
+At `a7535e23c`, CI ran `TestSQLiteAccessCutover`, `TestPostgresAccessCutover` and `TestPostgresAtomicInvitation`. All three passed. Both database rehearsals started at migration 028, preserved the primary binding and owner, rejected unresolved primaries, retried after a new assignment, and restored a pre-reset backup while access remained fenced. Each report contained six review items. [Database rehearsal log](https://github.com/GameplanePanel/Gameplane/actions/runs/47029817447/job/143992159796)
 
 The SFTP daemon now carries the authorized server UID into file operations. Its companion branch passed both architectures, lint, image build and vulnerability checks. Integrated local and remote checks must exercise that candidate alongside the API. [SFTP PR #11](https://github.com/GameplanePanel/sftp/pull/11)
 

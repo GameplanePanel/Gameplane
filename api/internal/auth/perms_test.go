@@ -188,6 +188,15 @@ func TestUserCan_ModuleAndTemplatePermissionsAreTargetScoped(t *testing.T) {
 	}
 }
 
+func TestScopedAdministrationDiscoversOnlyItsCluster(t *testing.T) {
+	for _, row := range []struct{ ns, permission string }{{"*", "security:rootOverrides:read"}, {"team", "scopeRoles:read"}, {"team", "bindings:read"}} {
+		u := &User{Perms: map[string]map[string]map[string]struct{}{"west": {row.ns: {row.permission: {}}}}}
+		if !u.CanDiscoverCluster("west") || u.CanDiscoverCluster("east") || u.Can("cluster:read", true, "west", "") {
+			t.Fatalf("%s on %s: unexpected discovery or inventory authority", row.permission, row.ns)
+		}
+	}
+}
+
 func TestUserCan_InventoryAlwaysTargetScoped(t *testing.T) {
 	for _, tc := range []struct {
 		name, bindingCluster, bindingNamespace, permission, target, namespace string

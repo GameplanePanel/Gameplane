@@ -30,7 +30,7 @@ func historicalOperations() map[routeAction]string {
 	const put = "PUT /servers/{name}"
 	const post = "POST /servers/{name}"
 	const del = "DELETE /servers/{name}"
-	record(read, "HTTP", "server.view", "GET /servers", get, "GET /fleet/servers", get+"/access", get+"/capabilities")
+	record(read, "HTTP", "server.view", "GET /servers", get, "GET /fleet/servers", get+"/access", get+"/capabilities", get+"/pods")
 	record(read, "MCP", "server.view", "server discovery", "server detail")
 	record(read, "SSE", "server.view events.view", "GET /events")
 	record(read, "HTTP", "events.view", get+"/events")

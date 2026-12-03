@@ -33,7 +33,7 @@ func CheckScopeAssignmentGuards(ctx context.Context, tx *sql.Tx, actorID, subjec
 	}
 	var pending int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review
-		WHERE disposition='pending' AND subject_id=? AND cluster=?
+		WHERE disposition='pending' AND source IN ('collaborator','supplemental') AND subject_id=? AND cluster=?
 		AND (namespace='*' OR ?='*' OR namespace=?)`, subjectID, cluster, namespace, namespace).Scan(&pending); err != nil {
 		return fmt.Errorf("check pending scope review: %w", err)
 	}

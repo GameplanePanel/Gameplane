@@ -208,7 +208,11 @@ func TestUsers_CreateAcceptsCustomRole(t *testing.T) {
 
 // Deleting the only user who can manage users is refused.
 func TestUsers_DeleteLastManagerRejected(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	caller := &auth.User{}
+	srv, store, _ := newUsersServer(t, caller)
+	seedRole(t, store, "directory-deleter", "users:delete", "users:profile:read")
+	caller.ID = seedUser(t, store, "directory-deleter", "directory-deleter", "")
+	bindAccountActor(t, store, caller, "directory-deleter")
 	id := seedUser(t, store, "onlyadmin", "admin", "longenoughpw1")
 	status, body := doReq(t, "DELETE", srv.URL+"/users/"+strconv.FormatInt(id, 10), nil)
 	if status != 400 {
@@ -593,7 +597,7 @@ func TestDeleteBinding_DefaultsAndDeletesCluster(t *testing.T) {
 // removes the account's SSO link, preferences, sessions and bindings, and
 // revokes the share links it created.
 func TestUsers_DeleteRemovesAccountRows(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "leaving-user", "viewer", "longenoughpw1")
 	ctx := t.Context()
 	for _, stmt := range []string{
@@ -637,7 +641,7 @@ func TestUsers_DeleteRemovesAccountRows(t *testing.T) {
 }
 
 func TestUsers_ListReturnsRFC3339Timestamps(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	// Seed a user to ensure created_at is present
 	id := seedUser(t, store, "alice", "viewer", "pw")
 

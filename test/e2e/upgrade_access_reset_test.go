@@ -1,0 +1,133 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Rehearse the documented manual cutover against the published release's
+// actual SQLite PVC. Helm keeps the API down while the new CLI inspects and
+// activates the policy under the API service account. Running games stay up.
+func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, tag, admin, password, server string) {
+	t.Helper()
+	ctx := t.Context()
+	const ns = "gameplane-system"
+	args := append([]string{}, upgradeArgs...)
+	args = append(args, "--set", "api.replicas=0")
+	if out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput(); err != nil {
+		t.Fatalf("fence the API for cutover: %v %s", err, out)
+	}
+	dep, err := envInstance.K8s.AppsV1().Deployments(ns).Get(ctx, "gameplane-api", metav1.GetOptions{})
+	if err != nil || dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 {
+		t.Fatalf("API fence missing: %v", err)
+	}
+	pods := envInstance.K8s.CoreV1().Pods(ns)
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"})
+		return err == nil && len(list.Items) == 0, "waiting for all previous API processes to exit"
+	})
+	const name = "upgrade-access-maintenance"
+	template := dep.Spec.Template.Spec
+	container := template.Containers[0]
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: corev1.PodSpec{
+		ServiceAccountName: template.ServiceAccountName, SecurityContext: template.SecurityContext,
+		RestartPolicy: corev1.RestartPolicyNever, Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "gameplane-api-data"}}}, {Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+		Containers: []corev1.Container{{Name: "maintenance", Image: "python:3.12-alpine", Command: []string{"python3", "-c", "import time; time.sleep(1800)"}, SecurityContext: container.SecurityContext,
+			VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data"}, {Name: "scratch", MountPath: "/work"}}}},
+	}}
+	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pods.Delete(ctx, name, metav1.DeleteOptions{}) }()
+	if out, err := envInstance.Kubectl(ctx, "wait", "--for=condition=Ready", "pod/"+name, "-n", ns, "--timeout=180s"); err != nil {
+		t.Fatalf("maintenance pod: %v %s", err, out)
+	}
+	// Copy the exact binary from the image loaded into Kind. The stripped
+	// API image has no shell, cp, SQLite client or tar.
+	id, err := exec.CommandContext(ctx, "docker", "create", "gameplane-test/api:"+tag).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageContainer := strings.TrimSpace(string(id))
+	defer func() { _ = exec.CommandContext(ctx, "docker", "rm", imageContainer).Run() }()
+	local := filepath.Join(t.TempDir(), "api")
+	if out, err := exec.CommandContext(ctx, "docker", "cp", imageContainer+":/api", local).CombinedOutput(); err != nil {
+		t.Fatalf("extract candidate API: %v %s", err, out)
+	}
+	if out, err := envInstance.Kubectl(ctx, "cp", local, ns+"/"+name+":/work/api"); err != nil {
+		t.Fatalf("copy candidate CLI: %v %s", err, out)
+	}
+	run := func(input string, cmd ...string) []byte {
+		t.Helper()
+		args := []string{"--context", envInstance.Context, "exec", "-i", "-n", ns, name, "--"}
+		c := exec.CommandContext(ctx, "kubectl", append(args, cmd...)...)
+		c.Stdin = strings.NewReader(input)
+		var diagnostic bytes.Buffer
+		c.Stderr = &diagnostic
+		out, err := c.Output()
+		if err != nil {
+			t.Fatalf("maintenance %s: %v %s", cmd[0], err, diagnostic.String())
+		}
+		return out
+	}
+	sha := strings.TrimSpace(string(run("", "python3", "-c", `import hashlib, os, sqlite3
+os.chmod("/work/api",0o700)
+with sqlite3.connect("file:/data/gameplane.db?mode=ro", uri=True) as src, sqlite3.connect("/work/recovery.db") as dst:
+    src.backup(dst)
+    assert dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+with open("/work/recovery.db","rb") as backup: print(hashlib.file_digest(backup,"sha256").hexdigest())`)))
+	cli := func(op string, extra ...string) []byte {
+		t.Helper()
+		return run(password+"\n", append([]string{"/work/api", "access-reset", op, "--local-admin", admin, "--db-dsn=file:/data/gameplane.db", "--namespace=" + credentialsNS}, extra...)...)
+	}
+	var report struct {
+		Digest, AuditHash string
+		AuditID           int64
+		Scopes            []struct{ Servers []struct{ Name, UID string } }
+	}
+	if err := json.Unmarshal(cli("dry-run"), &report); err != nil {
+		t.Fatal(err)
+	}
+	known := false
+	for _, s := range report.Scopes {
+		for _, item := range s.Servers {
+			known = known || item.Name == server && item.UID != ""
+		}
+	}
+	if !known || len(sha) != 64 || len(report.Digest) != 64 {
+		t.Fatal("fenced dry run did not identify the live workload and backup")
+	}
+	head := run("", "python3", "-c", `import sqlite3,json
+with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
+    row=db.execute("SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1").fetchone() or (0,"")
+    print(json.dumps({"auditId":row[0],"auditHash":row[1]}))`)
+	var audit struct {
+		AuditID   int64
+		AuditHash string
+	}
+	if err := json.Unmarshal(head, &audit); err != nil || audit.AuditID != report.AuditID || audit.AuditHash != report.AuditHash {
+		t.Fatalf("independent backup audit head differs: %v", err)
+	}
+	fence, err := json.Marshal(map[string]any{"window": "ci-published-upgrade", "writersIsolated": true, "oldReadersDrained": true, "digest": report.Digest, "auditId": audit.AuditID, "auditHash": audit.AuditHash, "backupSha256": sha})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(string(fence), "python3", "-c", `import sys,pathlib; pathlib.Path("/work/fence.json").write_bytes(sys.stdin.buffer.read())`)
+	for _, want := range []bool{true, false} {
+		var result struct{ Activated, Active bool }
+		if err := json.Unmarshal(cli("activate", "--fence-file=/work/fence.json", "--backup-file=/work/recovery.db"), &result); err != nil || !result.Active || result.Activated != want {
+			t.Fatalf("activation/retry result %+v: %v", result, err)
+		}
+	}
+	t.Logf("Verified the published release backup, fenced dry run, activation and idempotent retry for %s", server)
+}

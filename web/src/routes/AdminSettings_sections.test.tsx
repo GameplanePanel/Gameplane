@@ -5,7 +5,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
-import { makeConfig } from "@/test/factories";
+import { makeConfig, makeUser } from "@/test/factories";
 import { IntlProvider } from "react-intl";
 import type { AuthProvider } from "@/lib/config";
 
@@ -373,6 +373,21 @@ describe("AdminSettings sections", () => {
     await gotoSection(/About/i);
     expect(await screen.findByText("AGPL-3.0")).toBeInTheDocument();
     expect(screen.getByText("Gameplane")).toBeInTheDocument();
+  });
+
+  it("allows a language-only editor to save without mounting another settings section", async () => {
+    const put = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({role:"translator",permissionsByCluster:{local:{"*":["config:i18n:read","config:i18n:manage"]}}}))),
+      http.get("/admin/config",() => HttpResponse.json({i18n:{defaultLanguage:"en"}})),
+      http.put("/admin/config/i18n",async ({request})=>{put(await request.json());return new HttpResponse(null,{status:204})}),
+    );
+    renderWithQuery(<AdminSettingsPage/>);
+    const card=await screen.findByRole("region",{name:"Language"});
+    expect(screen.queryByRole("region",{name:"General"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Authentication"})).toBeNull();
+    await userEvent.click(within(card).getByRole("button",{name:/Save changes/i}));
+    await waitFor(()=>expect(put).toHaveBeenCalledWith({defaultLanguage:"en"}));
   });
 
   it("saves the instance default language to the i18n section", async () => {

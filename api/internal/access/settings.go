@@ -1,0 +1,109 @@
+package access
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// SettingsFields enumerates the static section or the effective, reviewed
+// schema. Environment edits use the declared key, never arbitrary pod env.
+func (s Server) SettingsFields(action string) []string {
+	section, _, _ := strings.Cut(strings.TrimPrefix(action, "settings."), ".")
+	if section != "game" && section != "environment" {
+		return sa.StaticFields(action)
+	}
+	if s.Target.Template == "" {
+		return nil
+	}
+	fields, _, _ := unstructured.NestedSlice(s.templateSpec, "configSchema")
+	var out []string
+	for _, raw := range fields {
+		v, _ := raw.(map[string]any)
+		id, _ := v["name"].(string)
+		if id == "" || s.configField(section, id) == nil {
+			continue
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s Server) configField(section, id string) map[string]any {
+	fields, _, _ := unstructured.NestedSlice(s.templateSpec, "configSchema")
+	var field map[string]any
+	for _, raw := range fields {
+		v, _ := raw.(map[string]any)
+		if v["name"] != id {
+			continue
+		}
+		if field != nil {
+			return nil
+		}
+		if section == "environment" && v["target"] == "file" {
+			return nil
+		}
+		field = v
+	}
+	return field
+}
+
+// ValidSettingValue enforces the module's type, enum, inclusive bounds and
+// optionality at the same point for typed writes, generic writes and previews.
+func (s Server) ValidSettingValue(section, id string, val any) bool {
+	field := s.configField(section, id)
+	if field == nil || s.Target.Template == "" {
+		return false
+	}
+	if val == nil || val == "" {
+		return field["required"] != true
+	}
+	str, ok := val.(string)
+	if !ok {
+		return false
+	}
+	within := func(n int64, minKey, maxKey string) bool {
+		min, minOK, _ := unstructured.NestedInt64(field, minKey)
+		max, maxOK, _ := unstructured.NestedInt64(field, maxKey)
+		return (!minOK || n >= min) && (!maxOK || n <= max)
+	}
+	switch field["type"] {
+	case nil, "", "string", "password":
+		return within(int64(utf8.RuneCountInString(str)), "minLength", "maxLength")
+	case "int":
+		n, err := strconv.ParseInt(str, 10, 64)
+		return err == nil && within(n, "min", "max")
+	case "bool":
+		return str == "true" || str == "false"
+	case "enum":
+		choices, _, err := unstructured.NestedStringSlice(field, "enum")
+		return err == nil && slices.Contains(choices, str)
+	}
+	return false
+}
+
+// SettingBlocked detects a Block on another presentation of the same schema
+// key. Both panels ultimately change a single spec.config value.
+func (s Snapshot) SettingBlocked(srv Server, id string, edit bool) bool {
+	verb := "view"
+	if edit {
+		verb = "edit"
+	}
+	for _, section := range []string{"game", "environment"} {
+		if srv.configField(section, id) == nil {
+			continue
+		}
+		for _, action := range []string{"settings." + section + ".view", "settings." + section + "." + verb} {
+			req := srv.Request(action, sa.Selector{Field: id}, Projection(action))
+			if len(s.blockSources(req)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -585,6 +585,9 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 		// Combined account invitations require exact directory lookup as well as the handler’s per-server transfer checks.
 		return u.Can("users:lookup", false, "", "") || u.Can("users:read", false, "", "")
 	}
+	if p == "/users" && method == http.MethodGet {
+		return u.Can("users:list", false, "", "") || u.Can("users:read", false, "", "")
+	}
 	if p == "/users" && method == http.MethodPost {
 		// The create handler distinguishes a pending invitation from an
 		// account with a local credential and rechecks after locking.
@@ -604,8 +607,13 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 	if method == http.MethodGet && (p == "/users/lookup" || r.perm == "users:profile:read") {
 		return u.Can("users:read", false, "", "") || p == "/users/lookup" && u.Can("users:lookup", false, "", "") || r.perm == "users:profile:read" && u.Can(r.perm, false, "", "")
 	}
-	if method == http.MethodPatch && strings.HasPrefix(p, "/users/") && !strings.Contains(strings.TrimPrefix(p, "/users/"), "/") {
-		return u.Can("users:manage", false, "", "") || u.Can("users:assignRole", false, "", "")
+	if strings.HasPrefix(p, "/users/") && !strings.Contains(strings.TrimPrefix(p, "/users/"), "/") {
+		switch method {
+		case http.MethodPatch:
+			return u.Can("users:manage", false, "", "") || u.Can("users:assignRole", false, "", "") || u.Can("users:edit", false, "", "")
+		case http.MethodDelete:
+			return u.Can("users:manage", false, "", "") || u.Can("users:delete", false, "", "")
+		}
 	}
 	if clusterInventoryRead(method, path) {
 		// Empty namespace allows only cluster-wide grants on this cluster

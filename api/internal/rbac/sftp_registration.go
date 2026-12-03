@@ -52,7 +52,7 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 	keys := map[string]bool{}
 	rows, err := rt.Store.DB.QueryContext(r.Context(), `SELECT u.role,p.permission,r.builtin FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*' JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name WHERE u.id=? AND u.suspended=0`, u.ID)
 	if err != nil {
-		http.Error(w, "SFTP authority unavailable", 503)
+		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	for rows.Next() {
@@ -74,12 +74,12 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 	}
 	_ = rows.Close()
 	if err != nil {
-		http.Error(w, "SFTP authority unavailable", 503)
+		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	assignments, err := auth.ReadWorkloadGrants(r.Context(), rt.Store.DB, u.ID)
 	if err != nil {
-		http.Error(w, "SFTP authority unavailable", 503)
+		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	for _, g := range assignments {
@@ -90,12 +90,12 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 		}
 	}
 	if anyRead && !keys["sftp:endpoint:read"] && !keys["sftp:tokens:read"] {
-		http.Error(w, "forbidden", 403)
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	for _, d := range required {
 		if !keys[d] {
-			http.Error(w, "forbidden", 403)
+			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 	}

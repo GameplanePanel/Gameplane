@@ -148,12 +148,13 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	if section == "notifications" || section == "modRegistries" {
 		canon, err := h.saveCredentialSection(req.Context(), u, section, body)
 		var m *httperr.Message
+		var invalid invalidSection
 		switch {
 		case errors.Is(err, errSectionCredential):
 			accountDenied(w, req)
 		case errors.As(err, &m):
 			httperr.WriteMessage(w, req, m)
-		case errors.Is(err, errInvalidSection):
+		case errors.As(err, &invalid):
 			httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 		case err != nil:
 			httperr.Write(w, req, err)

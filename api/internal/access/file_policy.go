@@ -108,3 +108,26 @@ func verifiedFileSelector(srv Server, g sa.Grant, s sa.Selector) bool {
 	current := srv.Request(g.Action, s, Projection(g.Action)).Selector
 	return s.Template == current.Template && s.Definition == current.Definition
 }
+
+// filePreviewGates checks the same concrete selector projection exposed to the
+// agent. Compound changes still require the live filesystem and both paths.
+func filePreviewGates(snapshot Snapshot, gates Gates) Gates {
+	if gates.filePreview == nil {
+		return gates
+	}
+	policy, visible := gates.filePreview(snapshot)
+	resolve := gates.Resolve
+	gates.Resolve = func(req Request, a sa.Action) ([]Request, bool) {
+		switch a.Check {
+		case "endpoint-and-file-grants":
+			return nil, visible && policy.Reachable("files.list", ".")
+		case "confined-path":
+			return nil, visible && (req.Action == "files.list" && policy.Reachable(req.Action, req.Selector.Path) || policy.Allows(req.Action, req.Selector.Path))
+		}
+		if resolve == nil {
+			return nil, false
+		}
+		return resolve(req, a)
+	}
+	return gates
+}

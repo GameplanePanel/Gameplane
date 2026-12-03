@@ -1,0 +1,203 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+)
+
+// Separate sessions exercise the library, delegation, and protected Block
+// recovery against the same SQL policy and actual workload identities.
+func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO roles(name) VALUES ('explicit-only')"); err != nil {
+		t.Fatal(err)
+	}
+	sessions := auth.NewSessionStore(store)
+	type login struct {
+		id          int64
+		token, csrf string
+	}
+	signin := func(name, role string) login {
+		t.Helper()
+		id := seedUser(t, store, name, role, "")
+		if err := store.SetClusterRoleBinding(ctx, nil, id, "local", role); err != nil {
+			t.Fatal(err)
+		}
+		token, csrf, err := sessions.Create(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return login{id, token, csrf}
+	}
+	admin := signin("panel", "admin")
+	owner := signin("owner", "explicit-only")
+	reader := signin("observer", "explicit-only")
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO roles(name) VALUES ('root-responder')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"security:rootOverrides:read", "security:rootOverrides:disable"} {
+		if _, err := store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES('root-responder',?)", key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	responder := signin("responder", "root-responder")
+	ns := scope.DefaultNamespace
+	a := fleetObject("GameServer", ns, "survival", "uid-a")
+	b := fleetObject("GameServer", ns, "staging", "uid-b")
+	a.SetResourceVersion("5")
+	b.SetResourceVersion("6")
+	for _, obj := range []*unstructured.Unstructured{a, b} {
+		obj.Object["spec"] = map[string]any{"security": map[string]any{"runAsUser": map[string]any{"value": int64(0)}}}
+	}
+	a.SetAnnotations(map[string]string{ownerIDAnnotation: fmt.Sprint(owner.id)})
+	b.SetAnnotations(map[string]string{ownerIDAnnotation: fmt.Sprint(owner.id)})
+	k := fleetTestClient(a, b)
+	for name, id := range map[string]string{ns: "ns", metav1.NamespaceSystem: "cluster"} {
+		if _, err := k.Typed.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(id)}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := kube.NewRegistry("local")
+	reg.Set("local", k)
+	reg.SetControlPlaneNamespace(secSetNamespace)
+	if _, err := k.Typed.CoreV1().ConfigMaps(secSetNamespace).Create(ctx, secSetConfigMap("true"), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	newReplica := func() http.Handler {
+		r := chi.NewRouter()
+		r.Use(sessions.Authenticate)
+		r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, rbac.NewFileAccess(reg, reg)))
+		auditor := audit.New(store)
+		MountServerRoles(r, store, auditor)
+		MountAccessBlocks(r, store, auditor)
+		MountServerMembers(r, store, auditor)
+		MountResources(r, reg, store)
+		MountLifecycle(r, reg)
+		MountOwnership(r, reg, store)
+		MountSecuritySettings(r, reg, auditor)
+		return r
+	}
+	first, second := newReplica(), newReplica()
+	call := func(router http.Handler, u login, method, path string, body any, want int) string {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(data))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: u.token})
+		req.Header.Set("X-Gameplane-CSRF", u.csrf)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: want %d, got %d %s", method, path, want, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	preview := func(path string, body map[string]any) string {
+		t.Helper()
+		delete(body, "preview")
+		result := call(first, admin, "POST", path+"/preview", body, 200)
+		var envelope struct{ Preview string }
+		if err := json.Unmarshal([]byte(result), &envelope); err != nil || envelope.Preview == "" {
+			t.Fatal("missing policy confirmation", err)
+		}
+		body["preview"] = envelope.Preview
+		return result
+	}
+	roles := "/access/roles"
+	rootPath := "/security-settings"
+	count := func(want int) {
+		t.Helper()
+		data := call(first, responder, "GET", rootPath+"?preview=disable", nil, 200)
+		var policy securitySettingsBody
+		if err := json.Unmarshal([]byte(data), &policy); err != nil || policy.CanEnable || !policy.CanDisable || policy.RestartImpact == nil || policy.RestartImpact.VisibleServers != want || strings.Contains(data, "staging") {
+			t.Fatalf("unexpected root policy projection %s (%v)", data, err)
+		}
+	}
+	count(0)
+	securityReader := map[string]any{"operation": "invite", "userId": responder.id, "grants": []any{map[string]string{"action": "server.view"}, map[string]any{"action": "settings.security.view", "selectors": []any{map[string]string{"field": "runAsUser"}}}}}
+	rootMembers := "/servers/survival/access/members"
+	preview(rootMembers, securityReader)
+	call(second, admin, "POST", rootMembers, securityReader, 204)
+	count(1)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": false}, 200)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 403)
+	call(second, admin, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 200)
+	role := roles + "/match-observer"
+	call(first, reader, "GET", roles, nil, 403)
+	call(first, admin, "GET", roles, nil, 200)
+	for _, op := range []string{"retire", "delete"} {
+		call(first, admin, "POST", roles+"/viewer/preview", map[string]string{"operation": op}, 400)
+	}
+	grant := func(action string) map[string]string { return map[string]string{"action": action} }
+	create := map[string]any{"operation": "create", "name": "Match observer", "grants": []any{grant("server.view")}}
+	call(first, admin, "PUT", role, create, 409)
+	preview(role, create)
+	call(second, admin, "PUT", role, create, 200)
+	call(first, admin, "POST", role+"/preview", create, 409)
+	members := "/servers/survival/access/members"
+	invite := map[string]any{"operation": "invite", "userId": reader.id, "roleIds": []string{"match-observer"}}
+	call(first, admin, "POST", members+"/preview", map[string]any{"operation": "invite", "userId": reader.id}, 400)
+	preview(members, invite)
+	call(second, admin, "POST", members, invite, 204)
+	call(first, reader, "GET", "/servers/survival", nil, 200)
+	call(second, reader, "POST", "/servers/survival:restart", nil, 403)
+	edit := map[string]any{"operation": "edit", "name": "Match observer", "grants": []any{grant("server.view"), grant("power.restart")}}
+	if diff := preview(role, edit); !strings.Contains(diff, "uid-a") || !strings.Contains(diff, "power.restart") || strings.Contains(diff, "uid-b") {
+		t.Fatalf("unexpected impact %s", diff)
+	}
+	block := "/access/blocks/owner-hidden"
+	rule := map[string]any{"operation": "create", "rule": map[string]any{"subjectUser": owner.id, "action": "server.view", "cluster": "local", "namespace": ns, "server": "survival"}}
+	call(first, owner, "POST", block+"/preview", rule, 403)
+	if diff := preview(block, rule); !strings.Contains(diff, "uid-a") {
+		t.Fatalf("Block omitted the target: %s", diff)
+	}
+	call(second, admin, "PUT", block, rule, 204)
+	call(first, admin, "PUT", role, edit, 409)
+	for _, op := range [][2]string{{"POST", ":transfer"}, {"POST", ":wipe-data"}, {"DELETE", ""}} {
+		call(second, owner, op[0], "/servers/survival"+op[1], nil, 404)
+	}
+	call(second, owner, "GET", "/servers/staging", nil, 200)
+	call(first, reader, "GET", "/servers/survival", nil, 200)
+	preview(role, edit)
+	call(first, admin, "PUT", role, edit, 200)
+	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	retire := map[string]any{"operation": "retire"}
+	preview(role, retire)
+	call(first, admin, "PUT", role, retire, 200)
+	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	call(first, admin, "POST", role+"/preview", map[string]string{"operation": "delete"}, 409)
+	call(first, admin, "POST", "/servers/staging/access/members/preview", invite, 400)
+	remove := map[string]any{"operation": "remove", "userId": reader.id}
+	preview(members, remove)
+	call(second, admin, "DELETE", fmt.Sprintf("%s/%d", members, reader.id), remove, 204)
+	call(first, reader, "GET", "/servers/survival", nil, 404)
+	drop := map[string]any{"operation": "delete"}
+	preview(role, drop)
+	call(first, admin, "PUT", role, drop, 200)
+	call(first, admin, "POST", role+"/preview", create, 409)
+	lift := map[string]any{"operation": "remove"}
+	preview(block, lift)
+	call(second, admin, "PUT", block, lift, 204)
+	call(first, owner, "GET", "/servers/survival", nil, 200)
+}

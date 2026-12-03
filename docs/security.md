@@ -267,48 +267,17 @@ named set of permissions, and a user is bound to roles **per namespace**.
   which the shipped SQLite DSN leaves off. An SSO user who is deleted and
   signs in again is provisioned as a new user.
 
-The middleware decides each request as follows:
+### Per-server access
 
-```mermaid
-flowchart TD
-  A["Authenticated request"] --> B{"Route in the permission table?"}
-  B -- no --> X["Refused (fail closed)"]
-  B -- yes --> C{"Route needs no permission?"}
-  C -- yes --> OK["Allowed"]
-  C -- no --> D["Resolve cluster (cluster selector) and namespace"]
-  D --> E{"Permission namespaced?"}
-  E -- no --> F{"Cluster-wide binding on any cluster?"}
-  E -- yes --> G{"Cluster-wide or same-namespace binding grants it?"}
-  F -- yes --> OK
-  F -- no --> X
-  G -- yes --> OK
-  G -- no --> X
-```
+The primary panel role controls panel administration. A cluster or namespace role can grant infrastructure duties and optionally include server roles. A direct membership grants access to one server UID. Server-role assignments reference their current definitions, so edits take effect for existing members and for future matching servers.
 
-### Per-GameServer access (owner + collaborators)
+The API evaluates the selected registration, namespace and server identities. It combines the primary role, verified scope grants, direct membership and ownership, then applies Blocks on that target. An operation requires `server.view` and its applicable view and selector. For example, someone who can restart Survival sees Survival in the server list. That membership reveals no sibling. A namespace inventory duty can expose its permitted inventory projection without granting server operation rights.
 
-In addition to namespace-based RBAC, GameServers support ownership and
-collaboration: the **owner** (who created the server) and any **collaborators**
-(managed via `PUT /servers/{name}:collaborators`) gain operational control over
-that specific server, regardless of their namespace role. This is purely additive
-— it does not override namespace bindings. Collaborators retain: read, console,
-WebSocket access, start/stop/restart/clone operations, and files/players/config
-subroutes. Destructive operations are owner-only: delete, wipe-data, ownership
-transfer, and collaborator list edits. Only the server's owner or an admin (a
-role holding `*` in the server's cluster and namespace) can perform owner-only
-operations. The namespace `servers:write` permission alone does not grant them,
-and a server with no recorded owner (for example one created with kubectl or
-GitOps) can be transferred, wiped or deleted only by an admin. Generic POST/PUT never take
-`metadata.ownerReferences` or `metadata.finalizers` from the client (POST clears
-them, PUT keeps the stored values), so the owner-only delete rule cannot be
-bypassed by planting a dangling ownerReference that makes the garbage collector
-delete the object, or a finalizer that blocks its deletion. The transfer,
-collaborator-edit and wipe patches are conditional on the server's
-`resourceVersion` as read by the ownership check: if the server changes in
-between (for example its ownership is transferred), the API re-reads it and
-repeats the check, so a caller who is no longer the owner is refused, and
-after three conflicting attempts the request fails with 409. Backups,
-restore jobs, schedules, and events remain namespace-gated in this release.
+A server owner or target administrator needs effective visibility to delete, wipe or transfer the server. A Block on `server.view` closes all three paths. The protected primary administrator can inspect and remove a Block in the panel access editor. Files and SFTP additionally check the paths reached. Long-running streams revalidate access within five seconds.
+
+The four shipped server roles are Viewer, Power User, Operator and Administrator. Each can be edited after an impact preview. Administrators can also create custom roles and select optional roles from a reviewed template. A retired custom role keeps its existing assignments. New invitations require an explicit choice.
+
+The beta upgrade retires collaborator annotations and previous supplemental bindings installation-wide. The old collaborator endpoint returns 410. Operators can inspect what survived, review verified replacements and leave an item unassigned. [Upgrade and reassignment procedure](upgrades/per-server-access.md)
 
 Generic GameServer create/update requests cannot set or remove annotations in
 the `gameplane.local` domain or its subdomains, except the user-editable

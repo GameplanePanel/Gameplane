@@ -56,18 +56,25 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 		}
 	}
 	exec("INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace) VALUES (3,'operator','remote','*'),(5,'operator','local','*')")
-	cookie := "opaque-admin-session"
-	sum := sha256.Sum256([]byte(cookie))
+	const session = "opaque-admin-session"
+	cookie := reset.BrowserSession(session)
+	sum := sha256.Sum256([]byte(session))
+	password, err := auth.HashPassword(ctx, "rehearsal-existing-admin-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE users SET pw_hash=? WHERE id=1", password)
 	exec("INSERT INTO sessions(token,user_id,csrf_token,expires_at) VALUES (?,1,'csrf',?)", hex.EncodeToString(sum[:]), time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	input := []reset.Scope{{Cluster: "local", Registration: "cluster1", Namespace: "games", NamespaceUID: "ns1", Servers: []reset.Server{{Name: "survival", UID: "server1", Owner: "4", Collaborators: []string{"2", "4", "missing"}}}}, {Cluster: "remote", Registration: "reg2", Namespace: "*", Unknown: true}}
+	input[0].Unknown = true // the fenced partial list still identified survival by UID
 	report, err := reset.Inspect(ctx, s, cookie, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Items) != 6 || report.People[4].Bound || !report.People[0].Expands || len(report.People[2].MissingViews) == 0 || len(report.People[3].Owned) != 1 {
+	if len(report.Items) != 7 || report.People[4].Bound || !report.People[0].Expands || len(report.People[2].MissingViews) == 0 || len(report.People[3].Owned) != 1 {
 		t.Fatalf("unexpected dry run %+v", report)
 	}
-	if _, err := reset.Inspect(ctx, s, "invalid", input); err == nil {
+	if _, err := reset.Inspect(ctx, s, reset.BrowserSession("invalid"), input); err == nil {
 		t.Fatal("unauthenticated dry run disclosed review inventory")
 	}
 	again, err := reset.Inspect(ctx, s, cookie, input)
@@ -121,7 +128,7 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	count("SELECT COUNT(*) FROM user_role_bindings WHERE binding_kind='primary'", 5)
 	count("SELECT COUNT(*) FROM user_role_bindings WHERE binding_kind<>'primary'", 0)
 	count("SELECT COUNT(*) FROM server_access_memberships", 0)
-	count("SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending'", 6)
+	count("SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending'", 7)
 	count("SELECT COUNT(*) FROM roles WHERE name='assigned-servers-only' AND builtin=0", 1)
 	count("SELECT COUNT(*) FROM users WHERE username='owner' AND role_source='sso'", 1)
 	target := access.Target{Cluster: "local", RegistrationUID: "cluster1", Namespace: "games", NamespaceUID: "ns1", UID: "server1", Name: "survival", OwnerID: 4}
@@ -177,6 +184,10 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if visible(2, replaced) {
 		t.Fatal("new assignment followed name reuse")
 	}
+	rehearseReturningInventory(t, s)
+	if !visible(2, target) || visible(2, replaced) || visible(3, future) {
+		t.Fatal("returning review changed effective rights")
+	}
 	stable, err := reset.Checkpoint(ctx, s, cookie, input)
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +195,7 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if err := stable.Verify(stable); err != nil {
 		t.Fatal(err)
 	}
+	restoreReconciled := backup()
 	// Restore the actual pre-upgrade image under the maintenance fence. Both
 	// sources are excluded again and independently recorded later grants are
 	// required before recovery verification permits reopening.
@@ -201,6 +213,23 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	}
 	if reflect.DeepEqual(stable, restored) || restored.Verify(stable) == nil {
 		t.Fatal("unreconciled restoration passed")
+	}
+	s = restoreReconciled()
+	exec("DELETE FROM sessions WHERE user_id=1")
+	if _, err := reset.Checkpoint(ctx, s, cookie, input); err == nil {
+		t.Fatal("expired session accepted")
+	}
+	local := reset.LocalPassword("root", "rehearsal-existing-admin-password")
+	verified, err := reset.Checkpoint(ctx, s, local, input)
+	if err != nil || verified.Verify(stable) != nil {
+		t.Fatalf("reconciled backup did not match after sessions expired: %v", err)
+	}
+	if _, err := reset.Checkpoint(ctx, s, reset.LocalPassword("root", "wrong"), input); err == nil {
+		t.Fatal("incorrect recovery password accepted")
+	}
+	exec("INSERT INTO config(key,value,updated_at) VALUES ('auth',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", `{"providers":[{"kind":"local","enabled":false}]}`, db.NowTimestamp())
+	if _, err := reset.Checkpoint(ctx, s, local, input); err == nil {
+		t.Fatal("disabled local provider authenticated")
 	}
 	t.Logf("cutover, offline inventory, explicit reassignment, retry and restored-backup hold verified on %s (%s)", s.Driver, fmt.Sprint(len(report.Items))+" review items")
 }

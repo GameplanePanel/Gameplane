@@ -159,7 +159,7 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	live, err := h.selectionInputs(req.Context(), body.Name, body.Selections, body.Permissions)
+	live, err := h.selectionInputs(req.Context(), body.Name, body.Selections)
 	if err != nil {
 		workloadError(w, req, err)
 		return
@@ -218,7 +218,7 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 	var options panelOptions
 	var err error
 	if body.Permissions != nil {
-		options, err = h.selectionInputs(req.Context(), name, body.Selections, *body.Permissions)
+		options, err = h.selectionInputs(req.Context(), name, body.Selections)
 		if err != nil {
 			workloadError(w, req, err)
 			return

@@ -134,25 +134,8 @@ func effectiveRuntime(obj *unstructured.Unstructured, spec map[string]any) (stri
 	}
 	image, _, _ := unstructured.NestedString(obj.Object, "spec", "image")
 	chosen, _, _ := unstructured.NestedString(obj.Object, "spec", "version")
-	versions, _, _ := unstructured.NestedSlice(spec, "versions")
-	var version map[string]any
-	for i, v := range versions {
-		item, _ := v.(map[string]any)
-		if chosen != "" && item["id"] == chosen {
-			version = item
-			break
-		}
-		if chosen == "" {
-			if i == 0 {
-				version = item
-			}
-			if item["default"] == true {
-				version = item
-				break
-			}
-		}
-	}
-	if len(versions) > 0 && version == nil {
+	version, valid := versionEntry(spec, chosen)
+	if !valid {
 		return "", ""
 	}
 	if image == "" && version != nil {
@@ -184,6 +167,10 @@ func (s Server) Request(action string, selector sa.Selector, operation sa.Operat
 // their exact destination/path/other-resource checks through Gates.Resolve.
 func (s Server) Gates(ctx context.Context) Gates {
 	return Gates{
+		filePreview: func(snapshot Snapshot) (sa.FilePolicy, bool) {
+			return snapshot.FilePolicy(ctx, s, false)
+		},
+		server: &s,
 		Credential: func(r Request) bool {
 			if caller, ok := auth.SFTPCallerFromContext(ctx); ok {
 				return caller.SessionID != 0 && caller.Cluster == s.Target.Cluster &&
@@ -203,6 +190,8 @@ func (s Server) Gates(ctx context.Context) Gates {
 		},
 		Resolve: func(r Request, a sa.Action) ([]Request, bool) {
 			switch a.Check {
+			case "module-content-policy":
+				return nil, s.contentAvailable(r.Action)
 			case "redacted-uid-projection", "redacted-field", "credential-recipient":
 				return nil, true
 			case "wake-enabled":
@@ -216,7 +205,7 @@ func (s Server) Gates(ctx context.Context) Gates {
 				if strings.HasSuffix(r.Operation.Name, "/console-pty") {
 					return nil, mode == "pty"
 				}
-				return nil, mode == "rcon" || mode == "pty" && r.Operation == Projection("console.send")
+				return nil, mode == "rcon"
 			case "effective-module-metric", "module-player-projection", "visible-player-projection", "supported-kick", "supported-ban-and-roster-if-live", "supported-unban", "module-allowlist", "reviewed-command-and-effects":
 				return s.gameGate(r)
 			case "all-changed-fields-and-effects":

@@ -27,7 +27,7 @@ func TestPanelSectionDecisions(t *testing.T) {
 		{"PUT", "/security-settings?cluster=remote", "*", []string{"security:rootOverrides:read", "security:rootOverrides:disable"}, false},
 	} {
 		u := faUser(9, faLocal, tt.ns, tt.keys...)
-		matched, got := settingsRoute(u, httptest.NewRequest(tt.method, tt.path, nil))
+		matched, got := settingsRoute(u, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
 		if !matched || got != tt.want {
 			t.Errorf("%s %s with %v in %s gave %t/%t, want %t", tt.method, tt.path, tt.keys, tt.ns, matched, got, tt.want)
 		}

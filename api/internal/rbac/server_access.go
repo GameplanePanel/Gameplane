@@ -272,6 +272,26 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		if method == "DELETE" {
 			return []access.Request{{Action: "tunnelCredentials.remove", Operation: op}}, "dispatch"
 		}
+	case method == "GET" && (tail == "/mods" || tail == "/mods/ids" || tail == "/modpack"):
+		return []access.Request{{Action: "content.view", Operation: op}}, "dispatch"
+	case method == "GET" && tail == "/mods/updates":
+		return []access.Request{{Action: "content.view", Operation: access.Projection("content.view")}, {Action: "content.browse", Operation: op}}, "dispatch"
+	case method == "GET" && (tail == "/mods/registry/providers" || tail == "/mods/registry/search"):
+		return []access.Request{{Action: "content.browse", Operation: op}}, "dispatch"
+	case method == "GET" && strings.HasPrefix(tail, "/mods/registry/projects/"):
+		pieces := strings.Split(strings.TrimPrefix(tail, "/mods/registry/projects/"), "/")
+		if len(pieces) == 2 && pieces[0] != "" && (pieces[1] == "versions" || pieces[1] == "modpack") {
+			op.Name = "GET /servers/{name}/mods/registry/projects/{project}/" + pieces[1]
+			return []access.Request{{Action: "content.browse", Operation: op}}, "dispatch"
+		}
+	case method == "POST" && tail == "/mods/upload":
+		return []access.Request{{Action: "content.upload", Operation: op}}, "dispatch"
+	case method == "DELETE" && tail == "/mods":
+		return []access.Request{{Action: "content.remove", Operation: op}}, "dispatch"
+	case method == "POST" && (tail == "/mods/install" || tail == "/modpack") || method == "DELETE" && tail == "/modpack" || method == "PUT" && tail == "/mods/ids":
+		return nil, "typed"
+	case method == "GET" && tail == "/pods":
+		return []access.Request{{Action: "server.view", Operation: op}}, "dispatch"
 	case method == "GET" && tail == "/events":
 		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
 	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/") || tail == ":clone":

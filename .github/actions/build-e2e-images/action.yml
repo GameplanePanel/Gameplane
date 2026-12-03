@@ -73,6 +73,16 @@ runs:
         set: |
           e2e-gameprobe.cache-from=type=gha,scope=e2e-gameprobe-${{ inputs.arch }}
           e2e-gameprobe.cache-to=type=gha,mode=max,scope=e2e-gameprobe-${{ inputs.arch }}
+    # The default bake action uses the remote Git context and its recorded
+    # gitlinks. Build this one image again using the verified local checkout.
+    - name: load paired SFTP image from the checked-out source
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 1237
+      shell: bash
+      run: |
+        revision=$(git -C sftp rev-parse HEAD)
+        docker buildx bake --file containers/docker-bake.hcl --load \
+          --set "e2e-sftp.labels.org.opencontainers.image.revision=$revision" e2e-sftp
+        test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' gameplane-test/sftp:e2e)" = "$revision"
     - name: save images to a single tar
       shell: bash
       run: |

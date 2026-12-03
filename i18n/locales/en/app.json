@@ -1595,6 +1595,14 @@
     "defaultMessage": "Account ID",
     "description": "Exact account number for the selected person"
   },
+  "web.access.account_sftp": {
+    "defaultMessage": "SFTP access",
+    "description": "Read the selected account’s SFTP key and password status"
+  },
+  "web.access.account_tokens": {
+    "defaultMessage": "MCP tokens",
+    "description": "Read the selected account’s token metadata"
+  },
   "web.access.action": {
     "defaultMessage": "Action",
     "description": "One explicitly selected server action"
@@ -1631,6 +1639,10 @@
     "defaultMessage": "Assignments",
     "description": "Links between accounts and scoped role definitions"
   },
+  "web.access.auth_providers": {
+    "defaultMessage": "Authentication providers",
+    "description": "Readable sign-in providers for a panel settings reviewer"
+  },
   "web.access.back_people": {
     "defaultMessage": "Back to users",
     "description": "Return to the account directory"
@@ -1661,7 +1673,7 @@
   },
   "web.access.cluster": {
     "defaultMessage": "Cluster",
-    "description": "Registered workload cluster"
+    "description": "Verified workload registration"
   },
   "web.access.cluster_wide": {
     "defaultMessage": "Whole cluster",
@@ -1691,6 +1703,10 @@
     "defaultMessage": "Delete",
     "description": "Delete an unused role"
   },
+  "web.access.delete_account": {
+    "defaultMessage": "Delete account",
+    "description": "Open deletion confirmation for the selected person"
+  },
   "web.access.denied": {
     "defaultMessage": "Access details are unavailable.",
     "description": "Projected access view is unavailable to this caller"
@@ -1699,6 +1715,10 @@
     "defaultMessage": "Description",
     "description": "Description of a role's intended duties"
   },
+  "web.access.disable_account": {
+    "defaultMessage": "Suspend account",
+    "description": "Suspend sign-in for the selected account"
+  },
   "web.access.duties": {
     "defaultMessage": "Infrastructure permissions",
     "description": "Fleet duties within a workload scope"
@@ -1706,6 +1726,10 @@
   "web.access.edit": {
     "defaultMessage": "Edit",
     "description": "Edit the selected role or assignment"
+  },
+  "web.access.enable_account": {
+    "defaultMessage": "Reactivate account",
+    "description": "Allow the selected suspended person to sign in again"
   },
   "web.access.exact": {
     "defaultMessage": "Exact path",
@@ -1719,6 +1743,10 @@
     "defaultMessage": "Find an action",
     "description": "Search action identifiers in the permission picker"
   },
+  "web.access.find_account": {
+    "defaultMessage": "Find account",
+    "description": "Look up one exact account for authorized help-desk operations"
+  },
   "web.access.future": {
     "defaultMessage": "A scope assignment also covers matching future servers. Current fleet coverage may be incomplete.",
     "description": "Explain scope references with incomplete live inventory"
@@ -1731,6 +1759,10 @@
     "defaultMessage": "Inherited server roles",
     "description": "Named roles inherited on matching servers"
   },
+  "web.access.inspect_returning": {
+    "defaultMessage": "Inspect returning inventory",
+    "description": "Check a previously unavailable cluster against the cutover record"
+  },
   "web.access.invite": {
     "defaultMessage": "Invite member",
     "description": "Start an explicit direct server assignment"
@@ -1738,6 +1770,10 @@
   "web.access.keep_removed": {
     "defaultMessage": "Keep access removed",
     "description": "Preview acknowledging this legacy access without adding a grant"
+  },
+  "web.access.legacy_security_fields": {
+    "defaultMessage": "Existing grant covers all security fields.",
+    "description": "A historical broad security permission retained by this role"
   },
   "web.access.library": {
     "defaultMessage": "Server role library",
@@ -1815,9 +1851,21 @@
     "defaultMessage": "Preview impact",
     "description": "Request the server's current before and after access projection"
   },
+  "web.access.profile_email": {
+    "defaultMessage": "Contact email",
+    "description": "Ordinary contact address in an account profile"
+  },
+  "web.access.profile_name": {
+    "defaultMessage": "Display name",
+    "description": "Contact name in an ordinary account profile"
+  },
   "web.access.rebind": {
     "defaultMessage": "Rebind",
     "description": "Review and bind a stale assignment to a new workload identity"
+  },
+  "web.access.record_observations": {
+    "defaultMessage": "Record observations for review",
+    "description": "Confirm adding inert observations to the reset review queue"
   },
   "web.access.references": {
     "defaultMessage": "Affected assignments",
@@ -1847,6 +1895,22 @@
     "defaultMessage": "Retired",
     "description": "Role is unavailable for new assignments"
   },
+  "web.access.returning_count": {
+    "defaultMessage": "{partial, select, yes {Partial inventory} other {Inventory}} · {count, plural, one {# server observed} other {# servers observed}}",
+    "description": "Observed workload count including unavailable or partial returning inventories"
+  },
+  "web.access.returning_observations": {
+    "defaultMessage": "{count, plural, one {# unverified observation from returning inventory} other {# unverified observations from returning inventory}}",
+    "description": "Outstanding reports from returning inventory, distinct from historical assignments"
+  },
+  "web.access.returning_status": {
+    "defaultMessage": "{status, select, unavailable {Inventory unavailable} registration-changed {Registration UID changed} former-registration-unknown {Former registration UID unknown} namespace-changed {Namespace UID changed} namespace-matched {Namespace UID verified} former-namespace-unknown {Former namespace UID unknown} former-server-unknown {Former server UID unknown} server-changed {Server UID changed} relationship-unverified {Former assignment unverified} other {Unverified}}",
+    "description": "Identity comparisons between returning workload inventory and cutover evidence"
+  },
+  "web.access.returning_summary": {
+    "defaultMessage": "{count, plural, =0 {No new observations to record.} one {# new observation for review.} other {# new observations for review.}} Recording observations leaves access unchanged.",
+    "description": "Result of comparing a returning cluster with historical beta permissions"
+  },
   "web.access.review_assignments": {
     "defaultMessage": "Review assignments",
     "description": "Expand or collapse the outstanding access decisions"
@@ -1870,6 +1934,10 @@
   "web.access.running_server": {
     "defaultMessage": "Running server (optional)",
     "description": "Select the server’s effective template revision"
+  },
+  "web.access.save_profile": {
+    "defaultMessage": "Save profile",
+    "description": "Save the selected person's ordinary contact fields"
   },
   "web.access.scope_roles": {
     "defaultMessage": "Role definitions",
@@ -2142,6 +2210,10 @@
   "web.clusters.security_permissions_error": {
     "defaultMessage": "Couldn't load your permissions.",
     "description": "Cluster security settings: identity loading failure"
+  },
+  "web.clusters.security_restart_impact": {
+    "defaultMessage": "{count, plural, one {# visible server has} other {# visible servers have}} a root override that will block the next start.",
+    "description": "Effect of disabling the cluster root policy, counting only authorized settings"
   },
   "web.clusters.security_root_help": {
     "defaultMessage": "Lets server owners run a game as root (user or group 0), or with the image's default user. Off by default, set per cluster.",

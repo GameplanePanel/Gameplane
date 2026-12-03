@@ -95,6 +95,15 @@ type userDTO struct {
 }
 
 func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
+	actor := auth.UserFromContext(req.Context())
+	if !panelCan(actor, "users:read") {
+		if panelCan(actor, "users:list") {
+			h.directory(w, req)
+		} else {
+			accountDenied(w, req)
+		}
+		return
+	}
 	rows, err := h.db.DB.QueryContext(req.Context(), `
 		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.created_at,
 		       CASE
@@ -627,7 +636,15 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	roles := db.Roles{Reader: tx}
-	if !allowTargetChange(w, req, tx, id) {
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:manage", "users:delete") || !panelCan(actor, "users:read", "users:profile:read") {
+		accountDenied(w, req)
+		return
+	}
+	if !allowTargetChangeAs(w, req, tx, id, actor) {
 		return
 	}
 	// Don't delete the last user who can manage users.
@@ -715,19 +732,20 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 	roles := db.Roles{Reader: tx}
 	// Authorize role changes under the same writer lock as the update.
-	actor := auth.UserFromContext(req.Context())
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:profile:read", "users:read") {
+		accountDenied(w, req)
+		return
+	}
 	if body.Role != nil || body.RoleSource != nil {
-		var ok bool
-		actor, ok = primaryActor(w, req, tx)
-		if !ok {
-			return
-		}
-
-		if !panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read") || !panelCan(actor, "users:profile:read", "users:read") {
+		if !panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read") {
 			accountDenied(w, req)
 			return
 		}
-		if (body.DisplayName != nil || body.Email != nil) && !panelCan(actor, "users:manage") {
+		if (body.DisplayName != nil || body.Email != nil) && !panelCan(actor, "users:edit", "users:manage") {
 			accountDenied(w, req)
 			return
 		}
@@ -744,7 +762,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		if !panelRoleWithinCeiling(w, req, tx, oldRole, actor) {
 			return
 		}
-	} else if !panelCan(auth.UserFromContext(req.Context()), "users:manage") {
+	} else if !panelCan(actor, "users:edit", "users:manage") {
 		accountDenied(w, req)
 		return
 	}
@@ -892,6 +910,10 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		httperr.Write(w, req, err)
+		return
+	}
+	if !panelCan(actor, "users:read") {
+		writeJSON(w, map[string]any{"id": out.ID, "username": out.Username, "displayName": out.DisplayName, "email": out.Email})
 		return
 	}
 	writeJSON(w, out)

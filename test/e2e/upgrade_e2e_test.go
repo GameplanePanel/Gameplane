@@ -184,6 +184,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	} else {
 		t.Logf("skipping the credentials-namespace migration checks: %s already keeps API credentials in %s", from, credentialsNS)
 	}
+	rehearseUpgradeAccessReset(t, upgradeArgs, tag, adminUser, adminPass, gs)
 	upgrade := exec.CommandContext(ctx, "helm", upgradeArgs...)
 	upgrade.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))
 	if out, err := upgrade.CombinedOutput(); err != nil {

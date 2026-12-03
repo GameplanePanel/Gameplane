@@ -152,7 +152,7 @@ func TestUsers_Me(t *testing.T) {
 }
 
 func TestUsers_Delete_SuccessCleansBindings(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	// Two managers so deleting one doesn't trip the last-manager guard.
 	_ = seedUser(t, store, "keepadmin", "admin", "longenoughpw1")
 	victim := seedUser(t, store, "goner", "admin", "longenoughpw1")
@@ -232,7 +232,7 @@ func TestUsers_Update_DemoteLastManagerRejected(t *testing.T) {
 }
 
 func TestUsers_ResetPassword_Branches(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "rosa", "viewer", "")
 	sid := strconv.FormatInt(id, 10)
 

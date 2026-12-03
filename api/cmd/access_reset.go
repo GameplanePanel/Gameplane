@@ -30,6 +30,7 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 	fencePath := fs.String("fence-file", "", "maintenance and independent audit record")
 	backupPath := fs.String("backup-file", "", "consistent SQL backup to verify")
 	checkpointPath := fs.String("checkpoint-file", "", "independently retained decision checkpoint")
+	localAdmin := fs.String("local-admin", "", "existing primary administrator username; read its local password from stdin")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -40,9 +41,12 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, 8193))
 	if err != nil || len(raw) > 8192 {
-		return errors.New("invalid administrator session input")
+		return errors.New("invalid administrator credential input")
 	}
-	cookie := strings.TrimSpace(string(raw))
+	credential := reset.BrowserSession(strings.TrimSpace(string(raw)))
+	if *localAdmin != "" {
+		credential = reset.LocalPassword(*localAdmin, strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r"))
+	}
 	store, err := db.OpenInspection(ctx, cfg.dbDriver, cfg.dbDSN)
 	if err != nil {
 		return err
@@ -52,7 +56,7 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 	if err != nil {
 		return err
 	}
-	if _, err := reset.Admin(ctx, store.DB, cookie, migrated); err != nil {
+	if _, err := credential.Admin(ctx, store.DB, migrated); err != nil {
 		return err
 	}
 	var reg *kube.Registry
@@ -86,13 +90,13 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 	enc.SetIndent("", "  ")
 	switch args[0] {
 	case "dry-run":
-		report, err := reset.Inspect(ctx, store, cookie, scopes)
+		report, err := reset.Inspect(ctx, store, credential, scopes)
 		if err != nil {
 			return err
 		}
 		return enc.Encode(report)
 	case "checkpoint", "verify-recovery":
-		checkpoint, err := reset.Checkpoint(ctx, store, cookie, scopes)
+		checkpoint, err := reset.Checkpoint(ctx, store, credential, scopes)
 		if err != nil {
 			return err
 		}
@@ -126,7 +130,7 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 			return err
 		}
 		defer func() { _ = writer.Close() }()
-		activated, err := reset.Activate(ctx, writer, cookie, scopes, f, hex.EncodeToString(hash.Sum(nil)))
+		activated, err := reset.Activate(ctx, writer, credential, scopes, f, hex.EncodeToString(hash.Sum(nil)))
 		if err != nil {
 			return err
 		}

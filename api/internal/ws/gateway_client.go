@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -33,6 +34,7 @@ var errGatewayUnavailable = errors.New("agent gateway not configured")
 // only from the central API's configured credentials namespace. Files authorizes
 // the rename body (see filesRename); MaxUploadBytes caps files/stream (0 = 20 GiB).
 type AgentGatewayOptions struct {
+	ResolveContent access.ContentResolver
 	Namespace      string
 	Files          *rbac.FileChecker
 	MaxUploadBytes int64

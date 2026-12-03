@@ -14,12 +14,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // errNoRegistry signals that a server's template declares no browsable mod
@@ -292,7 +294,17 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		httperr.WriteMessage(w, req, messages.New("server.modpack.version_required", nil))
 		return
 	}
-	if body.BackupFirst && h.backupDestinationName(req, target) == "" {
+	b, scoped := access.ServerFrom(req.Context())
+	id := "content.packInstall"
+	if currentModpack(target.server) != nil {
+		id = "content.packReplace"
+	}
+	destination, admitted := h.admitPack(req, target, id, body.BackupFirst, sa.Operation{Transport: "HTTP", Name: "POST /servers/{name}/modpack"})
+	if !admitted {
+		http.Error(w, "modpack change forbidden", http.StatusForbidden)
+		return
+	}
+	if !scoped && body.BackupFirst && h.backupDestinationName(req, target) == "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.backup_unavailable", nil))
 		return
 	}
@@ -302,9 +314,12 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 	runEntry := activeVersionEntry(target.template, currentID)
 	var serverSwitch string
 	if body.ServerVersion != "" && body.ServerVersion != currentID {
-		// Changing a server's version needs servers:write in its namespace,
-		// as in Settings; an owner or collaborator grant is not enough.
-		if !auth.UserFromContext(req.Context()).Can("servers:write", true, target.cluster, target.namespace) {
+		permitted := auth.UserFromContext(req.Context()).Can("servers:write", true, target.cluster, target.namespace)
+		if scoped {
+			rq := b.Server.Request("settings.version.edit", sa.Selector{Field: "version"}, access.Projection("settings.version.edit"))
+			permitted = settingDecision(req, b, rq, body.ServerVersion).Status == access.Permitted
+		}
+		if !permitted {
 			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_forbidden", nil))
 			return
 		}
@@ -328,6 +343,10 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		httperr.WriteMessage(w, req, messages.New("server.modpack.key_required", nil))
 		return
 	}
+	if !h.admitPackVersion(req, target, prov, &body, runEntry) {
+		http.Error(w, "modpack version unavailable", http.StatusBadRequest)
+		return
+	}
 	if modpackChangeInProgress(target.server) {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.change_in_progress", nil))
 		return
@@ -347,6 +366,9 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 	}
 	spec["requestId"] = requestID
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
+		if scoped {
+			destination.stamp(current)
+		}
 		// SetNestedMap only fails on a non-map parent; spec is always a map here.
 		_ = unstructured.SetNestedMap(current.Object, spec, "spec", "modpack")
 		if serverSwitch != "" {

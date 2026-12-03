@@ -12,16 +12,95 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
 )
 
 // MountAccessReview exposes the primary administrator's persistent reset queue.
-func MountAccessReview(r chi.Router, store *db.Store, auditor *audit.Auditor) {
+func MountAccessReview(r chi.Router, store *db.Store, auditor *audit.Auditor, registry *kube.Registry, credentialsNamespace string) {
 	h := serverRolesHandler{store, auditor}
 	r.Get("/access/review", h.review)
 	r.Get("/access/people/{id}", h.personAccess)
 	r.Post("/access/review/{id}/preview", h.keepRemoved(true))
 	r.Put("/access/review/{id}", h.keepRemoved(false))
+	observe := func(ctx context.Context, cluster string) ([]reset.Scope, error) {
+		return reset.ObserveCluster(ctx, registry, credentialsNamespace, cluster)
+	}
+	r.Post("/access/review/{id}/returning/preview", h.returningInventory(observe, true))
+	r.Put("/access/review/{id}/returning", h.returningInventory(observe, false))
+}
+
+func (h serverRolesHandler) returningInventory(observe func(context.Context, string) ([]reset.Scope, error), preview bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
+			return
+		}
+		var body struct {
+			Preview string `json:"preview,omitempty"`
+		}
+		if !decodeAccessRequest(w, r, &body) {
+			return
+		}
+		id := chi.URLParam(r, "id")
+		marker, err := reset.InventoryMarker(ctx, h.store.DB, id)
+		if err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		live, err := observe(ctx, marker.Cluster)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		tx, err := h.store.BeginUserManagement(ctx)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		actor, ok := protectedAccessWriter(w, r, tx)
+		if !ok {
+			return
+		}
+		result, err := reset.InspectReturning(ctx, tx, id, live)
+		if err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		token, err := policyDigest([]any{actor.ID, result})
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		if preview {
+			writeJSON(w, map[string]any{"preview": token, "review": result, "grantsAdded": 0})
+			return
+		}
+		if token != body.Preview {
+			writeAccessError(w, r, db.ErrAccessConflict)
+			return
+		}
+		if len(result.Items) > 0 {
+			if err := reset.EnqueueReturning(ctx, tx, result); err != nil {
+				writeAccessError(w, r, err)
+				return
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1"); err != nil {
+				httperr.Write(w, r, err)
+				return
+			}
+			if err := h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: actor.Username, Method: r.Method, Path: r.URL.Path, Target: id, Status: 204, Reason: "record returning inventory"}); err != nil {
+				httperr.Write(w, r, err)
+				return
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func reviewItems(ctx context.Context, q db.Reader, subject int64) ([]reset.Item, error) {
@@ -58,7 +137,7 @@ func (h serverRolesHandler) review(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	people := map[int64]bool{}
-	var servers, scopes, unknown int
+	var servers, scopes, unknown, observations int
 	for _, item := range items {
 		if item.Subject != 0 {
 			people[item.Subject] = true
@@ -70,9 +149,11 @@ func (h serverRolesHandler) review(w http.ResponseWriter, r *http.Request) {
 			scopes++
 		case "inventory":
 			unknown++
+		case "returning-observation":
+			observations++
 		}
 	}
-	writeJSON(w, map[string]any{"items": items, "people": len(people), "servers": servers, "scopes": scopes, "unknown": unknown})
+	writeJSON(w, map[string]any{"items": items, "people": len(people), "servers": servers, "scopes": scopes, "unknown": unknown, "observations": observations})
 }
 
 func (h serverRolesHandler) keepRemoved(preview bool) http.HandlerFunc {

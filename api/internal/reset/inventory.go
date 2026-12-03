@@ -18,6 +18,18 @@ import (
 // Observe inventories every registered cluster including disconnected ones.
 // It never writes a workload, registration, status or credential.
 func Observe(ctx context.Context, reg *kube.Registry, secretNamespace string) ([]Scope, error) {
+	return observe(ctx, reg, secretNamespace, "")
+}
+
+// ObserveCluster collects the same live UID evidence as the cutover for a single returning registration.
+func ObserveCluster(ctx context.Context, reg *kube.Registry, secretNamespace, cluster string) ([]Scope, error) {
+	if cluster == "" {
+		return nil, errors.New("missing registration name")
+	}
+	return observe(ctx, reg, secretNamespace, cluster)
+}
+
+func observe(ctx context.Context, reg *kube.Registry, secretNamespace, only string) ([]Scope, error) {
 	home := reg.Management()
 	if home == nil || home.Clusters() == nil {
 		return nil, errors.New("registration inventory unavailable")
@@ -35,6 +47,9 @@ func Observe(ctx context.Context, reg *kube.Registry, secretNamespace string) ([
 	}
 	out := []Scope{}
 	for cluster, uid := range regs {
+		if only != "" && cluster != only {
+			continue
+		}
 		if cluster != reg.DefaultID() {
 			read, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err := kube.RefreshRegisteredCluster(read, home, reg, secretNamespace, cluster, types.UID(uid))

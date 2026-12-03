@@ -82,7 +82,10 @@ func sectionProjection(u *auth.User, section string, body json.RawMessage) (json
 }
 
 var errSectionCredential = errors.New("credential change requires separate permission")
-var errInvalidSection = errors.New("invalid section settings")
+
+type invalidSection struct{ error }
+
+func (e invalidSection) Unwrap() error { return e.error }
 
 // Preserve a hidden reference when saving a projected row. A caller can
 // explicitly clear the reference with configRef:"" or delete the row.
@@ -174,11 +177,11 @@ func (h *configHandler) saveCredentialSection(ctx context.Context, u *auth.User,
 		err = checkSectionShape(section, prepared)
 	}
 	if err != nil {
-		return nil, errors.Join(errInvalidSection, err)
+		return nil, invalidSection{err}
 	}
 	canon, err := h.validators[section](prepared)
 	if err != nil {
-		return nil, errors.Join(errInvalidSection, err)
+		return nil, invalidSection{err}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO config(key,value,updated_at) VALUES(?,?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, section, string(canon), db.NowTimestamp())

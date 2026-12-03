@@ -72,6 +72,8 @@ func (s Server) NamedCommand(id string) (effect string, supported bool) {
 	switch cmd {
 	case "mp_pause_match", "mp_unpause_match", `say "{{.Params.message}}"`:
 		return "", true
+	case "shutdown {{.Params.seconds}} {{.Params.message}}":
+		return "power.restart", true
 	case "kick {{.Params.player}}", "/kick {{.Params.player}} {{.Params.reason}}":
 		return "players.kick", true
 	case "ban {{.Params.player}}", "/ban {{.Params.player}} {{.Params.reason}}":
@@ -90,8 +92,8 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 	case "metrics.view":
 		return nil, hasRcon && r.Selector.Definition != ""
 	case "players.count":
-		query, _, _ := unstructured.NestedString(players, "query", "protocol")
-		return nil, hasRcon || query == "a2s"
+		// The agent reports unknown counts (-1) even on modules without a query.
+		return nil, s.templateSpec != nil
 	case "players.roster":
 		return nil, hasRcon
 	case "players.operators":
@@ -127,7 +129,11 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 			return nil, false
 		}
 		if effect != "" {
-			return []Request{{Action: effect, Operation: r.Operation}}, true
+			op := r.Operation
+			if effect == "power.restart" {
+				op = Projection(effect)
+			}
+			return []Request{{Action: effect, Operation: op}}, true
 		}
 		return nil, true
 	}

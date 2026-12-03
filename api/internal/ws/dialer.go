@@ -21,6 +21,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -57,6 +58,7 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	if len(gatewayOptions) > 0 {
 		opts := gatewayOptions[0]
 		p.files = opts.Files
+		p.resolveContent = opts.ResolveContent
 		if opts.MaxUploadBytes > 0 {
 			p.maxUploadBytes = opts.MaxUploadBytes
 		}
@@ -120,10 +122,10 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	// method+segment rules as the rest of /servers. Upload gets its own
 	// body cap matching the largest module install policy (the agent still
 	// enforces the module's real per-file limit).
-	r.Get("/servers/{name}/mods", p.agentHTTP("/mods"))
-	r.Post("/servers/{name}/mods/install", p.agentHTTP("/mods/install"))
-	r.Post("/servers/{name}/mods/upload", p.agentHTTPLimit("/mods/upload", 512<<20))
-	r.Delete("/servers/{name}/mods", p.agentHTTP("/mods"))
+	r.Get("/servers/{name}/mods", p.contentHTTP("/mods"))
+	r.Post("/servers/{name}/mods/install", p.contentHTTP("/mods/install"))
+	r.Post("/servers/{name}/mods/upload", p.contentHTTP("/mods/upload"))
+	r.Delete("/servers/{name}/mods", p.contentHTTP("/mods"))
 }
 
 // isDNS1123Label reports whether name is a valid DNS-1123 label (valid
@@ -163,9 +165,10 @@ func rejectRemoteCluster(next http.HandlerFunc) http.HandlerFunc {
 }
 
 type proxy struct {
-	k         *kube.Client
-	transport agentTransport
-	gateway   *agentGatewayResolver
+	resolveContent access.ContentResolver
+	k              *kube.Client
+	transport      agentTransport
+	gateway        *agentGatewayResolver
 	// remoteUID pins both local and remote operations to the resolved server.
 	remoteUID string
 	// stdin executes the stdin-transport branch of runAction. Defaults to

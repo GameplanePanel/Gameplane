@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
@@ -38,28 +39,37 @@ type Server struct {
 	Collaborators []string `json:"collaborators,omitempty"`
 }
 
+// ServerIdentity is a partial inventory's immutable cutover observation.
+type ServerIdentity struct {
+	Name string `json:"name"`
+	UID  string `json:"uid"`
+}
+
 // Item identifies an assignment independently of its display names.
 type Item struct {
-	Primary      string   `json:"retainedPrimary,omitempty"`
-	Permissions  []string `json:"retainedPrimaryPermissions,omitempty"`
-	MissingViews []string `json:"missingViews,omitempty"`
-	Observed     string   `json:"observedAt,omitempty"`
-	ID           string   `json:"id"`
-	Source       string   `json:"source"`
-	Subject      int64    `json:"subjectId,omitempty"`
-	Invalid      string   `json:"invalidSubject,omitempty"`
-	Cluster      string   `json:"cluster"`
-	Registration string   `json:"registrationUid"`
-	Namespace    string   `json:"namespace"`
-	NamespaceUID string   `json:"namespaceUid"`
-	Server       string   `json:"server,omitempty"`
-	UID          string   `json:"serverUid,omitempty"`
-	PriorRole    string   `json:"priorRole,omitempty"`
-	RetainsOwner bool     `json:"retainsOwner,omitempty"`
-	Current      int      `json:"currentServers"`
-	Future       bool     `json:"futureServers"`
-	Unknown      bool     `json:"unknown"`
-	Disposition  string   `json:"disposition,omitempty"`
+	KnownServers []ServerIdentity `json:"knownServers,omitempty"`
+	Origin       string           `json:"inventoryItem,omitempty"`
+	Unverified   string           `json:"unverified,omitempty"`
+	Primary      string           `json:"retainedPrimary,omitempty"`
+	Permissions  []string         `json:"retainedPrimaryPermissions,omitempty"`
+	MissingViews []string         `json:"missingViews,omitempty"`
+	Observed     string           `json:"observedAt,omitempty"`
+	ID           string           `json:"id"`
+	Source       string           `json:"source"`
+	Subject      int64            `json:"subjectId,omitempty"`
+	Invalid      string           `json:"invalidSubject,omitempty"`
+	Cluster      string           `json:"cluster"`
+	Registration string           `json:"registrationUid"`
+	Namespace    string           `json:"namespace"`
+	NamespaceUID string           `json:"namespaceUid"`
+	Server       string           `json:"server,omitempty"`
+	UID          string           `json:"serverUid,omitempty"`
+	PriorRole    string           `json:"priorRole,omitempty"`
+	RetainsOwner bool             `json:"retainsOwner,omitempty"`
+	Current      int              `json:"currentServers"`
+	Future       bool             `json:"futureServers"`
+	Unknown      bool             `json:"unknown"`
+	Disposition  string           `json:"disposition,omitempty"`
 }
 
 // Person shows the surviving authoritative primary assignment and its reach.
@@ -87,17 +97,34 @@ type Report struct {
 	Digest    string   `json:"digest"`
 }
 
-// Admin verifies an existing browser session without refreshing, deleting or
-// creating anything. The pre-029 query matches the logical primary binding.
-func Admin(ctx context.Context, q db.Reader, cookie string, migrated bool) (int64, error) {
-	if cookie == "" {
+// Credential authenticates a particular primary administrator under the
+// maintenance fence. No session or login state is created by inspection.
+type Credential struct{ session, username, password string }
+
+func BrowserSession(token string) Credential { return Credential{session: token} }
+func LocalPassword(username, password string) Credential {
+	return Credential{username: username, password: password}
+}
+
+func (c Credential) Admin(ctx context.Context, q db.Reader, migrated bool) (int64, error) {
+	if c.username != "" {
+		return c.localAdmin(ctx, q, migrated)
+	}
+	if c.session == "" {
 		return 0, errors.New("primary administrator session required")
 	}
-	sum := sha256.Sum256([]byte(cookie))
-	query := `SELECT u.id,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id AND u.session_epoch=s.session_epoch
+	sum := sha256.Sum256([]byte(c.session))
+	epoch, err := db.HasMigration(ctx, q, "019_session_epoch.sql")
+	if err != nil {
+		return 0, err
+	}
+	query := `SELECT u.id,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id
 	 JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role JOIN roles r ON u.role=r.name
 	 JOIN role_permissions p ON r.name=p.role_name WHERE r.name='admin' AND r.builtin=1 AND p.permission='*'
 	 AND b.cluster='local' AND b.namespace='*' AND s.token=?`
+	if epoch {
+		query += " AND u.session_epoch=s.session_epoch"
+	}
 	if migrated {
 		query += " AND b.binding_kind='primary' AND u.suspended=0"
 	}
@@ -113,8 +140,47 @@ func Admin(ctx context.Context, q db.Reader, cookie string, migrated bool) (int6
 	return id, nil
 }
 
+// Recover after a backup's browser sessions expire without opening an old API
+// or changing the recovered policy. Require an already enabled local login,
+// its actual password, and the protected logical primary in this same snapshot.
+func (c Credential) localAdmin(ctx context.Context, q db.Reader, migrated bool) (int64, error) {
+	refused := errors.New("valid local primary administrator credential required")
+	var raw string
+	err := q.QueryRowContext(ctx, "SELECT value FROM config WHERE key='auth'").Scan(&raw)
+	if err == nil {
+		var config struct {
+			Providers []auth.Provider `json:"providers"`
+		}
+		if json.Unmarshal([]byte(raw), &config) != nil || !slices.ContainsFunc(config.Providers, func(p auth.Provider) bool { return p.Kind == "local" && p.Enabled }) {
+			return 0, refused
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	query := `SELECT u.id,u.pw_hash FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role
+		JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name
+		WHERE u.username=? AND u.pw_hash IS NOT NULL AND u.pw_hash<>'' AND r.name='admin' AND r.builtin=1 AND p.permission='*'
+		AND b.cluster='local' AND b.namespace='*'`
+	if migrated {
+		query += " AND b.binding_kind='primary' AND u.suspended=0"
+	}
+	var id int64
+	var hash string
+	if c.password == "" {
+		return 0, refused
+	}
+	if err := q.QueryRowContext(ctx, query, c.username).Scan(&id, &hash); err != nil {
+		return 0, refused
+	}
+	ok, err := auth.VerifyPassword(ctx, c.password, hash)
+	if err != nil || !ok {
+		return 0, refused
+	}
+	return id, nil
+}
+
 // Inspect computes the report without executing any write.
-func Inspect(ctx context.Context, store *db.Store, cookie string, scopes []Scope) (Report, error) {
+func Inspect(ctx context.Context, store *db.Store, credential Credential, scopes []Scope) (Report, error) {
 	opts := &sql.TxOptions{ReadOnly: true}
 	if store.Driver == "postgres" {
 		opts.Isolation = sql.LevelRepeatableRead
@@ -128,7 +194,7 @@ func Inspect(ctx context.Context, store *db.Store, cookie string, scopes []Scope
 	if err != nil {
 		return Report{}, err
 	}
-	if _, err = Admin(ctx, tx, cookie, migrated); err != nil {
+	if _, err = credential.Admin(ctx, tx, migrated); err != nil {
 		return Report{}, err
 	}
 	return build(ctx, tx, migrated, scopes)
@@ -143,8 +209,17 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 	if migrated {
 		filter = " AND b.binding_kind='primary'"
 	}
-	rows, err := q.QueryContext(ctx, `SELECT u.id,u.username,u.role,u.role_source,COUNT(b.user_id) FROM users u LEFT JOIN user_role_bindings b
-		ON b.user_id=u.id AND b.role_name=u.role AND b.cluster='local' AND b.namespace='*'`+filter+" GROUP BY u.id,u.username,u.role,u.role_source ORDER BY u.id")
+	hasSource, err := db.HasMigration(ctx, q, "022_user_role_source.sql")
+	if err != nil {
+		return out, err
+	}
+	source := "u.role_source"
+	if !hasSource {
+		// Project exactly the source migration 022 derives for existing users.
+		source = "CASE WHEN EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id) THEN 'sso' ELSE 'manual' END"
+	}
+	rows, err := q.QueryContext(ctx, "SELECT u.id,u.username,u.role,"+source+`,(SELECT COUNT(*) FROM user_role_bindings b
+		WHERE b.user_id=u.id AND b.role_name=u.role AND b.cluster='local' AND b.namespace='*'`+filter+") FROM users u ORDER BY u.id")
 	if err != nil {
 		return out, err
 	}
@@ -191,9 +266,7 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 			it.Permissions = p.Permissions
 			it.MissingViews = p.MissingViews
 		}
-		key, _ := json.Marshal([]any{it.Source, it.Subject, it.Invalid, it.Cluster, it.Registration, it.Namespace, it.NamespaceUID, it.Server, it.UID, it.PriorRole})
-		digest := sha256.Sum256(key)
-		it.ID = hex.EncodeToString(digest[:])
+		it.ID = itemID(it)
 		if !seen[it.ID] {
 			out.Items = append(out.Items, it)
 			seen[it.ID] = true
@@ -204,6 +277,11 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 		if scope.Unknown {
 			it := base
 			it.Source = "inventory"
+			for _, server := range scope.Servers {
+				if server.UID != "" {
+					it.KnownServers = append(it.KnownServers, ServerIdentity{Name: server.Name, UID: server.UID})
+				}
+			}
 			add(it)
 		}
 		for _, s := range scope.Servers {
@@ -276,6 +354,12 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 	out.Digest = hex.EncodeToString(digest[:])
 	out.Observed = db.NowTimestamp()
 	return out, nil
+}
+
+func itemID(it Item) string {
+	key, _ := json.Marshal([]any{it.Source, it.Subject, it.Invalid, it.Cluster, it.Registration, it.Namespace, it.NamespaceUID, it.Server, it.UID, it.PriorRole})
+	digest := sha256.Sum256(key)
+	return hex.EncodeToString(digest[:])
 }
 
 func finishRows(rows *sql.Rows) error {

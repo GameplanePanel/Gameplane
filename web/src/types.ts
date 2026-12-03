@@ -659,7 +659,7 @@ export interface SecuritySettings { runAsUser?: SecurityIDStatus; runAsGroup?: S
 export interface GameServerSecurityStatus { desired?: SecuritySettings; applied?: SecuritySettings; pending?: boolean }
 export interface SecurityRiskNote { reason?: string }
 export interface GameTemplateSecurity { runAsUser?: number; runAsGroup?: number; fsGroup?: number; volumeOwnershipCheck?: VolumeOwnershipCheck; risky?: Partial<Record<SecuritySetting, SecurityRiskNote>> }
-export interface SecuritySettingsResponse { cluster: string; allowRootOverrides: boolean; present: boolean }
+export interface SecuritySettingsResponse { cluster: string; allowRootOverrides: boolean; present: boolean; canEnable?: boolean; canDisable?: boolean; restartImpact?: { visibleServers: number; partial: boolean } }
 
 export interface GameServer {
   metadata: ObjectMeta & { resourceVersion?: string };

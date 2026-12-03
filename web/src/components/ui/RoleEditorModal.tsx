@@ -49,7 +49,7 @@ export function RoleEditorModal({
 
   const [choices,setChoices]=useState<Record<string,string[]>>(role?.selections??{});
   const targeted=Array.from(selectedPerms).filter(k=>selectedTargetKeys.has(k));
-  const options=useQuery({queryKey:["roles","target-options"],queryFn:()=>api<TargetOptions>("/roles/permissions/options",{cluster:"local"}),enabled:open&&targeted.length>0});
+  const options=useQuery({queryKey:["roles","target-options",...targeted],queryFn:()=>api<TargetOptions>("/roles/permissions/options?"+new URLSearchParams(targeted.map(k=>["key",k])).toString(),{cluster:"local"}),enabled:open&&targeted.length>0});
   const save = useMutation({
     mutationFn: () => {
       const permissions = Array.from(selectedPerms);

@@ -139,7 +139,7 @@ const usersRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/users",
   component: () => (
-    <RequirePermission perm={["users:manage", "users:invite", "users:create", "users:read", "users:profile:read"]}>
+    <RequirePermission perm={["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read","users:lookup","userTokens:read","userSftp:read"]}>
       <UsersPage />
     </RequirePermission>
   ),
@@ -154,7 +154,7 @@ const adminRoute = new Route({
     section: typeof search.section === "string" ? search.section : undefined,
   }),
   component: () => (
-    <RequirePermission perm="config:manage">
+    <RequirePermission perm={["config:manage","config:read","config:general:read","config:i18n:read","config:notifications:read","config:telemetry:read","config:modRegistries:read","config:auth:read"]}>
       <AdminSettingsPage />
     </RequirePermission>
   ),

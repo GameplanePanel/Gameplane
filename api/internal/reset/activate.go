@@ -33,7 +33,7 @@ func (f Fence) valid(backupHash string) bool {
 
 // Activate commits the boundary, review evidence, retired rows and audit
 // event together. An interrupted schema migration leaves serving closed.
-func Activate(ctx context.Context, store *db.Store, cookie string, scopes []Scope, f Fence, backupHash string) (bool, error) {
+func Activate(ctx context.Context, store *db.Store, credential Credential, scopes []Scope, f Fence, backupHash string) (bool, error) {
 	if !f.valid(backupHash) {
 		return false, errors.New("a verified backup, fenced writers, drained readers and a fenced dry run are required")
 	}
@@ -41,11 +41,11 @@ func Activate(ctx context.Context, store *db.Store, cookie string, scopes []Scop
 	if err != nil {
 		return false, err
 	}
-	if _, err := Admin(ctx, store.DB, cookie, migrated); err != nil {
+	if _, err := credential.Admin(ctx, store.DB, migrated); err != nil {
 		return false, err
 	}
 	if !migrated {
-		report, err := Inspect(ctx, store, cookie, scopes)
+		report, err := Inspect(ctx, store, credential, scopes)
 		if err != nil {
 			return false, err
 		}
@@ -61,7 +61,7 @@ func Activate(ctx context.Context, store *db.Store, cookie string, scopes []Scop
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	id, err := Admin(ctx, tx, cookie, true)
+	id, err := credential.Admin(ctx, tx, true)
 	if err != nil {
 		return false, err
 	}

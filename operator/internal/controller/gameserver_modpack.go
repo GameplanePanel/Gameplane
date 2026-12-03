@@ -66,7 +66,9 @@ const (
 	// modpackRequestAnnotation is stamped on the Backup of a change with the
 	// removal or install request id (empty when absent), so a retry that only changes
 	// the remove annotation is told apart from the attempt that failed.
-	modpackRequestAnnotation = "gameplane.local/modpack-request-id"
+	modpackRequestAnnotation     = "gameplane.local/modpack-request-id"
+	modpackBackupDestinationName = "gameplane.local/modpack-backup-destination-name"
+	modpackBackupDestinationUID  = "gameplane.local/modpack-backup-destination-uid"
 	// modpackBackupLabel marks Backups created by a modpack change.
 	modpackBackupLabel = "gameplane.local/modpack-change"
 	// backupDestinationLabel is the discovery label of a restic destination
@@ -463,7 +465,7 @@ func (r *GameServerReconciler) driveModpackBackup(
 	case err != nil:
 		return false, fmt.Errorf("get modpack backup %s/%s: %w", gs.Namespace, st.BackupName, err)
 	}
-	if b.Annotations[modpackRequestAnnotation] != modpackRequestID(gs) {
+	if !modpackBackupMatches(gs, &b) {
 		return false, nil
 	}
 	if st.Phase == gameplanev1alpha1.ModpackPhaseBackupFailed {
@@ -494,11 +496,26 @@ func (r *GameServerReconciler) driveModpackBackup(
 
 // modpackBackupRepo returns the name of the namespace's backup destination
 // Secret (first by name), or "" when there is none.
-func (r *GameServerReconciler) modpackBackupRepo(ctx context.Context, namespace string) (string, error) {
+func (r *GameServerReconciler) modpackBackupRepo(ctx context.Context, gs *gameplanev1alpha1.GameServer) (string, error) {
+	name, hasName := gs.Annotations[modpackBackupDestinationName]
+	uid, hasUID := gs.Annotations[modpackBackupDestinationUID]
+	if hasName || hasUID {
+		if name == "" || uid == "" || gs.UID == "" {
+			return "", fmt.Errorf("incomplete authorized modpack backup destination")
+		}
+		var secret corev1.Secret
+		if err := r.wipeReader().Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: name}, &secret); err != nil {
+			return "", err
+		}
+		if string(secret.UID) != uid || secret.DeletionTimestamp != nil || secret.Labels[backupDestinationLabel] != "true" {
+			return "", fmt.Errorf("authorized modpack backup destination changed")
+		}
+		return name, nil
+	}
 	var list corev1.SecretList
-	if err := r.wipeReader().List(ctx, &list, client.InNamespace(namespace),
+	if err := r.wipeReader().List(ctx, &list, client.InNamespace(gs.Namespace),
 		client.MatchingLabels{backupDestinationLabel: "true"}); err != nil {
-		return "", fmt.Errorf("list backup destinations in %s: %w", namespace, err)
+		return "", fmt.Errorf("list backup destinations in %s: %w", gs.Namespace, err)
 	}
 	if len(list.Items) == 0 {
 		return "", nil
@@ -511,6 +528,17 @@ func (r *GameServerReconciler) modpackBackupRepo(ctx context.Context, namespace 
 	return names[0], nil
 }
 
+func modpackBackupMatches(gs *gameplanev1alpha1.GameServer, b *gameplanev1alpha1.Backup) bool {
+	if b.DeletionTimestamp != nil || b.Spec.ServerRef.Name != gs.Name || b.Annotations[modpackRequestAnnotation] != modpackRequestID(gs) {
+		return false
+	}
+	if uid, pinned := gs.Annotations[modpackBackupDestinationUID]; pinned {
+		return uid != "" && b.Annotations[accessDestinationUID] == uid && gs.UID != "" && b.Annotations[accessServerUID] == string(gs.UID) &&
+			b.Spec.RepoRef != nil && b.Spec.RepoRef.Name == gs.Annotations[modpackBackupDestinationName]
+	}
+	return matchesAccessPin(b.Annotations, accessServerUID, gs)
+}
+
 // createModpackBackup creates (or finds) the Backup for the current change and
 // returns its name; "" with a nil error when the namespace has no destination
 // (backupFirst is then skipped). The name is <gs>-modpack-<generation>; a retry
@@ -519,7 +547,7 @@ func (r *GameServerReconciler) modpackBackupRepo(ctx context.Context, namespace 
 func (r *GameServerReconciler) createModpackBackup(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer,
 ) (string, error) {
-	repo, err := r.modpackBackupRepo(ctx, gs.Namespace)
+	repo, err := r.modpackBackupRepo(ctx, gs)
 	if err != nil || repo == "" {
 		return "", err
 	}
@@ -528,7 +556,7 @@ func (r *GameServerReconciler) createModpackBackup(
 	var existing gameplanev1alpha1.Backup
 	switch err := r.wipeReader().Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: name}, &existing); {
 	case err == nil:
-		if existing.Annotations[modpackRequestAnnotation] == requestID {
+		if modpackBackupMatches(gs, &existing) {
 			return name, nil
 		}
 		sum := sha256.Sum256([]byte(requestID))
@@ -549,15 +577,25 @@ func (r *GameServerReconciler) createModpackBackup(
 			Quiesce: true,
 		},
 	}
-	if requestID != "" {
-		b.Annotations = map[string]string{modpackRequestAnnotation: requestID}
+	b.Annotations = map[string]string{modpackRequestAnnotation: requestID}
+	if gs.UID != "" {
+		b.Annotations[accessServerUID] = string(gs.UID)
+	}
+	if uid := gs.Annotations[modpackBackupDestinationUID]; uid != "" {
+		b.Annotations[accessDestinationUID] = uid
 	}
 	// Deliberately no owner reference (valgul, OD-11 A): like scheduled backups,
 	// the Backup and its restic snapshot survive deleting the server. The modpack
 	// label and serverRef tie it to the server.
 	if err := r.Create(ctx, b); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			return name, nil // an earlier pass created it before its status patch landed
+			if err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(b), &existing); err != nil {
+				return "", err
+			}
+			if !modpackBackupMatches(gs, &existing) {
+				return "", fmt.Errorf("modpack backup %s belongs to another request", name)
+			}
+			return name, nil
 		}
 		return "", fmt.Errorf("create modpack backup %s: %w", name, err)
 	}

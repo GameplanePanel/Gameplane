@@ -177,14 +177,9 @@ func TestAPI_PerNamespaceBinding_GrantsScopedAccess(t *testing.T) {
 	r.Body.Close()
 	v1.Close()
 
-	// Grant operator in the default namespace only.
-	r, b, _ := admin.Post("/users/"+viewerID+"/bindings", map[string]any{
-		"roleName": "operator", "namespace": "gameplane-games",
-	})
-	if r.StatusCode != http.StatusCreated {
-		t.Fatalf("add binding: status=%d body=%s", r.StatusCode, string(b))
-	}
-	r.Body.Close()
+	role := fmt.Sprintf("namespace-writer-%d", time.Now().UnixNano())
+	createE2EWorkloadRole(t, admin, role, "local", "gameplane-games", []string{"servers:read", "servers:write"})
+	assignE2EWorkloadRole(t, admin, viewerID, role, "local", "gameplane-games")
 
 	// The binding cleared the user's sessions; re-authenticate.
 	v2 := envInstance.APIClient(t, viewerName, viewerPW)
@@ -196,11 +191,7 @@ func TestAPI_PerNamespaceBinding_GrantsScopedAccess(t *testing.T) {
 			Delete(context.Background(), gsName, metav1.DeleteOptions{})
 	})
 	// Now the namespaced write is authorized (200/201, not 403).
-	r, b, _ = v2.Post("/servers", gsSpec(gsName))
-	if r.StatusCode == http.StatusForbidden {
-		t.Errorf("scoped operator POST /servers: status=%d (forbidden) body=%s", r.StatusCode, string(b))
-	}
-	r.Body.Close()
+	checkedWorkloadRequest(t, v2, http.MethodPost, "/servers", gsSpec(gsName), http.StatusCreated)
 	// But a cluster-scoped action stays denied — a namespace binding never
 	// grants cluster authority.
 	r, _, _ = v2.Post("/users", map[string]string{
@@ -212,9 +203,5 @@ func TestAPI_PerNamespaceBinding_GrantsScopedAccess(t *testing.T) {
 	r.Body.Close()
 
 	// Remove the binding again.
-	r, _, _ = admin.Delete("/users/" + viewerID + "/bindings/operator/gameplane-games")
-	if r.StatusCode != http.StatusNoContent {
-		t.Errorf("remove binding: status=%d want 204", r.StatusCode)
-	}
-	r.Body.Close()
+	revokeE2EWorkloadRole(t, admin, viewerID, role, "local", "gameplane-games")
 }

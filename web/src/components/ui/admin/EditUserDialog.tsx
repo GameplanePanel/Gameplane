@@ -29,6 +29,8 @@ export interface EditUserDialogProps {
   roles?: string[];
   onSave?: (displayName: string, email: string, role: string) => void;
   isLoading?: boolean;
+  canEditProfile?: boolean;
+  canEditRole?: boolean;
   /** Username shown under the heading, matching the inline form's Description. */
   username?: string;
   /** True when the row being edited is the signed-in user's own account. */
@@ -59,6 +61,8 @@ export function EditUserDialog({
   roles = ["admin", "operator", "viewer"],
   onSave,
   isLoading = false,
+  canEditProfile = true,
+  canEditRole = true,
   username,
   isMe = false,
   roleGrantsUserManagement = () => true,
@@ -125,7 +129,7 @@ export function EditUserDialog({
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder={intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.display_name", defaultMessage: "Display name", description: "Edit user dialog: label above the display name field; the same words are the field's placeholder" })}
-                disabled={isLoading}
+                disabled={isLoading || !canEditProfile}
               />
             </div>
 
@@ -137,7 +141,7 @@ export function EditUserDialog({
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder={intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.email_example_com", defaultMessage: "email@example.com", description: "Edit user dialog: example value shown inside the empty email field; a sample address, keep it as written" })}
                 type="email"
-                disabled={isLoading}
+                disabled={isLoading || !canEditProfile}
               />
             </div>
 
@@ -146,7 +150,7 @@ export function EditUserDialog({
                 className="flex flex-col gap-1.5"
                 value={role}
                 onChange={(v) => setRole(String(v))}
-                isDisabled={isLoading}
+                isDisabled={isLoading || !canEditRole}
               >
                 <Label htmlFor="edit-role" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.primary_role_cluster_wide", defaultMessage: "Primary role (cluster-wide)", description: "Edit user dialog: label above the primary role dropdown; the role applies across the whole cluster" })}</Label>
                 <Select.Trigger

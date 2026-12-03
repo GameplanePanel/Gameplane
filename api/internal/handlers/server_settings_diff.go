@@ -14,6 +14,9 @@ import (
 // writes require every selected field's effective view and mutation.
 func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unstructured.Unstructured) bool {
 	before, after := live.DeepCopy(), desired.DeepCopy()
+	if !contentIDsDiff(r, b, before, after, desired) || !gameFieldDiff(r, b, before, after, desired) {
+		return false
+	}
 	for _, section := range []string{"general", "version", "resources", "networking", "lifecycle", "placement", "security"} {
 		id := "settings." + section + ".edit"
 		for _, field := range sa.StaticFields(id) {
@@ -54,6 +57,11 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 	clearEmpty(beforeSpec)
 	clearEmpty(afterSpec)
 	annsBefore, annsAfter := before.GetAnnotations(), after.GetAnnotations()
+	for _, key := range []string{packDestinationName, packDestinationUID, modpackRemoveAnnotation, modpackAdoptedAnnotation} {
+		if annsBefore[key] != annsAfter[key] {
+			return false
+		}
+	}
 	if reflect.DeepEqual(beforeSpec, afterSpec) && reflect.DeepEqual(before.GetLabels(), after.GetLabels()) && sameStrings(annsBefore, annsAfter) {
 		return true
 	}

@@ -114,6 +114,35 @@ func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[st
 	return current, nil
 }
 
+// qualifiedGrant intersects a stored grant with the reviewed declaration on
+// this target. The second result records whether the complete request matched.
+func (s Snapshot) qualifiedGrant(g sa.Grant) (sa.Grant, bool) {
+	ref := g.TemplatePermission
+	if ref == nil {
+		return g, true
+	}
+	p, ok := s.approved[ref.ID]
+	if !ok || ref.Template != s.Target.Template || ref.Definition != p.definition || g.Action != p.grant.Action {
+		return sa.Grant{}, false
+	}
+	if len(g.Selectors) == 0 {
+		g.Selectors = p.grant.Selectors
+		return g, true
+	}
+	selected := make([]sa.Selector, 0, len(g.Selectors))
+	for _, sel := range g.Selectors {
+		if p.grant.Covers(sel) {
+			selected = append(selected, sel)
+		}
+	}
+	if len(selected) == 0 {
+		return sa.Grant{}, false
+	}
+	complete := len(selected) == len(g.Selectors)
+	g.Selectors = selected
+	return g, complete
+}
+
 func (s *Snapshot) applyTemplate(current map[string]approved, links []contribution) {
 	s.approved = current
 	initial := s.allows
@@ -121,27 +150,9 @@ func (s *Snapshot) applyTemplate(current map[string]approved, links []contributi
 	for _, a := range initial {
 		grants := make([]sa.Grant, 0, len(a.grants))
 		for _, g := range a.grants {
-			ref := g.TemplatePermission
-			if ref == nil {
-				grants = append(grants, g)
-				continue
+			if live, _ := s.qualifiedGrant(g); live.Action != "" {
+				grants = append(grants, live)
 			}
-			approved, ok := current[ref.ID]
-			if !ok || ref.Template != s.Target.Template || ref.Definition != approved.definition || g.Action != approved.grant.Action {
-				continue
-			}
-			if len(g.Selectors) == 0 {
-				g.Selectors = approved.grant.Selectors
-			} else {
-				selected := make([]sa.Selector, 0, len(g.Selectors))
-				for _, sel := range g.Selectors {
-					if approved.grant.Covers(sel) {
-						selected = append(selected, sel)
-					}
-				}
-				g.Selectors = selected
-			}
-			grants = append(grants, g)
 		}
 		a.grants = grants
 		s.allows = append(s.allows, a)

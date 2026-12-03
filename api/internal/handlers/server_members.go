@@ -271,19 +271,23 @@ func checkMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userI
 	}
 	// Both the existing superior assignment and the entire replacement
 	// are checked. Unavailable actions are still checked at their ceiling.
-	for _, a := range []access.DirectAssignment{before, body.DirectAssignment} {
+	for i, a := range []access.DirectAssignment{before, body.DirectAssignment} {
 		rights, err := access.TransferSet(ctx, tx, t, a, before.RoleIDs)
 		if err != nil {
 			writeAccessError(w, r, err)
 			return memberImpact{}, false
 		}
-		if !actor.CanTransfer(rights) {
+		check := actor.CanTransfer
+		if i == 0 {
+			check = actor.CanRemove
+		}
+		if !check(rights) {
 			httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
 			return memberImpact{}, false
 		}
 	}
 	var pending int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending' AND subject_id=? AND cluster=? AND
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending' AND source IN ('collaborator','supplemental') AND subject_id=? AND cluster=? AND
 		(namespace='*' OR namespace=?) AND (server_name='' OR server_name=?)`, subject, t.Cluster, t.Namespace, t.Name).Scan(&pending); err != nil {
 		httperr.Write(w, r, err)
 		return memberImpact{}, false

@@ -40,8 +40,10 @@ type Request struct {
 // Different-UID effects must be authorized against those targets in the same
 // policy snapshot. Returning false leaves the action unavailable.
 type Gates struct {
-	Credential func(Request) bool
-	Resolve    func(Request, sa.Action) ([]Request, bool)
+	Credential  func(Request) bool
+	Resolve     func(Request, sa.Action) ([]Request, bool)
+	filePreview func(Snapshot) (sa.FilePolicy, bool)
+	server      *Server
 }
 
 // Source identifies a single reason for a grant or Block. Only authorized
@@ -133,6 +135,9 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 			return d
 		}
 		needs, ok = gates.Resolve(req, a)
+		if !ok && gates.server != nil && isModeration(req.Action) {
+			ok = s.MappedModeration(*gates.server, req.Action) != ""
+		}
 		if !ok {
 			d.Status = Unavailable
 			return d
@@ -287,8 +292,9 @@ type Change struct {
 // Preview applies exactly the same decisions as dispatch.
 func Preview(before, after Snapshot, requests []Request, g Gates) []Change {
 	out := make([]Change, 0, len(requests))
+	beforeGates, afterGates := filePreviewGates(before, g), filePreviewGates(after, g)
 	for _, r := range requests {
-		out = append(out, Change{Before: before.Decide(r, g), After: after.Decide(r, g)})
+		out = append(out, Change{Before: before.Decide(r, beforeGates), After: after.Decide(r, afterGates)})
 	}
 	return out
 }

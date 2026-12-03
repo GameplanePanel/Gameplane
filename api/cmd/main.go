@@ -506,7 +506,7 @@ func main() {
 		handlers.MountServerMembers(p, store, auditor)
 		handlers.MountMemberOptions(p, store)
 		handlers.MountAccessBlocks(p, store, auditor)
-		handlers.MountAccessReview(p, store, auditor)
+		handlers.MountAccessReview(p, store, auditor, reg, credentialsNS)
 		handlers.MountTemplateReview(p, store, auditor)
 		handlers.MountAudit(p, auditor)
 		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
@@ -589,6 +589,7 @@ func main() {
 			MaxUploadBytes:       cfg.backupsMaxUploadBytes,
 		})
 		ws.MountWithPlayerNames(p, reg, cfg.agentCABundle, cfg.agentClientCert, cfg.agentClientKey, playerNames, ws.AgentGatewayOptions{
+			ResolveContent: handlers.ContentResolver(regSet),
 			Namespace:      credentialsNS,
 			Files:          fileAccess,
 			MaxUploadBytes: cfg.filesMaxUploadBytes,

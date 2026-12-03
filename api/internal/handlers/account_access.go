@@ -11,6 +11,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 const assignedServersOnly = "@assigned-servers-only"
@@ -56,9 +57,29 @@ func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reade
 		httperr.Write(w, req, err)
 		return false
 	}
+	choices, err := readTargetSelections(req.Context(), q, role)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
 	for _, grant := range grants {
 		if isPrivilegedPermission(grant) || !panelCan(actor, grant) {
 			return accountDenied(w, req)
+		}
+		if panelWorkloadChoice(grant) || registrationSelectionKey(grant) || grant == "cluster:register" {
+			values := choices[grant]
+			if grant == "servers:security" && len(values) == 0 {
+				def, _ := rbac.LookupFleetPermission(grant)
+				values = def.Selection.Fields
+			}
+			ok, err := panelChoiceCeiling(req.Context(), q, actor, grant, values)
+			if err != nil {
+				httperr.Write(w, req, err)
+				return false
+			}
+			if !ok {
+				return accountDenied(w, req)
+			}
 		}
 	}
 	return true

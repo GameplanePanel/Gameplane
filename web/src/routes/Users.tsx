@@ -58,6 +58,7 @@ import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
 import { ASSIGNED_SERVERS_ONLY } from "@/components/ui/admin/InviteUserDialog";
 import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
 import {PersonAccess} from "@/components/access/PersonAccess";
+import {AccountSupport,type AccountIdentity} from "@/components/access/AccountSupport";
 import {AccessReview,type ReviewItem} from "@/components/access/AccessReview";
 import {accessMessages} from "@/components/access/accessMessages";
 import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
@@ -141,6 +142,9 @@ export function UsersPage() {
   const canAudit = can(me, "audit:read");
   const canLookup = can(me, "users:lookup") || can(me, "users:read");
   const manages = can(me, "users:manage");
+  const fullDirectory=can(me,"users:read");
+  const canEditProfile=manages||can(me,"users:edit");
+  const canDeleteAccount=manages||can(me,"users:delete");
   const canInvite = canLookup && (manages || can(me, "users:invite"));
   const canCreate = canLookup && (manages || can(me, "users:create"));
   const canAssignRole = can(me, "roles:read") && (manages || can(me, "users:assignRole"));
@@ -150,16 +154,16 @@ export function UsersPage() {
   const [person, setPerson] = useState<{id:number;name?:string}>();
   const [replacement,setReplacement]=useState<ReviewItem>();
   const [editing, setEditing] = useState<ExtendedUser | null>(null);
-  const [resetting, setResetting] = useState<ExtendedUser | null>(null);
-  const [deleting, setDeleting] = useState<ExtendedUser | null>(null);
+  const [resetting, setResetting] = useState<AccountIdentity | null>(null);
+  const [deleting, setDeleting] = useState<AccountIdentity | null>(null);
   const [returning, setReturning] = useState<ExtendedUser | null>(null);
-  const [sftpUser, setSftpUser] = useState<ExtendedUser | null>(null);
-  const [tokensOf, setTokensOf] = useState<ExtendedUser | null>(null);
+  const [sftpUser, setSftpUser] = useState<AccountIdentity | null>(null);
+  const [tokensOf, setTokensOf] = useState<AccountIdentity | null>(null);
 
   const { data: users = [], error } = useQuery({
-    queryKey: ["users"],
+    queryKey: ["users",fullDirectory ? "full":"directory"],
     queryFn: () => UsersAPI.list(),
-    enabled: can(me, "users:read"),
+    enabled: fullDirectory || can(me,"users:list"),
   });
   const { data: roles = [] } = useRolesQuery(can(me, "roles:read"));
 
@@ -282,6 +286,7 @@ export function UsersPage() {
         </div>
 
         <Tabs.Panel id="users">
+            {(!fullDirectory||can(me,"users:disable")||can(me,"users:enable")) && <AccountSupport directory={fullDirectory?[]:visible} onDelete={setDeleting} onPassword={setResetting} onTokens={setTokensOf} onSftp={setSftpUser}/>}
             {error instanceof APIError && (
               <Alert status="danger">
                 <Alert.Indicator />
@@ -290,7 +295,7 @@ export function UsersPage() {
               </Alert>
             )}
 
-            <Table.Root>
+            {fullDirectory && <Table.Root>
               <Table.ScrollContainer>
                 <Table.Content aria-label={intl.formatMessage({ id: "web.routes.users.users_list", defaultMessage: "Users list", description: "Users: accessible name of the users table" })} keyboardNavigationBehavior="arrow">
                   <Table.Header>
@@ -358,6 +363,7 @@ export function UsersPage() {
                           <DropdownMenu aria-label={intl.formatMessage({ id: "web.routes.users.actions_for_user", defaultMessage: "Actions for {name}", description: "Users: aria-label of the row actions menu; {name} is the username" }, { name: u.username })}>
                             <DropdownItem
                               key="edit"
+                              isDisabled={!canEditProfile&&!canAssignRole}
                               onPress={() => setEditing(u)}
                             >
                               <div className="flex items-center gap-2">
@@ -370,7 +376,7 @@ export function UsersPage() {
                               <div className="flex items-center gap-2">
                                 <LinkIcon className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.mcp_tokens", defaultMessage: "MCP tokens", description: "Users: row menu item that opens the dialog listing a user's MCP tokens; keep it short" })}</div>
                             </DropdownItem>
-                            {canReturnToSso(u) && (
+                            {canAssignRole && canReturnToSso(u) && (
                               <DropdownItem
                                 key="return-sso"
                                 onPress={() => setReturning(u)}
@@ -381,6 +387,7 @@ export function UsersPage() {
                             )}
                             <DropdownItem
                               key="sftp"
+                              isDisabled={!manages&&!can(me,"userSftp:read")}
                               onPress={() => setSftpUser(u)}
                             >
                               <div className="flex items-center gap-2">
@@ -388,7 +395,7 @@ export function UsersPage() {
                             </DropdownItem>
                             <DropdownItem
                               key="reset"
-                              isDisabled={u.provider === "oidc"}
+                              isDisabled={u.provider==="oidc"||u.provider==="pending"||!manages&&!can(me,"users:resetPassword")}
                               onPress={() => setResetting(u)}
                               aria-label={u.provider === "oidc"
                                 ? intl.formatMessage({ id: "web.routes.users.reset_password_oidc_label", defaultMessage: "Reset password: Account is OIDC-managed", description: "Users: aria-label of the disabled reset-password item on an OIDC account" })
@@ -401,7 +408,7 @@ export function UsersPage() {
                               <DropdownItem
                                 key="delete"
                                 variant="danger"
-                                isDisabled={Boolean(me && me.id === u.id)}
+                                isDisabled={!canDeleteAccount||Boolean(me && me.id === u.id)}
                                 onPress={() => setDeleting(u)}
                               >
                                 <div className="flex items-center gap-2">
@@ -417,7 +424,7 @@ export function UsersPage() {
                   </Table.Body>
                 </Table.Content>
               </Table.ScrollContainer>
-            </Table.Root>
+            </Table.Root>}
           </Tabs.Panel>
 
           {can(me, "*") && <Tabs.Panel id="library"><div className="space-y-4"><ServerRoleLibrary /><TemplateReview /><Blocks /></div></Tabs.Panel>}
@@ -467,6 +474,8 @@ export function UsersPage() {
       {editing && (
         <EditUserDialog
           key={editing.id}
+          canEditProfile={canEditProfile}
+          canEditRole={canAssignRole}
           open
           onOpenChange={(open) => {
             if (!open) {
@@ -491,7 +500,7 @@ export function UsersPage() {
                 <RoleSourceBadge user={editing} />
               </div>
               <p className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.users.role_source_helper", defaultMessage: "Changing the role here marks it as set by hand. Sign-in will no longer change it.", description: "Users: helper under the role dropdown of an SSO user in the edit-user dialog" })}</p>
-              {canReturnToSso(editing) && (
+              {canAssignRole && canReturnToSso(editing) && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -516,6 +525,8 @@ export function UsersPage() {
       {sftpUser && (
         <SftpAccessDrawer
           userId={sftpUser.id}
+          canRemoveKey={manages||can(me,"userSftp:revokeKey")}
+          canRevokePassword={manages||can(me,"userSftp:revokePassword")}
           username={sftpUser.username}
           onClose={() => setSftpUser(null)}
         />
@@ -540,7 +551,7 @@ export function UsersPage() {
       {tokensOf && (
         <UserMcpTokensDialog
           user={tokensOf}
-          canRevoke={can(me, "users:manage")}
+          canRevoke={manages||can(me,"userTokens:revoke")}
           onClose={() => setTokensOf(null)}
         />
       )}
@@ -584,7 +595,7 @@ const MCP_DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "
 
 // UserMcpTokensDialog lists another user's personal MCP tokens (no secrets).
 // Revoke needs users:manage; the list itself needs users:read.
-function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: ExtendedUser; canRevoke: boolean; onClose: () => void }) {
+function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdentity; canRevoke: boolean; onClose: () => void }) {
   const intl = useOptionalIntl();
   const fmt = useFormat();
   const qc = useQueryClient();
@@ -687,7 +698,7 @@ function DeleteUserDialog({
   onClose,
   onDeleted,
 }: {
-  user: ExtendedUser;
+  user: AccountIdentity;
   isMe: boolean;
   onClose: () => void;
   onDeleted: () => void;

@@ -283,6 +283,11 @@ func migrationApplied(ctx context.Context, q Reader, name string) (bool, error) 
 	return err == nil, err
 }
 
+// HasMigration reads a migration marker in the same snapshot as inspection.
+func HasMigration(ctx context.Context, q Reader, name string) (bool, error) {
+	return migrationApplied(ctx, q, name)
+}
+
 // checkNoNewerSchema returns an error wrapping ErrNewerSchema, naming each
 // recorded version that is absent from files (the migrations this binary
 // ships for its driver). It runs inside the migration transaction.

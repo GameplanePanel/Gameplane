@@ -606,7 +606,10 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 	if err := writer.Mkdir(folder); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"allowed.txt", "private.txt"} {
+	if err := writer.Mkdir("/" + server + "/review-out"); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"allowed.txt", "private.txt", "incoming.txt"} {
 		f, err := writer.Create(folder + "/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -619,7 +622,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		}
 	}
 	endpoint := "/servers/" + server + "/access/members"
-	apply := func(op string, grants []map[string]any) {
+	apply := func(op string, grants []map[string]any) map[string]string {
 		t.Helper()
 		userID, err := strconv.ParseInt(id, 10, 64)
 		if err != nil {
@@ -631,7 +634,18 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		var preview struct{ Preview string }
+		var preview struct {
+			Preview   string
+			Decisions []struct {
+				After struct {
+					Status  string
+					Request struct {
+						Action   string
+						Selector struct{ Path string }
+					}
+				}
+			}
+		}
 		if resp.StatusCode != 200 || json.Unmarshal(raw, &preview) != nil || preview.Preview == "" {
 			t.Fatalf("member preview %d %s", resp.StatusCode, raw)
 		}
@@ -648,12 +662,28 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		if resp.StatusCode/100 != 2 {
 			t.Fatalf("save member %d %s", resp.StatusCode, raw)
 		}
+		statuses := map[string]string{}
+		for _, d := range preview.Decisions {
+			statuses[d.After.Request.Action+"/"+d.After.Request.Selector.Path] = d.After.Status
+		}
+		return statuses
 	}
+	exact := func(action string, paths ...string) map[string]any {
+		selectors := make([]map[string]string, 0, len(paths))
+		for _, name := range paths {
+			selectors = append(selectors, map[string]string{"path": name, "mode": "exact"})
+		}
+		return map[string]any{"action": action, "selectors": selectors}
+	}
+	const allowed = "review/allowed.txt"
 	grants := []map[string]any{{"action": "server.view"}}
 	for _, action := range []string{"files.list", "files.stat", "files.read", "files.download"} {
-		grants = append(grants, map[string]any{"action": action, "selectors": []map[string]string{{"path": "review/allowed.txt", "mode": "exact"}}})
+		grants = append(grants, exact(action, allowed))
 	}
-	apply("invite", grants)
+	preview := apply("invite", grants)
+	if preview["files.stat/review/allowed.txt"] != "permitted" || preview["sftp.connect/"] == "permitted" {
+		t.Fatalf("Files-only preview: %v", preview)
+	}
 	// The same Files permissions reach the dashboard before sftp.connect.
 	resp, raw, err := panel.Get("/servers/" + server + "/files/list?path=/review")
 	if err != nil {
@@ -667,7 +697,19 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		_ = conn.Close()
 		t.Fatal("server login accepted without sftp.connect")
 	}
-	apply("edit", append(grants, map[string]any{"action": "sftp.connect"}))
+	connect := map[string]any{"action": "sftp.connect"}
+	preview = apply("edit", []map[string]any{{"action": "server.view"}, connect})
+	if preview["sftp.connect/"] == "permitted" {
+		t.Fatal("connect without a listable path was advertised")
+	}
+	if conn, _, err := sftpDial(port, name+"+"+server, login, hostKey); err == nil {
+		_ = conn.Close()
+		t.Fatal("target login succeeded without any file grants")
+	}
+	preview = apply("edit", append(grants, connect))
+	if preview["sftp.connect/"] != "permitted" {
+		t.Fatal("listable SFTP grant missing from preview")
+	}
 	conn, sc, err := sftpDial(port, name+"+"+server, login, hostKey)
 	if err != nil {
 		t.Fatal(err)
@@ -682,6 +724,24 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 	if f, err := sc.Open("/review/private.txt"); err == nil {
 		_ = f.Close()
 		t.Fatal("opened an unselected sibling")
+	}
+	if _, err := sc.Stat("/review/allowed.txt"); err != nil {
+		t.Fatalf("selected stat: %v", err)
+	}
+	if _, err := sc.Stat("/review/private.txt"); err == nil {
+		t.Fatal("stat returned an unselected sibling")
+	}
+	const from, to = "review/incoming.txt", "review-out/moved.txt"
+	apply("edit", []map[string]any{
+		{"action": "server.view"}, connect, exact("files.rename", from, to),
+		exact("files.delete", from), exact("files.read", allowed, from), exact("files.create", to),
+		exact("files.list", allowed, to), exact("files.stat", allowed), exact("files.download", allowed),
+	})
+	if err := sc.Rename("/review/incoming.txt", "/review-out/unselected.txt"); err == nil {
+		t.Fatal("cross-folder rename accepted an unselected destination")
+	}
+	if err := sc.Rename("/review/incoming.txt", "/review-out/moved.txt"); err != nil {
+		t.Fatalf("selected cross-folder rename: %v", err)
 	}
 	f, err := sc.Open("/review/allowed.txt")
 	if err != nil {

@@ -203,7 +203,7 @@ export function AppLayout() {
         ...(canViewInventory
           ? [{ to: "/nodes", label: intl.formatMessage({ id: "web.components.app_layout.nodes", defaultMessage: "Nodes", description: "Sidebar: navigation link to nodes across all authorized clusters" }), icon: Server }]
           : []),
-        ...(["users:manage", "users:invite", "users:create", "users:read", "users:profile:read"].some((key) => can(me, key))
+        ...(["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read","users:lookup","userTokens:read","userSftp:read"].some((key) => can(me, key))
           ? [{ to: "/users", label: intl.formatMessage({ id: "web.components.app_layout.users_rbac", defaultMessage: "Users & RBAC", description: "Sidebar: navigation link to users and roles" }), icon: Users }]
           : []),
         ...(can(me, "audit:read")
@@ -214,7 +214,7 @@ export function AppLayout() {
         ...(can(me, "*")
           ? [{ to: "/admin/logs", label: intl.formatMessage({ id: "web.components.app_layout.system_logs", defaultMessage: "System logs", description: "Sidebar: navigation link to system logs" }), icon: Terminal }]
           : []),
-        ...(can(me, "config:manage")
+        ...(["config:manage","config:read","config:general:read","config:i18n:read","config:notifications:read","config:telemetry:read","config:modRegistries:read","config:auth:read"].some(key=>can(me,key))
           ? [{ to: "/admin", label: intl.formatMessage({ id: "web.components.app_layout.settings", defaultMessage: "Settings", description: "Sidebar: navigation link to admin settings" }), icon: Settings }]
           : []),
       ],

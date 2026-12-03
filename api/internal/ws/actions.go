@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -54,6 +55,10 @@ type actionRunResp struct {
 // agent does for RCON actions, so validation is never skipped just
 // because a UI layer already checked.
 func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
+	p.runActionFor(w, req, "")
+}
+
+func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common string) {
 	if p.k == nil {
 		http.Error(w, "kube client not configured", http.StatusServiceUnavailable)
 		return
@@ -87,7 +92,16 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 	// leave req.Body drained for that second read.
 	req.Body = io.NopCloser(bytes.NewReader(raw))
 
-	server, tmpl, err := p.k.LoadServerAndTemplate(req.Context(), ns, name)
+	var server, tmpl *unstructured.Unstructured
+	b, scoped := access.ServerFrom(req.Context())
+	if scoped {
+		server, err = p.k.GetServer(req.Context(), ns, name)
+		if err == nil {
+			tmpl, err = p.k.EffectiveGameTemplate(req.Context(), server)
+		}
+	} else {
+		server, tmpl, err = p.k.LoadServerAndTemplate(req.Context(), ns, name)
+	}
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -107,12 +121,17 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if b, scoped := access.ServerFrom(req.Context()); scoped {
-		if b.Server.Target.UID != string(server.GetUID()) || !b.Server.SameCommand(tmpl, body.ID) || !gameOperation(req.Context(), b, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID}) {
+	if scoped {
+		allowed := gameOperation(req.Context(), b, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
+		if common != "" {
+			verb := strings.TrimPrefix(common, "players.")
+			allowed = b.Snapshot.MappedModeration(b.Server, common) == body.ID && gameOperation(req.Context(), b, common, "POST", "/players/"+verb, sa.Selector{})
+		}
+		if b.Server.Target.UID != string(server.GetUID()) || !b.Server.SameCommand(tmpl, body.ID) || !allowed {
 			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}
-		if effect, _ := b.Server.NamedCommand(body.ID); effect != "" {
+		if effect, _ := b.Server.NamedCommand(body.ID); strings.HasPrefix(effect, "players.") {
 			target, ok := p.currentTarget(req, b, effect, moderationRequest{Name: body.Params["player"], Target: body.Params["target"]})
 			if !ok {
 				http.Error(w, "target unavailable", http.StatusForbidden)

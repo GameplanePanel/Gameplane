@@ -71,7 +71,7 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 			return nil, err
 		}
 		out = append(out, grants...)
-		rows, err := q.QueryContext(ctx, `SELECT p.grant_json FROM access_template_permissions p WHERE p.template_identity=? AND
+		rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.definition,p.grant_json FROM access_template_permissions p WHERE p.template_identity=? AND
 		    (EXISTS(SELECT 1 FROM access_template_contributions c WHERE c.template_identity=p.template_identity AND c.permission_id=p.permission_id AND c.base_id=?) OR
 		    EXISTS(SELECT 1 FROM access_template_role_permissions r WHERE r.template_identity=p.template_identity AND r.permission_id=p.permission_id AND r.role_id=?))
 		    ORDER BY p.permission_id`, t.Template, role, role)
@@ -79,9 +79,9 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 			return nil, fmt.Errorf("load transferable template contributions: %w", err)
 		}
 		for rows.Next() {
-			var data string
+			var id, definition, data string
 			var g sa.Grant
-			if err := rows.Scan(&data); err != nil {
+			if err := rows.Scan(&id, &definition, &data); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
@@ -89,6 +89,7 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 				_ = rows.Close()
 				return nil, fmt.Errorf("decode contribution: %w", err)
 			}
+			g.TemplatePermission = &sa.PermissionReference{Template: t.Template, ID: id, Definition: definition}
 			out = append(out, g)
 		}
 		err = rows.Err()
@@ -108,24 +109,24 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 // CanTransfer checks capability-independent authority, including views and
 // intersecting Blocks. A narrow path grant cannot forward a larger subtree.
 func (s Snapshot) CanTransfer(grants []sa.Grant) bool {
-	qualified := slices.Clone(grants)
-	for i, g := range qualified {
-		ref := g.TemplatePermission
-		if ref == nil {
-			continue
-		}
-		p, ok := s.approved[ref.ID]
-		if !ok || ref.Template != s.Target.Template || ref.Definition != p.definition || g.Action != p.grant.Action {
+	return s.transferable(grants, false)
+}
+
+// CanRemove lets the primary administrator clean up an obsolete qualified
+// reference. Effective grants and prerequisite views still respect Blocks.
+func (s Snapshot) CanRemove(grants []sa.Grant) bool {
+	return s.transferable(grants, s.PrimaryAdmin)
+}
+
+func (s Snapshot) transferable(grants []sa.Grant, discardStale bool) bool {
+	qualified := make([]sa.Grant, 0, len(grants))
+	for _, g := range grants {
+		live, complete := s.qualifiedGrant(g)
+		if !complete && !discardStale {
 			return false
 		}
-		if len(g.Selectors) == 0 {
-			qualified[i].Selectors = p.grant.Selectors
-		} else {
-			for _, sel := range g.Selectors {
-				if !p.grant.Covers(sel) {
-					return false
-				}
-			}
+		if live.Action != "" {
+			qualified = append(qualified, live)
 		}
 	}
 	checks, err := withViews(qualified)

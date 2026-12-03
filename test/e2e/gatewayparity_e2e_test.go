@@ -360,8 +360,9 @@ func (p *gatewayParity) register(t *testing.T) {
 			response.Body.Close()
 		}
 	})
-	p.expect(t, p.admin, http.MethodPost, "/users/"+id+"/bindings", map[string]string{
-		"roleName": "admin", "cluster": p.cluster, "namespace": "gameplane-games"}, http.StatusCreated)
+	role := "gateway-" + p.name
+	createE2EWorkloadRole(t, p.admin, role, p.cluster, "gameplane-games", []string{"servers:read", "servers:write", "servers:console", "captures:manage"}, "administrator")
+	assignE2EWorkloadRole(t, p.admin, id, role, p.cluster, "gameplane-games")
 	p.client = envInstance.APIClient(t, user, password)
 	t.Cleanup(p.client.Close)
 }
@@ -493,6 +494,12 @@ func (p *gatewayParity) operations(t *testing.T) {
 	}
 	marker := []byte("REMOTE-MUTATION:" + p.remoteUID + "\n")
 	p.raw(t, http.MethodPost, p.route("/files/write?path=/gateway-parity.txt"), "application/octet-stream", marker, http.StatusNoContent)
+	p.raw(t, http.MethodPost, p.route("/files/write?path=/gateway-replacement.txt"), "application/octet-stream", []byte("old"), http.StatusNoContent)
+	p.expect(t, p.client, http.MethodPost, p.route("/files/rename"), map[string]any{"from": "/gateway-parity.txt", "to": "/gateway-replacement.txt", "overwrite": true}, http.StatusNoContent)
+	if got := p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/gateway-replacement.txt"), nil, http.StatusOK); !bytes.Equal(got, marker) {
+		t.Fatalf("gateway overwrite did not install the selected source: %q", got)
+	}
+	p.expect(t, p.client, http.MethodPost, p.route("/files/rename"), map[string]any{"from": "/gateway-replacement.txt", "to": "/gateway-parity.txt"}, http.StatusNoContent)
 	if got := p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/gateway-parity.txt"), nil, http.StatusOK); !bytes.Equal(got, marker) {
 		t.Fatalf("remote file round trip: %q", got)
 	}
@@ -1018,8 +1025,9 @@ func (p *gatewayParity) privatePath(uid, operation string) string {
 }
 
 func (p *gatewayParity) denials(t *testing.T) {
-	// The central admin's primary local role confers no remote namespaced grant.
-	p.expect(t, p.admin, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusForbidden)
+	// The primary administrator can reach this registration. The scope-bound writer
+	// still cannot mutate the matching name on the home registration.
+	p.expect(t, p.admin, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusOK)
 	p.expect(t, p.client, http.MethodPost, "/servers/"+p.name+"/modpack", map[string]string{"ref": "must-not-apply"}, http.StatusForbidden)
 	good := p.directClient(t, p.clientLeaf, p.nodeIP)
 	defer good.CloseIdleConnections()

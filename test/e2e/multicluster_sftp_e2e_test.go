@@ -26,7 +26,7 @@ import (
 // Not covered here: the SFTP pod running on cluster B and logging in to this
 // API across clusters. The dual-cluster job has no route from cluster B's pods
 // to this cluster's API, so that path stays a manual check (quickstart §10).
-func remoteSFTPEndpointChecks(t *testing.T, admin *APIClient, clusterID string) {
+func remoteSFTPEndpointChecks(t *testing.T, admin, endpointEditor *APIClient, clusterID string) {
 	t.Helper()
 	// A real SHA256 fingerprint in OpenSSH form; the panel only checks the shape.
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
@@ -40,7 +40,7 @@ func remoteSFTPEndpointChecks(t *testing.T, admin *APIClient, clusterID string) 
 	fingerprint := ssh.FingerprintSHA256(sshPub)
 	const address = "sftp.e2e-remote.example.test:2222"
 
-	resp, body, err := admin.Do(http.MethodPut, "/clusters/"+clusterID+"/sftp", map[string]string{
+	resp, body, err := endpointEditor.Do(http.MethodPut, "/clusters/"+clusterID+"/sftp", map[string]string{
 		"address":            address,
 		"hostKeyFingerprint": fingerprint,
 	})
@@ -52,6 +52,7 @@ func remoteSFTPEndpointChecks(t *testing.T, admin *APIClient, clusterID string) 
 		t.Fatalf("PUT remote sftp endpoint: status=%d body=%s", resp.StatusCode, body)
 	}
 
+	checkedWorkloadRequest(t, endpointEditor, http.MethodPost, "/clusters/"+clusterID+"/sftp-token", nil, http.StatusForbidden)
 	mint := func() (int64, string) {
 		t.Helper()
 		resp, body, err := admin.Post("/clusters/"+clusterID+"/sftp-token", nil)

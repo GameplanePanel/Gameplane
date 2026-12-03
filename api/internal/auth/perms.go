@@ -210,7 +210,7 @@ func (u *User) CanDiscoverCluster(cluster string) bool {
 	if u.Can("users:manage", false, "", "") || u.Can("cluster:manage", false, "", "") {
 		return true
 	}
-	if u.Can("cluster:read", true, cluster, "") || u.Can("modules:read", true, cluster, "") || u.Can("modules:manage", true, cluster, "") {
+	if u.Can("security:rootOverrides:read", true, cluster, "") || u.Can("cluster:read", true, cluster, "") || u.Can("modules:read", true, cluster, "") || u.Can("modules:manage", true, cluster, "") {
 		return true
 	}
 	// Install-time storage is now displayed in the local cluster's configuration.
@@ -220,7 +220,7 @@ func (u *User) CanDiscoverCluster(cluster string) bool {
 	}
 	for _, ck := range []string{cluster, "*"} {
 		for _, perms := range u.Perms[ck] {
-			if permSetHas(perms, "*") || permSetHas(perms, "servers:read") || permSetHas(perms, "destinations:read") || permSetHas(perms, "destinations:manage") {
+			if permSetHas(perms, "*") || permSetHas(perms, "servers:read") || permSetHas(perms, "destinations:read") || permSetHas(perms, "destinations:manage") || permSetHas(perms, "bindings:read") || permSetHas(perms, "scopeRoles:read") {
 				return true
 			}
 		}

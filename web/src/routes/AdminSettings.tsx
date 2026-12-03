@@ -129,6 +129,24 @@ export function AdminSettingsPage() {
     void cfg.refetch();
   };
 
+  // The API returns only readable sections. A section-only editor must not
+  // mount controls or issue auxiliary reads for any other section.
+  if (!can(me,"config:manage") && me) {
+    const view=(key:string)=>can(me,"config:read")||can(me,"config:"+key+":read");
+    const writable=(key:string)=>can(me,"config:"+key+":manage");
+    return <div className="space-y-4 p-6"><PageHeader title={intl.formatMessage({id:"web.routes.admin_settings.admin_settings",defaultMessage:"Admin settings",description:"Admin settings: page title at the top of the admin settings screen; keep it short"})}/>
+      {cfg.error&&<p role="alert">{cfg.error.message}</p>}
+      {cfg.data&&<>
+        {view("general")&&<fieldset disabled={!writable("general")}><GeneralSection initial={cfg.data.general}/></fieldset>}
+        {view("auth")&&cfg.data.auth&&<section><h2 className="font-semibold">{intl.formatMessage({id:"web.access.auth_providers",defaultMessage:"Authentication providers",description:"Readable sign-in providers for a panel settings reviewer"})}</h2><ul>{cfg.data.auth.providers?.map(p=><li key={p.name}>{p.name} · {p.kind}</li>)}</ul></section>}
+        {view("i18n")&&<fieldset disabled={!writable("i18n")}><LanguageSection initial={cfg.data.i18n}/></fieldset>}
+        {view("notifications")&&<fieldset disabled={!writable("notifications")}><NotificationsSection initial={cfg.data.notifications}/></fieldset>}
+        {view("modRegistries")&&<fieldset disabled={!writable("modRegistries")}><ModRegistriesSection initial={cfg.data.modRegistries}/></fieldset>}
+        {view("telemetry")&&<fieldset disabled={!writable("telemetry")}><TelemetrySection initial={cfg.data.telemetry}/></fieldset>}
+      </>}
+    </div>;
+  }
+
   return (
     <div className="space-y-4 p-6">
       <PageHeader

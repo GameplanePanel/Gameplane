@@ -1074,7 +1074,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
 
   // Spec 030: cluster-wide root-override switch (no resourceVersion; PUT replaces the flag).
   const SecuritySettings = {
-    get: (cluster?: string, signal?: AbortSignal) => api<SecuritySettingsResponse>("/security-settings", { cluster, signal }),
+    get: (cluster?: string, signal?: AbortSignal) => api<SecuritySettingsResponse>("/security-settings?preview=disable", { cluster, signal }),
     put: (allowRootOverrides: boolean, cluster?: string) => api<SecuritySettingsResponse>("/security-settings", { method: "PUT", body: { allowRootOverrides }, cluster }),
   };
 

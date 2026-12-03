@@ -71,16 +71,30 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 			copyProjection(obj, original, []string{"status", "agent", key})
 		}
 	}
-	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement"} {
+	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement", "game", "environment"} {
 		action := "settings." + section + ".view"
-		for _, id := range sa.StaticFields(action) {
+		for _, id := range b.Server.SettingsFields(action) {
 			r := b.Server.Request(action, sa.Selector{Field: id}, access.Projection(action))
 			if b.Snapshot.Decide(r, b.Server.Gates(ctx)).Status != access.Permitted {
 				continue
 			}
-			if path := fieldPath(section, id); len(path) > 0 {
-				copyProjection(obj, original, path)
+			path := fieldPath(section, id)
+			if len(path) == 0 {
+				continue
 			}
+			if section == "game" || section == "environment" {
+				if b.Snapshot.SettingBlocked(b.Server, id, false) {
+					continue
+				}
+				if b.Server.SecretSetting(id) {
+					v, found, _ := unstructured.NestedString(original.Object, path...)
+					if found && v != "" {
+						_ = unstructured.SetNestedField(obj.Object, configRedactedMarker, path...)
+					}
+					continue
+				}
+			}
+			copyProjection(obj, original, path)
 		}
 	}
 	return obj
@@ -100,7 +114,7 @@ func effectiveFleetAccess(ctx context.Context, b access.Binding) fleetServerAcce
 	}
 	return fleetServerAccess{
 		CanWrite: b.Snapshot.HasFleet("servers:write"), CanControl: can("power.start") || can("power.stop") || can("power.restart"),
-		CanConsole: can("console.send"), CanDelete: b.Snapshot.OwnerAuthority(g), IsOwner: b.Server.Target.OwnerID == b.Snapshot.UserID,
+		CanConsole: can("console.send") || b.Snapshot.Decide(access.Request{Action: "console.send", Operation: sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}/console-pty"}}, g).Status == access.Permitted, CanDelete: b.Snapshot.OwnerAuthority(g), IsOwner: b.Server.Target.OwnerID == b.Snapshot.UserID,
 		CanViewMembers: can("members.view"),
 	}
 }
@@ -115,6 +129,8 @@ func fieldPath(section, id string) []string {
 		if id == "version" {
 			return []string{"spec", "version"}
 		}
+	case "game", "environment":
+		return []string{"spec", "config", id}
 	case "security":
 		return []string{"spec", "security", id}
 	case "resources":
