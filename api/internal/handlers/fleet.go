@@ -247,22 +247,12 @@ func fleetReadPermission(kind string) string {
 
 func serverFleetAccess(u *auth.User, cl, ns string, obj *unstructured.Unstructured) fleetServerAccess {
 	owner := isServerOwner(obj, u.ID)
-	collaborator := false
-	if !owner {
-		for _, raw := range strings.Split(obj.GetAnnotations()[collaboratorsAnnotation], ",") {
-			id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-			if err == nil && id == u.ID {
-				collaborator = true
-				break
-			}
-		}
-	}
 	write := u.Can("servers:write", true, cl, ns)
 	return fleetServerAccess{
-		CanWrite: write, CanControl: write || owner || collaborator,
-		CanConsole: u.Can("servers:console", true, cl, ns) || owner || collaborator,
+		CanWrite: write, CanControl: write || owner,
+		CanConsole: u.Can("servers:console", true, cl, ns) || owner,
 		CanDelete:  u.Can("*", true, cl, ns) || owner,
-		IsOwner:    owner, IsCollaborator: collaborator,
+		IsOwner:    owner,
 	}
 }
 
@@ -298,6 +288,7 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 					continue
 				}
 				granted := u.Can(fleetReadPermission(kind), true, c.id, ns)
+				if kind=="servers" && u.Can("servers:inventory",true,c.id,ns){granted=true}
 				if granted {
 					out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id, Namespace: ns})
 				}

@@ -212,12 +212,13 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, err)
 		return
 	}
+	audit.Attribute(req.Context(), scopeID, "bindings:"+body.Operation, body.RoleName)
 	if err := db.ResolveReview(req.Context(), tx, body.ReviewID, actor.ID, "assigned"); err != nil {
 		writeAccessError(w, req, err)
 		return
 	}
 	if body.ReviewID != "" {
-		if err := audit.New(h.db).AppendChangeTx(req.Context(), tx, audit.Event{Actor: a.user.Username, Method: req.Method, Path: req.URL.Path, Target: body.ReviewID, Status: http.StatusCreated, Reason: body.RoleName}); err != nil {
+		if err := audit.New(h.db).AppendChangeTx(req.Context(), tx, audit.Event{Actor: actor.Username, Method: req.Method, Path: req.URL.Path, Target: body.ReviewID, Status: http.StatusCreated, Reason: body.RoleName}); err != nil {
 			workloadError(w, req, err)
 			return
 		}

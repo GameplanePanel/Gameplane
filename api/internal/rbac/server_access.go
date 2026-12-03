@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -41,6 +42,14 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				return
 			}
 			if recoveryRoute(r.Method, r.URL.Path) {
+				if r.URL.Path == "/restores:upload" || strings.HasSuffix(r.URL.Path, ":download") {
+					binding, err := archiveBinding(r, rt, u.ID)
+					if err != nil {
+						http.NotFound(w, r)
+						return
+					}
+					r = r.WithContext(access.WithBinding(ctx, binding))
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -117,6 +126,22 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				return err == nil && permitted(current, live, check)
 			}}
 			r = r.WithContext(access.WithBinding(ctx, binding))
+			if d, match := captureDuty(r, u, name, cl, ns); match {
+				if !d.Server && !d.Node {
+					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), captureKey{}, d)))
+				return
+			}
+			// These actions address only the resolved server. Indirect actions,
+			// generic writes and membership changes may have other subjects.
+			if len(ops) == 1 {
+				switch ops[0].Action {
+				case "power.start", "power.stop", "power.restart", "power.wake", "logs.download":
+					audit.Attribute(ctx, scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: server.Target.RegistrationUID, NamespaceUID: server.Target.NamespaceUID}, ops[0].Action, name)
+				}
+			}
 			if dispatch == "fleet" {
 				fleet.ServeHTTP(w, r)
 				return
@@ -202,6 +227,16 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 	case (method == "GET" && (tail == "/players" || tail == "/players/" || tail == "/players/banned" || tail == "/players/operators" || tail == "/players/whitelist" || tail == "/status")) ||
 		(method == "POST" && (tail == "/actions/run" || tail == "/players/kick" || tail == "/players/ban" || tail == "/players/unban" || tail == "/players/whitelist/add" || tail == "/players/whitelist/remove")):
 		return nil, "typed"
+	case tail == ":tunnel-credentials":
+		if method == "GET" {
+			return []access.Request{{Action: "settings.networking.view", Selector: sa.Selector{Field: "tunnel.credentials"}, Operation: op}}, "dispatch"
+		}
+		if method == "PUT" {
+			return []access.Request{{Action: "tunnelCredentials.replace", Operation: op}}, "dispatch"
+		}
+		if method == "DELETE" {
+			return []access.Request{{Action: "tunnelCredentials.remove", Operation: op}}, "dispatch"
+		}
 	case method == "GET" && tail == "/events":
 		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
 	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/") || tail == ":clone":

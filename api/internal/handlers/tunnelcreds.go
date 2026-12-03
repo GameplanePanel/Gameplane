@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
@@ -209,6 +210,10 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 
 	if !ok || secretRef == "" {
 		// Not configured.
+		if _, bound := access.ServerFrom(req.Context()); bound {
+			writeJSON(w, map[string]bool{"configured": false})
+			return
+		}
 		writeJSON(w, getResp{
 			Configured: false,
 			SecretName: "",
@@ -217,6 +222,16 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if _, bound := access.ServerFrom(req.Context()); bound {
+		// A reference alone does not identify a credential belonging to this UID.
+		configured := false
+		if secretRef == name+"-tunnel-auth" {
+			sec, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
+			configured = err == nil && isServerOwnedSecretObject(sec, name, gs.GetUID())
+		}
+		writeJSON(w, map[string]bool{"configured": configured})
+		return
+	}
 	// Check if the Secret exists and infer the provider from its keys.
 	secret, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
 	if err != nil {

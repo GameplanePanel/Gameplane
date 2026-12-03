@@ -160,12 +160,17 @@ space, `/` or `+`, your SFTP username is your panel username instead. You can
 choose another SFTP username on the same page, or reset it to the default. Your
 panel username always keeps working too.
 
-Permissions:
+### Permissions
 
-- Reading needs `servers:read` on the server, or the usual ownership or
-  collaborator access.
-- Writing, renaming and deleting need `servers:write`, or ownership or
-  collaborator access, the same as in the Files tab.
+- A server appears in SFTP when your account can view that server, use
+  `sftp.connect` and list at least one path. When you use a target login,
+  the session stays bound to that server's UID.
+- The Files tab and SFTP use the same path selectors and Blocks. Reading a file
+  over SFTP needs both read and download access. An upload needs upload access
+  plus create on a new file or write on an existing file. A rename checks both
+  paths, including each moved file and any destination it replaces.
+- Surviving panel grants and server ownership retain their documented file
+  operations, subject to each operation's view requirements and Blocks.
 - The root and the server folders are read-only over SFTP. You create, rename
   and delete files inside a server, not the server folder itself.
 - Dotfiles are never listed or created over SFTP.

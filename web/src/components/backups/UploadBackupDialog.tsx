@@ -105,9 +105,8 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
     mutationFn: (current: Restore) => {
       const generation = current.metadata.generation ?? 0;
       // The choice is sent only for an archive that has a top folder.
-      return current.status?.upload?.topFolder && topFolderChoice !== ""
-        ? confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation, topFolderChoice === "drop")
-        : confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation);
+      const choice = current.status?.upload?.topFolder && topFolderChoice !== "" ? topFolderChoice === "drop" : undefined;
+      return confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation, choice, current.metadata.uid);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["resource", resourceTarget.cluster, resourceTarget.namespace ?? "", "upload-restore", restoreName] }),
   });

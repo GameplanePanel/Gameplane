@@ -11,6 +11,7 @@ export interface ResourceTarget extends ResourceScope {
 }
 
 export interface ServerAccess {
+  canViewMembers?: boolean;
   canWrite: boolean;
   canControl: boolean;
   canConsole: boolean;

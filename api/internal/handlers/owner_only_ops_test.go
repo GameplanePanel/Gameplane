@@ -165,13 +165,13 @@ func TestOwnership_SetCollaboratorsRequiresOwnerOrAdmin(t *testing.T) {
 		{"cluster-wide admin", testAdminUser()},
 		{"admin of the target namespace", namespaceAdminUser()},
 	} {
-		t.Run(tc.name+" may edit collaborators", func(t *testing.T) {
+		t.Run(tc.name+" can discover the retired route", func(t *testing.T) {
 			rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", body, tc.user)
-			if rr.Code != http.StatusNoContent {
+			if rr.Code != http.StatusGone {
 				t.Fatalf("got %d %s", rr.Code, rr.Body)
 			}
-			if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != strconv.FormatInt(erin, 10) {
-				t.Fatalf("collaborators = %q, want %d", got, erin)
+			if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != "2" {
+				t.Fatalf("retired route changed collaborators to %q", got)
 			}
 		})
 	}
@@ -366,16 +366,6 @@ func TestOwnerOnlyOps_OwnershipLostBeforePatchIsRefused(t *testing.T) {
 			},
 		},
 		{
-			name: "collaborator edit", method: "PUT", path: "/servers/alpha:collaborators",
-			body:  map[string]any{"userIds": []int64{target}},
-			mount: func(r chi.Router, reg *kube.Registry) { MountOwnership(r, reg, store) },
-			unchanged: func(t *testing.T, obj *unstructured.Unstructured) {
-				if got := obj.GetAnnotations()[collaboratorsAnnotation]; got != "" {
-					t.Fatalf("collaborators = %q, want none", got)
-				}
-			},
-		},
-		{
 			name: "wipe", method: "POST", path: "/servers/alpha:wipe-data",
 			body:  map[string]any{"confirm": "alpha"},
 			mount: func(r chi.Router, reg *kube.Registry) { MountLifecycle(r, reg) },
@@ -475,11 +465,11 @@ func TestOwnerOnlyOps_UnchangedServerPatchesWithResourceVersion(t *testing.T) {
 	MountLifecycle(r, reg)
 
 	rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{target}}, serverOwnerUser())
-	if rr.Code != http.StatusNoContent {
+	if rr.Code != http.StatusGone {
 		t.Fatalf("collaborators: got %d %s", rr.Code, rr.Body)
 	}
-	if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != strconv.FormatInt(target, 10) {
-		t.Fatalf("collaborators = %q, want %d", got, target)
+	if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != "" {
+		t.Fatalf("retired route changed collaborators to %q", got)
 	}
 
 	rr = doWithUser(t, r, "POST", "/servers/beta:wipe-data", map[string]any{"confirm": "beta"}, serverOwnerUser())

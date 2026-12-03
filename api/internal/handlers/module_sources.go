@@ -260,7 +260,7 @@ func (h modulesHandler) createSource(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	writeJSONCreated(w, created)
+	writeJSONCreated(w, publicModuleSource(created))
 }
 
 func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
@@ -285,7 +285,7 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	writeJSON(w, updated)
+	writeJSON(w, publicModuleSource(updated))
 }
 
 func (h modulesHandler) deleteSource(w http.ResponseWriter, req *http.Request) {

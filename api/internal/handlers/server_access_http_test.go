@@ -90,6 +90,8 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	MountServerSettings(r, reg, nil)
 	MountLifecycle(r, reg)
 	MountFleet(r, reg, store)
+	MountNamespaces(r, reg)
+	MountOwnership(r, reg, store)
 	call := func(method, path, body string, want int) string {
 		t.Helper()
 		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
@@ -110,7 +112,7 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	call("POST", "/servers/staging:restart", "", 403)
 	call("GET", "/servers/production", "", 404)
 	call("POST", "/servers/production:restart", "", 404)
-	for _, path := range []string{"/servers", "/fleet/servers"} {
+	for _, path := range []string{"/servers", "/fleet/servers", "/users/me/servers"} {
 		data := call("GET", path, "", 200)
 		if strings.Contains(data, "production") || strings.Contains(data, "hidden-field") || !strings.Contains(data, "staging") || !strings.Contains(data, "survival") {
 			t.Fatalf("projection %s: %s", path, data)
@@ -147,6 +149,38 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		VALUES('host',39,'local','cluster-live',?,'ns-live','settings.networking.view','[{"field":"hostname"}]')`, ns)
 	preview(access.Denied)
 	call("PUT", "/servers/staging/settings/networking", `{"uid":"uid-staging","resourceVersion":"`+live.GetResourceVersion()+`","fields":{"hostname":"another"}}`, 403)
+	if result := call("GET", "/namespaces", "", 200); !strings.Contains(result, ns) {
+		t.Fatal(result)
+	}
+	// A schedule editor can resume an admitted CSI job without repository
+	// access, and cannot change its timing or pruning in the same request.
+	exec(`UPDATE server_access_memberships SET grants=? WHERE server_name='staging'`,
+		`[{"action":"server.view"},{"action":"schedules.view"},{"action":"schedules.resume"},{"action":"backups.view"},{"action":"backups.create"}]`)
+	schedule := fleetObject("BackupSchedule", ns, "nightly", "schedule-uid")
+	schedule.SetResourceVersion("18")
+	schedule.SetAnnotations(map[string]string{access.RecoveryServerUID: "uid-staging"})
+	schedule.Object["spec"] = map[string]any{"schedule": "0 2 * * *", "strategy": "volume-snapshot", "suspend": true, "serverRef": map[string]any{"name": "staging"}}
+	if _, err := k.Dynamic.Resource(kube.GVRs["schedules"]).Namespace(ns).Create(ctx, schedule, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	scheduleBody := func(cron string) string {
+		next := schedule.DeepCopy()
+		_ = unstructured.SetNestedField(next.Object, false, "spec", "suspend")
+		_ = unstructured.SetNestedField(next.Object, cron, "spec", "schedule")
+		data, err := json.Marshal(next.Object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	call("GET", "/schedules/nightly", "", 200)
+	call("PUT", "/schedules/nightly", scheduleBody("0 3 * * *"), 403)
+	call("PUT", "/schedules/nightly", scheduleBody("0 2 * * *"), 200)
+	exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors) VALUES('schedule',39,'local','cluster-live',?,'ns-live','staging','uid-staging','schedules.view','[]')`, ns)
+	call("GET", "/schedules/nightly", "", 404)
+	if entries := call("GET", "/fleet/schedules", "", 200); strings.Contains(entries, "nightly") {
+		t.Fatal(entries)
+	}
 	panel := httptest.NewServer(r)
 	defer panel.Close()
 	headers := http.Header{"Cookie": {(&http.Cookie{Name: "gameplane_session", Value: token}).String()}}

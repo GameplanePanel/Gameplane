@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -20,6 +21,7 @@ import (
 
 func (h *userHandler) mountScopeRoles(r chi.Router) {
 	r.Get("/scope-bindings", h.scopeBindings)
+	r.Get("/scope-audit", h.scopeAudit)
 	r.Route("/scope-roles", func(r chi.Router) {
 		r.Get("/", h.listScopeRoles)
 		r.Get("/options", h.scopeRoleOptions)
@@ -78,13 +80,13 @@ func (h *userHandler) listScopeRoles(w http.ResponseWriter, req *http.Request) {
 }
 
 type scopeRoleRequest struct {
-	Name          string    `json:"name"`
-	Description   *string   `json:"description"`
-	Permissions   *[]string `json:"permissions"`
-	Selections *map[string][]string `json:"selections"`
-	ServerRoleIDs *[]string `json:"serverRoleIds"`
-	Operation     string    `json:"operation"`
-	Preview       string    `json:"preview"`
+	Name          string               `json:"name"`
+	Description   *string              `json:"description"`
+	Permissions   *[]string            `json:"permissions"`
+	Selections    *map[string][]string `json:"selections"`
+	ServerRoleIDs *[]string            `json:"serverRoleIds"`
+	Operation     string               `json:"operation"`
+	Preview       string               `json:"preview"`
 }
 
 type scopeRoleChange struct {
@@ -169,6 +171,12 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 		workloadError(w, req, err)
 		return
 	}
+	if body.Selections != nil {
+		if err := h.verifyFleetChoices(ctx, scopeID, *body.Selections); err != nil {
+			workloadError(w, req, err)
+			return
+		}
+	}
 	toVerify := make([]auth.WorkloadGrants, 0, len(assignees))
 	for _, a := range assignees {
 		toVerify = append(toVerify, auth.WorkloadGrants{Scope: a.Scope})
@@ -212,9 +220,11 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 		return
 	}
 	if change.After == nil {
+		audit.Attribute(ctx, scopeID, "scopeRoles:delete", body.Name)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	audit.Attribute(ctx, scopeID, "scopeRoles:"+body.Operation, body.Name)
 	if change.Before == nil {
 		writeJSONCreated(w, change.After)
 		return
@@ -259,9 +269,11 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 			next.Permissions = dedupSorted(*req.Permissions)
 		}
 		if req.Selections != nil {
-			next.Selections=*req.Selections
+			next.Selections = *req.Selections
 		}
-		if err:=validateWorkloadSelections(next); err!=nil {return change,err}
+		if err := validateWorkloadSelections(next); err != nil {
+			return change, err
+		}
 		if req.ServerRoleIDs != nil {
 			next.ServerRoles = []inheritedRole{}
 			for _, name := range dedupSorted(*req.ServerRoleIDs) {
@@ -332,9 +344,11 @@ func (c scopeRoleChange) apply(ctx context.Context, tx *sql.Tx) error {
 				return fmt.Errorf("select inherited role: %w", err)
 			}
 		}
-		for key,uids:=range c.After.Selections {
-			for _,uid:=range uids {
-				if _,err:=tx.ExecContext(ctx,"INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES(?,?,?)",c.After.Name,key,uid);err!=nil {return err}
+		for key, uids := range c.After.Selections {
+			for _, uid := range uids {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES(?,?,?)", c.After.Name, key, uid); err != nil {
+					return err
+				}
 			}
 		}
 	} else {

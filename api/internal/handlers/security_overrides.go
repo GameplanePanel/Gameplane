@@ -10,9 +10,11 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // canSetSecurityOverrides reports whether the caller may change spec.security
@@ -88,6 +90,35 @@ func validateSecurityOverride(ctx context.Context, cl, ns string, desired, live 
 	}
 
 	canSet := canSetSecurityOverrides(ctx, cl, ns)
+	if rt := access.RuntimeFrom(ctx); rt != nil {
+		fields, err := selectedUIDs(ctx, rt, auth.UserFromContext(ctx), cl, ns, "servers:security")
+		if err != nil {
+			return messages.New("server.security.forbidden", nil)
+		}
+		before, _ := liveVal.(map[string]any)
+		after, _ := desiredVal.(map[string]any)
+		for _, id := range sa.StaticFields("settings.security.edit") {
+			if securityValuesEqual(before[id], after[id]) {
+				continue
+			}
+			if !fields[id] {
+				// Preserve a previously hidden field omitted in an ordinary
+				// round trip. Changing it explicitly requires its selector.
+				if hasDesired {
+					if _, set := after[id]; set {
+						return messages.New("server.security.forbidden", nil)
+					}
+					if before[id] != nil {
+						if err := unstructured.SetNestedField(desired.Object, before[id], "spec", "security", id); err != nil {
+							return err
+						}
+					}
+				} else {
+					canSet = false
+				}
+			}
+		}
+	}
 	if !hasDesired {
 		if canSet {
 			// Removing the override is a change the caller may make.

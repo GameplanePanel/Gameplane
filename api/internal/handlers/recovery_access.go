@@ -109,7 +109,12 @@ func approvedRepository(ctx context.Context, k *kube.Client, b access.Binding, o
 		slices.Sort(names)
 		allowed = names[0]
 	}
-	return uid, ref == allowed || b.Snapshot.HasFleet("destinations:manage")
+	if ref == allowed || b.Snapshot.HasFleet("destinations:manage") {
+		return uid, true
+	}
+	target := b.Server.Target
+	selected, err := selectedUIDs(ctx, access.RuntimeFrom(ctx), auth.UserFromContext(ctx), target.Cluster, target.Namespace, "destinations:use")
+	return uid, err == nil && selected[uid]
 }
 
 // admitRecovery authorizes each effect before writing a child CRD. Rebuild
@@ -130,7 +135,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		return false
 	}
 	if live != nil {
-		if obj.GetUID() != "" && obj.GetUID() != live.GetUID() {
+		if (kind == "restores" || obj.GetUID() != "") && obj.GetUID() != live.GetUID() {
 			return false
 		}
 		obj.SetUID(live.GetUID())
@@ -256,10 +261,16 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 			return false
 		}
 		template := strAt(src.Server.Object, "spec", "templateRef", "name")
-		if template == "" || !src.Snapshot.HasFleet("servers:create") && !src.Snapshot.HasFleet("servers:write") || !src.Snapshot.HasFleet("templates:read") {
+		usable := src.Snapshot.HasFleet("templates:read")
+		if !usable && template != "" {
+			choices, err := selectedUIDs(ctx, rt, auth.UserFromContext(ctx), cl, ns, "templates:use")
+			tmpl, getErr := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
+			usable = err == nil && getErr == nil && tmpl.GetUID() != "" && choices[string(tmpl.GetUID())]
+		}
+		if template == "" || !src.Snapshot.HasFleet("servers:create") && !src.Snapshot.HasFleet("servers:write") || !usable {
 			return false
 		}
-		if _, has, _ := unstructured.NestedMap(src.Server.Object.Object, "spec", "security"); has && !src.Snapshot.HasFleet("servers:security") {
+		if err := validateSecurityOverride(ctx, cl, ns, src.Server.Object.DeepCopy(), nil); err != nil {
 			return false
 		}
 		return recoveryAllowed(ctx, src, "restores.createNew", recoveryOp("POST", "/restores"), nil)

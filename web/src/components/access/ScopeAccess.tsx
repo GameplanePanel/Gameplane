@@ -1,0 +1,109 @@
+import {useState} from "react";
+import {useMutation,useQuery,useQueryClient} from "@tanstack/react-query";
+import {Button,Card,Input} from "@heroui/react";
+import {api} from "@/lib/api";
+import {can,useMe} from "@/lib/auth";
+import {useOptionalIntl} from "@/lib/i18n/format";
+import {accessMessages as m} from "./accessMessages";
+
+interface Scope {cluster:string;namespace:string;registrationUid:string;namespaceUid?:string}
+interface ScopeRole {name:string;description?:string;scope?:Scope;selections?:Record<string,string[]>;permissions:string[];serverRoles:{id:string;templateIdentity?:string}[]}
+interface Binding {userId:number;username:string;roleName:string;namespace:string;cluster:string;active:boolean}
+interface ScopeOptions {selections?:Record<string,{id:string;name:string;namespace?:string}[]>;permissions:string[];serverRoles:{id:string;name:string;templateIdentity?:string}[]}
+interface RoleImpact {before?:ScopeRole;after?:ScopeRole;scope:Scope;assignments:number;preview:string}
+interface BindingImpact {add?:ScopeRole;remove?:ScopeRole;scope:Scope;priorScope?:Scope;preview:string}
+type Operation="create"|"edit"|"delete";
+
+function RoleDetails({role}:{role?:ScopeRole}){
+  const intl=useOptionalIntl();
+  if(!role)return <p>{intl.formatMessage(m.none)}</p>;
+  return <div className="space-y-1"><p className="font-medium">{role.name}</p>{role.description&&<p>{role.description}</p>}
+    <p className="text-xs text-muted">{intl.formatMessage(m.duties)} · {role.permissions?.map(k=>[k,...(role.selections?.[k]??[])].join(" / ")).join(", ")||intl.formatMessage(m.none)}</p>
+    <p className="text-xs text-muted">{intl.formatMessage(m.inheritedRoles)} · {role.serverRoles?.map(r=>[r.id,r.templateIdentity].filter(Boolean).join(" / ")).join(", ")||intl.formatMessage(m.none)}</p></div>;
+}
+
+export function ScopeAccess({cluster,initialNamespace,initialUser,reviewId}:{cluster:string;initialNamespace?:string;initialUser?:number;reviewId?:string}){
+  const intl=useOptionalIntl();
+  const [namespace,setNamespace]=useState(initialNamespace??"*"),[draft,setDraft]=useState(initialNamespace??"*");
+  return <section className="space-y-4">
+    <form onSubmit={event=>{event.preventDefault();if(draft.trim())setNamespace(draft.trim());}} className="flex flex-wrap items-end gap-2">
+      <label className="text-sm">{intl.formatMessage(m.namespace)}<Input value={draft} onChange={e=>setDraft(e.target.value)} /></label>
+      <Button size="sm" type="submit" variant="outline">{intl.formatMessage({id:"web.access.open_scope",defaultMessage:"Open scope",description:"Load the selected cluster or namespace access details"})}</Button>
+      <Button size="sm" variant="ghost" onPress={()=>{setDraft("*");setNamespace("*");}}>{intl.formatMessage(m.clusterWide)}</Button>
+    </form>
+    <ScopePanel key={cluster+"/"+namespace} scope={{cluster,namespace}} initialUser={initialUser} reviewId={reviewId}/>
+  </section>;
+}
+function ScopePanel({scope,initialUser,reviewId}:{scope:Pick<Scope,"cluster"|"namespace">;initialUser?:number;reviewId?:string}){
+  const intl=useOptionalIntl(),qc=useQueryClient(),{data:me}=useMe();
+  const {cluster,namespace}=scope;
+  const query="?namespace="+encodeURIComponent(namespace);
+  const allowed=(key:string)=>can(me,key,namespace,cluster);
+  const scopeKey=["access","scope",cluster,namespace];
+  const roles=useQuery({queryKey:[...scopeKey,"roles"],queryFn:()=>api<ScopeRole[]>("/scope-roles"+query,{cluster}),enabled:allowed("scopeRoles:read")});
+  const options=useQuery({queryKey:[...scopeKey,"options"],queryFn:()=>api<ScopeOptions>("/scope-roles/options"+query,{cluster}),enabled:allowed("scopeRoles:read")&&(allowed("scopeRoles:create")||allowed("scopeRoles:edit"))});
+  const bindings=useQuery({queryKey:[...scopeKey,"bindings"],queryFn:()=>api<Binding[]>("/scope-bindings"+query,{cluster}),enabled:allowed("bindings:read")});
+  const [edit,setEdit]=useState<{role?:ScopeRole;operation:Operation}>();
+  const [assignment,setAssignment]=useState<{role?:string;userId?:number;operation:"assign"|"revoke";rebind?:boolean;namespace?:string}|undefined>(reviewId?{operation:"assign"}:undefined);
+  async function refresh(){await qc.invalidateQueries({queryKey:["access"]});setEdit(undefined);setAssignment(undefined);}
+  if(edit)return <ScopeRoleForm {...edit} cluster={cluster} namespace={namespace} options={options.data} onCancel={()=>setEdit(undefined)} onSave={refresh}/>;
+  if(assignment)return <BindingForm key={assignment.operation} {...assignment} userId={assignment.userId??initialUser} reviewId={reviewId} roles={roles.data??[]} cluster={cluster} namespace={assignment.namespace??namespace} onCancel={()=>setAssignment(undefined)} onSave={refresh}/>;
+  return <div className="space-y-4"><p className="font-mono text-sm">{cluster} / {namespace==="*"?intl.formatMessage(m.clusterWide):namespace}</p>
+    {allowed("bindings:read")&&<Card className="space-y-3 p-4"><div className="flex justify-between gap-3"><h3 className="font-semibold">{intl.formatMessage(m.assignments)}</h3>
+      {allowed("bindings:assign")&&allowed("scopeRoles:read")&&<Button size="sm" variant="outline" onPress={()=>setAssignment({operation:"assign"})}>{intl.formatMessage({id:"web.access.assign_role",defaultMessage:"Assign role",description:"Start assigning a workload role to an explicit person"})}</Button>}</div>
+      {bindings.data?.map(b=><div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2" key={[b.userId,b.roleName,b.namespace].join("/")}><div><strong>{b.username}</strong> · {b.roleName}<p className="text-xs text-muted">{b.cluster} / {b.namespace}</p></div>
+      {allowed("bindings:revoke")&&allowed("scopeRoles:read")&&<Button size="sm" variant="ghost" onPress={()=>setAssignment({operation:"revoke",userId:b.userId,namespace:b.namespace,role:b.roleName})}>{intl.formatMessage(m.remove)}</Button>}
+      {!b.active&&allowed("bindings:assign")&&allowed("bindings:revoke")&&<Button size="sm" variant="outline" onPress={()=>setAssignment({operation:"assign",userId:b.userId,namespace:b.namespace,role:b.roleName,rebind:true})}>{intl.formatMessage({id:"web.access.rebind",defaultMessage:"Rebind",description:"Review and bind a stale assignment to a new workload identity"})}</Button>}</div>)}
+      {bindings.data?.length===0&&<p>{intl.formatMessage(m.none)}</p>}</Card>}
+    {allowed("scopeRoles:read")&&<Card className="space-y-3 p-4"><div className="flex justify-between gap-3"><h3 className="font-semibold">{intl.formatMessage(m.scopeRoles)}</h3>
+      {allowed("scopeRoles:create")&&options.data&&<Button size="sm" variant="outline" onPress={()=>setEdit({operation:"create"})}>{intl.formatMessage(m.newRole)}</Button>}</div>
+      {roles.data?.map(r=><div key={r.name} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"><RoleDetails role={r}/>
+        {r.scope?.cluster===cluster&&r.scope.namespace===namespace&&<div className="flex gap-2">
+          {allowed("scopeRoles:edit")&&options.data&&<Button size="sm" variant="outline" onPress={()=>setEdit({role:r,operation:"edit"})}>{intl.formatMessage(m.edit)}</Button>}
+          {allowed("scopeRoles:delete")&&<Button size="sm" variant="ghost" onPress={()=>setEdit({role:r,operation:"delete"})}>{intl.formatMessage(m.delete)}</Button>}</div>}
+      </div>)}{roles.data?.length===0&&<p>{intl.formatMessage(m.none)}</p>}</Card>}
+    {!(allowed("scopeRoles:read")||allowed("bindings:read"))&&<p>{intl.formatMessage(m.denied)}</p>}
+    {(bindings.error||roles.error||options.error)&&<p role="alert">{(bindings.error??roles.error??options.error)?.message}</p>}
+  </div>;
+}
+
+interface EditorProps {cluster:string;namespace:string;onCancel:()=>void;onSave:()=>Promise<void>}
+function ScopeRoleForm({cluster,namespace,role,operation,options,onCancel,onSave}:EditorProps&{role?:ScopeRole;operation:Operation;options?:ScopeOptions}){
+  const intl=useOptionalIntl();
+  const [name,setName]=useState(role?.name??""),[description,setDescription]=useState(role?.description??"");
+  const [permissions,setPermissions]=useState<string[]>(role?.permissions??[]),[serverRoleIds,setServerRoleIds]=useState<string[]>((role?.serverRoles??[]).map(r=>r.id));
+  const [selections,setSelections]=useState<Record<string,string[]>>(role?.selections??{});
+  const body={name,description,permissions,serverRoleIds,operation,selections:Object.fromEntries(Object.entries(selections).filter(([k])=>permissions.includes(k)))};
+  const query="?namespace="+encodeURIComponent(namespace);
+  const preview=useMutation({mutationFn:()=>api<RoleImpact>("/scope-roles/preview"+query,{cluster,method:"POST",body})});
+  const save=useMutation({mutationFn:()=>{const path="/scope-roles"+(operation==="create"?"":"/"+encodeURIComponent(name))+query;return api(operation==="delete"?path+"&preview="+encodeURIComponent(preview.data!.preview):path,{cluster,method:operation==="create"?"POST":operation==="edit"?"PUT":"DELETE",body:operation==="delete"?undefined:{...body,preview:preview.data!.preview}});},onSuccess:onSave});
+  const flip=(a:string[],id:string)=>a.includes(id)?a.filter(k=>k!==id):[...a,id];
+  return <Card className="space-y-3 p-4"><h3 className="font-semibold">{role?.name??intl.formatMessage(m.newRole)}</h3><p className="font-mono text-sm">{cluster} / {namespace}</p>
+    {!preview.data&&operation!=="delete"&&<fieldset disabled={preview.isPending} className="space-y-3"><label className="block">{intl.formatMessage(m.roleName)}<Input value={name} disabled={!!role} onChange={e=>setName(e.target.value)}/></label>
+      <label className="block">{intl.formatMessage({id:"web.access.description",defaultMessage:"Description",description:"Description of a role's intended duties"})}<Input value={description} onChange={e=>setDescription(e.target.value)}/></label>
+      <fieldset><legend>{intl.formatMessage(m.duties)}</legend><div className="max-h-60 overflow-y-auto">{options?.permissions.map(id=><label key={id} className="flex gap-2 p-1 text-sm"><input type="checkbox" checked={permissions.includes(id)} onChange={()=>setPermissions(flip(permissions,id))}/>{id}</label>)}</div></fieldset>
+      {permissions.map(k=>options?.selections?.[k]&&<fieldset key={k}><legend className="font-mono text-sm">{k}</legend>{options.selections[k].map(item=><label key={item.id} className="flex gap-2 text-xs"><input type="checkbox" checked={(selections[k]??[]).includes(item.id)} onChange={()=>setSelections({...selections,[k]:flip(selections[k]??[],item.id)})}/>{[item.namespace,item.name,item.id].filter(Boolean).join(" / ")}</label>)}</fieldset>)}
+      <fieldset><legend>{intl.formatMessage(m.inheritedRoles)}</legend>{options?.serverRoles.map(r=><label key={r.id} className="flex gap-2 p-1 text-sm"><input type="checkbox" checked={serverRoleIds.includes(r.id)} onChange={()=>setServerRoleIds(flip(serverRoleIds,r.id))}/>{r.name}{r.templateIdentity&&" · "+r.templateIdentity}</label>)}</fieldset></fieldset>}
+    {preview.data&&<><PanelPair before={preview.data.before} after={preview.data.after}/><p>{intl.formatMessage(m.assignments)} · {preview.data.assignments}</p><p className="text-sm text-muted">{intl.formatMessage(m.future)}</p></>}
+    <EditorFooter error={save.error??preview.error} busy={preview.isPending||save.isPending} ready={!!preview.data&&!save.error} disabled={!name} onCancel={onCancel} onPreview={()=>{save.reset();preview.mutate();}} onSave={()=>save.mutate()}/>
+  </Card>;
+}
+function BindingForm({cluster,namespace,userId,role,operation,rebind,reviewId,roles,onCancel,onSave}:EditorProps&{userId?:number;role?:string;operation:"assign"|"revoke";rebind?:boolean;reviewId?:string;roles:ScopeRole[]}){
+  const intl=useOptionalIntl();
+  const [subject,setSubject]=useState(userId?String(userId):""),[selected,setSelected]=useState(role??"");
+  const path=`/users/${encodeURIComponent(subject)}/bindings`;
+  const body={roleName:selected,namespace,cluster,kind:"workload",operation,rebind,reviewId};
+  const preview=useMutation({mutationFn:()=>api<BindingImpact>(path+"/preview",{method:"POST",cluster,body})});
+  const save=useMutation({mutationFn:()=>operation==="revoke"?api(path+"/"+encodeURIComponent(selected)+"/"+encodeURIComponent(namespace)+"?kind=workload&cluster="+encodeURIComponent(cluster)+"&preview="+encodeURIComponent(preview.data!.preview),{method:"DELETE",cluster}):api(path,{method:"POST",cluster,body:{...body,preview:preview.data!.preview}}),onSuccess:onSave});
+  return <Card className="space-y-3 p-4"><h3 className="font-semibold">{intl.formatMessage(m.assignments)}</h3><p>{cluster} / {namespace}</p>
+    {!preview.data&&<fieldset disabled={preview.isPending} className="space-y-3"><label className="block">{intl.formatMessage({id:"web.access.account_id",defaultMessage:"Account ID",description:"Exact account number for the selected person"})}<Input value={subject} type="number" min={1} disabled={userId!==undefined} onChange={e=>setSubject(e.target.value)}/></label>
+      <label className="block">{intl.formatMessage(m.roleName)}<select className="block w-full rounded border border-border bg-surface p-2" disabled={role!==undefined} value={selected} onChange={e=>setSelected(e.target.value)}><option value="">{intl.formatMessage({id:"web.access.choose_access",defaultMessage:"Choose access",description:"Placeholder before selecting a person's access"})}</option>{role&&!roles.some(r=>r.name===role)&&<option>{role}</option>}{roles.map(r=><option key={r.name}>{r.name}</option>)}</select></label>
+    </fieldset>}
+    {preview.data&&<><p className="font-mono text-xs">{[preview.data.scope.registrationUid,preview.data.scope.namespaceUid].filter(Boolean).join(" / ")}</p><PanelPair before={preview.data.remove} after={preview.data.add}/><p className="text-sm text-muted">{intl.formatMessage(m.future)}</p></>}
+    <EditorFooter ready={!!preview.data&&!save.error} busy={preview.isPending||save.isPending} disabled={!selected||!Number.isSafeInteger(Number(subject))||Number(subject)<=0} error={save.error??preview.error} onPreview={()=>{save.reset();preview.mutate();}} onSave={()=>save.mutate()} onCancel={onCancel}/>
+  </Card>;
+}
+function PanelPair({before,after}:{before?:ScopeRole;after?:ScopeRole}){const intl=useOptionalIntl();return <div className="grid gap-3 sm:grid-cols-2"><div><h4>{intl.formatMessage(m.before)}</h4><RoleDetails role={before}/></div><div><h4>{intl.formatMessage(m.after)}</h4><RoleDetails role={after}/></div></div>;}
+export function EditorFooter({ready,busy,disabled,error,onPreview,onSave,onCancel}:{ready:boolean;busy:boolean;disabled?:boolean;error:Error|null;onPreview:()=>void;onSave:()=>void;onCancel:()=>void}){
+  const intl=useOptionalIntl();return <>{error&&<p role="alert" className="text-danger">{error.message}</p>}<div className="flex justify-end gap-2"><Button size="sm" variant="ghost" isDisabled={busy} onPress={onCancel}>{intl.formatMessage(m.cancel)}</Button><Button size="sm" isDisabled={busy||disabled} onPress={ready?onSave:onPreview}>{intl.formatMessage(ready?m.confirm:m.preview)}</Button></div></>;
+}

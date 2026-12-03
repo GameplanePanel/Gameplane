@@ -24,8 +24,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -88,6 +91,25 @@ func (h destinationHandler) list(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	out := destinationListResp{Items: make([]destinationView, 0, len(secrets.Items))}
+	if rt := access.RuntimeFrom(req.Context()); rt != nil {
+		u := auth.UserFromContext(req.Context())
+		cl := scope.RequestedCluster(req)
+		if !u.Can("destinations:read", true, cl, ns) {
+			choices, err := selectedUIDs(req.Context(), rt, u, cl, ns, "destinations:use")
+			if err != nil {
+				workloadError(w, req, err)
+				return
+			}
+			items := []map[string]string{}
+			for _, s := range secrets.Items {
+				if s.DeletionTimestamp == nil && choices[string(s.UID)] {
+					items = append(items, map[string]string{"name": s.Name, "uid": string(s.UID)})
+				}
+			}
+			writeJSON(w, map[string]any{"items": items})
+			return
+		}
+	}
 	for i := range secrets.Items {
 		out.Items = append(out.Items, project(&secrets.Items[i]))
 	}
@@ -113,6 +135,23 @@ func (h destinationHandler) get(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, apierrors.NewNotFound(corev1.Resource("secrets"), name))
 		return
 	}
+	if rt := access.RuntimeFrom(req.Context()); rt != nil {
+		u := auth.UserFromContext(req.Context())
+		cl := scope.RequestedCluster(req)
+		if !u.Can("destinations:read", true, cl, ns) {
+			choices, err := selectedUIDs(req.Context(), rt, u, cl, ns, "destinations:use")
+			if err != nil {
+				workloadError(w, req, err)
+				return
+			}
+			if s.DeletionTimestamp != nil || !choices[string(s.UID)] {
+				httperr.Write(w, req, apierrors.NewNotFound(corev1.Resource("secrets"), name))
+				return
+			}
+			writeJSON(w, map[string]string{"name": s.Name, "uid": string(s.UID)})
+			return
+		}
+	}
 	writeJSON(w, project(s))
 }
 
@@ -134,7 +173,11 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("name must be a DNS label (lowercase, digits, hyphens)"))
 		return
 	}
-	if in.URL == "" || in.Password == "" {
+	runtime := access.RuntimeFrom(req.Context())
+	can := func(key string) bool {
+		return runtime == nil || rbac.InfrastructureAllowed(auth.UserFromContext(req.Context()), scope.RequestedCluster(req), ns, key, "destinations:manage")
+	}
+	if (in.URL == "" || in.Password == "") && runtime == nil {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("url and password are required"))
 		return
 	}
@@ -160,14 +203,16 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 	// patch that preserves any extra keys an admin may have set via
 	// kubectl. This lets users rotate the password without nuking unrelated
 	// fields like a pinned restic version.
-	created, err := k.Typed.CoreV1().Secrets(ns).Create(req.Context(), desired, metav1.CreateOptions{})
-	if err == nil {
-		writeJSON(w, project(created))
-		return
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		httperr.Write(w, req, err)
-		return
+	if can("destinations:create") && in.URL != "" && in.Password != "" {
+		created, err := k.Typed.CoreV1().Secrets(ns).Create(req.Context(), desired, metav1.CreateOptions{})
+		if err == nil {
+			writeJSON(w, project(created))
+			return
+		}
+		if !apierrors.IsAlreadyExists(err) {
+			httperr.Write(w, req, err)
+			return
+		}
 	}
 	// Verify the existing object is one of ours before patching.
 	existing, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), in.Name, metav1.GetOptions{})
@@ -179,11 +224,39 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("a non-Gameplane secret with that name already exists"))
 		return
 	}
+	current := string(existing.Data["repo"])
+	if current == "" {
+		current = string(existing.Data["url"])
+	}
+	if v, ok := existing.StringData["repo"]; ok {
+		current = v
+	}
+	fields := map[string]string{}
+	if in.URL != "" && in.URL != current {
+		if !can("destinations:edit") || in.Password == "" || !can("destinations:replaceCredential") {
+			http.Error(w, "changing the repository requires permission to edit it and a replacement credential", http.StatusForbidden)
+			return
+		}
+		fields["repo"] = in.URL
+	}
+	if in.Password != "" {
+		if !can("destinations:replaceCredential") {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		fields["password"] = in.Password
+	}
+	if len(fields) == 0 {
+		if !can("destinations:edit") {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		writeJSON(w, project(existing))
+		return
+	}
 	patch := map[string]any{
-		"stringData": map[string]string{
-			"repo":     in.URL,
-			"password": in.Password,
-		},
+		"metadata":   map[string]any{"uid": existing.UID, "resourceVersion": existing.ResourceVersion},
+		"stringData": fields,
 	}
 	patchBytes, _ := json.Marshal(patch)
 	updated, err := k.Typed.CoreV1().Secrets(ns).Patch(
@@ -218,7 +291,7 @@ func (h destinationHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, apierrors.NewNotFound(corev1.Resource("secrets"), name))
 		return
 	}
-	if err := k.Typed.CoreV1().Secrets(ns).Delete(req.Context(), name, metav1.DeleteOptions{}); err != nil {
+	if err := k.Typed.CoreV1().Secrets(ns).Delete(req.Context(), name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &existing.UID, ResourceVersion: &existing.ResourceVersion}}); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}

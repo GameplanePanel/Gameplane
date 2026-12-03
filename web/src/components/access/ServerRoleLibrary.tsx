@@ -1,0 +1,57 @@
+import {useState} from "react";
+import {useMutation,useQuery,useQueryClient} from "@tanstack/react-query";
+import {Button,Card,Input} from "@heroui/react";
+import {useOptionalIntl} from "@/lib/i18n/format";
+import {serverRoles,roleLibraryKey,permanentRoles,type Grant,type RoleChange,type RoleOperation,type ServerAction,type ServerRole} from "@/lib/serverAccess";
+import {GrantEditor,GrantList} from "./GrantEditor";
+import {accessMessages as m} from "./accessMessages";
+
+export function ServerRoleLibrary(){
+  const intl=useOptionalIntl();
+  const query=useQuery({queryKey:roleLibraryKey,queryFn:serverRoles.list});
+  const [selected,setSelected]=useState<{role?:ServerRole;operation:RoleOperation}>();
+  if(query.isError)return <p role="alert">{query.error.message}</p>;
+  if(!query.data)return <p role="status">{intl.formatMessage(m.loading)}</p>;
+  if(selected)return <RoleForm key={selected.role?.id??"new"} {...selected} actions={query.data.actions} onDone={()=>setSelected(undefined)}/>;
+  return <section className="space-y-3">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-semibold">{intl.formatMessage(m.library)}</h2><p className="text-sm text-muted">{intl.formatMessage(m.roleLibraryNote)}</p></div><Button size="sm" onPress={()=>setSelected({operation:"create"})}>{intl.formatMessage(m.newRole)}</Button></div>
+    <Card className="divide-y divide-border px-4">{query.data.roles.map(role=><article className="py-3" key={role.id}>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-medium">{role.name}</h3><span className="font-mono text-xs text-muted">{[role.id,role.templateIdentity,role.retired&&intl.formatMessage(m.retired)].filter(Boolean).join(" · ")}</span></div>
+      {!role.templateIdentity && <div className="flex gap-2">{!role.retired&&<Button size="sm" variant="outline" onPress={()=>setSelected({role,operation:"edit"})}>{intl.formatMessage(m.edit)}</Button>}
+      {!permanentRoles.has(role.id)&&!role.retired&&<Button size="sm" variant="ghost" onPress={()=>setSelected({role,operation:"retire"})}>{intl.formatMessage(m.retire)}</Button>}
+      {!permanentRoles.has(role.id)&&<Button size="sm" variant="ghost" onPress={()=>setSelected({role,operation:"delete"})}>{intl.formatMessage(m.delete)}</Button>}</div>}</div>
+      <details className="mt-2 text-sm"><summary>{intl.formatMessage(m.actions)} ({role.grants?.length??0})</summary><GrantList grants={role.grants}/></details>
+    </article>)}</Card>
+  </section>;
+}
+
+function RoleForm({role,operation,actions,onDone}:{role?:ServerRole;operation:RoleOperation;actions:ServerAction[];onDone:()=>void}){
+  const intl=useOptionalIntl(),qc=useQueryClient();
+  const [id,setID]=useState(role?.id??""),[name,setName]=useState(role?.name??"");
+  const [grants,setGrants]=useState<Grant[]>(role?.grants??[]);
+  const changesGrants=operation==="create" || operation==="edit";
+  const proposal:RoleChange=changesGrants?{operation,name,grants}:{operation};
+  const preview=useMutation({mutationFn:()=>serverRoles.preview(id,proposal)});
+  const save=useMutation({mutationFn:()=>serverRoles.save(id,proposal,preview.data!.preview),onSuccess:async()=>{await qc.invalidateQueries({queryKey:roleLibraryKey});onDone();}});
+  const current=preview.data?.impact;
+  return <Card className="space-y-4 p-5">
+    <h2 className="text-lg font-semibold">{role?.name??intl.formatMessage(m.newRole)}</h2>
+    {!current&&changesGrants&&<fieldset disabled={preview.isPending} className="space-y-3">
+      {operation==="create"&&<label className="block text-sm">{intl.formatMessage(m.roleId)}<Input fullWidth value={id} onChange={e=>setID(e.target.value)}/></label>}
+      <label className="block text-sm">{intl.formatMessage(m.roleName)}<Input fullWidth value={name} onChange={e=>setName(e.target.value)}/></label>
+      <GrantEditor grants={grants} actions={actions} onChange={setGrants}/>
+    </fieldset>}
+    {current&&<>
+      <div className="grid gap-3 sm:grid-cols-2">{(["before","after"] as const).map(k=><section className="rounded-xl border border-border p-3" key={k}><h3 className="font-semibold">{intl.formatMessage(m[k])}</h3>{current[k]&&<p>{current[k].name} · {current[k].retired?intl.formatMessage(m.retired):current[k].id}</p>}<GrantList grants={current[k]?.grants}/></section>)}</div>
+      <h3 className="font-semibold">{intl.formatMessage(m.references)}</h3><ul>{current.references?.map((r,i)=><li key={i}>{[r.userId!=null&&"#"+r.userId,r.scopeRole,r.cluster,r.namespace,r.server,r.serverUid].filter(Boolean).join(" / ")}</li>)}</ul>
+      {!current.references?.length&&<p>{intl.formatMessage(m.none)}</p>}
+      {current.references?.some(r=>r.scopeRole)&&<p className="text-sm text-muted">{intl.formatMessage(m.future)}</p>}
+    </>}
+    {(preview.error||save.error)&&<p role="alert" className="text-danger">{(save.error??preview.error)?.message}</p>}
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button variant="ghost" isDisabled={save.isPending} onPress={onDone}>{intl.formatMessage(m.cancel)}</Button>
+      {current&&!save.error?<Button isDisabled={save.isPending} onPress={()=>save.mutate()}>{intl.formatMessage(m.confirm)}</Button>:
+      <Button isDisabled={!id.trim()||changesGrants&&!name.trim()||preview.isPending} onPress={()=>{save.reset();preview.mutate();}}>{intl.formatMessage(m.preview)}</Button>}
+    </div>
+  </Card>;
+}

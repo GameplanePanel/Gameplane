@@ -65,14 +65,10 @@ export function can(
   // backend's namespaced flag); control-plane checks pass neither.
   const namespaced = ns !== undefined || cluster !== undefined;
   if (!namespaced) {
-    // Control-plane perm (no namespace): any cluster's cluster-wide binding
-    // grants it.
-    for (const ck of Object.keys(perms)) {
-      if (cwHolds(ck)) {
-        return true;
-      }
-    }
-    return false;
+    // Installation-wide decisions use the current primary assignment. Only
+    // the primary administrator receives the virtual all-cluster wildcard.
+    return !!perms["*"]?.["*"]?.includes("*") ||
+      (perm !== "*" && !!perms.local?.["*"]?.includes(perm));
   }
 
   // Namespaced perm: gated by target cluster (or "*" wildcard cluster).

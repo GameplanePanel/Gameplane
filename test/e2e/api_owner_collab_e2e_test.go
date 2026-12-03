@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -14,29 +15,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// TestAPI_OwnerCollaboratorAccess exercises per-GameServer ownership and
-// collaborator access control. The feature grants access to a specific
-// GameServer based on owner and collaborator annotations, additively on top
-// of namespace role bindings.
-//
-// Tested flows:
-//   - Admin creates a GameServer and transfers it to owner-user.
-//   - Owner can GET the server despite zero namespace role bindings.
-//   - Owner can add collaborators via PUT /servers/{name}:collaborators with
-//     the new username (server unions/dedupes).
-//   - Collaborator can GET the server and run lifecycle operations (:start) with
-//     no namespace role bindings.
-//   - Collaborator cannot :transfer, :collaborators, or DELETE (owner-only).
-//   - A non-related user cannot GET the server.
-//
-// Login budget: 3 non-admin logins (owner-user, collab-user, plus the admin
-// setup login — well within the per-bucket limit).
+// TestAPI_OwnerCollaboratorAccess exercises ownership, the retired annotation
+// route and an explicitly previewed replacement assignment against the API.
 func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	t.Parallel()
 
 	const ns = "gameplane-games"
 	const tmpl = "e2e-owner-collab-tmpl"
-	gsName := fmt.Sprintf("e2e-owner-collab-gs-%d", time.Now().UnixNano())
+	gsName := fmt.Sprintf("e2e-access-survival-%d", time.Now().UnixNano())
 
 	// Bootstrap and create admin client.
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
@@ -163,24 +149,22 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		}
 	})
 
-	// Test: collaborator gets 403 on GET before being added to the list.
-	t.Run("collab gets 403 GET before being added", func(t *testing.T) {
-		resp, body, err := collab.Get("/servers/" + gsName + "?namespace=" + ns)
+	// A private UID stays hidden even when a client knows its name.
+	t.Run("unassigned user cannot discover server", func(t *testing.T) {
+		assertAPIStatus(t, collab, "/servers/"+gsName+"?namespace="+ns, http.StatusNotFound)
+	})
+	t.Run("owner sees the retired API with its successor", func(t *testing.T) {
+		resp, body, err := owner.Do(http.MethodPut, "/servers/"+gsName+":collaborators?namespace="+ns, map[string]any{"userIds": []int64{collabIDInt}})
 		if err != nil {
-			t.Errorf("collab GET server: %v", err)
-			return
+			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Errorf("collab GET server before add: status=%d want=403 body=%s", resp.StatusCode, string(body))
+		if resp.StatusCode != http.StatusGone || resp.Header.Get("Link") == "" {
+			t.Fatalf("retired route %d %s", resp.StatusCode, body)
 		}
 	})
-
-	// Test: owner can PUT :collaborators to add collab-user.
-	if !t.Run("owner PUT :collaborators adds collaborator", func(t *testing.T) {
-		requireWrite(t, owner, http.MethodPut, ":collaborators", map[string]any{
-			"userIds": []int64{collabIDInt},
-		})
+	if !t.Run("admin previews and assigns Power User to one UID", func(t *testing.T) {
+		changeDirectMember(t, admin, gsName, ns, collabIDInt, "invite", []string{"power-user"})
 	}) {
 		return
 	}
@@ -290,8 +274,58 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		}
 	})
 
+	t.Run("Alex on Survival Staging and Production", func(t *testing.T) { alexServerAccessJourney(t, admin, collab, collabIDInt, ns, gsName, tmpl) })
+
 	// Test: owner can DELETE the server (cleanup + permission check).
 	t.Run("owner can DELETE server", func(t *testing.T) {
 		requireWrite(t, owner, http.MethodDelete, "", nil)
+	})
+}
+
+// changeDirectMember exercises the same preview/commit contract on remote and
+// local panels and repeats only when the server changed between requests.
+func changeDirectMember(t *testing.T, admin *APIClient, server, ns string, subject int64, operation string, roles []string, grants ...any) {
+	t.Helper()
+	path := "/servers/" + server + "/access/members"
+	query := "?namespace=" + ns
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		body := map[string]any{"operation": operation, "userId": subject}
+		if len(grants) > 0 {
+			body["grants"] = grants
+		} else if operation != "remove" {
+			body["roleIds"] = roles
+		}
+		resp, data, err := admin.Post(path+"/preview"+query, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("member preview status %d: %s", resp.StatusCode, data)
+		}
+		var proposal struct{ Preview string }
+		if err := json.Unmarshal(data, &proposal); err != nil || proposal.Preview == "" {
+			t.Fatal("missing member preview", err)
+		}
+		body["preview"] = proposal.Preview
+		method, target := http.MethodPost, path
+		if operation == "edit" {
+			method, target = http.MethodPut, path+"/"+strconv.FormatInt(subject, 10)
+		}
+		if operation == "remove" {
+			method, target = http.MethodDelete, path+"/"+strconv.FormatInt(subject, 10)
+		}
+		resp, data, err = admin.Do(method, target+query, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusConflict {
+			return false, "server changed while reviewing assignment"
+		}
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("member commit status %d: %s", resp.StatusCode, data)
+		}
+		return true, ""
 	})
 }

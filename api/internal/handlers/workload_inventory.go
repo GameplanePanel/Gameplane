@@ -16,8 +16,9 @@ type scopeRoleOption struct {
 	Template string `json:"templateIdentity,omitempty"`
 }
 type scopeOptions struct {
-	Permissions []string          `json:"permissions"`
-	ServerRoles []scopeRoleOption `json:"serverRoles"`
+	Selections  map[string][]fleetTargetOption `json:"selections,omitempty"`
+	Permissions []string                       `json:"permissions"`
+	ServerRoles []scopeRoleOption              `json:"serverRoles"`
 }
 
 func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request) {
@@ -53,6 +54,15 @@ func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request)
 		workloadError(w, req, err)
 		return
 	}
+	if err := tx.Commit(); err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	options.Selections, err = h.fleetTargetOptions(ctx, id, options.Permissions)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	writeJSON(w, options)
 }
 
@@ -63,6 +73,12 @@ func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id s
 			continue
 		}
 		allowed, err := actor.canConvey(ctx, tx, id, workloadRole{Permissions: []string{p.Key}})
+		if !allowed && err==nil && p.Key=="servers:security" {
+			for _,field:=range p.Selection.Fields{
+				allowed,err=actor.canConvey(ctx,tx,id,workloadRole{Permissions:[]string{p.Key},Selections:map[string][]string{p.Key:{field}}})
+				if err!=nil || allowed {break}
+			}
+		}
 		if err != nil {
 			return out, err
 		}

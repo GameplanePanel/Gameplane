@@ -203,7 +203,7 @@ func (s Server) Gates(ctx context.Context) Gates {
 		},
 		Resolve: func(r Request, a sa.Action) ([]Request, bool) {
 			switch a.Check {
-			case "redacted-uid-projection", "redacted-field":
+			case "redacted-uid-projection", "redacted-field", "credential-recipient":
 				return nil, true
 			case "wake-enabled":
 				enabled, _, _ := unstructured.NestedBool(s.Object.Object, "spec", "idle", "enabled")

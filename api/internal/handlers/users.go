@@ -136,31 +136,9 @@ func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
-	if !identifierRE.MatchString(body.Username) {
-		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
+	hash, ok := validateManualAccount(w, req, body)
+	if !ok {
 		return
-	}
-	if body.Email != "" {
-		if _, err := mail.ParseAddress(body.Email); err != nil {
-			httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
-			return
-		}
-	}
-	var hash string
-	if body.Password != "" {
-		if len(body.Password) < auth.MinPasswordLen {
-			httperr.WriteMessage(w, req, messages.New("server.users.password_too_short", nil))
-			return
-		}
-		h2, err := auth.HashPassword(req.Context(), body.Password)
-		if err != nil {
-			if auth.WriteIfPasswordBusy(w, req, err) {
-				return
-			}
-			httperr.Write(w, req, err)
-			return
-		}
-		hash = h2
 	}
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
@@ -168,65 +146,108 @@ func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
+	if !authorizeManualAccount(w, req, tx, body) {
+		return
+	}
+	account, err := h.insertManualAccount(req.Context(), tx, body, hash)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	writeJSON(w, account)
+}
+
+func validateManualAccount(w http.ResponseWriter, req *http.Request, body createUserReq) (string, bool) {
+	if !identifierRE.MatchString(body.Username) {
+		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
+		return "", false
+	}
+	if body.Email != "" {
+		if _, err := mail.ParseAddress(body.Email); err != nil {
+			httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
+			return "", false
+		}
+	}
+	var hash string
+	if body.Password != "" {
+		if len(body.Password) < auth.MinPasswordLen {
+			httperr.WriteMessage(w, req, messages.New("server.users.password_too_short", nil))
+			return "", false
+		}
+		h2, err := auth.HashPassword(req.Context(), body.Password)
+		if err != nil {
+			if auth.WriteIfPasswordBusy(w, req, err) {
+				return "", false
+			}
+			httperr.Write(w, req, err)
+			return "", false
+		}
+		hash = h2
+	}
+	return hash, true
+}
+
+func authorizeManualAccount(w http.ResponseWriter, req *http.Request, tx *sql.Tx, body createUserReq) bool {
 	actor, allowed := primaryActor(w, req, tx)
 	if !allowed {
-		return
+		return false
 	}
 	req = req.WithContext(auth.WithUser(req.Context(), actor))
 	duty := "users:invite"
-	if hash != "" {
+	if body.Password != "" {
 		duty = "users:create"
 	}
 	if !panelCan(actor, duty, "users:manage") || !panelCan(actor, "users:lookup", "users:read") {
 		accountDenied(w, req)
-		return
+		return false
 	}
 	if body.Role != assignedServersOnly && (!panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read")) {
 		accountDenied(w, req)
-		return
+		return false
 	}
 	if ok, err := (db.Roles{Reader: tx}).PanelRoleExists(req.Context(), body.Role); err != nil {
 		httperr.Write(w, req, err)
-		return
+		return false
 	} else if !ok {
 		httperr.WriteMessage(w, req, messages.New("server.users.invalid_role", nil))
-		return
+		return false
 	}
 	if !panelRoleWithinCeiling(w, req, tx, body.Role) {
-		return
+		return false
 	}
+	return true
+}
+
+func (h *userHandler) insertManualAccount(ctx context.Context, tx *sql.Tx, body createUserReq, hash string) (userDTO, error) {
 	// RETURNING id instead of LastInsertId: pgx's database/sql driver has
 	// no LastInsertId, and both SQLite and Postgres support RETURNING.
 	var id int64
 	var createdAt string
-	if err := tx.QueryRowContext(req.Context(),
+	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at`,
 		body.Username, body.DisplayName, body.Email, body.Role, nullable(hash),
 	).Scan(&id, &createdAt); err != nil {
-		httperr.Write(w, req, err)
-		return
+		return userDTO{}, err
 	}
 	// Mirror the primary role into a cluster-wide ("*") role binding so
 	// RBAC resolves the new user's permissions. Without this the user has
 	// no effective permissions at all.
-	if err := h.db.SetClusterRoleBinding(req.Context(), tx, id, scope.DefaultCluster, body.Role); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httperr.Write(w, req, err)
-		return
+	if err := h.db.SetClusterRoleBinding(ctx, tx, id, scope.DefaultCluster, body.Role); err != nil {
+		return userDTO{}, err
 	}
 	provider := "pending"
 	if hash != "" {
 		provider = "local"
 	}
-	writeJSON(w, userDTO{
+	return userDTO{
 		ID: id, Username: body.Username, DisplayName: body.DisplayName,
 		Email: body.Email, Role: body.Role, Provider: provider,
 		RoleSource: db.RoleSourceManual,
 		CreatedAt:  db.NormalizeTimestamp(createdAt),
-	})
+	}, nil
 }
 
 func (h *userHandler) me(w http.ResponseWriter, req *http.Request) {

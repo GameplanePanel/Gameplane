@@ -203,7 +203,7 @@ export function AppLayout() {
         ...(canViewInventory
           ? [{ to: "/nodes", label: intl.formatMessage({ id: "web.components.app_layout.nodes", defaultMessage: "Nodes", description: "Sidebar: navigation link to nodes across all authorized clusters" }), icon: Server }]
           : []),
-        ...(can(me, "users:manage")
+        ...(["users:manage", "users:invite", "users:create", "users:read", "users:profile:read"].some((key) => can(me, key))
           ? [{ to: "/users", label: intl.formatMessage({ id: "web.components.app_layout.users_rbac", defaultMessage: "Users & RBAC", description: "Sidebar: navigation link to users and roles" }), icon: Users }]
           : []),
         ...(can(me, "audit:read")

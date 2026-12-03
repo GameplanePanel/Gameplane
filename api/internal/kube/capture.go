@@ -3,6 +3,7 @@ package kube
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -165,6 +166,7 @@ func (c *Client) CreateNetworkCapture(
 	maxDuration *metav1.Duration,
 	maxSize *resource.Quantity,
 	ttlSecondsAfterFinished *int32,
+	allowedBackend ...string,
 ) (*NetworkCapture, error) {
 	ownerRefs := []metav1.OwnerReference{
 		{
@@ -207,6 +209,9 @@ func (c *Client) CreateNetworkCapture(
 		},
 	}
 
+	if len(allowedBackend) == 1 && allowedBackend[0] != "" {
+		nc.Annotations = map[string]string{CaptureBackendAnnotation: allowedBackend[0]}
+	}
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(nc)
 	if err != nil {
 		return nil, fmt.Errorf("create network capture %s: convert to unstructured: %w", captureID, err)
@@ -338,13 +343,16 @@ func (c *Client) ListNetworkCaptures(ctx context.Context, ns, serverName string)
 // The patch carries the observed resourceVersion, so two concurrent stops
 // cannot both write the annotation; the loser re-reads and returns the
 // winner's object.
-func (c *Client) StopNetworkCapture(ctx context.Context, ns, name string) (*NetworkCapture, error) {
+func (c *Client) StopNetworkCapture(ctx context.Context, ns, name string, expected ...types.UID) (*NetworkCapture, error) {
 	res := c.Dynamic.Resource(GVRNetworkCapture).Namespace(ns)
 	var out *NetworkCapture
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		u, err := res.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return err
+		}
+		if len(expected) > 0 && u.GetUID() != expected[0] {
+			return apierrors.NewConflict(GVRNetworkCapture.GroupResource(), name, errors.New("capture identity changed"))
 		}
 		if _, ok := u.GetAnnotations()[CaptureStopRequestedAnnotation]; !ok {
 			metadata := map[string]any{
@@ -379,8 +387,12 @@ func (c *Client) StopNetworkCapture(ctx context.Context, ns, name string) (*Netw
 }
 
 // DeleteNetworkCapture deletes a NetworkCapture by namespace and name.
-func (c *Client) DeleteNetworkCapture(ctx context.Context, ns, name string) error {
-	if err := c.Dynamic.Resource(GVRNetworkCapture).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+func (c *Client) DeleteNetworkCapture(ctx context.Context, ns, name string, expected ...types.UID) error {
+	opts := metav1.DeleteOptions{}
+	if len(expected) > 0 {
+		opts.Preconditions = &metav1.Preconditions{UID: &expected[0]}
+	}
+	if err := c.Dynamic.Resource(GVRNetworkCapture).Namespace(ns).Delete(ctx, name, opts); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete network capture %s: %w", name, err)
 		}

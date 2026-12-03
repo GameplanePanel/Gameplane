@@ -71,13 +71,13 @@ const serverDetailRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/servers/$name",
   component: ServerDetailPage,
-  validateSearch: (search: Record<string, unknown>): { ns?: string; cluster?: string; file?: string } => {
+  validateSearch: (search: Record<string, unknown>): { ns?: string; cluster?: string; file?: string; access?: "members"; uid?: string } => {
     for (const key of ["cluster", "ns"] as const) {
       if (search[key] !== undefined && (typeof search[key] !== "string" || !search[key])) throw new Error(`Invalid server ${key}`);
     }
     const file = search.file;
     if (file !== undefined && (typeof file !== "string" || !file.startsWith("/") || file.split("/").some(part => part === "." || part === ".."))) throw new Error("Invalid file path");
-    return { ns: search.ns as string | undefined, cluster: search.cluster as string | undefined, file: file as string | undefined };
+    return { ns: search.ns as string | undefined, cluster: search.cluster as string | undefined, file: file as string | undefined, access: search.access === "members" ? "members" : undefined, uid: typeof search.uid === "string" ? search.uid : undefined };
   },
 });
 
@@ -120,12 +120,12 @@ const clusterDetailRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/clusters/$clusterId",
   component: ClusterDetailPage,
-  validateSearch: (search: Record<string, unknown>): { tab?: "overview" | "nodes" | "configuration"; ns?: string } => {
+  validateSearch: (search: Record<string, unknown>): { tab?: "overview" | "nodes" | "configuration" | "access"; ns?: string } => {
     const ns = search.ns;
     if (ns !== undefined && (typeof ns !== "string" || !/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(ns))) {
       throw new Error("Invalid destination namespace");
     }
-    return { tab: search.tab === "nodes" || search.tab === "configuration" ? search.tab : "overview", ns };
+    return { tab: search.tab === "nodes" || search.tab === "configuration" || search.tab === "access" ? search.tab : "overview", ns };
   },
 });
 
@@ -139,7 +139,7 @@ const usersRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/users",
   component: () => (
-    <RequirePermission perm="users:manage">
+    <RequirePermission perm={["users:manage", "users:invite", "users:create", "users:read", "users:profile:read"]}>
       <UsersPage />
     </RequirePermission>
   ),

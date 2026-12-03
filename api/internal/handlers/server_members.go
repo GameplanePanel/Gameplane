@@ -28,6 +28,7 @@ type membershipHandler struct {
 // MountServerMembers manages one direct assignment on the UID bound by middleware.
 func MountServerMembers(r chi.Router, store *db.Store, auditor *audit.Auditor) {
 	h := membershipHandler{store, auditor}
+	mountInvitations(r, h)
 	const members = "/servers/{name}/access/members"
 	r.Get(members, h.list)
 	r.Post(members+"/preview", h.change(""))
@@ -155,23 +156,8 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		}
 		defer func() { _ = tx.Rollback() }()
 		t := b.Server.Target
-		actor, err := access.LoadIn(ctx, tx, u.ID, t)
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		key := "members." + body.Operation
-		gates := b.Server.Gates(ctx)
-		resolve := gates.Resolve
-		// This handler enforces the complete delegation and review check below.
-		gates.Resolve = func(req access.Request, a sa.Action) ([]access.Request, bool) {
-			if a.Check == "delegation-ceiling-and-pending-review" {
-				return nil, true
-			}
-			return resolve(req, a)
-		}
-		if actor.Decide(access.Request{Action: key, Operation: access.Projection(key)}, gates).Status != access.Permitted {
-			httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+		actor, gates, ok := checkMemberOperation(w, r, tx, u.ID, b.Server, body.Operation)
+		if !ok {
 			return
 		}
 		var subject int64
@@ -187,61 +173,11 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		if u.ID == subject && !actor.PrimaryAdmin {
-			httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+		impact, ok := checkMemberChange(w, r, tx, u.ID, subject, t, actor, gates, body)
+		if !ok {
 			return
 		}
-		before, found, err := access.DirectMembership(ctx, tx, subject, t)
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if found == (body.Operation == "invite") {
-			writeAccessError(w, r, db.ErrAccessConflict)
-			return
-		}
-		// Both the existing superior assignment and the entire replacement
-		// are checked. Unavailable actions are still checked at their ceiling.
-		for _, a := range []access.DirectAssignment{before, body.DirectAssignment} {
-			rights, err := access.TransferSet(ctx, tx, t, a, before.RoleIDs)
-			if err != nil {
-				writeAccessError(w, r, err)
-				return
-			}
-			if !actor.CanTransfer(rights) {
-				httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
-				return
-			}
-		}
-		var pending int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending' AND subject_id=? AND cluster=? AND
-			(namespace='*' OR namespace=?) AND (server_name='' OR server_name=?)`, subject, t.Cluster, t.Namespace, t.Name).Scan(&pending); err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if pending != 0 && !actor.PrimaryAdmin {
-			writeAccessError(w, r, db.ErrPendingAccessReview)
-			return
-		}
-		if body.ReviewID != "" && body.Operation == "remove" {
-			writeAccessError(w, r, db.ErrAccessChange)
-			return
-		}
-		if err := db.CheckReplacement(ctx, tx, body.ReviewID, u.ID, subject, "collaborator", t.RegistrationUID, t.NamespaceUID, t.UID); err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
-		old, err := access.LoadIn(ctx, tx, subject, t)
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		after, err := access.LoadWithMembership(ctx, tx, subject, t, body.DirectAssignment)
-		if err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
-		changes := access.Preview(old, after, access.PreviewRequests(old, after), gates)
+		before, changes, pending := impact.Before, impact.Changes, impact.Pending
 		var revision int64
 		if err := tx.QueryRowContext(ctx, "SELECT revision FROM access_reset_state WHERE id=1 AND active=1").Scan(&revision); err != nil {
 			writeAccessError(w, r, err)
@@ -286,6 +222,96 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+type memberImpact struct {
+	Before  access.DirectAssignment
+	Changes []access.Change
+	Pending int
+}
+
+func checkMemberOperation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userID int64, server access.Server, operation string) (access.Snapshot, access.Gates, bool) {
+	ctx := r.Context()
+	actor, err := access.LoadIn(ctx, tx, userID, server.Target)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return actor, access.Gates{}, false
+	}
+	key := "members." + operation
+	gates := server.Gates(ctx)
+	resolve := gates.Resolve
+	// This handler enforces the complete delegation and review check below.
+	gates.Resolve = func(req access.Request, a sa.Action) ([]access.Request, bool) {
+		if a.Check == "delegation-ceiling-and-pending-review" {
+			return nil, true
+		}
+		return resolve(req, a)
+	}
+	if actor.Decide(access.Request{Action: key, Operation: access.Projection(key)}, gates).Status != access.Permitted {
+		httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+		return actor, access.Gates{}, false
+	}
+	return actor, gates, true
+}
+
+func checkMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userID, subject int64, t access.Target, actor access.Snapshot, gates access.Gates, body memberChange) (memberImpact, bool) {
+	ctx := r.Context()
+	if userID == subject && !actor.PrimaryAdmin {
+		httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+		return memberImpact{}, false
+	}
+	before, found, err := access.DirectMembership(ctx, tx, subject, t)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return memberImpact{}, false
+	}
+	if found == (body.Operation == "invite") {
+		writeAccessError(w, r, db.ErrAccessConflict)
+		return memberImpact{}, false
+	}
+	// Both the existing superior assignment and the entire replacement
+	// are checked. Unavailable actions are still checked at their ceiling.
+	for _, a := range []access.DirectAssignment{before, body.DirectAssignment} {
+		rights, err := access.TransferSet(ctx, tx, t, a, before.RoleIDs)
+		if err != nil {
+			writeAccessError(w, r, err)
+			return memberImpact{}, false
+		}
+		if !actor.CanTransfer(rights) {
+			httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+			return memberImpact{}, false
+		}
+	}
+	var pending int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending' AND subject_id=? AND cluster=? AND
+		(namespace='*' OR namespace=?) AND (server_name='' OR server_name=?)`, subject, t.Cluster, t.Namespace, t.Name).Scan(&pending); err != nil {
+		httperr.Write(w, r, err)
+		return memberImpact{}, false
+	}
+	if pending != 0 && !actor.PrimaryAdmin {
+		writeAccessError(w, r, db.ErrPendingAccessReview)
+		return memberImpact{}, false
+	}
+	if body.ReviewID != "" && body.Operation == "remove" {
+		writeAccessError(w, r, db.ErrAccessChange)
+		return memberImpact{}, false
+	}
+	if err := db.CheckReplacement(ctx, tx, body.ReviewID, userID, subject, "collaborator", t.RegistrationUID, t.NamespaceUID, t.UID); err != nil {
+		writeAccessError(w, r, err)
+		return memberImpact{}, false
+	}
+	old, err := access.LoadIn(ctx, tx, subject, t)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return memberImpact{}, false
+	}
+	after, err := access.LoadWithMembership(ctx, tx, subject, t, body.DirectAssignment)
+	if err != nil {
+		writeAccessError(w, r, err)
+		return memberImpact{}, false
+	}
+	changes := access.Preview(old, after, access.PreviewRequests(old, after), gates)
+	return memberImpact{before, changes, pending}, true
 }
 
 func saveMember(ctx context.Context, tx *sql.Tx, t access.Target, subject int64, body memberChange) error {

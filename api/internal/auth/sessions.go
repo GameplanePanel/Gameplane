@@ -288,6 +288,16 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 // revocation, expiry and the owner's session epoch all reach. ok is false when the request carries
 // neither credential.
 func (s *SessionStore) streamRecheck(req *http.Request) (func(context.Context) (*User, bool), bool) {
+	if id, isMCP := MCPTokenFromContext(req.Context()); isMCP {
+		raw, ok := bearerMCPToken(req)
+		if !ok {
+			return nil, false
+		}
+		return func(ctx context.Context) (*User, bool) {
+			u, current, err := s.lookupMCPToken(ctx, raw)
+			return u, err == nil && current == id
+		}, true
+	}
 	if caller, isSFTP := SFTPCallerFromContext(req.Context()); isSFTP && caller.SessionID != 0 {
 		raw, ok := bearerSFTPSession(req)
 		if !ok {

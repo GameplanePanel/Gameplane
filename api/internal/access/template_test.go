@@ -1,9 +1,10 @@
 package access
 
 import (
+	"testing"
+
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
-	"testing"
 )
 
 func TestTemplateOnlyFutureInheritanceAndDurableWithdrawal(t *testing.T) {

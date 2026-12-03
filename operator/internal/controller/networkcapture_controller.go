@@ -174,9 +174,20 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 	if err := r.Get(ctx, req.NamespacedName, &nc); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if use, err := r.useNodeCapture(ctx, &nc); err != nil {
+	use, err := r.useNodeCapture(ctx, &nc)
+	if err != nil {
 		return ctrl.Result{}, err
-	} else if use {
+	}
+	if pin := nc.Annotations["gameplane.local/allowed-capture-backend"]; pin != "" && !isTerminalCapturePhase(nc.Status.Phase) {
+		expected := "server"
+		if use {
+			expected = "node"
+		}
+		if pin != expected {
+			return r.fail(ctx, &nc, "capture backend changed after authorization")
+		}
+	}
+	if use {
 		return r.reconcileNodeCapture(ctx, &nc)
 	}
 

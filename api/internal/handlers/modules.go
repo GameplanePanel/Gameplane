@@ -28,11 +28,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
 // MountModules wires the /modules surface onto r. namespace holds the
@@ -154,7 +154,7 @@ func (h modulesHandler) listSources(w http.ResponseWriter, req *http.Request) {
 	}
 	out := sourceListResponse{Items: make([]*unstructured.Unstructured, 0, len(list.Items))}
 	for i := range list.Items {
-		out.Items = append(out.Items, &list.Items[i])
+		out.Items = append(out.Items, publicModuleSource(&list.Items[i]))
 	}
 	writeJSON(w, out)
 }
@@ -196,8 +196,8 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("name must be a DNS label (lowercase, digits, hyphens)"))
 		return
 	}
-	if u:=auth.UserFromContext(req.Context()); u!=nil && !u.Can("modules:manage",true,scope.RequestedCluster(req),"") && !h.catalogContains(req,in.Source,in.Module,in.Version) {
-		http.Error(w,"package is unavailable",http.StatusForbidden)
+	if u := auth.UserFromContext(req.Context()); u != nil && !u.Can("modules:manage", true, scope.RequestedCluster(req), "") && !h.catalogContains(req, in.Source, in.Module, in.Version) {
+		http.Error(w, "package is unavailable", http.StatusForbidden)
 		return
 	}
 
@@ -227,6 +227,12 @@ func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	patch := map[string]any{"spec": map[string]any{"version": in.Version}}
+	if u:=auth.UserFromContext(req.Context());u!=nil && !u.Can("modules:manage",true,scope.RequestedCluster(req),"") {
+		current,err:=h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(),name,metav1.GetOptions{})
+		if err!=nil{httperr.Write(w,req,err);return}
+		if !h.catalogContains(req,strAt(current,"spec","source","name"),strAt(current,"spec","name"),in.Version) {http.Error(w,"package is unavailable",http.StatusForbidden);return}
+		patch["metadata"]=map[string]any{"uid":current.GetUID(),"resourceVersion":current.GetResourceVersion()}
+	}
 	body, _ := json.Marshal(patch)
 	updated, err := h.k.Dynamic.Resource(kube.GVRModule).Patch(
 		req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{},
@@ -245,6 +251,7 @@ func (h modulesHandler) uninstall(w http.ResponseWriter, req *http.Request) {
 	// would succeed (DeletionTimestamp set) and the user would never be
 	// told the resource is stuck on a finalizer.
 	if blocker, err := h.uninstallBlocker(req, name); err == nil && blocker != "" {
+		if u:=auth.UserFromContext(req.Context());u!=nil && !u.Can("servers:read",true,scope.RequestedCluster(req),"") {blocker="the module is still in use"}
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocker))
 		return
 	}
@@ -330,10 +337,13 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	mods:=&unstructured.UnstructuredList{}
-	if u:=auth.UserFromContext(req.Context());u==nil || rbac.InfrastructureAllowed(u,scope.RequestedCluster(req),"","modules:installed:read","modules:read"){
-		mods,err=h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-		if err!=nil {httperr.Write(w,req,err);return}
+	mods := &unstructured.UnstructuredList{}
+	if u := auth.UserFromContext(req.Context()); u == nil || rbac.InfrastructureAllowed(u, scope.RequestedCluster(req), "", "modules:installed:read", "modules:read") {
+		mods, err = h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
 	}
 
 	merged := map[string]*CatalogEntry{}

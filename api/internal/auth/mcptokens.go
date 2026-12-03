@@ -301,7 +301,7 @@ func (s *SessionStore) lookupMCPToken(ctx context.Context, raw string) (*User, i
 		expires string
 	)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT t.id, u.id, u.username, u.display_name, u.email, u.role, t.expires_at
+		SELECT t.id, u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, t.expires_at
 		FROM mcp_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch AND u.suspended = 0`,
 		sessionDigest(raw),

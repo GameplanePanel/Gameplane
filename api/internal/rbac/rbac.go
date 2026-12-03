@@ -581,6 +581,10 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 		return true
 	}
 	p := strings.TrimSuffix(path, "/")
+	if method == http.MethodPost && (p == "/users/invitations" || p == "/users/invitations/preview") {
+		// Combined account invitations require exact directory lookup as well as the handler’s per-server transfer checks.
+		return u.Can("users:lookup", false, "", "") || u.Can("users:read", false, "", "")
+	}
 	if p == "/users" && method == http.MethodPost {
 		// The create handler distinguishes a pending invitation from an
 		// account with a local credential and rechecks after locking.

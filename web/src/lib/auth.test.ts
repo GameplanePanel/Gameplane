@@ -127,13 +127,13 @@ describe("can", () => {
     ).toBe(false);
   });
 
-  it("grants a control-plane perm from any cluster's cluster-wide binding", () => {
+  it("ignores a remote cluster-wide binding for a panel permission", () => {
     expect(
       can(
         withPermsByCluster({ b: { "*": ["users:manage"] } }),
         "users:manage"
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("does not let a wildcard or missing namespace leak across clusters", () => {

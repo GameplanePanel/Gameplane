@@ -1,0 +1,64 @@
+import { api } from "@/lib/api";
+
+export interface Selector {
+  field?: string;
+  path?: string;
+  mode?: string;
+  actionId?: string;
+  template?: string;
+  definition?: string;
+}
+export interface Grant {
+  action: string;
+  selectors?: Selector[];
+  templatePermission?: { template: string; id: string };
+}
+export interface ServerAction {
+  id: string;
+  selectorKind?: "field" | "path" | "action";
+  required?: string[];
+  check?: string;
+  viewField?: string;
+}
+export interface ServerRole {
+  id: string;
+  name: string;
+  grants: Grant[];
+  revision: number;
+  retired: boolean;
+  templateIdentity?: string;
+}
+export interface RoleReference {
+  userId?: number;
+  scopeRole?: string;
+  cluster?: string;
+  namespace?: string;
+  server?: string;
+  serverUid?: string;
+}
+export interface RoleImpact {
+  before: ServerRole | null;
+  after: ServerRole | null;
+  references: RoleReference[] | null;
+}
+export type RoleOperation = "create" | "edit" | "retire" | "delete";
+export interface RoleChange {
+  operation: RoleOperation;
+  name?: string;
+  grants?: Grant[];
+}
+export const roleLibraryKey = ["access", "server-roles"] as const;
+export const permanentRoles = new Set(["viewer", "power-user", "operator", "administrator"]);
+export const serverRoles = {
+  list: () => api<{ roles: ServerRole[]; actions: ServerAction[] }>("/access/roles", {cluster:"local"}),
+  preview: (id: string, body: RoleChange) => api<{ impact: RoleImpact; preview: string }>(`/access/roles/${encodeURIComponent(id)}/preview`, {method:"POST", body, cluster:"local"}),
+  save: (id: string, body: RoleChange, preview: string) => api(`/access/roles/${encodeURIComponent(id)}`, {method:"PUT",body:{...body,preview}, cluster:"local"}),
+};
+
+export function describeGrant(grant: Grant): string {
+  const selections = (grant.selectors ?? []).map(s => [
+    s.template, s.definition, s.field ?? s.actionId ?? s.path, s.mode,
+  ].filter(Boolean).join(" / "));
+  if (grant.templatePermission) selections.unshift(grant.templatePermission.template + " / " + grant.templatePermission.id);
+  return [grant.action, ...selections].join(" · ");
+}

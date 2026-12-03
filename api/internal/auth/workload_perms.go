@@ -14,7 +14,7 @@ type WorkloadGrants struct {
 	Scope       scope.WorkloadIdentity
 	Role        string
 	Permissions []string
-	Selections map[string][]string
+	Selections  map[string][]string
 }
 
 // ReadWorkloadGrants loads candidates whose identities must still be verified.
@@ -49,12 +49,14 @@ func ReadWorkloadGrants(ctx context.Context, q db.Reader, userID int64) ([]Workl
 		if key != "" {
 			i := len(grants) - 1
 			g := &grants[i]
-			if len(g.Permissions)==0 || g.Permissions[len(g.Permissions)-1]!=key {
+			if len(g.Permissions) == 0 || g.Permissions[len(g.Permissions)-1] != key {
 				g.Permissions = append(g.Permissions, key)
 			}
-			if target!="" {
-				if g.Selections==nil {g.Selections=map[string][]string{}}
-				g.Selections[key]=append(g.Selections[key],target)
+			if target != "" {
+				if g.Selections == nil {
+					g.Selections = map[string][]string{}
+				}
+				g.Selections[key] = append(g.Selections[key], target)
 			}
 		}
 	}

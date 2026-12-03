@@ -500,6 +500,11 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 		return fmt.Errorf("read new audit row id: %w", err)
 	}
 
+	if a := currentAttribution(ctx); a.Scope.Verified() {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO audit_scope_targets(event_id,registration_uid,namespace_uid,operation,subject) VALUES(?,?,?,?,?)", newID, a.Scope.RegistrationUID, a.Scope.NamespaceUID, a.Operation, a.Subject); err != nil {
+			return fmt.Errorf("index scoped audit event: %w", err)
+		}
+	}
 	head, err := json.Marshal(chainHead{LastID: newID, Hash: hash})
 	if err != nil {
 		return fmt.Errorf("encode audit head: %w", err)
@@ -806,6 +811,7 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 			// context never propagates back up here, which is why audit
 			// rows used to record "anonymous" for authenticated actions.
 			ctx, holder := auth.WithActorHolder(req.Context())
+			ctx = withAttribution(ctx)
 			recorded := new(atomic.Bool)
 			ctx = context.WithValue(ctx, recordedKey{}, recorded)
 			unrouted := new(atomic.Bool)

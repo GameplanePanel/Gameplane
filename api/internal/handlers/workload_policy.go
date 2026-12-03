@@ -38,7 +38,7 @@ type workloadRole struct {
 	Description string                  `json:"description"`
 	Declared    *scope.WorkloadIdentity `json:"scope,omitempty"`
 	Permissions []string                `json:"permissions"`
-	Selections map[string][]string `json:"selections,omitempty"`
+	Selections  map[string][]string     `json:"selections,omitempty"`
 	ServerRoles []inheritedRole         `json:"serverRoles"`
 }
 
@@ -98,8 +98,10 @@ func readWorkloadRole(ctx context.Context, q db.Reader, name string) (workloadRo
 	if err != nil {
 		return r, err
 	}
-	r.Selections,err=readTargetSelections(ctx,q,name)
-	if err!=nil {return r,err}
+	r.Selections, err = readTargetSelections(ctx, q, name)
+	if err != nil {
+		return r, err
+	}
 	ids, err := roleColumn(ctx, q, "SELECT server_role_id FROM workload_role_inheritance WHERE role_name=? ORDER BY server_role_id", name)
 	if err != nil {
 		return r, err
@@ -173,8 +175,21 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 		if !a.can(target, p) {
 			return false, nil
 		}
-		for _, uid:=range proposed.Selections[p] {
-			if !hasSelectedTarget(a.grants,a.verified,target,p,uid) {return false,nil}
+		values := proposed.Selections[p]
+		if p == "servers:security" && len(values) == 0 {
+			def, _ := rbac.LookupFleetPermission(p)
+			values = def.Selection.Fields
+		}
+		if len(values) > 0 {
+			allowed, err := auth.SelectedFleetTargets(ctx, tx, a.user.ID, target, p)
+			if err != nil {
+				return false, err
+			}
+			for _, value := range values {
+				if !allowed[value] {
+					return false, nil
+				}
+			}
 		}
 	}
 	var effects []serveraccess.Grant

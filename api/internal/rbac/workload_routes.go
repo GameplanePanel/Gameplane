@@ -16,6 +16,8 @@ func workloadRouteCandidate(u *auth.User, method, path string) bool {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/"), "/"), "/")
 	var duties []string
 	switch {
+	case len(parts) == 1 && parts[0] == "scope-audit" && method == http.MethodGet:
+		duties = []string{"audit:scope:read"}
 	case len(parts) == 1 && parts[0] == "scope-bindings" && method == http.MethodGet:
 		duties = []string{"bindings:read"}
 	case len(parts) >= 3 && parts[0] == "users" && parts[2] == "bindings":

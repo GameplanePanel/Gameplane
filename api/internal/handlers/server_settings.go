@@ -9,6 +9,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -31,9 +32,10 @@ type settingsAccess struct {
 	auditor *audit.Auditor
 }
 type sectionData struct {
-	UID             string         `json:"uid"`
-	ResourceVersion string         `json:"resourceVersion"`
-	Fields          map[string]any `json:"fields"`
+	UID             string                    `json:"uid"`
+	ResourceVersion string                    `json:"resourceVersion"`
+	Fields          map[string]any            `json:"fields"`
+	SecurityStatus  map[string]map[string]any `json:"securityStatus,omitempty"`
 }
 
 func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
@@ -57,12 +59,39 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 		}
 		val, _, _ := unstructured.NestedFieldCopy(b.Server.Object.Object, path...)
 		resp.Fields[field] = val
+		if section == "security" {
+			if resp.SecurityStatus == nil {
+				resp.SecurityStatus = map[string]map[string]any{}
+			}
+			resp.SecurityStatus[field] = securityFieldStatus(b.Server.Object, field)
+		}
 	}
 	if len(resp.Fields) == 0 {
 		http.NotFound(w, r)
 		return
 	}
 	writeJSON(w, resp)
+}
+
+func securityFieldStatus(obj *unstructured.Unstructured, id string) map[string]any {
+	out := map[string]any{}
+	var desired, applied any
+	for _, key := range []string{"desired", "applied"} {
+		field, ok, _ := unstructured.NestedMap(obj.Object, "status", "security", key, id)
+		if !ok {
+			continue
+		}
+		out[key] = map[string]any{"source": field["source"], "value": field["value"]}
+		if key == "desired" {
+			desired = field["value"]
+		} else {
+			applied = field["value"]
+		}
+	}
+	if out["desired"] != nil && out["applied"] != nil {
+		out["pending"] = !securityValuesEqual(desired, applied)
+	}
+	return out
 }
 
 func readTyped(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -88,6 +117,10 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 	section := chi.URLParam(r, "section")
 	var in sectionData
 	if !readTyped(w, r, &in) {
+		return
+	}
+	if in.SecurityStatus != nil {
+		http.Error(w, "security status is read-only", http.StatusBadRequest)
 		return
 	}
 	live := b.Server.Object
@@ -152,6 +185,9 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 }
 
 func settingDecision(r *http.Request, b access.Binding, rq access.Request, value any) access.Decision {
+	if rq.Action == "settings.networking.edit" && rq.Selector.Field == "tunnel.frp.remotePorts" {
+		return mappingDecision(r, b, rq, value)
+	}
 	gates := b.Server.Gates(r.Context())
 	base := gates.Resolve
 	gates.Resolve = func(check access.Request, a sa.Action) ([]access.Request, bool) {
@@ -160,7 +196,8 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		}
 		switch rq.Action {
 		case "settings.security.edit":
-			return nil, b.Snapshot.HasFleet("servers:security")
+			fields, err := selectedUIDs(r.Context(), access.RuntimeFrom(r.Context()), auth.UserFromContext(r.Context()), b.Server.Target.Cluster, b.Server.Target.Namespace, "servers:security")
+			return nil, err == nil && fields[rq.Selector.Field]
 		case "settings.resources.edit", "settings.version.edit", "settings.placement.edit":
 			return nil, true
 		case "settings.networking.edit":

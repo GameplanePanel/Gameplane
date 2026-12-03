@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { useInstallation } from "@/lib/useInstallation";
+import { Blocks } from "@/components/access/Blocks";
+import { TemplateReview } from "@/components/access/TemplateReview";
+import { ScopeAccess } from "@/components/access/ScopeAccess";
+import { ServerMembers } from "@/components/access/ServerMembers";
+import { AccountInvitation } from "@/components/access/AccountInvitation";
 import {
   useMutation,
   useQuery,
@@ -31,9 +35,7 @@ import {
   AlertDialogBackdrop,
   AlertDialogContainer,
   Alert,
-  Select,
-  ListBox,
-  ListBoxItem,
+
 } from "@heroui/react";
 import {
   Link as LinkIcon,
@@ -52,7 +54,11 @@ import {
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
-import { InviteUserDialog } from "@/components/ui/admin/InviteUserDialog";
+import { ASSIGNED_SERVERS_ONLY } from "@/components/ui/admin/InviteUserDialog";
+import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
+import {PersonAccess} from "@/components/access/PersonAccess";
+import {AccessReview,type ReviewItem} from "@/components/access/AccessReview";
+import {accessMessages} from "@/components/access/accessMessages";
 import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
@@ -65,11 +71,11 @@ import {
   type UserUpdate,
 } from "@/lib/endpoints";
 import { formatRelative } from "@/lib/utils";
-import type { ExtendedUser, Role, RoleBinding } from "@/types";
+import type { ExtendedUser, Role } from "@/types";
 import { englishIntl, useFormat, useOptionalIntl } from "@/lib/i18n/format";
 import type { IntlShape } from "react-intl";
 
-type TabKey = "users" | "roles" | "service" | "idp";
+type TabKey = "users" | "roles" | "service" | "idp" | "library";
 
 const roleColor: Record<string, string> = {
   admin: "bg-warning/15 text-warning",
@@ -89,8 +95,8 @@ function roleGrantsUserManagement(roles: Role[], name: string): boolean {
   return !!r && (r.permissions.includes("*") || r.permissions.includes("users:manage"));
 }
 
-function useRolesQuery() {
-  return useQuery({ queryKey: ["roles"], queryFn: () => RolesAPI.list() });
+function useRolesQuery(enabled = true) {
+  return useQuery({ queryKey: ["roles"], queryFn: () => RolesAPI.list(), enabled });
 }
 
 // Spec 034: where a user's role comes from is shown only for users who do not
@@ -132,9 +138,16 @@ export function UsersPage() {
   const qc = useQueryClient();
   const { data: me } = useMe();
   const canAudit = can(me, "audit:read");
+  const canLookup = can(me, "users:lookup") || can(me, "users:read");
+  const manages = can(me, "users:manage");
+  const canInvite = canLookup && (manages || can(me, "users:invite"));
+  const canCreate = canLookup && (manages || can(me, "users:create"));
+  const canAssignRole = can(me, "roles:read") && (manages || can(me, "users:assignRole"));
   const [tab, setTab] = useState<TabKey>("users");
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
+  const [person, setPerson] = useState<{id:number;name?:string}>();
+  const [replacement,setReplacement]=useState<ReviewItem>();
   const [editing, setEditing] = useState<ExtendedUser | null>(null);
   const [resetting, setResetting] = useState<ExtendedUser | null>(null);
   const [deleting, setDeleting] = useState<ExtendedUser | null>(null);
@@ -145,8 +158,9 @@ export function UsersPage() {
   const { data: users = [], error } = useQuery({
     queryKey: ["users"],
     queryFn: () => UsersAPI.list(),
+    enabled: can(me, "users:read"),
   });
-  const { data: roles = [] } = useRolesQuery();
+  const { data: roles = [] } = useRolesQuery(can(me, "roles:read"));
 
   const counts = useMemo(
     () => ({
@@ -204,6 +218,13 @@ export function UsersPage() {
 
   return (
     <div className="space-y-6 p-6">
+      {can(me, "*") && <AccessReview onReplace={setReplacement}/>}
+      {replacement && <section className="space-y-3">
+        <Button variant="ghost" size="sm" onPress={()=>setReplacement(undefined)}>{intl.formatMessage(accessMessages.cancel)}</Button>
+        {replacement.source==="collaborator" && replacement.server && replacement.serverUid && <ServerMembers key={replacement.id} initialUser={replacement.subjectId} reviewId={replacement.id} target={{cluster:replacement.cluster,namespace:replacement.namespace,name:replacement.server,uid:replacement.serverUid}} onSaved={()=>setReplacement(undefined)}/>}
+        {replacement.source==="supplemental" && <ScopeAccess key={replacement.id} cluster={replacement.cluster} initialNamespace={replacement.namespace} initialUser={replacement.subjectId} reviewId={replacement.id}/>}
+      </section>}
+      {person ? <PersonAccess id={person.id} name={person.name} onClose={()=>setPerson(undefined)}/> : <>
       <PageHeader
         title={intl.formatMessage({ id: "web.routes.users.users_rbac", defaultMessage: "Users & RBAC", description: "Users: page title, Users & RBAC, at the top of the users screen; keep it short" })}
         description={intl.formatMessage({ id: "web.routes.users.manage_access_to_the_gameplane_control", defaultMessage: "Manage access to the Gameplane control plane.", description: "Users: description under the title saying the page manages access to the Gameplane control plane" })}
@@ -216,8 +237,8 @@ export function UsersPage() {
               >
                 <ScrollText className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.audit_log", defaultMessage: "Audit log", description: "Users: link button to the audit log screen, shown only to users allowed to audit; keep it short" })}</Link>
             )}
-            <Button onPress={() => setInviting(true)} variant="primary">
-              <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.invite_user", defaultMessage: "Invite user", description: "Users: button that opens the invite-user dialog; keep it short" })}</Button>
+            {(canInvite || canCreate) && <Button onPress={() => setInviting(true)} variant="primary">
+              <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.invite_user", defaultMessage: "Invite user", description: "Users: button that opens the invite-user dialog; keep it short" })}</Button>}
           </div>
         }
       />
@@ -243,6 +264,7 @@ export function UsersPage() {
             </TabComponent>
             <TabComponent id="service">{intl.formatMessage({ id: "web.routes.users.service_accounts", defaultMessage: "Service accounts", description: "Users: name of the Service accounts tab; keep it short" })}</TabComponent>
             <TabComponent id="idp">{intl.formatMessage({ id: "web.routes.users.identity_providers", defaultMessage: "Identity providers", description: "Users: name of the Identity providers tab; keep it short" })}</TabComponent>
+            {can(me, "*") && <TabComponent id="library">{intl.formatMessage(accessMessages.library)}</TabComponent>}
           </Tabs.List>
           <div className="relative ml-auto w-64 shrink-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground/60" />
@@ -289,7 +311,7 @@ export function UsersPage() {
                         </div>
                         <div className="min-w-0">
                           <div className="truncate font-mono text-sm text-foreground">
-                            {u.username}
+                            {can(me,"*")?<button type="button" className="text-accent hover:underline" onClick={()=>setPerson({id:u.id,name:u.username})}>{u.username}</button>:u.username}
                             {me && me.id === u.id && (
                               <span className="ml-2 rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] text-foreground/70">{intl.formatMessage({ id: "web.routes.users.you", defaultMessage: "you", description: "Users: small badge next to your own user name; keep it short" })}</span>
                             )}
@@ -306,7 +328,7 @@ export function UsersPage() {
                     <Table.Cell>
                       <div className="flex flex-col items-start gap-1">
                         <span className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase ${roleColor[u.role] ?? "bg-muted/20 text-muted"}`}>
-                          {u.role}
+                          {u.role === ASSIGNED_SERVERS_ONLY ? intl.formatMessage({ id: "web.access.assigned_servers_only", defaultMessage: "Assigned servers only", description: "Explicit choice giving an account zero panel permissions" }) : u.role}
                         </span>
                         <RoleSourceBadge user={u} />
                       </div>
@@ -397,6 +419,7 @@ export function UsersPage() {
             </Table.Root>
           </Tabs.Panel>
 
+          {can(me, "*") && <Tabs.Panel id="library"><div className="space-y-4"><ServerRoleLibrary /><TemplateReview /><Blocks /></div></Tabs.Panel>}
           <Tabs.Panel id="roles">
             <RolesTab />
           </Tabs.Panel>
@@ -410,7 +433,8 @@ export function UsersPage() {
           </Tabs.Panel>
       </Tabs>
 
-      <InviteUserDialog
+      </>}
+      <AccountInvitation
         open={inviting}
         onOpenChange={(open) => {
           if (!open) {
@@ -418,19 +442,24 @@ export function UsersPage() {
             create.reset();
           }
         }}
-        roles={roles.map((r) => r.name)}
+        key={String(inviting)}
+        roles={[ASSIGNED_SERVERS_ONLY, ...roles.filter((r) => r.name !== ASSIGNED_SERVERS_ONLY && canAssignRole &&
+          (can(me, "*") || r.permissions.every((key) => can(me, key) && !["*", "users:manage", "roles:manage", "config:manage", "cluster:manage"].includes(key)))).map((r) => r.name)]}
+        canInvitePending={canInvite}
+        canSetInitialPassword={canCreate}
         contactFieldsOptional
         disableSubmitUntilValid
         isLoading={create.isPending}
         apiError={apiErrorText(create.error, intl)}
         submitLabel={intl.formatMessage({ id: "web.routes.users.create_user", defaultMessage: "Create user", description: "Users: submit button label in the invite-user dialog" })}
         onInvite={(username, displayName, email, password, role) => {
+          if (!role) return;
           create.mutate({
             username,
             displayName: displayName || undefined,
             email: email || undefined,
             password: password || undefined,
-            role: role ?? "viewer",
+            role,
           });
         }}
       />
@@ -472,7 +501,7 @@ export function UsersPage() {
               )}
             </div>
           ) : undefined}
-          extraContent={<NamespaceGrants userId={editing.id} roles={roles} />}
+          extraContent={can(me,"bindings:read","*","local") && <PersonScopes userId={editing.id} />}
           onSave={(displayName, email, role) => {
             const dirty: UserUpdate = {};
             if (displayName !== (editing.displayName ?? "")) dirty.displayName = displayName;
@@ -857,177 +886,19 @@ function DeleteRoleDialog({
   );
 }
 
-function NamespaceGrants({ userId, roles }: { userId: number; roles: Role[] }) {
-  const intl = useOptionalIntl();
-  const installation = useInstallation();
-  if (installation.isPending) return <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.users.loading_installation", defaultMessage: "Loading installation…", description: "Users: loading text in the namespace grants area while installation details are fetched" })}</p>;
-  if (installation.isError) return <p className="text-xs text-danger">{intl.formatMessage({ id: "web.routes.users.couldn_t_load_installation_capabilities", defaultMessage: "Couldn't load installation capabilities.", description: "Users: error text in the namespace grants area when installation details fail to load" })}</p>;
-  return <NamespaceGrantsForm userId={userId} roles={roles} standalone={installation.data.standalone} />;
-}
-
-function NamespaceGrantsForm({ userId, roles, standalone }: { userId: number; roles: Role[]; standalone: boolean }) {
-  const intl = useOptionalIntl();
-  const qc = useQueryClient();
-  const [roleName, setRoleName] = useState(
-    roles.find((r) => r.name === "operator")?.name ?? roles[0]?.name ?? "",
-  );
-  const [cluster, setCluster] = useState(standalone ? "" : "local");
-  const [namespace, setNamespace] = useState("");
-
-  const { data: bindings = [], error: bindingsError } = useQuery({
-    queryKey: ["user-bindings", userId],
-    queryFn: () => UsersAPI.bindings(userId),
-  });
-  const { data: clusters, error: clustersError } = useQuery({
-    queryKey: ["clusters"],
-    queryFn: () => Clusters.list(),
-  });
-  const { data: catalog, error: catalogError } = useQuery({
-    queryKey: ["permission-catalog"],
-    queryFn: () => RolesAPI.catalog(),
-  });
-  const namespacedPermissions = new Set(
-    catalog?.groups.flatMap((group) => group.permissions.filter((p) => p.namespaced).map((p) => p.key)) ?? [],
-  );
-  const allowsRemoteWideGrant = (name: string) => {
-    const role = roles.find((r) => r.name === name);
-    return !!role && !!catalog &&
-      role.permissions.every((p) => ["cluster:read", "modules:read", "modules:manage", "templates:read", "templates:write"].includes(p) || namespacedPermissions.has(p));
-  };
-  const allNamespacesAllowed = !!cluster && cluster !== "local" && cluster !== "*" && allowsRemoteWideGrant(roleName);
-  const scopeError = namespace.trim() === "*" && !allNamespacesAllowed
-    ? cluster === "local"
-      ? intl.formatMessage({ id: "web.routes.users.local_primary_role_managed_above", defaultMessage: "The local primary role is managed above. Choose a namespace for an additional local grant.", description: "Users: grant error when all namespaces is entered for the local cluster" })
-      : intl.formatMessage({ id: "web.routes.users.all_namespaces_requires_workload", defaultMessage: "All namespaces requires a role containing only workload cluster permissions. Central administration permissions are not allowed.", description: "Users: grant error when all namespaces is entered for a role with central administration permissions" })
-    : undefined;
-  const refresh = () => void qc.invalidateQueries({ queryKey: ["user-bindings", userId] });
-
-  const add = useMutation({
-    mutationFn: (b: RoleBinding) => UsersAPI.addBinding(userId, b),
-    onSuccess: () => {
-      setNamespace("");
-      refresh();
-    },
-  });
-  const remove = useMutation({
-    mutationFn: (b: RoleBinding) => UsersAPI.removeBinding(userId, b.roleName, b.namespace, b.cluster ?? "local"),
-    onSuccess: refresh,
-  });
-
-  return (
-    <div className="space-y-2">
-      <div className="text-[11px] leading-[14px] font-semibold uppercase tracking-wider text-muted">{intl.formatMessage({ id: "web.routes.users.cluster_namespace_grants", defaultMessage: "Cluster & namespace grants", description: "Users: small heading of the cluster and namespace grants section for a user" })}</div>
-      <p className="text-xs text-foreground/60">
-        {standalone
-          ? intl.formatMessage({ id: "web.routes.users.primary_role_manages_panel_access", defaultMessage: "The primary role above manages panel access.", description: "Users: note under the grants heading on standalone installs" })
-          : intl.formatMessage({ id: "web.routes.users.primary_role_manages_local_access", defaultMessage: "The primary role above manages local access.", description: "Users: note under the grants heading on cluster installs" })} {intl.formatMessage({ id: "web.routes.users.additional_grants_apply_only_to_their", defaultMessage: "Additional grants apply only to their named cluster and namespace.", description: "Users: hint after the primary role note: additional grants apply only to their named cluster and namespace" })}</p>
-      {bindings.length > 0 && (
-        <ul className="space-y-1">
-          {bindings.map((b) => {
-            const bindingCluster = b.cluster ?? "local";
-            const primary = bindingCluster === "local" && b.namespace === "*";
-            const managed = primary || bindingCluster === "*" ||
-              (b.namespace === "*" && !allowsRemoteWideGrant(b.roleName));
-            return (
-              <li key={`${bindingCluster}/${b.roleName}/${b.namespace}`} className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-mono">{b.roleName}</span>
-                <span className="text-foreground/60">{intl.formatMessage({ id: "web.routes.users.in", defaultMessage: "in", description: "Users: small connecting word in a grant row, between the role and the namespace" })}</span>
-                <span className="font-mono">{b.namespace === "*" ? intl.formatMessage({ id: "web.routes.users.all_namespaces", defaultMessage: "all namespaces", description: "Users: grant namespace shown when the grant covers every namespace" }) : b.namespace}</span>
-                <span className="text-foreground/60">{intl.formatMessage({ id: "web.routes.users.on", defaultMessage: "on", description: "Users: small connecting word in a grant row, between the namespace and the cluster" })}</span>
-                <span className="font-mono">{standalone && primary ? intl.formatMessage({ id: "web.routes.users.grant_panel", defaultMessage: "panel", description: "Users: grant cluster shown for a standalone panel grant" }) : bindingCluster}</span>
-                {managed ? (
-                  <span className="ml-auto text-foreground/60">{primary
-                    ? intl.formatMessage({ id: "web.routes.users.primary_role_managed_above", defaultMessage: "Primary role (managed above)", description: "Users: grant row label for the primary role, which is edited above" })
-                    : intl.formatMessage({ id: "web.routes.users.managed_outside_this_editor", defaultMessage: "Managed outside this editor", description: "Users: grant row label for a binding this editor cannot change" })}</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="ml-auto rounded p-1 text-foreground/60 hover:text-danger disabled:opacity-50"
-                    aria-label={intl.formatMessage({ id: "web.routes.users.remove_binding", defaultMessage: "Remove {role} in {namespace} on {cluster}", description: "Users: aria-label of the remove button on a grant; {role} is the role name, {namespace} the namespace, {cluster} the cluster" }, { role: b.roleName, namespace: b.namespace, cluster: bindingCluster })}
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(b)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Select
-          aria-label={intl.formatMessage({ id: "web.routes.users.grant_cluster", defaultMessage: "Grant cluster", description: "Users: accessible name of the cluster dropdown for adding a grant" })}
-          placeholder={intl.formatMessage({ id: "web.routes.users.select_a_workload_cluster", defaultMessage: "Select a workload cluster", description: "Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster" })}
-          value={cluster}
-          onChange={(v) => {
-            setCluster(String(v));
-            if (String(v) === "local" && namespace.trim() === "*") setNamespace("");
-          }}
-        >
-          <Select.Trigger className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80">
-            <Select.Value className="text-[var(--field-placeholder)]" />
-            <Select.Indicator className="ml-auto h-4 w-4" />
-          </Select.Trigger>
-          <Select.Popover className="rounded border border-border">
-            <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.routes.users.grant_cluster", defaultMessage: "Grant cluster", description: "Users: accessible name of the cluster dropdown for adding a grant" })}>
-              {!standalone && <ListBoxItem id="local">{intl.formatMessage({ id: "web.routes.users.local_cluster", defaultMessage: "Local cluster", description: "Users: option in the grant cluster dropdown for the local cluster; keep it short" })}</ListBoxItem>}
-              {(clusters?.items ?? []).filter((c) => c.name !== "local").map((c) => (
-                <ListBoxItem key={c.name} id={c.name}>
-                  {c.displayName ? intl.formatMessage({ id: "web.routes.users.cluster_option", defaultMessage: "{displayName} ({name})", description: "Users: cluster picker option; {displayName} is the cluster's display name, {name} its id" }, { displayName: c.displayName, name: c.name }) : c.name}
-                </ListBoxItem>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
-        <div data-grant-role>
-          <Select
-            aria-label={intl.formatMessage({ id: "web.routes.users.grant_role", defaultMessage: "Grant role", description: "Users: accessible name of the role dropdown for a new grant" })}
-            value={roleName}
-            onChange={(v) => setRoleName(String(v))}
-          >
-            <Select.Trigger className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80">
-              <Select.Value className="text-[var(--field-placeholder)]" />
-              <Select.Indicator className="ml-auto h-4 w-4" />
-            </Select.Trigger>
-            <Select.Popover className="rounded border border-border">
-              <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.routes.users.grant_role", defaultMessage: "Grant role", description: "Users: accessible name of the role dropdown for a new grant" })}>
-                {roles.map((r) => (
-                  <ListBoxItem key={r.name} id={r.name}>{r.name}</ListBoxItem>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          className="min-w-0 flex-1"
-          style={{ height: 32 }}
-          value={namespace}
-          onChange={(e) => setNamespace(e.target.value)}
-          placeholder={intl.formatMessage({ id: "web.routes.users.namespace", defaultMessage: "namespace", description: "Users: grey placeholder of the namespace field in the grants form, showing the expected entry" })}
-          aria-label={intl.formatMessage({ id: "web.routes.users.grant_namespace", defaultMessage: "Grant namespace", description: "Users: accessible name of the namespace field for a new grant" })}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          isDisabled={!allNamespacesAllowed}
-          onPress={() => setNamespace("*")}
-        >{intl.formatMessage({ id: "web.routes.users.all_namespaces_button", defaultMessage: "All namespaces", description: "Users: button that fills the namespace field with all namespaces; keep it short" })}</Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-[13px]"
-          isDisabled={!cluster || (standalone && !clusters?.items.some((item) => item.name === cluster)) || !roleName || !namespace.trim() || !!scopeError || !!clustersError || add.isPending}
-          onPress={() => add.mutate({ roleName, namespace: namespace.trim(), cluster })}
-        >{intl.formatMessage({ id: "web.routes.users.add", defaultMessage: "Add", description: "Users: button that adds the grant to the user; keep it short" })}</Button>
-      </div>
-      <p className="text-xs text-foreground/60">{intl.formatMessage({ id: "web.routes.users.for_remote_node_inventory_create_a_role", defaultMessage: "For remote node inventory, create a role in the Roles tab with “View nodes, version, and storage”, then grant it to all namespaces on that cluster.", description: "Users: hint under the grant form on remote node inventory: create a role with View nodes, version, and storage, then grant it to all namespaces on that cluster" })}</p>
-      {scopeError && <p role="alert" className="text-xs text-danger">{scopeError}</p>}
-      <ErrorLine error={bindingsError || clustersError || catalogError || add.error || remove.error} />
-    </div>
-  );
+function PersonScopes({userId}:{userId:number}) {
+  const intl=useOptionalIntl();
+  const [cluster,setCluster]=useState("");
+  const clusters=useQuery({queryKey:["clusters"],queryFn:()=>Clusters.list()});
+  return <section className="space-y-2">
+    <label className="block text-sm">{intl.formatMessage({id:"web.routes.users.grant_cluster",defaultMessage:"Grant cluster",description:"Users: accessible name of the cluster dropdown for adding a grant"})}
+      <select className="block w-full rounded border border-border bg-surface p-2" value={cluster} onChange={e=>setCluster(e.target.value)}>
+        <option value="">{intl.formatMessage({id:"web.routes.users.select_a_workload_cluster",defaultMessage:"Select a workload cluster",description:"Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster"})}</option>
+        {[...new Set(["local",...(clusters.data?.items??[]).map(c=>c.metadata.name)])].map(id=><option key={id}>{id}</option>)}
+      </select>
+    </label>
+    {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId}/>}
+  </section>;
 }
 
 function IdpTab() {

@@ -277,6 +277,9 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			httperr.Write(w, req, err)
 			return
 		}
+		if rejectRetiredAnnotations(w, obj) {
+			return
+		}
 		if gvr.Resource == "gameservers" {
 			ns, ok := resolveNS(w, req)
 			if !ok {
@@ -382,6 +385,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		name := chi.URLParam(req, "name")
 		obj.SetName(name)
+		if rejectRetiredAnnotations(w, obj) {
+			return
+		}
 		if gvr.Resource == "gametemplates" {
 			if blocked, err := managedTemplateBlocked(req, k, name); err != nil {
 				httperr.Write(w, req, err)

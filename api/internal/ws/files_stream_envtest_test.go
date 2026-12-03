@@ -202,7 +202,7 @@ func TestFileRoutesAuthorizeByRoleThroughAgentTransport(t *testing.T) {
 		{"operator rename", http.MethodPost, renameURL, renameBod, operator, http.StatusOK, "POST " + agentRnm},
 		{"owner stat", http.MethodGet, statURL, "", owner, http.StatusOK, "GET " + agentStat},
 		{"owner stream", http.MethodPut, streamURL, "data", owner, http.StatusOK, "PUT " + agentStrm},
-		{"collaborator rename", http.MethodPost, renameURL, renameBod, collaborator, http.StatusOK, "POST " + agentRnm},
+		{"retired collaborator rename denied", http.MethodPost, renameURL, renameBod, collaborator, http.StatusForbidden, ""},
 		{"stranger stat denied", http.MethodGet, statURL, "", stranger, http.StatusForbidden, ""},
 	}
 	for _, tc := range cases {

@@ -25,6 +25,7 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { ResourceTargetProvider, useResourceClient, useResourceTarget, useResourceAccess, resourceCan, resourceKey, serverLink, type ResourceTarget, type ServerAccessResponse } from "@/lib/resourceTarget";
 import { createRequestClient } from "@/lib/api";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import {ServerMembers} from "@/components/access/ServerMembers";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 
 import { OverviewTab } from "./tabs/Overview";
@@ -48,7 +49,7 @@ const FilesTab = lazy(() =>
 );
 
 type TabKey =
-  | "overview" | "events" | "console" | "logs" | "files" | "mods" | "modpacks" | "players" | "backups" | "capture" | "settings";
+  | "overview" | "events" | "console" | "logs" | "files" | "mods" | "modpacks" | "players" | "backups" | "capture" | "access" | "settings";
 
 const TAB_LABELS = defineMessages({
   overview: { id: "web.routes.server_detail.tab_overview", defaultMessage: "Overview", description: "Server detail: label of the Overview tab" },
@@ -61,6 +62,7 @@ const TAB_LABELS = defineMessages({
   players: { id: "web.routes.server_detail.tab_players", defaultMessage: "Players", description: "Server detail: label of the Players tab" },
   backups: { id: "web.routes.server_detail.tab_backups", defaultMessage: "Backups", description: "Server detail: label of the Backups tab" },
   capture: { id: "web.routes.server_detail.tab_capture", defaultMessage: "Capture", description: "Server detail: label of the Capture tab" },
+  access: {id:"web.access.person",defaultMessage:"Access",description:"View a person\u0027s three layers of access"},
   settings: { id: "web.routes.server_detail.tab_settings", defaultMessage: "Settings", description: "Server detail: label of the Settings tab" },
 });
 
@@ -75,16 +77,17 @@ const tabs: Array<{ key: TabKey; label: MessageDescriptor }> = [
   { key: "players",  label: TAB_LABELS.players },
   { key: "backups",  label: TAB_LABELS.backups },
   { key: "capture",  label: TAB_LABELS.capture },
+  {key:"access",label:TAB_LABELS.access},
   { key: "settings", label: TAB_LABELS.settings },
 ];
 
 export function ServerDetailPage() {
   const { name } = useParams({ from: "/app-layout/servers/$name" });
-  const { ns, cluster = "local", file } = useSearch({ from: "/app-layout/servers/$name" });
-  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name])} target={{ cluster, namespace: ns, name }} file={file} />;
+  const { ns, cluster = "local", file, access, uid } = useSearch({ from: "/app-layout/servers/$name" });
+  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name, access, uid])} target={{ cluster, namespace: ns, name }} file={file} openMembers={access==="members"} expectedUid={uid} />;
 }
 
-function ResolveServerDetail({ target, file }: { target: ResourceTarget; file?: string }) {
+function ResolveServerDetail({ target, file, openMembers, expectedUid }: { target: ResourceTarget; file?: string; openMembers?:boolean; expectedUid?:string }) {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
   const server = useQuery({
@@ -112,14 +115,15 @@ function ResolveServerDetail({ target, file }: { target: ResourceTarget; file?: 
   if (authorized.cluster !== resolved.cluster || authorized.namespace !== resolved.namespace || authorized.name !== resolved.name || (resolved.uid && authorized.uid !== resolved.uid)) {
     return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_changed_while_it_was_being", defaultMessage: "This server changed while it was being loaded. Reload its current identity before continuing.", description: "Server detail: error card shown when the server's identity no longer matches the one the link was for; asks the user to reload its current identity" })} onRetry={retry} /></div>;
   }
+  if(expectedUid && expectedUid!==resolved.uid) return <ErrorCard message={intl.formatMessage({id:"web.access.uid_changed",defaultMessage:"This server identity has changed. Refresh the assignment before continuing.",description:"A saved server access link references a different UID"})}/>;
   return (
     <ResourceTargetProvider target={resolved} access={access.data}>
-      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} />
+      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} openMembers={openMembers} />
     </ResourceTargetProvider>
   );
 }
 
-function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget; file?: string }) {
+function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: ResourceTarget; file?: string; openMembers?:boolean }) {
   const intl = useOptionalIntl();
   const target = useResourceTarget(lookupTarget);
   const clusterId = target.cluster;
@@ -128,7 +132,7 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
   const client = useResourceClient();
   const { Servers } = client;
   const access = useResourceAccess();
-  const [localTab, setTab] = useState<TabKey>("overview");
+  const [localTab, setTab] = useState<TabKey>(openMembers?"access":"overview");
   const [openScheduledBackups, setOpenScheduledBackups] = useState(false);
   const tab = file !== undefined ? "files" : localTab;
   const [settingsDirty, setSettingsDirty] = useState(false);
@@ -232,6 +236,7 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
     if (t.key === "mods") return modsAvailable;
     if (t.key === "modpacks") return modpacksAvailable;
     if (t.key === "capture") return captureTabVisible;
+    if(t.key==="access")return access?.canViewMembers===true;
     return true;
   });
 
@@ -407,6 +412,7 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
             setTab("settings");
           }} />}
           {tab === "capture"  && <CaptureWidget name={name} ns={ns} gs={gs} />}
+          {tab==="access" && <div className="p-4"><ServerMembers key={target.uid} target={target}/></div>}
           {tab === "settings" && (
             <SettingsTab gs={gs} name={name} ns={ns} initialSection={openScheduledBackups ? "backups" : "general"} onDirtyChange={setSettingsDirty} />
           )}
