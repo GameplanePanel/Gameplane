@@ -4,7 +4,7 @@
   "name": "Screen/Theme detail — installed",
   "type": "FRAME",
   "x": 0,
-  "y": 93491,
+  "y": 93799,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

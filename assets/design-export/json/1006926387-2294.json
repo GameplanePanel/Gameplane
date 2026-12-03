@@ -3,7 +3,7 @@
   "name": "Gameplane/Dialog/Regenerate SFTP password",
   "type": "INSTANCE",
   "x": 9280,
-  "y": 96507,
+  "y": 96815,
   "width": 440,
   "height": 163,
   "component": "Gameplane/Confirm Dialog",

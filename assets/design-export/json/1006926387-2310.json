@@ -3,7 +3,7 @@
   "name": "Gameplane/Dialog/Revoke SFTP password",
   "type": "INSTANCE",
   "x": 9860,
-  "y": 96507,
+  "y": 96815,
   "width": 440,
   "height": 163,
   "component": "Gameplane/Confirm Dialog",

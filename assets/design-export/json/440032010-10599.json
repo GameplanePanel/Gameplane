@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zone detail · Disconnect dialog",
   "type": "FRAME",
   "x": 8200,
-  "y": 108316,
+  "y": 108624,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],
