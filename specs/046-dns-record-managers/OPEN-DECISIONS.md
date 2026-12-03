@@ -1,6 +1,6 @@
 # Open decisions: spec 046 DNS records through provider managers
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-6 were raised on 2026-11-27 with the first spec draft and asked as decision cards. OD-1 to OD-6 are settled. Planning raised OD-7 and OD-8 on 2026-11-27; both are settled. OD-11 (review 3, F14: per-provider DNS Secret namespaces) is open: it is built on the recommended option and waits for valgul's answer.
+Only a decision valgul answers is written here as settled. OD-1 to OD-6 were raised on 2026-11-27 with the first spec draft and asked as decision cards. OD-1 to OD-6 are settled. Planning raised OD-7 and OD-8 on 2026-11-27; both are settled. OD-11 (review 3, F14: per-provider DNS Secret namespaces) is settled. No decision is open.
 
 ## OD-1: How does this live next to ExternalDNS? (SETTLED: own answer, valgul 2026-11-27)
 
@@ -103,7 +103,7 @@ Raised by the chart build (PR D). Each manager's Role can `get` every Secret in 
 
 **Settled (valgul, 2026-12-01):** A, "Yes, own DNS namespace". An earlier card the same day asked whether to require a dedicated control-plane namespace and was answered yes, but its premise was wrong (the namespace it called dedicated is the API's credential store); this entry replaces it. The name is a fixed convention, not a value, so the API can derive it for every cluster.
 
-## OD-11: One DNS Secret namespace per provider? (OPEN: built on A, awaiting valgul)
+## OD-11: One DNS Secret namespace per provider? (SETTLED: A, valgul 2026-12-03)
 
 Raised by the third external security review (2026-12-01, finding F14): under OD-10 every provider manager's Role reaches every Secret of the shared DNS namespace, including `delete`, so a broken-into manager could read or remove another provider's credentials. The label checks inside the manager are not a Kubernetes-enforced boundary.
 
@@ -111,7 +111,7 @@ Raised by the third external security review (2026-12-01, finding F14): under OD
 - B. Keep the shared namespace and record it as an accepted trade-off.
 - C. Defer to after v1.
 
-Built on A while the card is open (review 3 PR). Not settled until valgul answers.
+Settled: A (valgul, decision card 2026-12-03, "One namespace per provider"). Shipped in #1228, which refines OD-10: provider credentials live in `<control-plane ns>-dns-<provider>`, TSIG keys stay in `<control-plane ns>-dns`.
 
 ## Chart values that differ from contracts/helm-values.md as first written (PR D)
 
