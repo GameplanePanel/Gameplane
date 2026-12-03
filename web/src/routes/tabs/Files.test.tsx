@@ -215,6 +215,8 @@ describe("FilesTab", () => {
       expect(zip).toBeDisabled();
       expect(screen.getByRole("button", { name: "Delete selected" })).toBeDisabled();
     });
+    // Folder-level upload discovery remains available while the second selection is evaluated.
+    expect(screen.getByRole("button", {name: "Upload"})).toBeEnabled();
     fireEvent.change(screen.getByTestId("files-upload-input"), { target: { files: [
       new File(["one"], "server.properties"), new File(["new"], "other.txt"),
     ] } });

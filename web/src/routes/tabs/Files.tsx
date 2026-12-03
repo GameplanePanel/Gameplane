@@ -103,9 +103,13 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const [confirmDelete, setConfirmDelete] = useState<FileEntry[] | null>(null);
   const [checked, setChecked] = useState<FileEntry[]>([]);
   const paths = [...new Set([...drafts.paths(), ...(selectedPath ? [selectedPath] : [])])];
-  const listingAccess = useServerActionDecisions(resourceTarget, {list: fileRequest("list", cwd, "directory")});
+  const folderAccess = useServerActionDecisions(resourceTarget, {
+    list: fileRequest("list", cwd, "directory"),
+    create: fileRequest("create", cwd, "browse-targets"),
+    mkdir: fileRequest("mkdir", cwd, "browse-targets"),
+    upload: fileRequest("upload", cwd, "browse-targets"),
+  });
   const requests: Record<string, ActionRequest> = {};
-  for (const op of ["create","mkdir","upload"]) requests[op]=fileRequest(op,cwd,"browse-targets");
   for (const path of paths) {
     for (const op of ["read","write","download","delete"]) requests[op+path]=fileRequest(op,path,"file");
   }
@@ -116,7 +120,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const reviewed = useDirectoryReviews(resourceTarget, [...checked, ...(confirmDelete ?? [])], projected);
   const allowSelection = (verb: string, item: FileEntry, fallback: boolean) =>
     item.dir && projected ? reviewed(verb, item.path) === true : allow(verb + item.path, fallback);
-  const mayList = listingAccess("list", true);
+  const mayList = folderAccess("list", true);
   const mayRead=!!selectedPath && allow("read"+selectedPath,true);
   const mayWrite=!!selectedPath && allow("write"+selectedPath,canControl);
   const writable=JSON.stringify(projected ? paths.filter(p=>allow("write"+p)) : null);
@@ -360,7 +364,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   async function onUploadPicked(e: ChangeEvent<HTMLInputElement>) {
     const files=Array.from(e.target.files ?? []);
     e.target.value="";
-    if (!files.length || !allow("upload",canControl)) return;
+    if (!files.length || !folderAccess("upload", canControl)) return;
     if (projected) {
       const requests: Record<string,ActionRequest>={};
       for(const file of files) {
@@ -433,20 +437,20 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
           <Button
             variant="secondary"
             size="sm"
-            isDisabled={!allow("create",canControl)} onPress={() => setNewFileOpen(true)}
+            isDisabled={!folderAccess("create", canControl)} onPress={() => setNewFileOpen(true)}
           >
             <FilePlus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.tabs.files.new_file", defaultMessage: "New file", description: "Files tab: button that opens the prompt to create a new file, and the title of that prompt dialog; keep it short" })}</Button>
           <Button
             variant="secondary"
             size="sm"
-            isDisabled={!allow("mkdir",canControl)} onPress={() => setMkdirOpen(true)}
+            isDisabled={!folderAccess("mkdir", canControl)} onPress={() => setMkdirOpen(true)}
           >
             <FolderPlus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.tabs.files.new_folder", defaultMessage: "New folder", description: "Files tab: button that opens the prompt to create a new folder, and the title of that prompt dialog; keep it short" })}</Button>
           <Button
             variant="secondary"
             size="sm"
             onPress={() => uploadInputRef.current?.click()}
-            isDisabled={!allow("upload",canControl) || filesStarting || uploadRunning}
+            isDisabled={!folderAccess("upload", canControl) || filesStarting || uploadRunning}
           >
             <Upload className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.tabs.files.upload", defaultMessage: "Upload", description: "Files tab: button that uploads a file to the current folder; shows a spinner while the upload runs; keep it short" })}</Button>
           <input
@@ -480,7 +484,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         <div className="flex flex-wrap items-center gap-2">
           <span>{intl.formatMessage({ id: "web.routes.tabs.files.selected_count", defaultMessage: "{count} selected", description: "Number of checked file paths." }, { count: checked.length })}</span>
           <Button size="sm" isDisabled={!selectedRoots.every(e=>allowSelection("archiveDownload",e,true)) || archiveMutation.isPending} onPress={() => archiveMutation.mutate(undefined)}>{intl.formatMessage({ id: "web.routes.tabs.files.download_zip", defaultMessage: "Download ZIP", description: "Download the selected paths as one ZIP archive." })}</Button>
-          <Button size="sm" isDisabled={!allow("create",canControl) || !selectedRoots.every(e=>allowSelection("archiveCreate",e,canControl)) || archiveMutation.isPending} onPress={() => setZipOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
+          <Button size="sm" isDisabled={!folderAccess("create", canControl) || !selectedRoots.every(e=>allowSelection("archiveCreate",e,canControl)) || archiveMutation.isPending} onPress={() => setZipOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
           <Button size="sm" variant="danger" isDisabled={!selectedRoots.every(e=>allowSelection("delete",e,canControl)) || deleteMutation.isPending} onPress={() => setConfirmDelete(selectedRoots)}>{intl.formatMessage({ id: "web.routes.tabs.files.delete_selected", defaultMessage: "Delete selected", description: "Delete all selected files and folders." })}</Button>
         </div>
       )}
