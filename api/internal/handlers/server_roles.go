@@ -92,7 +92,7 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 		}
 		var servers []access.Server
 		partial := false
-		if body.Operation == "edit" {
+		if body.Operation == "edit" || body.Operation == "retire" {
 			rt := access.RuntimeFrom(ctx)
 			if rt != nil {
 				servers, partial = policyInventory(ctx, rt, "")
@@ -154,9 +154,12 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 
 type roleImpact struct {
 	db.ServerRoleImpact
-	Targets []policyTarget `json:"targets"`
-	Future  bool           `json:"future"`
-	Partial bool           `json:"partial"`
+	Targets           []policyTarget `json:"targets"`
+	Future            bool           `json:"future"`
+	Partial           bool           `json:"partial"`
+	DirectAssignments int            `json:"directAssignments"`
+	CoveredServers    scopeCount     `json:"coveredServers"`
+	CoveredAssignees  scopeCount     `json:"coveredAssignees"`
 }
 
 func roleDecisionImpact(ctx context.Context, q db.Reader, impact db.ServerRoleImpact, servers []access.Server, partial bool) (roleImpact, error) {
@@ -164,18 +167,29 @@ func roleDecisionImpact(ctx context.Context, q db.Reader, impact db.ServerRoleIm
 	var subjects []int64
 	for _, ref := range impact.References {
 		out.Future = out.Future || ref.ScopeRole != ""
+		if ref.ScopeRole == "" && ref.UserID > 0 {
+			out.DirectAssignments++
+		}
 		if ref.UserID > 0 {
 			subjects = append(subjects, ref.UserID)
 		}
 	}
 	slices.Sort(subjects)
 	subjects = slices.Compact(subjects)
+	coveredServers := make(map[[3]string]bool)
+	coveredAssignees := make(map[int64]bool)
 	for _, server := range servers {
 		for _, id := range subjects {
 			before, err := access.LoadIn(ctx, q, id, server.Target)
 			if err != nil {
 				return out, err
 			}
+			if impact.Before == nil || !before.HasServerRole(impact.Before.ID) {
+				continue
+			}
+			targetID := server.Target
+			coveredServers[[3]string{targetID.RegistrationUID, targetID.NamespaceUID, targetID.UID}] = true
+			coveredAssignees[id] = true
 			after, err := access.PreviewRole(ctx, q, id, server.Target, impact.After)
 			if err != nil {
 				return out, err
@@ -186,6 +200,9 @@ func roleDecisionImpact(ctx context.Context, q db.Reader, impact db.ServerRoleIm
 			}
 		}
 	}
+	incomplete := partial && len(subjects) > 0
+	out.CoveredServers = observed(len(coveredServers), incomplete)
+	out.CoveredAssignees = observed(len(coveredAssignees), incomplete)
 	return out, nil
 }
 

@@ -1,14 +1,27 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
-import { makeBackup, makeServer } from "@/test/factories";
+import { makeBackup as backupFixture, makeServer as serverFixture } from "@/test/factories";
 import { RestoreDialog } from "./RestoreDialog";
 
+function makeServer(input: Parameters<typeof serverFixture>[0]) {
+  const server = serverFixture(input);
+  return {...server, metadata: {uid: server.metadata.name + "-uid", ...server.metadata}};
+}
+
+function makeBackup(input: Parameters<typeof backupFixture>[0]) {
+  const backup = backupFixture(input);
+  return {...backup, metadata: {namespace: "gameplane-games", uid: backup.metadata.name + "-uid", ...backup.metadata}};
+}
+
 describe("RestoreDialog", () => {
+  beforeEach(() => {
+    server.use(http.post("/servers/:name/access/preview", () => HttpResponse.json([{status: "permitted"}])));
+  });
   it("does not render when backup is null", () => {
     renderWithQuery(<RestoreDialog permissions={["*"]} backup={null} onClose={() => {}} />);
     expect(screen.queryByText(/Restore backup/i)).not.toBeInTheDocument();
@@ -54,6 +67,7 @@ describe("RestoreDialog", () => {
     const buttons = screen.getAllByRole("button");
     const restoreBtn = buttons.find((b) => /Restore$/.test(b.textContent ?? ""));
     if (!restoreBtn) throw new Error("Restore button not found");
+    await waitFor(() => expect(restoreBtn).toBeEnabled());
     await userEvent.click(restoreBtn);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
@@ -85,7 +99,7 @@ describe("RestoreDialog", () => {
     const input = screen.getByPlaceholderText(/my-restored-server/i) as HTMLInputElement;
     await waitFor(() => expect(input.value).toBe("alpha-restored"));
     const btn = screen.getByRole("button", { name: /restore to new server/i });
-    expect(btn).toBeEnabled();
+    await waitFor(() => expect(btn).toBeEnabled());
     await userEvent.click(btn);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(postedName).toBe("alpha-restored");
@@ -120,7 +134,7 @@ describe("RestoreDialog", () => {
 
   it("surfaces error when restore POST fails", async () => {
     server.use(
-      http.get("/servers", () => HttpResponse.json({ items: [] })),
+      http.get("/servers", () => HttpResponse.json({items: [makeServer({metadata: {name: "alpha"}})]})),
       http.post("/restores", () => HttpResponse.text("boom", { status: 500 })),
     );
     renderWithQuery(
@@ -134,6 +148,7 @@ describe("RestoreDialog", () => {
     const buttons = screen.getAllByRole("button");
     const restoreBtn = buttons.find((b) => /Restore$/.test(b.textContent ?? ""));
     if (!restoreBtn) throw new Error("Restore button not found");
+    await waitFor(() => expect(restoreBtn).toBeEnabled());
     await userEvent.click(restoreBtn);
     await waitFor(() => expect(screen.getByText(/boom/)).toBeInTheDocument());
   });
@@ -195,6 +210,7 @@ describe("RestoreDialog", () => {
       />,
     );
     const restoreBtn = await screen.findByRole("button", { name: /Restore$/ });
+    await waitFor(() => expect(restoreBtn).toBeEnabled());
     await userEvent.click(restoreBtn);
     expect(restoreBtn).toBeDisabled();
   });

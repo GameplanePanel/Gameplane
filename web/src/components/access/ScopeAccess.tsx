@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
-import { api } from "@/lib/api";
+import { api, APIError } from "@/lib/api";
 import { can, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { DecisionChanges, type Change } from "./DecisionChanges";
 import { CredentialImpact, type IssuanceEffect } from "./CredentialImpact";
 import { ScopeCoverageTotals, type ScopeCounts } from "./ScopeCoverageTotals";
+import type { Grant } from "@/lib/serverAccess";
+import { GrantList } from "./GrantEditor";
 
 interface Scope {
   cluster: string;
@@ -21,7 +23,7 @@ interface ScopeRole {
   scope?: Scope;
   selections?: Record<string, string[]>;
   permissions: string[];
-  serverRoles: { id: string; templateIdentity?: string }[];
+  serverRoles: { id: string; templateIdentity?: string; grants?: Grant[] }[];
 }
 interface Binding {
   userId: number;
@@ -77,6 +79,13 @@ interface BindingImpact extends ScopeCoverage {
   preview: string;
 }
 type Operation = "create" | "edit" | "delete";
+
+function ScopeError({error}:{error:Error}) {
+  const intl=useOptionalIntl();
+  return <p role="alert" className="text-danger">{error instanceof APIError && error.args?.scopeInventory==="unknown"
+    ? intl.formatMessage({id:"web.access.scope_counts.unverified",defaultMessage:"Current server counts are unknown. The workload identity must be verified before this change can be confirmed.",description:"The selected workload API is unreachable, so the panel cannot issue a confirmation for this scope."})
+    : error.message}</p>;
+}
 
 function Coverage({ impact }: { impact: ScopeCoverage }) {
   const intl = useOptionalIntl();
@@ -163,6 +172,12 @@ function RoleDetails({ role }: { role?: ScopeRole }) {
           ?.map((r) => [r.id, r.templateIdentity].filter(Boolean).join(" / "))
           .join(", ") || intl.formatMessage(m.none)})}
       </p>
+      {role.serverRoles?.map(r => !!r.grants?.length && (
+        <details key={r.id} className="text-xs">
+          <summary>{intl.formatMessage(m.labelDetail, {label: r.id, detail: intl.formatMessage(m.actionsCount, {count: r.grants.length})})}</summary>
+          <GrantList grants={r.grants} />
+        </details>
+      ))}
     </div>
   );
 }
@@ -439,9 +454,7 @@ function ScopePanel({
         <p>{intl.formatMessage(m.denied)}</p>
       )}
       {(bindings.error || roles.error || options.error) && (
-        <p role="alert">
-          {(bindings.error ?? roles.error ?? options.error)?.message}
-        </p>
+        <ScopeError error={(bindings.error ?? roles.error ?? options.error)!}/>
       )}
     </div>
   );
@@ -814,11 +827,7 @@ export function EditorFooter({
   const intl = useOptionalIntl();
   return (
     <>
-      {error && (
-        <p role="alert" className="text-danger">
-          {error.message}
-        </p>
-      )}
+      {error && <ScopeError error={error}/>}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" isDisabled={busy} onPress={onCancel}>
           {intl.formatMessage(m.cancel)}

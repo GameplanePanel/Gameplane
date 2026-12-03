@@ -564,6 +564,10 @@ A workload role can grant infrastructure duties and name any number of server ro
 
 The versioned fleet catalog defines 124 keys. Its 25 historical keys retain their recorded effects at the granted target, subject to credential limits, prerequisite views and Blocks. Later features can register additional keys. [Fleet permission catalog](../specs/039-per-server-access/contracts/fleet-permissions.md)
 
+`GET /access/roles` returns the canonical actions and the panel's individually published GameTemplate permissions. A live role may include several published permissions for the same action. Its stored selections identify the trusted template, permission ID and reviewed definition. The role editor can remove an obsolete selection after withdrawal. A fresh assignment of that definition requires a current publication.
+
+Scope-role and binding confirmations use the compact token returned by their respective previews. It expires after 15 minutes and is consumed by a successful write. A new server can inherit under the reviewed future rule. A replacement UID, changed authority or changed effect on a reviewed server requires a fresh preview. For named server requests, the dashboard sends the reviewed UID in `X-Gameplane-Server-UID`. A visible replacement returns HTTP 409. A hidden target returns HTTP 404.
+
 **Network captures**
 
 The API resolves the actual server or node capture backend before authorizing the request. Each backend has independent read, enable, disable, start, stop, download and delete duties. Each mutation requires the matching backend's metadata view. Node diagnostic opt-in and opt-out also require the existing cluster-wide administrative guard. `captures:manage` retains its historical effects. Feature gates, UID checks, retention and synchronous audit apply to every permitted request.

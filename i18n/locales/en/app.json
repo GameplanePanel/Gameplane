@@ -1919,10 +1919,6 @@
     "defaultMessage": "Required views",
     "description": "Views that an action requires"
   },
-  "web.access.raw_console_effect": {
-    "defaultMessage": "Raw console commands can change game settings and moderate players when the game accepts those commands.",
-    "description": "Access review notice when a role grants raw console input"
-  },
   "web.access.preview": {
     "defaultMessage": "Preview impact",
     "description": "Request the server's current before and after access projection"
@@ -1934,6 +1930,10 @@
   "web.access.profile_name": {
     "defaultMessage": "Display name",
     "description": "Contact name in an ordinary account profile"
+  },
+  "web.access.raw_console_effect": {
+    "defaultMessage": "Raw console commands can change game settings and moderate players when the game accepts those commands.",
+    "description": "Access review notice when a role grants raw console input"
   },
   "web.access.rebind": {
     "defaultMessage": "Rebind",
@@ -2007,6 +2007,18 @@
     "defaultMessage": "Review target",
     "description": "Open the exact subject and workload of a removed assignment"
   },
+  "web.access.role_count.direct": {
+    "defaultMessage": "Direct assignments",
+    "description": "Exact number of stored assignments of this server role to people on specific servers."
+  },
+  "web.access.role_count.people": {
+    "defaultMessage": "People covered by this role",
+    "description": "Distinct people with a verified direct or inherited assignment on a current server."
+  },
+  "web.access.role_count.servers": {
+    "defaultMessage": "Servers covered by this role",
+    "description": "Distinct current servers with a verified direct or inherited assignment."
+  },
   "web.access.role_id": {
     "defaultMessage": "Role ID",
     "description": "Permanent identifier for a role"
@@ -2027,9 +2039,17 @@
     "defaultMessage": "Save profile",
     "description": "Save the selected person's ordinary contact fields"
   },
+  "web.access.scope_counts.after": {
+    "defaultMessage": "Coverage after the change",
+    "description": "Projected matches under the proposed inherited role selection."
+  },
   "web.access.scope_counts.all_games": {
     "defaultMessage": "All future servers in this scope inherit this role.",
     "description": "The selected server role has no game restriction."
+  },
+  "web.access.scope_counts.before": {
+    "defaultMessage": "Coverage before the change",
+    "description": "Current matches under the previous inherited role selection."
   },
   "web.access.scope_counts.future_match": {
     "defaultMessage": "Future servers inherit this role only when their effective template matches {template}.",
@@ -2066,6 +2086,10 @@
   "web.access.scope_counts.unknown": {
     "defaultMessage": "Unknown",
     "description": "Current server count cannot be verified."
+  },
+  "web.access.scope_counts.unverified": {
+    "defaultMessage": "Current server counts are unknown. The workload identity must be verified before this change can be confirmed.",
+    "description": "The selected workload API is unreachable, so the panel cannot issue a confirmation for this scope."
   },
   "web.access.scope_roles": {
     "defaultMessage": "Role definitions",

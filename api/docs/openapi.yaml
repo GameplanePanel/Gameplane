@@ -208,6 +208,16 @@ components:
         action: { type: "string" }
         selector: { "$ref": "#/components/schemas/AccessSelector" }
         operation: { "$ref": "#/components/schemas/ServerOperation" }
+    DecisionSource:
+      type: "object"
+      properties:
+        kind: { type: "string" }
+        id: { type: "string" }
+        role: { type: "string" }
+        scope: { type: "string" }
+        template: { type: "string", description: "Trusted template identity for a published permission." }
+        permission: { type: "string", description: "Stable local permission ID." }
+        definition: { type: "string", description: "Reviewed meaning of the selected permission." }
     AccessDecision:
       type: "object"
       required: ["request","status"]
@@ -221,10 +231,10 @@ components:
           items: { type: "string" }
         grants:
           type: "array"
-          items: { type: "object", additionalProperties: true }
+          items: { "$ref": "#/components/schemas/DecisionSource" }
         blocks:
           type: "array"
-          items: { type: "object", additionalProperties: true }
+          items: { "$ref": "#/components/schemas/DecisionSource" }
         needed:
           type: "array"
           items: { "$ref": "#/components/schemas/AccessDecision" }

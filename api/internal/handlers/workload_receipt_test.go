@@ -6,10 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
 func TestScopeReceiptExpiresAndBindsActorAndProposal(t *testing.T) {
-	store := newTestStore(t)
+	scopeReceiptLifecycle(t, newTestStore(t))
+}
+
+func scopeReceiptLifecycle(t *testing.T, store *db.Store) {
+	t.Helper()
 	ctx := t.Context()
 	admin := bindingTestAdmin(t, store)
 	other := seedUser(t, store, "different-reviewer", "viewer", "")

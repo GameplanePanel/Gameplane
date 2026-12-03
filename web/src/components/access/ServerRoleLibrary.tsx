@@ -8,6 +8,7 @@ import {
   permanentRoles,
   type Grant,
   type RoleChange,
+  type RoleCoverageCount,
   type RoleOperation,
   type ServerAction,
   type ServerRole,
@@ -145,6 +146,11 @@ function RoleForm({
     },
   });
   const current = preview.data?.impact;
+  const countText = (value: RoleCoverageCount) => value.state === "unknown" || value.count === undefined
+    ? intl.formatMessage({id:"web.access.scope_counts.unknown", defaultMessage:"Unknown", description:"Current server count cannot be verified."})
+    : value.state === "partial"
+      ? intl.formatMessage({id:"web.access.scope_counts.partial", defaultMessage:"At least {count, number}", description:"Only authorized matching servers that were verified are counted."},{count:value.count})
+      : intl.formatNumber(value.count);
   return (
     <Card className="space-y-4 p-5">
       <h2 className="text-lg font-semibold">
@@ -190,6 +196,16 @@ function RoleForm({
               </section>
             ))}
           </div>
+          {current.directAssignments !== undefined && current.coveredServers && current.coveredAssignees && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
+              <dt>{intl.formatMessage({id:"web.access.role_count.direct",defaultMessage:"Direct assignments",description:"Exact number of stored assignments of this server role to people on specific servers."})}</dt>
+              <dd>{intl.formatNumber(current.directAssignments)}</dd>
+              <dt>{intl.formatMessage({id:"web.access.role_count.servers",defaultMessage:"Servers covered by this role",description:"Distinct current servers with a verified direct or inherited assignment."})}</dt>
+              <dd>{countText(current.coveredServers)}</dd>
+              <dt>{intl.formatMessage({id:"web.access.role_count.people",defaultMessage:"People covered by this role",description:"Distinct people with a verified direct or inherited assignment on a current server."})}</dt>
+              <dd>{countText(current.coveredAssignees)}</dd>
+            </dl>
+          )}
           <h3 className="font-semibold">{intl.formatMessage(m.references)}</h3>
           <ul>
             {current.references?.map((r, i) => (

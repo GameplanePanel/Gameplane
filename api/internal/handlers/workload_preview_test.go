@@ -9,13 +9,16 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -24,7 +27,11 @@ import (
 // Exercise shared and template-only inheritance through both scope editors.
 // A second cluster uses the same namespace and must never appear in coverage.
 func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
-	store := newTestStore(t)
+	scopePreviewCases(t, newTestStore(t))
+}
+
+func scopePreviewCases(t *testing.T, store *db.Store) {
+	t.Helper()
 	reg := bindingTestRegistry()
 	home, _ := reg.Get("local")
 	remote, _ := reg.Get("remote")
@@ -110,6 +117,22 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 		return p
 	}
 	p := preview()
+	unreachable := true
+	remote.Typed.(*kubefake.Clientset).PrependReactor("get", "namespaces", func(_ ktesting.Action) (bool, runtime.Object, error) {
+		if unreachable {
+			return true, nil, apierrors.NewServiceUnavailable("private transport detail")
+		}
+		return false, nil, nil
+	})
+	unverified := rawBindingRequest(t, router, "POST", path+"/preview", body)
+	var unavailable struct {
+		Counts  struct{ Servers scopeCount }
+		Preview string
+	}
+	if unverified.Code != 503 || json.Unmarshal(unverified.Body.Bytes(), &unavailable) != nil || unavailable.Counts.Servers.State != "unknown" || unavailable.Counts.Servers.Count != nil || unavailable.Preview != "" || strings.Contains(unverified.Body.String(), "private transport detail") {
+		t.Fatalf("unverified workload: %d %s", unverified.Code, unverified.Body)
+	}
+	unreachable = false
 	offline := true
 	remote.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(_ ktesting.Action) (bool, runtime.Object, error) {
 		if offline {
@@ -155,16 +178,22 @@ func TestScopePreviewMatchesCurrentAndFutureWorkloads(t *testing.T) {
 		}
 	}
 	body.Preview = p.Preview
-	worlds:=remote.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
-	changeTemplate:=func(name string){
+	worlds := remote.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	changeTemplate := func(name string) {
 		t.Helper()
-		obj,err:=worlds.Get(t.Context(),"b",metav1.GetOptions{})
-		if err!=nil{t.Fatal(err)}
-		obj.Object["spec"]=map[string]any{"templateRef":map[string]any{"name":name}}
-		if _,err=worlds.Update(t.Context(),obj,metav1.UpdateOptions{});err!=nil{t.Fatal(err)}
+		obj, err := worlds.Get(t.Context(), "b", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": name}}
+		if _, err = worlds.Update(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	changeTemplate("cs2")
-	if res:=rawBindingRequest(t,router,"POST",path,body);res.Code!=409{t.Fatalf("changed effective template accepted: %d %s",res.Code,res.Body)}
+	if res := rawBindingRequest(t, router, "POST", path, body); res.Code != 409 {
+		t.Fatalf("changed effective template accepted: %d %s", res.Code, res.Body)
+	}
 	changeTemplate("valheim")
 	var active int
 	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM user_role_bindings WHERE user_id=? AND binding_kind='workload'", person).Scan(&active); err != nil || active != 0 {

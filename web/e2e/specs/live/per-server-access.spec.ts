@@ -111,20 +111,21 @@ test.describe("per-server access on a live panel", () => {
       expect((await context.request.get(location(production.name), { headers: { Accept: "application/json" } })).status()).toBe(404);
 
       await page.goto(detail(survival.name, survival.uid));
-      const restart = page.getByRole("button", { name: "Restart", exact: true });
+      const powerHeader = (name: string) => page.locator("header").filter({ has: page.getByRole("heading", { name, exact: true }) });
+      const restart = powerHeader(survival.name).getByRole("button", { name: "Restart", exact: true });
       await expect(restart).toBeEnabled({ timeout: 90_000 });
-      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+      await expect(powerHeader(survival.name).getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
       const restarted = page.waitForResponse(r => new URL(r.url()).pathname === "/servers/" + survival.name + ":restart");
       await restart.click();
       expect((await restarted).status()).toBe(202);
 
       await page.goto(detail(staging.name, staging.uid));
-      await expect(page.getByRole("button", { name: "Restart", exact: true })).toBeDisabled();
+      await expect(powerHeader(staging.name).getByRole("button", { name: "Restart", exact: true })).toBeDisabled();
       await page.getByRole("tab", { name: "Settings", exact: true }).click();
       const input = page.getByLabel("Hostname", { exact: true });
       const value = staging.name + ".example.test";
       await expect(input).toBeEditable();
-      await expect(page.getByLabel("Expose", { exact: true })).toHaveCount(0);
+      await expect(page.getByLabel(/^expose$/i)).toHaveCount(0);
       await input.fill(value);
       const saved = page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname === "/servers/" + staging.name + "/settings/networking");
       await page.getByRole("button", {name: "Save changes", exact: true}).click();

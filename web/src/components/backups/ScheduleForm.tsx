@@ -86,7 +86,7 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
   const editField = (id: string) => !existing || hasServerAction(access, id, write);
   const save = useMutation({
     mutationFn: () => {
-      if (!existing) return Schedules.create(createSpec, ns);
+      if (!existing) return Schedules.create(createSpec, ns, resourceTarget.name === serverName ? resourceTarget.uid : undefined);
       return Schedules.patchSpec(existing.metadata.name, current => {
         try {
           if (existing.metadata.uid !== current.metadata.uid || current.spec.serverRef.name !== serverName ||

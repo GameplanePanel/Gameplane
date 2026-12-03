@@ -37,7 +37,11 @@ export interface RoleReference {
   server?: string;
   serverUid?: string;
 }
+export interface RoleCoverageCount {state:"exact"|"partial"|"unknown"; count?:number}
 export interface RoleImpact {
+  directAssignments?: number;
+  coveredServers?: RoleCoverageCount;
+  coveredAssignees?: RoleCoverageCount;
   before: ServerRole | null;
   after: ServerRole | null;
   references: RoleReference[] | null;

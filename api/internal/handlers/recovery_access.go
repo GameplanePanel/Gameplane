@@ -140,6 +140,13 @@ func preserveScheduleInputs(obj, live *unstructured.Unstructured) {
 	}
 }
 
+// A scoped dashboard submission carries the identities selected in its preview.
+// A changed target or backup requires a fresh selection before any write.
+func recoveryIdentityMatches(r *http.Request, header, uid string) bool {
+	values := r.Header.Values(header)
+	return len(values) == 0 || (uid != "" && len(values) == 1 && values[0] == uid)
+}
+
 // admitRecovery checks every effect before writing a child and rebuilds its pins from live reads.
 func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unstructured.Unstructured) bool {
 	ctx := r.Context()
@@ -191,7 +198,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		request = recoveryOp("PUT", "/"+kind+"/{name}")
 	}
 	next, err := rt.RecoveryBinding(ctx, u.ID, cl, ns, target, "")
-	if err != nil {
+	if err != nil || (live == nil && !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", next.Server.Target.UID)) {
 		return false
 	}
 	if live != nil && target == old.Server.Target.Name && next.Server.Target.UID != old.Server.Target.UID {
@@ -275,7 +282,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		return false
 	}
 	backup, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Get(ctx, backupName, metav1.GetOptions{})
-	if err != nil || backup.GetUID() == "" || backup.GetDeletionTimestamp() != nil || strAt(backup, "status", "phase") != "Succeeded" {
+	if err != nil || backup.GetUID() == "" || backup.GetDeletionTimestamp() != nil || strAt(backup, "status", "phase") != "Succeeded" || !recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", string(backup.GetUID())) {
 		return false
 	}
 	src, err := rt.ChildBinding(ctx, actor, cl, ns, "backups", backup)
@@ -285,7 +292,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 	stampRecovery(obj, access.RecoveryBackupUID, string(backup.GetUID()))
 	stampRecovery(obj, access.RecoverySourceUID, src.Server.Target.UID)
 	if strAt(backup, "spec", "strategy") == "volume-snapshot" {
-		if !copySettingsVisible(ctx, src, src.Server.Object, true) {
+		if !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", src.Server.Target.UID) || !copySettingsVisible(ctx, src, src.Server.Object, true) {
 			return false
 		}
 		_, err := k.GetServer(ctx, ns, target)
@@ -340,7 +347,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		return false
 	}
 	dst, err := rt.RecoveryBinding(ctx, actor, cl, ns, target, "")
-	if err != nil || !recoveryAllowed(ctx, dst, "restores.applyExisting", recoveryOp("POST", "/restores"), nil) {
+	if err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", dst.Server.Target.UID) || !recoveryAllowed(ctx, dst, "restores.applyExisting", recoveryOp("POST", "/restores"), nil) {
 		return false
 	}
 	stampRecovery(obj, access.RecoveryServerUID, dst.Server.Target.UID)

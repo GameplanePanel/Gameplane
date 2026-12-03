@@ -79,3 +79,25 @@ it("allows a different UID-bound confirmer to review an existing staged archive"
   await user.click(button);
   await waitFor(()=>expect(apply).toHaveBeenCalledWith(expect.objectContaining({uid:"restore-uid",generation:2,dropTopFolder:expect.any(Boolean)})));
 });
+
+it("creates a backup in the selected authorized destination from the server tab",async()=>{
+  const user=userEvent.setup(), posted=vi.fn();
+  server.use(
+    ...["backups","schedules","restores"].map(path=>http.get("/"+path,()=>HttpResponse.json({items:[]}))),
+    http.get("/servers/alpha/access/recovery-options",()=>HttpResponse.json(["daily","archive"])),
+    http.post("/servers/alpha/access/preview",async({request})=>{
+      const {requests}=await request.json() as {requests:ActionRequest[]};
+      return HttpResponse.json(requests.map(r=>({status:r.action==="backups.create" && (r.value as {spec:{repoRef:{name:string}}})?.spec.repoRef.name==="archive" ? "permitted":"denied"})));
+    }),
+    http.post("/backups",async({request})=>{posted(request.headers.get("X-Gameplane-Server-UID"),await request.json());return HttpResponse.json({});}),
+  );
+  renderTab();
+  const select=await screen.findByRole("combobox",{name:"Destination"});
+  const create=screen.getByRole("button",{name:"Back up now"});
+  expect(create).toBeDisabled();
+  await user.selectOptions(select,"daily");expect(create).toBeDisabled();
+  await user.selectOptions(select,"archive");
+  await waitFor(()=>expect(create).toBeEnabled());
+  await user.click(create);
+  await waitFor(()=>expect(posted).toHaveBeenCalledWith("alpha-uid",expect.objectContaining({spec:{serverRef:{name:"alpha"},repoRef:{name:"archive",key:"repo"}}})));
+});

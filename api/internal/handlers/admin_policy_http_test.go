@@ -216,10 +216,48 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	call(first, reader, "GET", "/servers/survival", nil, 200)
 	preview(role, edit)
 	call(first, admin, "PUT", role, edit, 200)
+	// The same reader has one direct assignment and one inherited assignment.
+	// Retirement keeps the current role effective on both servers.
+	seedRole(t, store, "retire-coverage")
+	for _, statement := range []string{
+		"INSERT INTO workload_role_scopes(role_name,cluster,namespace,registration_uid,namespace_uid) VALUES ('retire-coverage','local',?,'cluster','ns')",
+		"INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES ('retire-coverage','match-observer')",
+		"INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?,'retire-coverage','local',?,'workload','cluster','ns')",
+	} {
+		var args []any
+		switch strings.Count(statement, "?") {
+		case 1:
+			args = []any{ns}
+		case 2:
+			args = []any{reader.id, ns}
+		}
+		if _, err := store.DB.ExecContext(ctx, statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	retire := map[string]any{"operation": "retire"}
-	preview(role, retire)
+	var coverage struct{ Impact roleImpact }
+	raw := preview(role, retire)
+	if err := json.Unmarshal([]byte(raw), &coverage); err != nil {
+		t.Fatal(err)
+	}
+	impact := coverage.Impact
+	if impact.DirectAssignments != 1 || impact.CoveredServers.Count == nil || *impact.CoveredServers.Count != 2 ||
+		impact.CoveredAssignees.Count == nil || *impact.CoveredAssignees.Count != 1 || !impact.Future || len(impact.Targets) != 0 {
+		t.Fatalf("retirement coverage: %s", raw)
+	}
+	for _, incomplete := range []bool{true, false} {
+		absent, err := roleDecisionImpact(ctx, store.DB, impact.ServerRoleImpact, nil, incomplete)
+		if err != nil || absent.DirectAssignments != 1 || incomplete && (absent.CoveredServers.State != "unknown" || absent.CoveredServers.Count != nil) ||
+			!incomplete && (absent.CoveredServers.State != "exact" || absent.CoveredServers.Count == nil || *absent.CoveredServers.Count != 0) {
+			t.Fatalf("incomplete=%t impact=%+v err=%v", incomplete, absent, err)
+		}
+	}
 	call(first, admin, "PUT", role, retire, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM roles WHERE name='retire-coverage'"); err != nil {
+		t.Fatal(err)
+	}
 	call(first, admin, "POST", role+"/preview", map[string]string{"operation": "delete"}, 409)
 	call(first, admin, "POST", "/servers/staging/access/members/preview", invite, 400)
 	remove := map[string]any{"operation": "remove", "userId": reader.id}

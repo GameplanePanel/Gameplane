@@ -100,18 +100,19 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
     },
   });
 
-  // Multi-destination picking is handled on the dashboard's Backups page;
-  // here we only act when there's exactly one configured destination.
-  const lone = destinations.length === 1 ? destinations[0] : null;
+  const [destinationChoice, setDestinationChoice] = useState("");
+  const scopedDestinations = access?.availableActions !== undefined && hasServerAction(access, "backups.create");
+  const chosenDestination = destinations.length === 1 ? destinations[0]
+    : scopedDestinations ? destinations.find(d => d.name === destinationChoice) : undefined;
 
   const createNow = useMutation({
-    mutationFn: () =>
+    mutationFn: (destinationName: string) =>
       Backups.create(
         {
           serverRef: { name },
-          repoRef: { name: lone!.name, key: "repo" },
+          repoRef: { name: destinationName, key: "repo" },
         },
-        ns,
+        ns, resourceTarget.uid,
       ),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "backups", ns) }), qc.invalidateQueries({ queryKey: ["fleet"] })]),
   });
@@ -119,7 +120,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   const backupNowHint =
     destinationsLoaded && destinations.length === 0
       ? intl.formatMessage({ id: "web.routes.tabs.backups.backup_now_hint_no_destination", defaultMessage: "No backup destination configured. See this server’s Settings → Scheduled backups.", description: "Backups tab: directs the user to the server settings section with the destination management link" })
-      : destinations.length > 1
+      : destinations.length > 1 && !scopedDestinations
         ? intl.formatMessage({ id: "web.routes.tabs.backups.backup_now_hint_many_destinations", defaultMessage: "Multiple destinations configured — use the Backups page to pick one.", description: "Backups tab: hint under the Back up now button when several backup destinations exist; points to the dashboard Backups page to choose one" })
         : undefined;
 
@@ -130,9 +131,9 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   const requests: Record<string, ActionRequest> = {
     upload: {...httpAction("restores.upload", "POST /restores:upload"), resource: {name, uid: resourceTarget.uid ?? ""}},
   };
-  if (lone) requests.create = {...httpAction("backups.create", "POST /backups"), value: {
+  if (chosenDestination) requests.create = {...httpAction("backups.create", "POST /backups"), value: {
     apiVersion: "gameplane.local/v1alpha1", kind: "Backup", metadata: {generateName: name + "-manual-"},
-    spec: {serverRef: {name}, repoRef: {name: lone.name, key: "repo"}},
+    spec: {serverRef: {name}, repoRef: {name: chosenDestination.name, key: "repo"}},
   }};
   for (const schedule of serverSchedules) {
     const m = schedule.metadata;
@@ -153,7 +154,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
   }
   const allowed = useServerActionDecisions(resourceTarget, requests);
   const canUpload = allowed("upload", canUploadBackups(permissions));
-  const backupNowDisabled = !lone || createNow.isPending || !allowed("create", resourceCan(permissions, "backups:write"));
+  const backupNowDisabled = !chosenDestination || createNow.isPending || !allowed("create", resourceCan(permissions, "backups:write"));
   const toggleSchedule = useMutation({
     mutationFn: (s: BackupSchedule) => resourceClient.Schedules.patchSpec(s.metadata.name, current => {
       if (current.metadata.uid !== s.metadata.uid || current.spec.suspend !== s.spec.suspend) throw new APIError(409, intl.formatMessage({id:"web.components.backups.schedule_form.changed",defaultMessage:"This schedule changed. Reopen it to edit the latest version.",description:"Schedule editor: conflict while saving a changed or replaced schedule"}));
@@ -335,10 +336,16 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
               (react-aria's Button strips a bare `title` prop) so the
               button's accessible name stays its visible text. */}
           <div className="flex items-center gap-2">
+            {scopedDestinations && destinations.length > 1 && <select className="rounded border border-border bg-surface p-1 text-sm"
+              aria-label={intl.formatMessage({ id: "web.routes.backups.destination", defaultMessage: "Destination", description: "Backups: accessible name of the backup destination dropdown in the back-up-now dialog" })}
+              value={chosenDestination?.name ?? ""} onChange={e => setDestinationChoice(e.target.value)}>
+              <option value="">{intl.formatMessage({ id: "web.routes.backups.select_a_destination", defaultMessage: "Select a destination…", description: "Backups: grey placeholder of the destination dropdown in the back-up-now dialog, asking the user to pick a backup destination" })}</option>
+              {destinations.map(d => <option key={d.name} value={d.name}>{d.name}</option>)}
+            </select>}
             <span title={backupNowHint}>
               <Button
                 size="sm"
-                onPress={() => createNow.mutate()}
+                onPress={() => chosenDestination && createNow.mutate(chosenDestination.name)}
                 isDisabled={backupNowDisabled}
               >
                 {createNow.isPending

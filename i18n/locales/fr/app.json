@@ -1423,6 +1423,18 @@
     "defaultMessage": "Examiner la cible",
     "description": "Open the exact subject and workload of a removed assignment"
   },
+  "web.access.role_count.direct": {
+    "defaultMessage": "Affectations directes",
+    "description": "Exact number of stored assignments of this server role to people on specific servers."
+  },
+  "web.access.role_count.people": {
+    "defaultMessage": "Personnes couvertes par ce rôle",
+    "description": "Distinct people with a verified direct or inherited assignment on a current server."
+  },
+  "web.access.role_count.servers": {
+    "defaultMessage": "Serveurs couverts par ce rôle",
+    "description": "Distinct current servers with a verified direct or inherited assignment."
+  },
   "web.access.role_id": {
     "defaultMessage": "ID du rôle",
     "description": "Permanent identifier for a role"
@@ -1443,9 +1455,17 @@
     "defaultMessage": "Enregistrer le profil",
     "description": "Save the selected person's ordinary contact fields"
   },
+  "web.access.scope_counts.after": {
+    "defaultMessage": "Couverture après la modification",
+    "description": "Projected matches under the proposed inherited role selection."
+  },
   "web.access.scope_counts.all_games": {
     "defaultMessage": "Tous les futurs serveurs de ce périmètre héritent de ce rôle.",
     "description": "The selected server role has no game restriction."
+  },
+  "web.access.scope_counts.before": {
+    "defaultMessage": "Couverture avant la modification",
+    "description": "Current matches under the previous inherited role selection."
   },
   "web.access.scope_counts.future_match": {
     "defaultMessage": "Les futurs serveurs héritent de ce rôle uniquement si leur modèle effectif correspond à {template}.",
@@ -1482,6 +1502,10 @@
   "web.access.scope_counts.unknown": {
     "defaultMessage": "Inconnu",
     "description": "Current server count cannot be verified."
+  },
+  "web.access.scope_counts.unverified": {
+    "defaultMessage": "Le nombre actuel de serveurs est inconnu. L’identité du périmètre de travail doit être vérifiée avant de confirmer cette modification.",
+    "description": "The selected workload API is unreachable, so the panel cannot issue a confirmation for this scope."
   },
   "web.access.scope_roles": {
     "defaultMessage": "Définitions des rôles",

@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -50,6 +51,7 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 	})
 	r.Use(rbac.MiddlewareWithServerAccess(rt, rbac.NewFileAccess(reg, reg)))
 	MountServerSettings(r, reg, nil)
+	MountResources(r, reg, store)
 	assign := func(actions ...string) {
 		t.Helper()
 		grants := []sa.Grant{{Action: "server.view"}}
@@ -76,6 +78,46 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 	if stale := do(t, r, "GET", path+"recovery-options"+query+"&expectedUid=replaced", nil); stale.Code != 404 {
 		t.Fatal(stale.Code)
 	}
+	// The current write must still match the server and archive reviewed by the browser.
+	write := func(kind, name string, spec map[string]any, serverUID, backupUID string, want int) {
+		t.Helper()
+		resources := map[string]string{"Backup": "backups", "BackupSchedule": "schedules", "Restore": "restores"}
+		obj := map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": kind, "metadata": map[string]string{"name": name}, "spec": spec}
+		body, err := json.Marshal(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/"+resources[kind]+query, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Gameplane-Server-UID", serverUID)
+		if backupUID != "" {
+			req.Header.Set("X-Gameplane-Backup-UID", backupUID)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d %s", kind, name, rec.Code, rec.Body)
+		}
+	}
+	repo := map[string]any{"serverRef": map[string]any{"name": "survival"}, "repoRef": map[string]any{"name": "available", "key": "repo"}}
+	write("Backup", "current-backup", repo, "previous-server", "", 403)
+	write("Backup", "current-backup", repo, "server-uid", "", 201)
+	assign("backups.view", "backups.create", "schedules.view", "schedules.create")
+	repo["schedule"] = "0 1 * * *"
+	write("BackupSchedule", "current-schedule", repo, "previous-server", "", 403)
+	write("BackupSchedule", "current-schedule", repo, "server-uid", "", 201)
+	archive := fleetObject("Backup", ns, "archive", "archive-uid")
+	archive.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "survival"}}
+	archive.Object["status"] = map[string]any{"phase": "Succeeded"}
+	archive.SetAnnotations(map[string]string{access.RecoveryServerUID: "server-uid"})
+	if _, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Create(ctx, archive, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	assign("backups.view", "restores.view", "restores.applyExisting")
+	restore := map[string]any{"backupRef": map[string]any{"name": "archive"}, "serverRef": map[string]any{"name": "survival"}}
+	write("Restore", "current-restore", restore, "server-uid", "previous-archive", 403)
+	write("Restore", "current-restore", restore, "previous-server", "archive-uid", 403)
+	write("Restore", "current-restore", restore, "server-uid", "archive-uid", 201)
 	assign("backups.view")
 	if denied := do(t, r, "GET", path+"recovery-options"+query+"&expectedUid=server-uid", nil); denied.Code != 200 || strings.TrimSpace(denied.Body.String()) != "[]" {
 		t.Fatal(denied.Code, denied.Body.String())

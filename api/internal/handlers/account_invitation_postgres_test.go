@@ -14,6 +14,16 @@ import (
 )
 
 func TestPostgresAtomicInvitation(t *testing.T) {
+	atomicInvitationCases(t, newPostgresHandlerStore(t))
+}
+
+func TestPostgresWorkloadScopePreview(t *testing.T) {
+	t.Run("mixed scope and visibility", func(t *testing.T) { scopePreviewCases(t, newPostgresHandlerStore(t)) })
+	t.Run("receipt lifecycle", func(t *testing.T) { scopeReceiptLifecycle(t, newPostgresHandlerStore(t)) })
+}
+
+func newPostgresHandlerStore(t *testing.T) *db.Store {
+	t.Helper()
 	dsn := os.Getenv("GAMEPLANE_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("GAMEPLANE_TEST_POSTGRES_DSN not set")
@@ -27,7 +37,7 @@ func TestPostgresAtomicInvitation(t *testing.T) {
 	if _, err = rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)
 	}
-	schema := "gp_invitation_" + hex.EncodeToString(suffix[:])
+	schema := "gp_handlers_" + hex.EncodeToString(suffix[:])
 	if _, err = admin.DB.ExecContext(t.Context(), "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
@@ -53,5 +63,5 @@ func TestPostgresAtomicInvitation(t *testing.T) {
 	if err = store.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	atomicInvitationCases(t, store)
+	return store
 }

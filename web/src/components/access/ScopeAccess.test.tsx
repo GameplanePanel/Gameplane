@@ -47,6 +47,18 @@ function fixtures(keys = scopeKeys) {
   );
 }
 
+it("reports an unavailable workload identity without a count or a usable confirmation",async()=>{
+  fixtures();
+  server.use(http.post("/users/39/bindings/preview",()=>HttpResponse.json({status:503,detail:"Unavailable",args:{scopeInventory:"unknown"},counts:{servers:{state:"unknown"}}},{status:503,headers:{"Content-Type":"application/problem+json"}})));
+  renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games"/>);
+  const user=userEvent.setup();
+  await user.click(await screen.findByRole("button",{name:"Rebind"}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Current server counts are unknown/);
+  expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
+  expect(screen.queryByText(/0 visible servers affected/)).toBeNull();
+});
+
 it.each(["create", "edit", "delete"] as const)("reviews the affected assignments and exact scope for a role %s", async (operation) => {
   fixtures();
   const user = userEvent.setup();

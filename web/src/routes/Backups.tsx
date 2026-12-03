@@ -292,7 +292,7 @@ function BackupNowDialog({ onClose }: { onClose: () => void }) {
       return createResourceClient(selectedServer.fleetTarget).Backups.create({
         serverRef: { name: selectedServer.metadata.name },
         repoRef: { name: selectedDestination.name, key: "repo" },
-      }, selectedServer.fleetTarget.namespace);
+      }, selectedServer.fleetTarget.namespace, selectedServer.metadata.uid);
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["fleet", "backups"] });

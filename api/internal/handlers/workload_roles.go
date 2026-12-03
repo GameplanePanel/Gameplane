@@ -50,7 +50,7 @@ func (h *userHandler) dutyTarget(req *http.Request, key string) (scope.WorkloadI
 	if !ok {
 		return scope.WorkloadIdentity{}, errScopeChanged
 	}
-	return resolver.ResolveWorkloadScope(req.Context(), cluster, namespace)
+	return resolveReviewedScope(req.Context(), resolver, cluster, namespace)
 }
 
 func (h *userHandler) listScopeRoles(w http.ResponseWriter, req *http.Request) {

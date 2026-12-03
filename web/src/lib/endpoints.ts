@@ -162,6 +162,13 @@ function envelope<K extends string, S>(
   };
 }
 
+function recoveryHeaders(serverUid?: string, backupUid?: string) {
+  const headers: Record<string,string> = {};
+  if (serverUid) headers["X-Gameplane-Server-UID"] = serverUid;
+  if (backupUid) headers["X-Gameplane-Backup-UID"] = backupUid;
+  return headers;
+}
+
 export interface BackupCreate {
   serverRef: { name: string };
   repoRef?: { name: string; key: string };
@@ -1019,10 +1026,10 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   const Backups = {
     list: (ns?: string, cluster?: string, signal?: AbortSignal) => api<List<Backup>>(withNS("/backups", ns), { cluster, signal }),
     get: (name: string, ns?: string) => api<Backup>(withNS(`/backups/${name}`, ns)),
-    create: (opts: BackupCreate, ns?: string) => {
+    create: (opts: BackupCreate, ns?: string, serverUid?: string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? `${spec.serverRef.name}-manual-` };
-      return api<Backup>(withNS("/backups", ns), { method: "POST", body: envelope("Backup", ident, spec) });
+      return api<Backup>(withNS("/backups", ns), { method: "POST", headers: recoveryHeaders(serverUid), body: envelope("Backup", ident, spec) });
     },
     remove: (name: string, ns?: string) =>
       api<void>(withNS(`/backups/${name}`, ns), { method: "DELETE" }),
@@ -1030,11 +1037,12 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
 
   const Schedules = {
     list: (ns?: string) => api<List<BackupSchedule>>(withNS("/schedules", ns)),
-    create: (opts: ScheduleCreate, ns?: string) => {
+    create: (opts: ScheduleCreate, ns?: string, serverUid?: string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? `${spec.serverRef.name}-sched-` };
       return api<BackupSchedule>(withNS("/schedules", ns), {
         method: "POST",
+        headers: recoveryHeaders(serverUid),
         body: envelope("BackupSchedule", ident, spec),
       });
     },
@@ -1056,10 +1064,10 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   const Restores = {
     list: (ns?: string) => api<List<Restore>>(withNS("/restores", ns)),
     get: (name: string, ns?: string, signal?: AbortSignal) => api<Restore>(withNS(`/restores/${name}`, ns), { signal }),
-    create: (opts: RestoreCreate, ns?: string) => {
+    create: (opts: RestoreCreate, ns?: string, serverUid?: string, backupUid?: string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? "restore-" };
-      return api<Restore>(withNS("/restores", ns), { method: "POST", body: envelope("Restore", ident, spec) });
+      return api<Restore>(withNS("/restores", ns), { method: "POST", headers: recoveryHeaders(serverUid, backupUid), body: envelope("Restore", ident, spec) });
     },
     remove: (name: string, ns?: string) =>
       api<void>(withNS(`/restores/${encodeURIComponent(name)}`, ns), { method: "DELETE" }),

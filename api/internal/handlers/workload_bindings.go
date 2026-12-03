@@ -156,7 +156,7 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, errScopeChanged)
 		return
 	}
-	scopeID, err := resolver.ResolveWorkloadScope(req.Context(), body.Cluster, body.Namespace)
+	scopeID, err := resolveReviewedScope(req.Context(), resolver, body.Cluster, body.Namespace)
 	if err != nil {
 		workloadError(w, req, err)
 		return
@@ -233,10 +233,6 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 	audit.Attribute(req.Context(), scopeID, "bindings:"+body.Operation, body.RoleName)
 	if err := db.ResolveReview(req.Context(), tx, body.ReviewID, actor.ID, "assigned"); err != nil {
 		writeAccessError(w, req, err)
-		return
-	}
-	if _, err := tx.ExecContext(req.Context(), "DELETE FROM sessions WHERE user_id=?", subject); err != nil {
-		workloadError(w, req, err)
 		return
 	}
 	status := http.StatusCreated

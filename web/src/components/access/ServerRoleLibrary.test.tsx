@@ -90,7 +90,7 @@ it("distinguishes permanent and template-managed roles while previewing retireme
     http.get("/access/roles",()=>HttpResponse.json({roles:[base,{...observer,retired},referee],actions:[{id:"server.view"}]})),
     http.post("/access/roles/observer/preview",async({request})=>{
       expect(await request.json()).toEqual({operation:"retire"});
-      return HttpResponse.json({preview:"rev-2",impact:{before:observer,after:{...observer,retired:true},references:[{scopeRole:"game-lead",cluster:"west",namespace:"games",userId:21}],future:true,partial:true,targets:[{cluster:"west",namespace:"games",server:"match",uid:"match-uid",userId:21,decisions:[{before:{request:{action:"server.view"},status:"permitted"},after:{request:{action:"server.view"},status:"permitted",grants:[{kind:"direct",id:"independent"}]}}]}]}});
+      return HttpResponse.json({preview:"rev-2",impact:{directAssignments:5,coveredServers:{state:"partial",count:3},coveredAssignees:{state:"unknown"},before:observer,after:{...observer,retired:true},references:[{scopeRole:"game-lead",cluster:"west",namespace:"games",userId:21}],future:true,partial:true,targets:[{cluster:"west",namespace:"games",server:"match",uid:"match-uid",userId:21,decisions:[{before:{request:{action:"server.view"},status:"permitted"},after:{request:{action:"server.view"},status:"permitted",grants:[{kind:"direct",id:"independent"}]}}]}]}});
     }),
     http.put("/access/roles/observer",async({request})=>{save(await request.json());retired=true;return HttpResponse.json({});}),
   );
@@ -104,6 +104,9 @@ it("distinguishes permanent and template-managed roles while previewing retireme
   await user.click(screen.getByRole("button",{name:"Retire"}));
   await user.click(screen.getByRole("button",{name:"Preview impact"}));
   expect(await screen.findByText(/game-lead.*west.*games/)).toBeInTheDocument();
+  expect(screen.getByText("Direct assignments").nextElementSibling).toHaveTextContent("5");
+  expect(screen.getByText("Servers covered by this role").nextElementSibling).toHaveTextContent("At least 3");
+  expect(screen.getByText("People covered by this role").nextElementSibling).toHaveTextContent("Unknown");
   expect(screen.getByText(/direct.*independent/)).toBeInTheDocument();
   expect(screen.getByText(/matching future servers/)).toBeInTheDocument();
   expect(screen.getByText("Some workload scopes are unavailable.")).toBeInTheDocument();

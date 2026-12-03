@@ -90,6 +90,11 @@ type Snapshot struct {
 	approved     map[string]approved
 }
 
+// HasServerRole checks both direct and inherited assignments against the live target.
+func (s Snapshot) HasServerRole(id string) bool {
+	return s.enabled && s.roles[id]
+}
+
 // The status vocabulary is identical for enforcement and preview.
 const (
 	Permitted   = "permitted"

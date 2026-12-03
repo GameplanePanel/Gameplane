@@ -44,7 +44,7 @@ func reviewedScope(inventory scopeInventory, impact scopeImpact) (scopeReceipt, 
 // inherits according to the reviewed rule. A name that now denotes a new UID
 // or whose effective decision changed requires another review.
 func (current scopeReceipt) covers(previous scopeReceipt) bool {
-	if !previous.Partial && current.Partial {
+	if previous.Partial != current.Partial {
 		return false
 	}
 	for name, old := range previous.Namespaces {

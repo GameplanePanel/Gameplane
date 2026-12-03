@@ -276,6 +276,8 @@ func canConveyServerRole(available []inheritedRole, want inheritedRole) bool {
 
 func workloadError(w http.ResponseWriter, req *http.Request, err error) {
 	switch {
+	case errors.Is(err, errWorkloadUnreachable):
+		writeUnreachableScope(w, req)
 	case errors.Is(err, errScopeDenied), errors.Is(err, db.ErrPendingAccessReview):
 		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 	case errors.Is(err, errScopeChanged):

@@ -1021,6 +1021,14 @@ jobs:
                      printf "G-19 uncovered blocks (startLine.col,endLine.col):%s\n", missed }' \
             api/coverage/merged.out
           (cd api && go tool cover -func=coverage/merged.out | grep -F 'internal/handlers/secrets_managed.go')
+      - name: retain API coverage on failure
+        if: failure() && matrix.module == 'api' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-coverage-amd64
+          path: api/coverage/*.out
+          if-no-files-found: ignore
+          retention-days: 7
 
   web:
     name: web
@@ -1857,7 +1865,7 @@ jobs:
         run: |
           go test -tags postgres -count=1 ./internal/db/... ./internal/controlplane/... ./cmd
           go test -tags postgres -v -count=1 ./internal/db -run '^Test(SQLite|Postgres)AccessCutover$'
-          go test -tags postgres -v -count=1 ./internal/handlers -run '^TestPostgresAtomicInvitation$'
+          go test -tags postgres -v -count=1 ./internal/handlers -run '^TestPostgres(AtomicInvitation|WorkloadScopePreview)$'
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on

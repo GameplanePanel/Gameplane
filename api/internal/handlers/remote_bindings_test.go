@@ -71,26 +71,36 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 	r, store, sessions, id := remoteBindingFixture(t)
 	createRemoteRole(t, r, "cluster-reader", []string{"cluster:read", "servers:read"})
 	path := "/users/" + strconv.FormatInt(id, 10) + "/bindings"
-	if _, _, err := sessions.Create(t.Context(), id); err != nil {
+	token, _, err := sessions.Create(t.Context(), id)
+	if err != nil {
 		t.Fatal(err)
 	}
+	reg := clusterTestRegistry(fakeKubeClient())
+	reg.Set("remote", inventoryClient("remote-node", "v1.31.2", "7Gi"))
+	readRouter := chi.NewRouter()
+	readRouter.Use(sessions.Authenticate)
+	readRouter.Use(rbac.Middleware(reg))
+	MountCluster(readRouter, reg, store, "test", false, "")
+	readInventory := func(want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster?cluster=remote", nil)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		reply := httptest.NewRecorder()
+		readRouter.ServeHTTP(reply, req)
+		if reply.Code != want {
+			t.Fatalf("existing session inventory status=%d want=%d body=%s", reply.Code, want, reply.Body)
+		}
+	}
+	readInventory(http.StatusForbidden)
 	rr := remoteBindingRequest(t, r, http.MethodPost, path, addBindingReq{RoleName: "cluster-reader", Namespace: "*", Cluster: "remote"})
-	if rr.Code != http.StatusCreated || sessionCount(t, store, id) != 0 {
+	if rr.Code != http.StatusCreated || sessionCount(t, store, id) != 1 {
 		t.Fatalf("grant: status=%d body=%s", rr.Code, rr.Body)
 	}
 	u := loadedBindingUser(t, sessions, id)
 	if !u.Can("cluster:read", true, "remote", "") || !u.Can("servers:read", true, "remote", "gameplane-games") || u.Can("cluster:read", true, "other", "") || u.Can("users:manage", false, "", "") {
 		t.Fatal("scoped grant did not resolve to the intended remote permissions")
 	}
-	// The supported API grant must be sufficient for the actual inventory route.
-	reg := clusterTestRegistry(fakeKubeClient())
-	reg.Set("remote", inventoryClient("remote-node", "v1.31.2", "7Gi"))
-	readRouter := chi.NewRouter()
-	readRouter.Use(rbac.Middleware(reg))
-	MountCluster(readRouter, reg, store, "test", false, "")
-	if got := inventoryRequest(t, readRouter, u, http.MethodGet, "/cluster?cluster=remote"); got.Code != http.StatusOK {
-		t.Fatalf("granted inventory: status=%d body=%s", got.Code, got.Body)
-	}
+	readInventory(http.StatusOK)
 	rr = remoteBindingRequest(t, r, http.MethodGet, path, nil)
 	var bindings []bindingDTO
 	if err := json.Unmarshal(rr.Body.Bytes(), &bindings); err != nil {
@@ -109,20 +119,15 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 			t.Fatalf("primary removal: status=%d", rr.Code)
 		}
 	}
-	if _, _, err := sessions.Create(t.Context(), id); err != nil {
-		t.Fatal(err)
-	}
 	rr = remoteBindingRequest(t, r, http.MethodDelete, path+"/cluster-reader/*?cluster=remote", nil)
-	if rr.Code != http.StatusNoContent || sessionCount(t, store, id) != 0 {
+	if rr.Code != http.StatusNoContent || sessionCount(t, store, id) != 1 {
 		t.Fatalf("revoke: status=%d body=%s", rr.Code, rr.Body)
 	}
 	u = loadedBindingUser(t, sessions, id)
 	if u.Can("cluster:read", true, "remote", "") || !u.Can("cluster:read", true, "local", "") {
 		t.Fatal("revocation changed the wrong cluster")
 	}
-	if got := inventoryRequest(t, readRouter, u, http.MethodGet, "/cluster?cluster=remote"); got.Code != http.StatusForbidden {
-		t.Fatalf("revoked inventory status=%d", got.Code)
-	}
+	readInventory(http.StatusForbidden)
 	var primary string
 	if err := store.DB.QueryRowContext(t.Context(), `SELECT role FROM users WHERE id = ?`, id).Scan(&primary); err != nil || primary != "viewer" {
 		t.Fatalf("primary=%s err=%v", primary, err)

@@ -32,6 +32,16 @@ export interface ScopeCounts {
 }
 
 const descriptors = defineMessages({
+  before: {
+    id: "web.access.scope_counts.before",
+    defaultMessage: "Coverage before the change",
+    description: "Current matches under the previous inherited role selection.",
+  },
+  after: {
+    id: "web.access.scope_counts.after",
+    defaultMessage: "Coverage after the change",
+    description: "Projected matches under the proposed inherited role selection.",
+  },
   servers: {
     id: "web.access.scope_counts.servers",
     defaultMessage: "Servers in the reviewed scope",
@@ -115,7 +125,7 @@ export function ScopeCoverageTotals({ counts }: { counts: ScopeCounts }) {
         const summary = counts[side];
         return (
           <div key={side} className="space-y-1 border-l border-border pl-3">
-            <h4 className="font-semibold">{intl.formatMessage(accessMessages[side])}</h4>
+            <h4 className="font-semibold">{intl.formatMessage(labels[side])}</h4>
             <p>{line(intl.formatMessage(labels.matched), summary.matches)}</p>
             {byTemplate(summary.templates)}
             {summary.roles.length === 0 && <p>{intl.formatMessage(labels.noRoles)}</p>}

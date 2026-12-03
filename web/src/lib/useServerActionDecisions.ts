@@ -33,9 +33,9 @@ export async function readServerActionDecisions(
   return permitted;
 }
 
-export function useServerActionDecisions(target: ResourceTarget, requests: Record<string, ActionRequest>) {
+export function useServerActionDecisions(target: ResourceTarget, requests: Record<string, ActionRequest>, verifyExplicitTarget = false) {
   const access = useResourceAccess();
-  const modern = access?.availableActions !== undefined;
+  const modern = verifyExplicitTarget || access?.availableActions !== undefined;
   const query = useQuery({
     queryKey: [...resourceKey(target, "decisions"), requests, access?.availableActions],
     enabled: modern && !!target.uid && !!target.namespace && Object.keys(requests).length > 0,
