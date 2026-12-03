@@ -357,7 +357,34 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
               {[b.baseRole,b.permissions.join(", ")].join(" · ")}
             </p>
           ))}
-          {c.baseRoleRecommendations?.map((b) => (
+          {Object.entries(p.declared ?? {}).map(([base, permissions]) => (
+            <div key={base}>
+              {intl.formatMessage(m.labelDetail, {label:<strong>{base}</strong>,detail:permissions.join(", ")})}
+              <Button size="sm" variant="outline" onPress={() => choose({ operation: "withdraw-declared", base })}>
+                {intl.formatMessage({
+                  id: "web.access.withdraw_declared",
+                  defaultMessage: "Withdraw approved addition",
+                  description: "Preview withdrawing only this base role's declared template permissions",
+                })}
+              </Button>
+            </div>
+          ))}
+          {Object.entries(p.activatedRecommendations ?? {}).map(([base, permissions]) => (
+            <div key={base}>
+              {intl.formatMessage(m.labelDetail, {label:<strong>{base}</strong>,detail:permissions.join(", ")})}
+              <Button size="sm" variant="outline" onPress={() => choose({ operation: "withdraw-recommendation", base })}>
+                {intl.formatMessage({
+                  id: "web.access.withdraw_recommendation",
+                  defaultMessage: "Withdraw active recommendation",
+                  description: "Preview withdrawing the currently activated recommendation for this base role",
+                })}
+              </Button>
+            </div>
+          ))}
+          {c.baseRoleRecommendations?.filter((b) => {
+            const active = p.activatedRecommendations?.[b.baseRole];
+            return !active || active.length !== b.permissions.length || b.permissions.some((id) => !active.includes(id));
+          }).map((b) => (
             <div key={b.baseRole}>
               {intl.formatMessage(m.labelDetail, {label:<strong>{b.baseRole}</strong>,detail:b.permissions.join(", ")})}
               <Button
@@ -365,14 +392,16 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
                 variant="outline"
                 onPress={() =>
                   choose({
-                    operation: p.activatedRecommendations?.[b.baseRole]
-                      ? "withdraw-recommendation"
-                      : "activate-recommendation",
+                    operation: "activate-recommendation",
                     base: b.baseRole,
                   })
                 }
               >
-                {intl.formatMessage(m.preview)}
+                {intl.formatMessage({
+                  id: "web.access.review_recommendation",
+                  defaultMessage: "Review proposed recommendation",
+                  description: "Preview activation of the template's proposed permissions for this base role",
+                })}
               </Button>
             </div>
           ))}

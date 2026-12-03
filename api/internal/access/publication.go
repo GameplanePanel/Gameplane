@@ -210,6 +210,11 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 			return p, db.ErrAccessChange
 		}
 		delete(p.Recommendations, change.Base)
+	case "withdraw-declared":
+		if _, ok := p.Declared[change.Base]; !ok {
+			return p, db.ErrAccessChange
+		}
+		delete(p.Declared, change.Base)
 	case "withdraw":
 		clear(p.Permissions)
 		clear(p.Declared)

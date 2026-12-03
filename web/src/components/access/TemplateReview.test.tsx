@@ -65,3 +65,35 @@ it("previews changes for verified aliases and distinguishes matching servers fro
   await waitFor(()=>expect(save).toHaveBeenLastCalledWith({operation:"approve",preview:"review-2"}));
   expect(await screen.findByText("Match referee")).toBeInTheDocument();
 });
+
+it.each([
+  ["Withdraw approved addition", "withdraw-declared", "administrator"],
+  ["Withdraw active recommendation", "withdraw-recommendation", "operator"],
+  ["Review proposed recommendation", "activate-recommendation", "power-user"],
+])("previews and confirms only the selected source for %s", async (label, operation, base) => {
+  const user = userEvent.setup(), preview = vi.fn(), save = vi.fn();
+  const active = { ...policy, declared: {administrator: ["competitive"]}, activatedRecommendations: {operator: ["old-selection"]} };
+  server.use(
+    http.get(path, () => HttpResponse.json({candidate, policy: active})),
+    http.post(path + "/preview", async ({request}) => {
+      preview(await request.json());
+      return HttpResponse.json({preview: "checked-source", before: active, after: policy, targets: [], partial: false, future: true});
+    }),
+    http.put(path, async ({request}) => {
+      save(await request.json());
+      return new HttpResponse(null, {status: 204});
+    }),
+  );
+  renderWithQuery(<TemplateReview />);
+  await user.type(screen.getByRole("textbox", {name: "Cluster"}), "eu");
+  await user.type(screen.getByRole("textbox", {name: "Template identity"}), "cs2-league");
+  await user.click(screen.getByRole("button", {name: "Open proposal"}));
+  await user.click(await screen.findByRole("button", {name: label}));
+  await screen.findByRole("button", {name: "Confirm change"});
+  expect(preview).toHaveBeenCalledWith({operation, base});
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", {name: "Cancel"}));
+  await user.click(await screen.findByRole("button", {name: label}));
+  await user.click(await screen.findByRole("button", {name: "Confirm change"}));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({operation, base, preview: "checked-source"}));
+});

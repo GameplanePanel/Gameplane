@@ -2003,6 +2003,10 @@
     "defaultMessage": "Review assignments",
     "description": "Expand or collapse the outstanding access decisions"
   },
+  "web.access.review_recommendation": {
+    "defaultMessage": "Review proposed recommendation",
+    "description": "Preview activation of the template's proposed permissions for this base role"
+  },
   "web.access.review_target": {
     "defaultMessage": "Review target",
     "description": "Open the exact subject and workload of a removed assignment"
@@ -2174,6 +2178,14 @@
   "web.access.verified_installations": {
     "defaultMessage": "Verified installations",
     "description": "Installed template aliases whose origins match this proposal"
+  },
+  "web.access.withdraw_declared": {
+    "defaultMessage": "Withdraw approved addition",
+    "description": "Preview withdrawing only this base role's declared template permissions"
+  },
+  "web.access.withdraw_recommendation": {
+    "defaultMessage": "Withdraw active recommendation",
+    "description": "Preview withdrawing the currently activated recommendation for this base role"
   },
   "web.admin_settings.language.default_hint": {
     "defaultMessage": "Used when someone has not chosen a language and none of their browser's languages are available. Notification sinks set to Instance default use it too.",

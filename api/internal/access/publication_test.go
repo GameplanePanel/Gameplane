@@ -147,6 +147,19 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 	compare(alias, propose("withdraw-recommendation", "", "power-user"), request("pause"), Denied)
 	f.binding(alias, "tournament", alias.Namespace, alias.NamespaceUID, role)
 	save(propose("activate-recommendation", "", "power-user"))
+	// Withdrawing the declared addition removes just that base's source.
+	compare(first, propose("withdraw-declared", "", "administrator"), request("pause"), Denied)
+	if f.snap(inherited).Decide(request("pause"), gates).Status == Permitted ||
+		f.snap(alias).Decide(request("pause"), gates).Status != Permitted ||
+		f.snap(explicit).Decide(request("pause"), gates).Status != Permitted ||
+		len(p.Recommendations["power-user"]) != 2 || len(p.Roles) != 1 {
+		t.Fatal("withdrawal changed an independent recommendation, optional role or explicit permission")
+	}
+	if _, err := p.Propose(c, PublicationChange{Operation: "withdraw-declared", Base: "administrator"}, epoch); !errors.Is(err, db.ErrAccessChange) {
+		t.Fatal("accepted withdrawal of an absent contribution", err)
+	}
+	compare(first, propose("approve", "", ""), request("pause"), Permitted)
+	c.BaseRoleRecommendations = nil
 	compare(alias, propose("withdraw-recommendation", "", "power-user"), request("pause"), Permitted)
 	if f.snap(alias).Decide(request("resume"), gates).Status != Permitted {
 		t.Fatal("named role did not supply its independent grant")

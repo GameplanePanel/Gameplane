@@ -311,6 +311,19 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	if err != nil || len(otherPanel.Permissions) != 0 || len(otherPanel.Declared) != 0 {
 		t.Fatal("independent panel reused this panel's approval", err)
 	}
+	source := map[string]string{"operation": "withdraw-declared", "base": sa.Operator}
+	call(authorToken, authorCSRF, "POST", path+"/preview", source, 403, nil)
+	call(adminToken, adminCSRF, "POST", path+"/preview", source, 200, &preview)
+	if preview.AffectedServerCount != 2 {
+		t.Fatalf("declared source withdrawal omitted a matching installation: %+v", preview)
+	}
+	source["preview"] = preview.Preview
+	call(adminToken, adminCSRF, "PUT", path, source, 204, nil)
+	var remaining struct{ Policy access.Publication }
+	call(adminToken, adminCSRF, "GET", alias, nil, 200, &remaining)
+	if len(remaining.Policy.Declared) != 0 || len(remaining.Policy.Permissions) != 2 {
+		t.Fatalf("source withdrawal altered separately published permissions: %+v", remaining.Policy)
+	}
 	withdraw := map[string]string{"operation": "withdraw"}
 	call(adminToken, adminCSRF, "POST", "/access/templates/renamed-release/preview?cluster=away", withdraw, 200, &preview)
 	withdraw["preview"] = preview.Preview
