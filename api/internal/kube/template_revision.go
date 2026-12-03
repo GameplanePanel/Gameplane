@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // EffectiveTemplateRevisionAnnotation records the template admitted by the
@@ -72,6 +74,15 @@ func (c *Client) EffectiveGameTemplate(ctx context.Context, gs *unstructured.Uns
 	}
 	if tmpl.GetName() != name {
 		return nil, fmt.Errorf("template snapshot name does not match server")
+	}
+	// These values are written by the operator into this immutable, UID-bound
+	// snapshot. Never fill missing historical provenance from a reused name.
+	tmpl.SetUID(types.UID(cm.Data["access-template-uid"]))
+	if moduleUID := cm.Data["access-module-uid"]; moduleUID != "" {
+		controller := true
+		tmpl.SetOwnerReferences([]metav1.OwnerReference{{Kind: "Module", APIVersion: "gameplane.local/v1alpha1",
+			Name: name, UID: types.UID(moduleUID), Controller: &controller}})
+		tmpl.SetAnnotations(map[string]string{provenance.ProofAnnotation: cm.Data["access-proof"]})
 	}
 	return &tmpl, nil
 }

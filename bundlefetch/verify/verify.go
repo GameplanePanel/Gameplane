@@ -9,7 +9,9 @@ package verify
 import (
 	"context"
 	"crypto"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,8 +48,18 @@ func (Nop) Verify(context.Context, string, string) error { return nil }
 // mkOpts rebuilds CheckOpts per call so the request context flows into the
 // registry client.
 type cosignVerifier struct {
-	mkOpts   func(ctx context.Context) *cosign.CheckOpts
-	insecure bool
+	mkOpts    func(ctx context.Context) *cosign.CheckOpts
+	insecure  bool
+	publisher string
+}
+
+// Publisher returns the identity enforced by this verifier. Its caller must
+// first verify the selected artifact digest successfully.
+func Publisher(verifier Verifier) string {
+	if cv, ok := verifier.(*cosignVerifier); ok {
+		return cv.publisher
+	}
+	return ""
 }
 
 func (cv *cosignVerifier) Verify(ctx context.Context, ref, digest string) error {
@@ -119,7 +131,16 @@ func newKeyed(ctx context.Context, pubPEM []byte, auth authn.Authenticator, inse
 		}
 		return co
 	}
-	return &cosignVerifier{mkOpts: mk, insecure: insecure}, nil
+	pub, err := ver.PublicKey()
+	if err != nil {
+		return nil, fmt.Errorf("read verification public key: %w", err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return nil, fmt.Errorf("encode verification public key: %w", err)
+	}
+	digest := sha256.Sum256(der)
+	return &cosignVerifier{mkOpts: mk, insecure: insecure, publisher: "spki-sha256:" + hex.EncodeToString(digest[:])}, nil
 }
 
 // tufRootEnv is the variable the deprecated sigstore/pkg/tuf client read to
@@ -221,7 +242,9 @@ func newKeyless(ctx context.Context, issuer, identity string, auth authn.Authent
 		co.Identities = []cosign.Identity{{Issuer: issuer, Subject: identity}}
 		return co
 	}
-	return &cosignVerifier{mkOpts: mk, insecure: insecure}, nil
+	// NUL separates issuer and certificate subject without URL normalization.
+	digest := sha256.Sum256([]byte(issuer + "\x00" + identity))
+	return &cosignVerifier{mkOpts: mk, insecure: insecure, publisher: "fulcio-sha256:" + hex.EncodeToString(digest[:])}, nil
 }
 
 // NewKeyed returns the Verifier for a keyed policy: pubPEM is a PEM-encoded

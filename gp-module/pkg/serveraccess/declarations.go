@@ -1,0 +1,122 @@
+package serveraccess
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// PermissionDefinition records what a primary administrator actually reviews.
+// Meaning covers the live target, prerequisites, implementation and effects.
+type PermissionDefinition struct {
+	ID         string         `json:"id"`
+	Action     string         `json:"action"`
+	Selector   Selector       `json:"selector,omitzero"`
+	Definition string         `json:"definition"`
+	Meaning    map[string]any `json:"meaning"`
+}
+
+// BaseContribution names only the explicitly selected base.
+type BaseContribution struct {
+	BaseRole    string   `json:"baseRole"`
+	Permissions []string `json:"permissions"`
+}
+
+// DeclaredRole is an optional assignable bundle local to a template.
+type DeclaredRole struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"displayName"`
+	Permissions []string `json:"permissions"`
+}
+
+// Candidate contains the effective declarations of one installed template.
+// Building it is read-only. Publication and activation are separate decisions.
+type Candidate struct {
+	Identity                string                 `json:"identity"`
+	Permissions             []PermissionDefinition `json:"permissions"`
+	BaseRoleAdditions       []BaseContribution     `json:"baseRoleAdditions"`
+	BaseRoleRecommendations []BaseContribution     `json:"baseRoleRecommendations"`
+	Roles                   []DeclaredRole         `json:"roles"`
+}
+
+// TemplateRoleID qualifies a declaration by verified origin and kind.
+func TemplateRoleID(identity, localID string) string {
+	sum := sha256.Sum256([]byte(identity + "\x00role\x00" + localID))
+	return "template-" + hex.EncodeToString(sum[:])
+}
+
+// TemplateCandidate binds a structurally validated declaration to the runtime
+// inputs of this target. A version, installation name or display label alone
+// cannot qualify a permission.
+func TemplateCandidate(identity string, spec map[string]any, image, dataRoot string) (Candidate, error) {
+	c := Candidate{Identity: identity}
+	if spec["serverAccess"] == nil || identity == "" {
+		return c, nil
+	}
+	raw, err := json.Marshal(spec["serverAccess"])
+	if err != nil {
+		return c, fmt.Errorf("encode declarations: %w", err)
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return c, fmt.Errorf("decode declarations: %w", err)
+	}
+	c.Identity = identity
+	for i := range c.Permissions {
+		p := &c.Permissions[i]
+		a, known := Lookup(p.Action)
+		if !known {
+			return c, fmt.Errorf("unknown template action %s", p.Action)
+		}
+		if err := ValidateLocalSelector(p.Action, p.Selector); err != nil {
+			return c, err
+		}
+		meaning := map[string]any{"action": a.ID, "selector": p.Selector, "requires": a.Required, "check": a.Check, "viewField": a.ViewField}
+		if a.Check != "" || p.Selector != (Selector{}) {
+			meaning["game"] = spec["game"]
+			meaning["image"] = image
+			meaning["dataRoot"] = dataRoot
+			for _, k := range []string{"command", "args", "env", "consoleMode", "rcon", "security", "agent", "configFiles"} {
+				if v, ok := spec[k]; ok {
+					meaning[k] = v
+				}
+			}
+			caps, _ := spec["capabilities"].(map[string]any)
+			switch {
+			case p.Action == "actions.run":
+				meaning["implementation"] = definitionEntry(caps["actions"], "id", p.Selector.ActionID)
+			case p.Action == "metrics.view":
+				status, _ := caps["status"].(map[string]any)
+				meaning["implementation"] = definitionEntry(status["metrics"], "id", p.Selector.Field)
+			case strings.HasPrefix(p.Action, "settings.game.") || strings.HasPrefix(p.Action, "settings.environment."):
+				meaning["implementation"] = definitionEntry(spec["configSchema"], "name", p.Selector.Field)
+			case strings.HasPrefix(p.Action, "files."):
+				meaning["storage"] = spec["storage"]
+				meaning["loaders"] = caps["mods"]
+			case strings.HasPrefix(p.Action, "players.") || strings.HasPrefix(p.Action, "allowlist."):
+				meaning["implementation"] = caps["players"]
+			}
+			if impl, expected := meaning["implementation"]; expected && impl == nil {
+				return c, fmt.Errorf("missing implementation for template permission %s", p.ID)
+			}
+		}
+		data, err := json.Marshal(meaning)
+		if err != nil {
+			return c, fmt.Errorf("encode permission meaning: %w", err)
+		}
+		sum := sha256.Sum256(data)
+		p.Definition = "sha256:" + hex.EncodeToString(sum[:])
+		// Only expose the reviewed projection. In particular, environment
+		// values, rendered config files, and backing credentials participate
+		// in the hash but are never returned to a preview.
+		p.Meaning = map[string]any{"action": a.ID, "selector": p.Selector, "requires": a.Required, "check": a.Check, "viewField": a.ViewField}
+		if p.Action == "actions.run" {
+			cmd, _ := meaning["implementation"].(map[string]any)
+			p.Meaning["transport"] = cmd["transport"]
+			p.Meaning["danger"] = cmd["danger"]
+			p.Meaning["commandId"] = p.Selector.ActionID
+		}
+	}
+	return c, nil
+}

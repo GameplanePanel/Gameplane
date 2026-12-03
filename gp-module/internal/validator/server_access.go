@@ -129,6 +129,16 @@ func validateServerAccess(root *yaml.Node) []Finding {
 	return findings
 }
 
+// ValidateAccessSpec validates only declarations against the effective template.
+// The API uses the same offline checks before offering a permission set for review.
+func ValidateAccessSpec(spec map[string]any) ([]Finding, error) {
+	var n yaml.Node
+	if err := n.Encode(map[string]any{"spec": spec}); err != nil {
+		return nil, fmt.Errorf("encode effective template: %w", err)
+	}
+	return validateServerAccess(&n), nil
+}
+
 func validateLocalRefs(refs []string, perms map[string]localPermission, base string) error {
 	if len(refs) == 0 || len(refs) > 256 {
 		return fmt.Errorf("permission references cannot be empty or exceed 256 entries")

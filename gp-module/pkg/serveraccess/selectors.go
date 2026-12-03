@@ -24,8 +24,17 @@ type Selector struct {
 // Grant assigns one canonical action. An empty list on a selector-bearing
 // action selects nothing; it can never expand to every field, command or path.
 type Grant struct {
-	Action    string     `json:"action"`
-	Selectors []Selector `json:"selectors,omitempty"`
+	Action             string               `json:"action"`
+	Selectors          []Selector           `json:"selectors,omitempty"`
+	TemplatePermission *PermissionReference `json:"templatePermission,omitempty"`
+}
+
+// PermissionReference pins an explicit template permission selected by a
+// custom role or membership, including a selectorless canonical action.
+type PermissionReference struct {
+	Template   string `json:"template"`
+	ID         string `json:"id"`
+	Definition string `json:"definition"`
 }
 
 // Role is a version-independent, live server-role definition.
@@ -51,6 +60,9 @@ func ValidPath(p string) bool {
 // Qualification, protected paths and the current module's actual backing
 // fields and effects must still be verified on each use.
 func ValidateGrant(g Grant) error {
+	if ref := g.TemplatePermission; ref != nil && (ref.Template == "" || !actionName.MatchString(ref.ID) || ref.Definition == "") {
+		return fmt.Errorf("invalid template permission reference for %s", g.Action)
+	}
 	a, ok := Lookup(g.Action)
 	if !ok {
 		return fmt.Errorf("unknown server action %q", g.Action)
@@ -177,3 +189,7 @@ func fieldsFor(id string) []string {
 	}
 	return nil
 }
+
+// StaticFields returns the platform-defined selectors for a section.
+// Game- and environment-backed fields are qualified by the effective template.
+func StaticFields(id string) []string { return slices.Clone(fieldsFor(id)) }

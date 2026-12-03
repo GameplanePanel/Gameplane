@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 	"reflect"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -98,6 +99,13 @@ func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gam
 	}
 	immutable := true
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: templateSnapshotName(gs, revision), Namespace: gs.Namespace, Labels: map[string]string{templateSnapshotLabel: string(gs.UID)}}, Immutable: &immutable, Data: map[string]string{templateSnapshotKey: string(data)}}
+	// Origin is independent of the workload revision. Recording verification
+	// metadata must never roll a running game. The snapshot's data is immutable.
+	cm.Data["access-template-uid"] = string(tmpl.UID)
+	if owner := metav1.GetControllerOf(tmpl); owner != nil && owner.Kind == "Module" && owner.APIVersion == gameplanev1alpha1.GroupVersion.String() {
+		cm.Data["access-module-uid"] = string(owner.UID)
+		cm.Data["access-proof"] = tmpl.Annotations[provenance.ProofAnnotation]
+	}
 	if err := controllerutil.SetControllerReference(gs, cm, r.Scheme); err != nil {
 		return "", err
 	}
