@@ -54,13 +54,22 @@ const heartbeatStaleTTL = 60 * time.Second
 // auditor is optional: when set, saves that change spec.security write their
 // security rows (contracts/audit-events.md). A nil or absent auditor writes none.
 func MountResources(r chi.Router, reg *kube.Registry, store *db.Store, auditor ...*audit.Auditor) {
-	a := firstAuditor(auditor)
+	mountResources(r, reg, store, firstAuditor(auditor), nil)
+}
+
+// MountResourcesWithContent supplies the verified registry to generic GameServer
+// updates so persisted pack changes use the same checks as the modpack handler.
+func MountResourcesWithContent(r chi.Router, reg *kube.Registry, store *db.Store, a *audit.Auditor, catalog registrySet, credentialsNS string) {
+	mountResources(r, reg, store, a, &registryHandler{clients: reg, home: reg.Management(), controlNS: credentialsNS, reg: catalog})
+}
+
+func mountResources(r chi.Router, reg *kube.Registry, store *db.Store, a *audit.Auditor, content *registryHandler) {
 	for path, gvr := range kube.GVRs {
-		mountOne(r, reg, store, a, path, gvr)
+		mountOne(r, reg, store, a, path, gvr, content)
 	}
 }
 
-func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.Auditor, path string, gvr schema.GroupVersionResource) {
+func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.Auditor, path string, gvr schema.GroupVersionResource, content *registryHandler) {
 	r.Route("/"+path, func(r chi.Router) {
 		r.Get("/", listHandler(reg, gvr))
 		r.Post("/", createHandler(reg, gvr, auditor))
@@ -68,7 +77,7 @@ func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.
 		if path == "servers" {
 			r.Get("/{name}/template", effectiveTemplateHandler(reg))
 		}
-		r.Put("/{name}", updateHandler(reg, gvr, auditor))
+		r.Put("/{name}", updateHandler(reg, gvr, auditor, content))
 		r.Delete("/{name}", deleteHandler(reg, store, gvr))
 	})
 }
@@ -370,7 +379,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 	}
 }
 
-func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor) http.HandlerFunc {
+func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		k, ok := resolveCluster(w, req, reg)
 		if !ok {
@@ -423,7 +432,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			writeRules := restoreRedactedConfig(req.Context(), cfgRules, obj, live)
 			if bound, active := access.ServerFrom(req.Context()); active {
 				if live == nil || string(live.GetUID()) != bound.Server.Target.UID ||
-					!checkServerFieldDiff(req, bound, obj, live) {
+					!checkServerFieldDiff(req, bound, obj, live, content) {
 					http.Error(w, "server update is unavailable", http.StatusForbidden)
 					return
 				}

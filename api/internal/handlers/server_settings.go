@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -25,6 +26,7 @@ func MountServerSettings(r chi.Router, reg *kube.Registry, auditor *audit.Audito
 	r.Get("/servers/{name}/settings/{section}", h.get)
 	r.Put("/servers/{name}/settings/{section}", h.put)
 	r.Post("/servers/{name}/access/preview", h.preview)
+	r.Get("/servers/{name}/activity", serverActivity)
 }
 
 type settingsAccess struct {
@@ -243,8 +245,15 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 			return nil, true
 		case "settings.networking.edit":
 			switch rq.Selector.Field {
-			case "hostname", "expose", "sourceRanges", "addressPool", "address", "dns.publish", "dns.publicMappings", "portOverrides":
+			case "hostname", "expose", "sourceRanges", "addressPool", "address", "dns.publish", "dns.publicMappings", "portOverrides", "tunnel.enabled", "tunnel.tailscale.hostname", "tunnel.tailscale.tags", "tunnel.playit.tunnelName":
 				return nil, true
+			case "tunnel.provider", "tunnel.frp.serverAddr", "tunnel.frp.serverPort":
+				// The credential writer and the spec writer are separate endpoints.
+				// An existing credential must be removed before changing its recipient.
+				recipient := fieldPath("networking", rq.Selector.Field)
+				current, _, err := unstructured.NestedFieldCopy(b.Server.Object.Object, recipient...)
+				ref := strAt(b.Server.Object, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
+				return nil, err == nil && (ref == "" || reflect.DeepEqual(current, value))
 			}
 		case "settings.lifecycle.edit":
 			if rq.Selector.Field == "suspend" {

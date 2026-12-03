@@ -68,9 +68,9 @@ func (s Server) ValidSettingValue(section, id string, val any) bool {
 		return false
 	}
 	within := func(n int64, minKey, maxKey string) bool {
-		min, minOK, _ := unstructured.NestedInt64(field, minKey)
-		max, maxOK, _ := unstructured.NestedInt64(field, maxKey)
-		return (!minOK || n >= min) && (!maxOK || n <= max)
+		minimum, minOK, _ := unstructured.NestedInt64(field, minKey)
+		maximum, maxOK, _ := unstructured.NestedInt64(field, maxKey)
+		return (!minOK || n >= minimum) && (!maxOK || n <= maximum)
 	}
 	switch field["type"] {
 	case nil, "", "string", "password":

@@ -54,7 +54,7 @@ func (h *registryHandler) admitPack(req *http.Request, t *modTarget, id string, 
 	return packDestination{name, uid}, true
 }
 
-func (h *registryHandler) admitPackVersion(req *http.Request, t *modTarget, prov providerCfg, body *modpackInstallBody, entry map[string]any) bool {
+func (h *registryHandler) admitPackVersion(req *http.Request, prov providerCfg, body *modpackInstallBody, entry map[string]any) bool {
 	if _, bound := access.ServerFrom(req.Context()); !bound {
 		return true
 	}

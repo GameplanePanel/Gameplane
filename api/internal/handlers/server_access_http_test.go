@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -73,6 +74,7 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	}
 	r := chi.NewRouter()
 	r.Use(sessions.Authenticate)
+	r.Use(audit.Middleware(audit.New(store)))
 	r.Use(sessions.MCPTokenGuard)
 	r.Use(sessions.SFTPSessionGuard)
 	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, rbac.NewFileAccess(reg, reg)))
@@ -105,6 +107,17 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		return w.Body.String()
 	}
 	call("POST", "/servers/survival:restart", "", 202)
+	call("GET", "/servers/survival/activity", "", 403)
+	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='survival'", `[{"action":"activity.view"}]`)
+	activity := call("GET", "/servers/survival/activity", "", 200)
+	if !strings.Contains(activity, "power.restart") || !strings.Contains(activity, "alex") || strings.Contains(activity, "/servers/") {
+		t.Fatalf("redacted UID history: %s", activity)
+	}
+	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='staging'", `[{"action":"activity.view"},{"action":"server.view"}]`)
+	if data := call("GET", "/servers/staging/activity", "", 200); strings.Contains(data, "power.restart") {
+		t.Fatal("sibling activity exposed")
+	}
+	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='staging'", grants)
 	live, err := k.GetServer(ctx, ns, "survival")
 	if err != nil || live.GetAnnotations()[restartRequestedAnnotation] == "" {
 		t.Fatalf("restart not persisted: %v", err)

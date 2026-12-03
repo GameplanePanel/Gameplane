@@ -4,6 +4,7 @@ go 1.27.0
 
 require (
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
+	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
 	github.com/go-git/go-git/v5 v5.19.3
@@ -194,5 +195,9 @@ replace github.com/GameplanePanel/gameplane/bundlefetch => ../bundlefetch
 // i18n is an in-repo module (no published version); resolve it locally
 // both inside the go.work workspace and in standalone/Docker builds.
 replace github.com/GameplanePanel/gameplane/i18n => ../i18n
+
+replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
+
+replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
 
 tool sigs.k8s.io/controller-tools/cmd/controller-gen

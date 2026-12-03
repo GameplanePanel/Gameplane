@@ -32,7 +32,7 @@ let confirmed: unknown;
 
 function uploadRestoreOf(over: { phase?: NonNullable<Restore["status"]>["phase"]; status?: Restore["status"]; spec?: Partial<Restore["spec"]>; generation?: number | null } = {}): Restore {
   const base = makeRestore({
-    metadata: { name: "restore-up-1", namespace: "games", ...(over.generation === null ? {} : { generation: over.generation ?? 4 }) },
+    metadata: { name: "restore-up-1", namespace: "games", uid:"uid-restore-1", ...(over.generation === null ? {} : { generation: over.generation ?? 4 }) },
     spec: { serverRef: { name: "alpha" }, upload: { fileName: "survival.tar.gz", format: "tar.gz", declaredBytes: 10 }, ...(over.spec ?? {}) },
     status: { phase: over.phase ?? "Receiving", ...(over.status ?? {}) },
   });
@@ -257,7 +257,7 @@ describe("BackupsTab upload backup", () => {
     current = uploadRestoreOf({ phase: "Running", spec: { serverRef: { name: "mc-survival" } } });
     await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
     expect(await screen.findByText("Restore running")).toBeInTheDocument();
-    expect(confirmed).toEqual({ generation: 4 });
+    expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1" });
     expect(dialog).toHaveTextContent("Restoring mc-survival");
     expect(dialog).toHaveTextContent("Keep this window open until the restore finishes.");
     expect(within(dialog).queryByRole("button", { name: /^(cancel|close)$/i })).not.toBeInTheDocument();
@@ -291,7 +291,7 @@ describe("BackupsTab upload backup", () => {
   });
 
   it("shows why a confirmation failed and lets the user try again", async () => {
-    current = { ...gameplaneReview, metadata: { name: "restore-up-1", namespace: "games" } };
+    current = gameplaneReview;
     server.use(http.post(/\/restores\/[^/]+:confirm(\?.*)?$/, async ({ request }) => {
       confirmed = await request.json();
       return new HttpResponse("not waiting", { status: 409 });
@@ -300,8 +300,7 @@ describe("BackupsTab upload backup", () => {
     const { u, dialog } = await sendFile("survival.zip");
     await u.click(await within(dialog).findByRole("button", { name: /^confirm restore$/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("not waiting");
-    // A restore without a generation is confirmed as generation 0, which the API refuses.
-    expect(confirmed).toEqual({ generation: 0 });
+    expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1" });
     expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeEnabled();
   });
 
@@ -474,7 +473,7 @@ describe("BackupsTab upload backup", () => {
       const { u, dialog } = await sendFile("survival.zip");
       await screen.findByText("Source server");
       await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
-      await waitFor(() => expect(confirmed).toEqual({ generation: 4 }));
+      await waitFor(() => expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1" }));
       await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       expect(deleted).toEqual([]);

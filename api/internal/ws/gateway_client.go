@@ -280,9 +280,6 @@ func (p *proxy) agentRoute(handler func(*proxy) http.HandlerFunc) http.HandlerFu
 func (p *proxy) agentHTTP(path string) http.HandlerFunc {
 	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.httpProxy(path) })
 }
-func (p *proxy) agentHTTPLimit(path string, limit int64) http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.httpProxyLimit(path, limit) })
-}
 func (p *proxy) agentWS(path string) http.HandlerFunc {
 	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.wsProxy(path) })
 }

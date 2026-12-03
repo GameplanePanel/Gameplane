@@ -101,11 +101,15 @@ type Report struct {
 // maintenance fence. No session or login state is created by inspection.
 type Credential struct{ session, username, password string }
 
+// BrowserSession selects a previously authenticated browser session for cutover.
 func BrowserSession(token string) Credential { return Credential{session: token} }
+
+// LocalPassword selects the existing local login for offline recovery.
 func LocalPassword(username, password string) Credential {
 	return Credential{username: username, password: password}
 }
 
+// Admin resolves the active protected primary administrator in the maintenance snapshot.
 func (c Credential) Admin(ctx context.Context, q db.Reader, migrated bool) (int64, error) {
 	if c.username != "" {
 		return c.localAdmin(ctx, q, migrated)

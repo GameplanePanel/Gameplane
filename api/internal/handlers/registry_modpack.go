@@ -141,7 +141,7 @@ func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, g
 		view.Active = activeFrom(applied, true)
 	}
 	view.Phase = modpackPhase(gs)
-	if b, scoped := access.ServerFrom(req.Context()); scoped && !(b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("backups:read") && b.Snapshot.HasFleet("servers:files")) {
+	if b, scoped := access.ServerFrom(req.Context()); scoped && (!b.Snapshot.FullBaselineRead() || !b.Snapshot.HasFleet("backups:read")) {
 		return view
 	}
 	view.Message, _, _ = unstructured.NestedString(st, "message")

@@ -103,10 +103,11 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
 
   const confirm = useMutation({
     mutationFn: (current: Restore) => {
-      const generation = current.metadata.generation ?? 0;
+      const {uid,generation}=current.metadata;
+      if(!uid || !generation) throw new Error(intl.formatMessage({id:"web.components.backups.upload_backup_dialog.confirm_failed",defaultMessage:"The restore could not be confirmed.",description:"Upload dialog: fallback error when confirming fails"}));
       // The choice is sent only for an archive that has a top folder.
       const choice = current.status?.upload?.topFolder && topFolderChoice !== "" ? topFolderChoice === "drop" : undefined;
-      return confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation, choice, current.metadata.uid);
+      return confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, uid, generation, choice);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["resource", resourceTarget.cluster, resourceTarget.namespace ?? "", "upload-restore", restoreName] }),
   });
@@ -367,7 +368,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
       footer = (
         <>
           <Button variant="ghost" onPress={cancel} isDisabled={confirm.isPending || discard.isPending}>{cancelLabel}</Button>
-          <Button variant="danger" isDisabled={confirm.isPending || confirm.isSuccess || discard.isPending || (topFolder !== "" && topFolderChoice === "")} onPress={() => confirm.mutate(restore)}>
+          <Button variant="danger" isDisabled={!restore.metadata.uid || !restore.metadata.generation || confirm.isPending || confirm.isSuccess || discard.isPending || (topFolder !== "" && topFolderChoice === "")} onPress={() => confirm.mutate(restore)}>
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             {intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.confirm", defaultMessage: "Confirm restore", description: "Upload dialog: button that confirms and starts the restore; keep it short" })}
           </Button>

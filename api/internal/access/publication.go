@@ -58,6 +58,20 @@ func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publicat
 		if n != 0 {
 			continue
 		}
+		var reviewed string
+		err := q.QueryRowContext(ctx, `SELECT COALESCE(o.departure,'') FROM access_template_permissions p
+			LEFT JOIN access_template_observations o ON o.registration_uid=? AND o.namespace_uid=? AND o.server_uid=?
+			AND o.template_identity=p.template_identity AND o.permission_id=p.permission_id AND o.approval_epoch=p.approval_epoch
+			WHERE p.template_identity=? AND p.permission_id=? AND p.approval_epoch=?`,
+			s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID, p.Identity, id, perm.Epoch).Scan(&reviewed)
+		// A new approval epoch explicitly previews acknowledging this target.
+		// An unchanged epoch must continue to honor the original observation.
+		if err == nil && s.Target.Departures[id] != reviewed {
+			continue
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		g := perm.Grant
 		g.TemplatePermission = &sa.PermissionReference{Template: p.Identity, ID: id, Definition: perm.Definition}
 		current[id] = approved{g, perm.Definition}
@@ -260,4 +274,27 @@ func SavePublication(ctx context.Context, tx *sql.Tx, p Publication) error {
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1")
 	return err
+}
+
+// SaveReviewedDepartures records the effective targets included in a fresh
+// approval. An unchanged approval, rejection or unrelated publication cannot
+// acknowledge a departure or lift a suspension.
+func SaveReviewedDepartures(ctx context.Context, tx *sql.Tx, before, after Publication, targets []Target) error {
+	for _, t := range targets {
+		if t.Template != after.Identity || !t.verified() {
+			continue
+		}
+		for id, marker := range t.Departures {
+			perm, ok := after.Permissions[id]
+			if !ok || perm.Definition != t.Definitions[id] || marker == "" || before.Permissions[id].Epoch == perm.Epoch {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO access_template_observations
+				(registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch,departure)
+				VALUES (?,?,?,?,?,?,?)`, t.RegistrationUID, t.NamespaceUID, t.UID, t.Template, id, perm.Epoch, marker); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

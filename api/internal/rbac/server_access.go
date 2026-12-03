@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -62,7 +63,11 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				if r.URL.Path == "/restores:upload" || strings.HasSuffix(r.URL.Path, ":download") {
 					binding, err := archiveBinding(r, rt, u.ID)
 					if err != nil {
-						http.NotFound(w, r)
+						if errors.Is(err, errArchiveForbidden) {
+							http.Error(w, "forbidden", http.StatusForbidden)
+						} else {
+							http.NotFound(w, r)
+						}
 						return
 					}
 					r = r.WithContext(access.WithBinding(ctx, binding))
@@ -174,7 +179,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 			if len(ops) == 1 {
 				switch ops[0].Action {
 				case "power.start", "power.stop", "power.restart", "power.wake", "logs.download":
-					audit.Attribute(ctx, scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: server.Target.RegistrationUID, NamespaceUID: server.Target.NamespaceUID}, ops[0].Action, name)
+					audit.AttributeServer(ctx, scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: server.Target.RegistrationUID, NamespaceUID: server.Target.NamespaceUID}, ops[0].Action, name, server.Target.UID)
 				}
 			}
 			if dispatch == "fleet" {
@@ -290,6 +295,8 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		return []access.Request{{Action: "content.remove", Operation: op}}, "dispatch"
 	case method == "POST" && (tail == "/mods/install" || tail == "/modpack") || method == "DELETE" && tail == "/modpack" || method == "PUT" && tail == "/mods/ids":
 		return nil, "typed"
+	case method == "GET" && tail == "/activity":
+		return []access.Request{{Action: "activity.view", Operation: op}}, "dispatch"
 	case method == "GET" && tail == "/pods":
 		return []access.Request{{Action: "server.view", Operation: op}}, "dispatch"
 	case method == "GET" && tail == "/events":

@@ -22,10 +22,20 @@ func TestFilePolicyCredentialAndLiveTarget(t *testing.T) {
 	if _, ok := f.snap(a).FilePolicy(sftp, srv, true); ok {
 		t.Fatal("credential alone permitted SFTP")
 	}
+	before := f.snap(a)
 	f.exec("INSERT INTO server_access_roles(id,name,grants) VALUES('connect','SFTP',?)", grantsJSON(t, []sa.Grant{{Action: "sftp.connect"}}))
 	f.binding(a, "transport", "*", "", "connect")
 	if _, ok := f.snap(a).FilePolicy(sftp, srv, true); !ok {
 		t.Fatal("direct paths with live inherited transport denied")
+	}
+	requests := []Request{
+		{Action: "sftp.connect", Operation: Projection("sftp.connect")},
+		{Action: "files.stat", Selector: sa.Selector{Mode: "exact", Path: "notes"}, Operation: Projection("files.stat")},
+		{Action: "files.stat", Selector: sa.Selector{Mode: "exact", Path: "sibling"}, Operation: Projection("files.stat")},
+	}
+	preview := Preview(before, f.snap(a), requests, srv.Gates(ctx))
+	if preview[0].Before.Status == Permitted || preview[0].After.Status != Permitted || preview[1].After.Status != Permitted || preview[2].After.Status == Permitted {
+		t.Fatalf("file and transport preview disagree with UID policy: %+v", preview)
 	}
 	if _, ok := f.snap(a).FilePolicy(auth.WithSFTPCaller(ctx, auth.SFTPCaller{SessionID: 1, Cluster: "elsewhere"}), srv, true); ok {
 		t.Fatal("session used outside its cluster")

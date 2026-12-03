@@ -870,6 +870,7 @@ func (p *gatewayParity) minecraft(t *testing.T) {
 		"capabilities": map[string]any{"actions": []any{map[string]any{"id": "save-world", "displayName": "Save world", "command": "save-all flush"}},
 			"status":  map[string]any{"metrics": []any{map[string]any{"id": "online", "displayName": "Online players", "command": "list", "regex": `There are (?P<value>\d+) of a max`}}},
 			"players": map[string]any{"whitelist": map[string]any{"list": "whitelist list", "add": "whitelist add {{.Player}}", "remove": "whitelist remove {{.Player}}", "listRegex": `:\s*(?P<names>.*)`}}}}
+	spec["serverAccess"] = fixtureCommandDeclaration("save-world")
 	p.createFixture(t, p.remote, name, template, spec)
 	// Cleanup is LIFO: classify failures while the fixture's agent still exists.
 	t.Cleanup(func() {
@@ -878,6 +879,7 @@ func (p *gatewayParity) minecraft(t *testing.T) {
 		}
 	})
 	p.ready(t, name, 10*time.Minute)
+	approveFixtureCommand(t, p.admin, p.cluster, "gameplane-games", name, template)
 	route := func(path string) string {
 		return "/servers/" + name + path + "?cluster=" + p.cluster + "&namespace=gameplane-games"
 	}

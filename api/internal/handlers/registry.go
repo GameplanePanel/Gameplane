@@ -343,7 +343,7 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		httperr.WriteMessage(w, req, messages.New("server.modpack.key_required", nil))
 		return
 	}
-	if !h.admitPackVersion(req, target, prov, &body, runEntry) {
+	if !h.admitPackVersion(req, prov, &body, runEntry) {
 		http.Error(w, "modpack version unavailable", http.StatusBadRequest)
 		return
 	}

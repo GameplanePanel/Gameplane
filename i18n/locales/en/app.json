@@ -1904,7 +1904,7 @@
     "description": "Outstanding reports from returning inventory, distinct from historical assignments"
   },
   "web.access.returning_status": {
-    "defaultMessage": "{status, select, unavailable {Inventory unavailable} registration-changed {Registration UID changed} former-registration-unknown {Former registration UID unknown} namespace-changed {Namespace UID changed} namespace-matched {Namespace UID verified} former-namespace-unknown {Former namespace UID unknown} former-server-unknown {Former server UID unknown} server-changed {Server UID changed} relationship-unverified {Former assignment unverified} other {Unverified}}",
+    "defaultMessage": "{status, select, unavailable {Inventory unavailable} registration_changed {Registration UID changed} former_registration_unknown {Former registration UID unknown} namespace_changed {Namespace UID changed} namespace_matched {Namespace UID verified} former_namespace_unknown {Former namespace UID unknown} former_server_unknown {Former server UID unknown} server_changed {Server UID changed} relationship_unverified {Former assignment unverified} other {Unverified}}",
     "description": "Identity comparisons between returning workload inventory and cutover evidence"
   },
   "web.access.returning_summary": {

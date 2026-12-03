@@ -44,7 +44,7 @@ func historicalOperations() map[routeAction]string {
 	record(read, "HTTP", "players.roster players.identityDetails", get+"/players")
 	record(read, "HTTP", "players.bans players.banDetails players.identityDetails", get+"/players/banned")
 	record(read, "HTTP", "players.operators players.identityDetails", get+"/players/operators")
-	record(read, "HTTP", "allowlist.view", get+"/players/whitelist")
+	record(read, "HTTP", "allowlist.view players.identityDetails", get+"/players/whitelist")
 	record(write, "HTTP", "allowlist.add", post+"/players/whitelist/add")
 	record(write, "HTTP", "allowlist.remove", post+"/players/whitelist/remove")
 	for _, v := range []string{"start", "stop", "restart", "wake"} {

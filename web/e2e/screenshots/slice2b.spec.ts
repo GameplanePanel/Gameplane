@@ -260,11 +260,9 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
     await capture(page, "iLm38");
   });
 
-  test("QpEvu: Server Detail — Settings · RBAC & access", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await clickTab(page, "Settings");
-    await clickTab(page, "RBAC & access");
-    await expect(page.getByText(/^owner$/i)).toBeVisible({ timeout: 10_000 });
+  test("QpEvu: Server Detail — Access and members", async ({ page }) => {
+    await page.goto("/servers/mc-survival?access=members");
+    await expect(page.getByRole("heading",{name:/direct memberships/i})).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "QpEvu");
   });

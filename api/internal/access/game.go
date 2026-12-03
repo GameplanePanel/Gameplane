@@ -70,7 +70,7 @@ func (s Server) NamedCommand(id string) (effect string, supported bool) {
 	}
 	cmd, _ := matched["command"].(string)
 	switch cmd {
-	case "mp_pause_match", "mp_unpause_match", `say "{{.Params.message}}"`:
+	case "mp_pause_match", "mp_unpause_match", `say "{{.Params.message}}"`, "say {{.Params.message}}", "save-all flush", "AdminBroadcast {{.Params.message}}":
 		return "", true
 	case "shutdown {{.Params.seconds}} {{.Params.message}}":
 		return "power.restart", true
@@ -108,6 +108,9 @@ func (s Server) gameGate(r Request) ([]Request, bool) {
 		}
 		if strings.HasSuffix(r.Operation.Name, "/operators") {
 			list = "players.operators"
+		}
+		if strings.HasSuffix(r.Operation.Name, "/whitelist") {
+			list = "allowlist.view"
 		}
 		return []Request{{Action: list, Operation: Projection(list)}}, true
 	case "players.kick", "players.ban", "players.unban":

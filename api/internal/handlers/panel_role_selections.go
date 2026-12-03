@@ -19,7 +19,6 @@ func panelWorkloadChoice(key string) bool {
 }
 
 type panelOptions struct {
-
 	Options map[string][]fleetTargetOption
 }
 
@@ -68,9 +67,16 @@ func (h *roleHandler) selectionOptions(w http.ResponseWriter, r *http.Request) {
 		accountDenied(w, r)
 		return
 	}
-	keys:=r.URL.Query()["key"]
-	if len(keys)==0{keys=[]string{"servers:security","templates:use","destinations:use","cluster:registrations:read","cluster:remove","cluster:configureGateway","cluster:joinNode","cluster:issueKubeconfig","cluster:replaceKubeconfig"}}
-	for _,key:=range keys{if !panelWorkloadChoice(key)&&!registrationSelectionKey(key){workloadError(w,r,errScopeEligibility);return}}
+	keys := r.URL.Query()["key"]
+	if len(keys) == 0 {
+		keys = []string{"servers:security", "templates:use", "destinations:use", "cluster:registrations:read", "cluster:remove", "cluster:configureGateway", "cluster:joinNode", "cluster:issueKubeconfig", "cluster:replaceKubeconfig"}
+	}
+	for _, key := range keys {
+		if !panelWorkloadChoice(key) && !registrationSelectionKey(key) {
+			workloadError(w, r, errScopeEligibility)
+			return
+		}
+	}
 	out, err := h.optionsFor(r.Context(), keys)
 	if err != nil {
 		workloadError(w, r, err)
@@ -79,16 +85,24 @@ func (h *roleHandler) selectionOptions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out.Options)
 }
 
-func (h *roleHandler) selectionInputs(ctx context.Context, role string, request *panelChoiceSet) (panelOptions,error) {
-	if request==nil{return panelOptions{},nil}
-	former,err:=readTargetSelections(ctx,h.db.DB,role);if err!=nil{return panelOptions{},err}
+func (h *roleHandler) selectionInputs(ctx context.Context, role string, request *panelChoiceSet) (panelOptions, error) {
+	if request == nil {
+		return panelOptions{}, nil
+	}
+	former, err := readTargetSelections(ctx, h.db.DB, role)
+	if err != nil {
+		return panelOptions{}, err
+	}
 	var keys []string
-	for key,ids:=range *request {
-		for _,id:=range ids{
-			if !slices.Contains(former[key],id){keys=append(keys,key);break}
+	for key, ids := range *request {
+		for _, id := range ids {
+			if !slices.Contains(former[key], id) {
+				keys = append(keys, key)
+				break
+			}
 		}
 	}
-	return h.optionsFor(ctx,keys)
+	return h.optionsFor(ctx, keys)
 }
 
 func panelChoiceCeiling(ctx context.Context, tx db.Reader, u *auth.User, key string, values []string) (bool, error) {

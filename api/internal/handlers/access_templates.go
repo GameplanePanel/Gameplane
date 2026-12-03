@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -33,6 +35,56 @@ type policyTarget struct {
 	UID       string          `json:"uid"`
 	UserID    int64           `json:"userId"`
 	Decisions []access.Change `json:"decisions"`
+}
+
+type templateInstallation struct {
+	Cluster  string `json:"cluster"`
+	Template string `json:"template"`
+	UID      string `json:"uid"`
+}
+
+type templateMatch struct {
+	Cluster   string `json:"cluster"`
+	Namespace string `json:"namespace"`
+	Server    string `json:"server"`
+	UID       string `json:"uid"`
+}
+
+func matchingInstallations(ctx context.Context, rt *access.Runtime, identity string) ([]templateInstallation, bool) {
+	out := []templateInstallation{}
+	partial := false
+	for _, cluster := range rt.Registry.IDs() {
+		k, ok := rt.Registry.Get(cluster)
+		if !ok || k.Dynamic == nil {
+			partial = true
+			continue
+		}
+		list, err := k.Dynamic.Resource(kube.GVRs["templates"]).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			partial = true
+			continue
+		}
+		for i := range list.Items {
+			tmpl := &list.Items[i]
+			// Use the same trusted source check as dispatch, even when no
+			// server currently uses this installation.
+			current, err := rt.ReviewCandidate(ctx, cluster, "", tmpl.GetName(), "")
+			if err != nil {
+				partial = true
+				continue
+			}
+			if current.Identity == identity {
+				out = append(out, templateInstallation{cluster, tmpl.GetName(), string(tmpl.GetUID())})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b templateInstallation) int {
+		if n := strings.Compare(a.Cluster, b.Cluster); n != 0 {
+			return n
+		}
+		return strings.Compare(a.Template, b.Template)
+	})
+	return out, partial
 }
 
 // policyInventory retains uncertainty for disconnected registrations and
@@ -153,6 +205,8 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			return
 		}
 		servers, partial := policyInventory(ctx, rt, candidate.Identity)
+		installs, unknownInstalls := matchingInstallations(ctx, rt, candidate.Identity)
+		partial = partial || unknownInstalls
 		tx, err := h.store.BeginUserManagement(ctx)
 		if err != nil {
 			httperr.Write(w, r, err)
@@ -184,7 +238,13 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			return
 		}
 		targets := []policyTarget{}
+		observed := make([]access.Target, 0, len(servers))
+		matching := make([]templateMatch, 0, len(servers))
+		affected := 0
 		for _, s := range servers {
+			observed = append(observed, s.Target)
+			matching = append(matching, templateMatch{s.Target.Cluster, s.Target.Namespace, s.Target.Name, s.Target.UID})
+			beforeCount := len(targets)
 			for _, id := range users {
 				old, err := access.LoadIn(ctx, tx, id, s.Target)
 				if err != nil {
@@ -201,14 +261,18 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 					targets = append(targets, change)
 				}
 			}
+			if len(targets) != beforeCount {
+				affected++
+			}
 		}
-		token, err := policyDigest([]any{user.ID, candidate, revision, before, after, targets, partial, body.PublicationChange})
+		token, err := policyDigest([]any{user.ID, candidate, revision, before, after, observed, installs, targets, partial, body.PublicationChange})
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		if mode == "preview" {
-			writeJSON(w, map[string]any{"before": before, "after": after, "targets": targets, "partial": partial, "future": true, "preview": token})
+			writeJSON(w, map[string]any{"before": before, "after": after, "targets": targets, "partial": partial, "future": true, "preview": token,
+				"installations": installs, "matchingServers": matching, "affectedServerCount": affected})
 			return
 		}
 		if token != body.Preview {
@@ -219,7 +283,17 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		if err := h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: user.Username, Method: r.Method, Path: r.URL.Path, Target: candidate.Identity, Status: 204, Reason: body.Operation + " " + token}); err != nil {
+		if err := access.SaveReviewedDepartures(ctx, tx, before, after, observed); err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		review, err := json.Marshal(map[string]any{"reviewerId": user.ID, "operationId": token, "decision": body.PublicationChange,
+			"before": before, "after": after, "installations": installs, "changes": targets, "partial": partial})
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		if err := h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: user.Username, Method: r.Method, Path: r.URL.Path, Target: candidate.Identity, Status: 204, Reason: string(review)}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}

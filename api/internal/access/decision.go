@@ -20,6 +20,8 @@ type Target struct {
 	// Definitions maps stable local permission IDs to the semantics verified
 	// on this server's effective snapshot. A missing entry grants nothing.
 	Definitions map[string]string
+	// Departures records the last time each now-effective meaning was lost.
+	Departures map[string]string
 }
 
 func (t Target) verified() bool {

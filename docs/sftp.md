@@ -169,6 +169,15 @@ panel username always keeps working too.
   over SFTP needs both read and download access. An upload needs upload access
   plus create on a new file or write on an existing file. A rename checks both
   paths, including each moved file and any destination it replaces.
+- On Linux, a scoped file rename needs `files.rename` on both paths,
+  `files.delete` and `files.read` on the source, and `files.create` and
+  `files.list` on the destination. An overwrite also needs `files.write`
+  and `files.read` on the existing destination. The Files tab and SFTP
+  both refuse an overwrite-only grant. Another process can remove the
+  destination between the agent's inspection and the kernel's rename.
+  For directories, the destination needs `files.mkdir` and `files.list`,
+  plus `files.delete` to replace an existing empty directory. Moving a
+  directory also requires coverage of its descendants at both paths.
 - Surviving panel grants and server ownership retain their documented file
   operations, subject to each operation's view requirements and Blocks.
 - The root and the server folders are read-only over SFTP. You create, rename
@@ -260,9 +269,9 @@ page. If it differs, the endpoint's key changed, for example after the
 `gameplane-sftp-host-key` Secret was deleted. Do not accept the new key until
 an admin confirms it.
 
-**"Permission denied" on upload or rename.** You can read the server but do not
-have `servers:write` on it, or the path is a server folder itself. Server
-folders are read-only over SFTP.
+**"Permission denied" on upload or rename.** Check the source and destination
+path grants in **Server → Access**, including both destination rights for an
+overwrite. Server folders themselves are read-only over SFTP.
 
 **An upload stops with "file too large".** The file is bigger than
 `files.maxUploadSize`. Raise the value with `helm upgrade --reuse-values`.

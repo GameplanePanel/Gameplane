@@ -13,6 +13,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+var errArchiveForbidden = errors.New("archive operation forbidden")
+
 // Pin both the stream's Kubernetes identities and the decision that opened it.
 // The session watcher calls this on every tick, including while the client is idle.
 func archiveBinding(r *http.Request, rt *access.Runtime, actor int64) (access.Binding, error) {
@@ -51,6 +53,13 @@ func archiveBinding(r *http.Request, rt *access.Runtime, actor int64) (access.Bi
 		return access.Binding{}, err
 	}
 	if access.RecoveryDecision(r.Context(), b, action, op, nil, true).Status != access.Permitted {
+		visible := "server.view"
+		if backupName != "" {
+			visible = "backups.view"
+		}
+		if access.RecoveryDecision(r.Context(), b, visible, access.Projection(visible), nil, true).Status == access.Permitted {
+			return access.Binding{}, errArchiveForbidden
+		}
 		return access.Binding{}, errors.New("unavailable archive")
 	}
 	initial := b.Server.Target

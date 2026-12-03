@@ -75,11 +75,13 @@ func (s *Snapshot) readTemplate(ctx context.Context, q db.Reader) error {
 
 func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[string]approved, error) {
 	t := s.Target
-	rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.definition,p.grant_json,p.approval_epoch
-		FROM access_template_permissions p WHERE p.template_identity=?
+	rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.definition,p.grant_json,p.approval_epoch,COALESCE(o.departure,'')
+		FROM access_template_permissions p LEFT JOIN access_template_observations o ON
+		o.registration_uid=? AND o.namespace_uid=? AND o.server_uid=? AND o.template_identity=p.template_identity
+		AND o.permission_id=p.permission_id AND o.approval_epoch=p.approval_epoch WHERE p.template_identity=?
 		AND NOT EXISTS (SELECT 1 FROM access_template_suspensions x WHERE x.registration_uid=? AND x.namespace_uid=?
 			AND x.server_uid=? AND x.template_identity=p.template_identity AND x.permission_id=p.permission_id AND x.approval_epoch=p.approval_epoch)
-		ORDER BY p.permission_id`, t.Template, t.RegistrationUID, t.NamespaceUID, t.UID)
+		ORDER BY p.permission_id`, t.RegistrationUID, t.NamespaceUID, t.UID, t.Template, t.RegistrationUID, t.NamespaceUID, t.UID)
 	if err != nil {
 		return nil, fmt.Errorf("read approved permissions: %w", err)
 	}
@@ -89,10 +91,11 @@ func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[st
 		var id, raw string
 		var p approved
 		var epoch int64
-		if err := rows.Scan(&id, &p.definition, &raw, &epoch); err != nil {
+		var reviewed string
+		if err := rows.Scan(&id, &p.definition, &raw, &epoch, &reviewed); err != nil {
 			return nil, fmt.Errorf("scan permission approval: %w", err)
 		}
-		if p.definition == "" || t.Definitions[id] != p.definition {
+		if p.definition == "" || t.Definitions[id] != p.definition || t.Departures[id] != reviewed {
 			s.Mismatches = append(s.Mismatches, Suspension{Permission: id, Epoch: epoch})
 			continue
 		}

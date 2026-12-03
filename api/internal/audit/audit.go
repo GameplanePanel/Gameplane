@@ -501,7 +501,7 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 	}
 
 	if a := currentAttribution(ctx); a.Scope.Verified() {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO audit_scope_targets(event_id,registration_uid,namespace_uid,operation,subject) VALUES(?,?,?,?,?)", newID, a.Scope.RegistrationUID, a.Scope.NamespaceUID, a.Operation, a.Subject); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO audit_scope_targets(event_id,registration_uid,namespace_uid,operation,subject,server_uid) VALUES(?,?,?,?,?,?)", newID, a.Scope.RegistrationUID, a.Scope.NamespaceUID, a.Operation, a.Subject, a.ServerUID); err != nil {
 			return fmt.Errorf("index scoped audit event: %w", err)
 		}
 	}

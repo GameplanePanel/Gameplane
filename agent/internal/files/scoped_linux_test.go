@@ -104,4 +104,26 @@ func TestScopedFileOperations(t *testing.T) {
 	if rec := call("one", "POST", "rename", strings.NewReader(`{"from":"maps/event/round","to":"maps/event/renamed"}`), "application/json"); rec.Code != http.StatusNoContent {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
+	// An overwrite-only role cannot safely rename if a game process removes
+	// the victim while the agent checks the source. Both original files survive.
+	round := sa.Selector{Path: "maps/event/renamed", Mode: "exact"}
+	victim := sa.Selector{Path: "maps/sibling", Mode: "exact"}
+	policy.Allow = map[string][]sa.Selector{
+		"files.rename": {round, victim}, "files.delete": {round},
+		"files.read": {round, victim}, "files.write": {victim},
+	}
+	move := `{"from":"maps/event/renamed","to":"maps/sibling","overwrite":true}`
+	if rec := call("one", "POST", "rename", strings.NewReader(move), "application/json"); rec.Code != http.StatusForbidden {
+		t.Fatalf("overwrite-only rename %d: %s", rec.Code, rec.Body.String())
+	}
+	for name, want := range map[string]string{"maps/event/renamed": "maps/event/round", "maps/sibling": "maps/sibling"} {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil || string(raw) != want {
+			t.Fatalf("refused rename changed %s: %q %v", name, raw, err)
+		}
+	}
+	policy.Allow["files.create"], policy.Allow["files.list"] = []sa.Selector{victim}, []sa.Selector{victim}
+	if rec := call("one", "POST", "rename", strings.NewReader(move), "application/json"); rec.Code != http.StatusNoContent {
+		t.Fatalf("authorized cross-folder overwrite %d: %s", rec.Code, rec.Body.String())
+	}
 }

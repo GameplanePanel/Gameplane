@@ -144,24 +144,14 @@ test.describe("per-server access on a live panel", () => {
       await expect(
         page.getByRole("button", { name: "Create user", exact: true }),
       ).toBeDisabled();
-      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
 
       const account = {
         username: who,
         password: pwd,
         role: "@assigned-servers-only",
       };
-      const direct = [
-        {
-          ...x,
-          grants: [
-            { action: "server.view" },
-            { action: "members.view" },
-            { action: "members.invite" },
-          ],
-        },
-        { ...y, roleIds: [id] },
-      ];
+
       const bad = await apiSend(request, "POST", "/users/invitations", {
         account,
         targets: [{ ...x, grants: [] }],
@@ -171,13 +161,33 @@ test.describe("per-server access on a live panel", () => {
         headers: { Accept: "application/json" },
       });
       expect(absent.status()).toBe(404);
-      const created = await change(
-        request,
-        "/users/invitations",
-        { account, targets: direct },
-        "POST",
-      );
-      createdID = (await created.json()).id;
+      await page.locator("#invite-password").fill(pwd);
+      await page.locator("#invite-role").click();
+      await page.getByRole("option",{name:"Assigned servers only",exact:true}).click();
+      await page.getByRole("button",{name:"Add server access",exact:true}).click();
+      const picker=page.getByRole("group",{name:"Server access",exact:true});
+      const choose=async(t:typeof x)=>{
+        await picker.getByRole("combobox").selectOption({label:[t.cluster,t.namespace,t.name].join(" / ")});
+        await picker.getByRole("button",{name:"Add",exact:true}).click();
+        return picker.locator("div").filter({has:page.locator("strong").filter({hasText:t.uid})}).filter({has:page.getByRole("radio",{name:"Custom permissions"})}).last();
+      };
+      const first=await choose(x);
+      await expect(page.getByRole("button",{name:"Preview impact",exact:true})).toBeDisabled();
+      await first.getByRole("radio",{name:"Custom permissions"}).check();
+      for(const key of ["server.view","members.view","members.invite","logs.live"]){
+        await first.getByRole("checkbox",{name:key,exact:true}).check();
+      }
+      const second=await choose(y);
+      await second.getByRole("radio",{name:"Named roles"}).check();
+      await second.getByRole("checkbox",{name:id,exact:true}).check();
+      await page.getByRole("button",{name:"Preview impact",exact:true}).click();
+      await expect(page.getByRole("heading",{name:new RegExp(x.uid)})).toBeVisible();
+      await expect(page.getByRole("heading",{name:new RegExp(y.uid)})).toBeVisible();
+      const createdResponse=page.waitForResponse(r=>new URL(r.url()).pathname==="/users/invitations"&&r.request().method()==="POST");
+      await page.getByRole("button",{name:"Confirm change",exact:true}).click();
+      const created=await createdResponse;
+      expect(created.ok(),await created.text()).toBe(true);
+      createdID=(await created.json()).id;
       expect(createdID).toBeGreaterThan(0);
       const alex = await ctx.newPage();
       await alex.goto("/login");
@@ -321,6 +331,26 @@ test.describe("per-server access on a live panel", () => {
       ).toBeVisible();
       await expect(alex.getByText(z.name, { exact: true })).toHaveCount(0);
 
+      // Keep both direct and inherited authority effective when the UID-specific Block is applied.
+      await change(request,"/users/"+createdID+"/bindings",{operation:"assign",roleName:scopeRole,kind:"workload",cluster:"local",namespace},"POST");
+      for (const target of [x,y]){
+        const transferred=await apiSend(request,"POST","/servers/"+target.name+":transfer"+scopeQuery,{userId:createdID});
+        expect(transferred.ok(),await transferred.text()).toBe(true);
+      }
+      const stream=await ctx.newPage();
+      await stream.goto("/servers");
+      await expect.poll(async()=>{
+        return stream.evaluate(async path=>{
+          const state=window as Window & {accessTestWS?:WebSocket};
+          if(state.accessTestWS?.readyState===WebSocket.OPEN)return true;
+          const ws=new WebSocket(new URL(path,window.location.href.replace(/^http/,"ws")));
+          state.accessTestWS=ws;
+          return new Promise<boolean>(resolve=>{
+            ws.onopen=()=>setTimeout(()=>resolve(ws.readyState===WebSocket.OPEN),500);
+            ws.onclose=()=>resolve(false);ws.onerror=()=>resolve(false);
+          });
+        },"/ws/servers/"+x.name+"/logs/pod"+scopeQuery);
+      },{timeout:60_000}).toBe(true);
       const rule = {
         id: block,
         cluster: "local",
@@ -341,6 +371,13 @@ test.describe("per-server access on a live panel", () => {
         rule,
       });
       blockCreated = true;
+      await expect.poll(()=>stream.evaluate(()=>(window as Window & {accessTestWS?:WebSocket}).accessTestWS?.readyState),{timeout:8_000,intervals:[100,200,300]}).toBe(3);
+      for(const [method,suffix] of [["POST",":transfer"],["POST",":wipe-data"],["DELETE",""]] as const){
+        const refused=await apiSend(ctx.request,method,"/servers/"+x.name+suffix+scopeQuery,{userId:other.id});
+        expect(refused.status()).toBe(404);
+      }
+      const siblingTransfer=await apiSend(ctx.request,"POST","/servers/"+y.name+":transfer"+scopeQuery,{userId:other.id});
+      expect(siblingTransfer.ok(),await siblingTransfer.text()).toBe(true);
       await alex.goto("/servers");
       await expect(
         alex.getByText(y.name, { exact: true }).first(),
@@ -360,6 +397,10 @@ test.describe("per-server access on a live panel", () => {
           })
         ).status(),
       ).toBe(200);
+      await change(request,"/access/blocks/"+block,{operation:"remove"});
+      blockCreated=false;
+      expect((await ctx.request.get(location(x.name),{headers:{Accept:"application/json"}})).status()).toBe(200);
+      await stream.close();
     } finally {
       await ctx.close();
       if (blockCreated)

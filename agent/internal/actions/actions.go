@@ -51,6 +51,7 @@ type compiled struct {
 func Mount(r chi.Router, rc Rcon, game string, specs []caps.ServerAction) {
 	h := &handler{rc: rc, game: game, actions: compile(specs)}
 	r.Post("/actions/run", h.run)
+	r.Post("/scoped/actions/run", h.run)
 }
 
 func compile(specs []caps.ServerAction) map[string]*compiled {
@@ -108,8 +109,9 @@ func toGameactionParams(ps []caps.ActionParam) []gameaction.Param {
 }
 
 type runReq struct {
-	ID     string            `json:"id"`
-	Params map[string]string `json:"params,omitempty"`
+	ID         string            `json:"id"`
+	Definition string            `json:"definition,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
 }
 
 type runResp struct {
@@ -129,7 +131,18 @@ func (h *handler) run(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	params, err := gameaction.Resolve(toGameactionParams(act.spec.Params), body.Params)
+	specParams := toGameactionParams(act.spec.Params)
+	if req.URL.Path == "/scoped/actions/run" {
+		steps := act.spec.Commands
+		if len(steps) == 0 {
+			steps = []string{act.spec.Command}
+		}
+		if body.Definition == "" || body.Definition != gameaction.Definition(steps, specParams) || act.spec.Transport == "stdin" {
+			httpjson.Error(w, http.StatusConflict, "command implementation changed")
+			return
+		}
+	}
+	params, err := gameaction.Resolve(specParams, body.Params)
 	if err != nil {
 		httpjson.Error(w, http.StatusBadRequest, err.Error())
 		return

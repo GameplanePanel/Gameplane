@@ -51,7 +51,7 @@ func mapOperations(actions map[string]Action) {
 	for _, verb := range []string{"kick", "ban", "unban"} {
 		add("players."+verb, "HTTP", post+"/players/"+verb, post+"/actions/run")
 	}
-	add("allowlist.view", "HTTP", read+"/players/whitelist")
+	add("allowlist.view players.identityDetails", "HTTP", read+"/players/whitelist")
 	add("allowlist.add", "HTTP", post+"/players/whitelist/add")
 	add("allowlist.remove", "HTTP", post+"/players/whitelist/remove")
 	add("actions.run", "HTTP", post+"/actions/run")

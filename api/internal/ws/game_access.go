@@ -215,12 +215,22 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 					http.Error(w, "invalid listing", http.StatusBadGateway)
 					return
 				}
-				for i, n := range names {
-					if platformID.MatchString(n) {
-						names[i] = "Player"
-					}
+				ident := can("players.identityDetails")
+				actions := []string{}
+				if gameOperation(ctx, b, "allowlist.remove", "POST", "/players/whitelist/remove", sa.Selector{}) {
+					actions = append(actions, "allowlist.remove")
 				}
-				writeJSON(w, names)
+				entries := make([]rosterEntry, 0, len(names))
+				for i, name := range names {
+					row, _ := projectPlayer(ctx, b, rosterEntry{Name: name}, ident, false, actions)
+					names[i] = row.DisplayName
+					entries = append(entries, row)
+				}
+				if req.URL.Query().Get("projection") == "entries" {
+					writeJSON(w, entries)
+				} else {
+					writeJSON(w, names)
+				}
 				return
 			}
 			var raw []rosterEntry
@@ -320,7 +330,14 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 			return
 		}
 		body.Name = target
-	} else if body.Target != "" || platformID.MatchString(body.Name) {
+	} else if id == "allowlist.remove" {
+		name, ok := p.allowlistTarget(req, b, body)
+		if !ok {
+			http.Error(w, "allowlist target unavailable", http.StatusForbidden)
+			return
+		}
+		body.Name = name
+	} else if body.Target != "" || platformID.MatchString(body.Name) && !gameOperation(req.Context(), b, "players.identityDetails", "GET", "/players/whitelist", sa.Selector{}) {
 		http.Error(w, "invalid allowlist target", http.StatusBadRequest)
 		return
 	}
@@ -338,6 +355,30 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (p *proxy) allowlistTarget(req *http.Request, b access.Binding, body moderationRequest) (string, bool) {
+	ctx := req.Context()
+	get := req.Clone(ctx)
+	get.Method = http.MethodGet
+	get.Body = http.NoBody
+	get.ContentLength = 0
+	result, ok := gameResult(get, p.httpProxy("/players/whitelist"))
+	var entries []string
+	if !ok || json.Unmarshal(result.body.Bytes(), &entries) != nil {
+		return "", false
+	}
+	ident := gameOperation(ctx, b, "players.identityDetails", "GET", "/players/whitelist", sa.Selector{})
+	selected := ""
+	matches := 0
+	for _, raw := range entries {
+		if body.Target != "" && auth.MatchesPlayerReference(ctx, b.Snapshot.UserID, gameTarget(b), "allowlist.remove", raw, body.Target) ||
+			body.Target == "" && body.Name == raw && (ident || !platformID.MatchString(raw)) {
+			selected = raw
+			matches++
+		}
+	}
+	return selected, matches == 1
 }
 
 func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, body moderationRequest) (string, bool) {

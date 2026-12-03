@@ -873,6 +873,12 @@ export function buildScreenshotHandlers() {
   return [
     ...fleetHandlers,
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
+    http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
+      uid: data.servers.find(s=>s.metadata.name==="mc-survival")?.metadata.uid,
+      management:{view:true,invite:true,edit:true,remove:true}, grants:[{action:"server.view"}], roles:[{id:"power-user",name:"Power User"}],
+      inherited:[{username:"Morgan",role:"Viewer",scope:"local / gameplane-games"}],owner:{username:"Baylem",scope:"local / gameplane-games"},
+    })),
+    http.get("/servers/mc-survival/access/members",()=>HttpResponse.json([{userId:2,username:"Alex",assignment:{roleIds:["power-user"],grants:[]}}])),
     // The Servers page asks which namespaces to list before listing servers.
     http.get("/namespaces", () => HttpResponse.json({ namespaces: ["gameplane-games"] })),
     // Pre-auth instance default language (spec 019).

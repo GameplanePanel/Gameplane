@@ -33,6 +33,8 @@ At `a7535e23c`, CI ran `TestSQLiteAccessCutover`, `TestPostgresAccessCutover` an
 
 The SFTP daemon now carries the authorized server UID into file operations. Its companion branch passed both architectures, lint, image build and vulnerability checks. Integrated local and remote checks must exercise that candidate alongside the API. [SFTP PR #11](https://github.com/GameplanePanel/sftp/pull/11)
 
+At `aa8d52723`, the named SQLite cutover, PostgreSQL cutover and PostgreSQL atomic invitation tests passed again. Both operator architectures passed. The integrated run caught an obsolete user-directory fixture and a dashboard translation build error. The next checkpoint adds rollout history for changes made while the panel is disconnected, mixed-scope previews and authenticated cross-installation review. [Database rehearsal](https://github.com/GameplanePanel/Gameplane/actions/runs/47033553605/job/144004624728) · [Operator on amd64](https://github.com/GameplanePanel/Gameplane/actions/runs/47033553605/job/144004625996) · [Operator on arm64](https://github.com/GameplanePanel/Gameplane/actions/runs/47033553605/job/144004626018)
+
 ### Release-criterion evidence
 
 The PostgreSQL service job passed at `0511b1d6e` with the cutover rehearsals and database parity tests. The catalog passed on both CPU architectures. The next database run prints each rehearsal separately and exercises the atomic invitation transaction on PostgreSQL. [PostgreSQL service job](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979810444) · [Catalog on amd64](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979811385) · [Catalog on arm64](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979811269)

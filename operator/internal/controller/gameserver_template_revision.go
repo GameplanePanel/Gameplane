@@ -118,14 +118,21 @@ func writeSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]s
 	data["access-template-uid"] = string(tmpl.UID)
 	if owner := metav1.GetControllerOf(tmpl); owner != nil && owner.Kind == "Module" && owner.APIVersion == gameplanev1alpha1.GroupVersion.String() {
 		data["access-module-uid"] = string(owner.UID)
+		data["access-module-name"] = owner.Name
 		data["access-proof"] = tmpl.Annotations[provenance.ProofAnnotation]
 	}
 }
 
 func readSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) {
 	tmpl.UID = types.UID(data["access-template-uid"])
+	tmpl.OwnerReferences = nil
+	tmpl.Annotations = nil
 	if uid := data["access-module-uid"]; uid != "" {
-		tmpl.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: tmpl.Name, UID: types.UID(uid)}, gameplanev1alpha1.GroupVersion.WithKind("Module"))}
+		name := data["access-module-name"]
+		if name == "" {
+			name = tmpl.Name
+		}
+		tmpl.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: name, UID: types.UID(uid)}, gameplanev1alpha1.GroupVersion.WithKind("Module"))}
 		tmpl.Annotations = map[string]string{provenance.ProofAnnotation: data["access-proof"]}
 	}
 }
@@ -190,6 +197,15 @@ func (r *GameServerReconciler) reconcileTemplateRevision(ctx context.Context, gs
 	}
 	if effective == nil {
 		return nil, false, fmt.Errorf("GameTemplate %q not found", gs.Spec.TemplateRef.Name)
+	}
+	if pin != "" {
+		changed, err := r.recordAccessTransition(ctx, gs, effective, effective)
+		if err != nil {
+			return nil, false, err
+		}
+		if changed {
+			return effective, true, r.Update(ctx, gs)
+		}
 	}
 	if err := r.reportTemplateRevision(ctx, gs, desired, op, held); err != nil {
 		return nil, false, err
@@ -268,6 +284,9 @@ func (r *GameServerReconciler) reconcileTemplateRevision(ctx context.Context, gs
 			// The pool ports were reserved at admission; this confirms they
 			// still are before the switch publishes them.
 			if reserved, err := r.reservePoolPortsForRollout(ctx, gs, target); err != nil || !reserved {
+				return effective, false, err
+			}
+			if _, err := r.recordAccessTransition(ctx, gs, effective, target); err != nil {
 				return effective, false, err
 			}
 			gs.Annotations[effectiveTemplateAnnotation] = op.Token
@@ -454,6 +473,9 @@ func (r *GameServerReconciler) initializeTemplateBaseline(ctx context.Context, g
 		delete(gs.Annotations, stopRequestedAtAnnotation)
 	}
 	if err := pruneEmptyProtectedConfigKeys(gs); err != nil {
+		return err
+	}
+	if _, err := r.recordAccessTransition(ctx, gs, nil, target); err != nil {
 		return err
 	}
 	gs.Annotations[effectiveTemplateAnnotation] = op.Token

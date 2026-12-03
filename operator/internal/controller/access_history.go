@@ -1,0 +1,135 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+)
+
+// Invalid declarations have no usable definitions. Other server operations
+// and the rollout that removes a broken declaration remain available.
+func activeDefinitions(gs *gp.GameServer, tmpl *gp.GameTemplate) map[string]string {
+	if tmpl == nil || tmpl.UID == "" || tmpl.Spec.ServerAccess == nil {
+		return nil
+	}
+	version, err := resolveVersion(gs, tmpl)
+	if err != nil {
+		return nil
+	}
+	raw, err := json.Marshal(tmpl.Spec)
+	if err != nil {
+		return nil
+	}
+	var spec map[string]any
+	if json.Unmarshal(raw, &spec) != nil {
+		return nil
+	}
+	candidate, err := sa.TemplateCandidate(string(tmpl.UID), spec, resolveImage(gs, tmpl, version), effectiveMountPath(tmpl))
+	if err != nil {
+		return nil
+	}
+	current := map[string]string{}
+	for _, p := range candidate.Permissions {
+		current[p.ID] = sa.DefinitionKey(string(tmpl.UID), p.ID, p.Definition)
+	}
+	return current
+}
+
+func (r *GameServerReconciler) readHistoryPage(ctx context.Context, gs *gp.GameServer, name string) (map[string]string, error) {
+	entries := map[string]string{}
+	if name == "" {
+		return entries, nil
+	}
+	var cm corev1.ConfigMap
+	if err := r.wipeReader().Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: name}, &cm); err != nil {
+		return nil, err
+	}
+	raw := cm.Data["departures"]
+	if !metav1.IsControlledBy(&cm, gs) || cm.Immutable == nil || !*cm.Immutable || cm.DeletionTimestamp != nil ||
+		sa.HistoryPageName(string(gs.UID), raw) != name {
+		return nil, fmt.Errorf("invalid server access history page")
+	}
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil || entries == nil {
+		return nil, fmt.Errorf("invalid server access history entries")
+	}
+	return entries, nil
+}
+
+// Write new pages first and publish their heads with the effective revision in
+// the caller's resource-versioned update. A canceled or conflicted update
+// cannot publish a departure. Old heads remain valid for in-flight readers.
+func (r *GameServerReconciler) recordAccessTransition(ctx context.Context, gs *gp.GameServer, previous, next *gp.GameTemplate) (bool, error) {
+	raw := gs.Annotations[sa.HistoryAnnotation]
+	history, err := sa.ReadHistory(raw)
+	if err != nil {
+		return false, err
+	}
+	if raw == "" {
+		history.Active = activeDefinitions(gs, previous)
+	}
+	current := activeDefinitions(gs, next)
+	if maps.Equal(current, history.Active) && (raw != "" || len(current) == 0) {
+		return false, nil
+	}
+	changed := map[string]map[string]string{}
+	for id, old := range history.Active {
+		if current[id] == old {
+			continue
+		}
+		if len(old) != 64 || gs.ResourceVersion == "" {
+			return false, fmt.Errorf("incomplete access transition identity")
+		}
+		shard := old[:2]
+		if changed[shard] == nil {
+			changed[shard], err = r.readHistoryPage(ctx, gs, history.Pages[shard])
+			if err != nil {
+				return false, err
+			}
+		}
+		changed[shard][old] = gs.ResourceVersion
+	}
+	if history.Pages == nil {
+		history.Pages = map[string]string{}
+	}
+	for shard, entries := range changed {
+		data, err := json.Marshal(entries)
+		if err != nil {
+			return false, err
+		}
+		name := sa.HistoryPageName(string(gs.UID), string(data))
+		immutable := true
+		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gs.Namespace}, Immutable: &immutable, Data: map[string]string{"departures": string(data)}}
+		if err := controllerutil.SetControllerReference(gs, cm, r.Scheme); err != nil {
+			return false, err
+		}
+		if err := r.Create(ctx, cm); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return false, err
+			}
+			if _, err := r.readHistoryPage(ctx, gs, name); err != nil {
+				return false, err
+			}
+		}
+		history.Pages[shard] = name
+	}
+	history.Active = current
+	data, err := json.Marshal(history)
+	if err != nil {
+		return false, err
+	}
+	if gs.Annotations == nil {
+		gs.Annotations = map[string]string{}
+	}
+	gs.Annotations[sa.HistoryAnnotation] = string(data)
+	return true, nil
+}

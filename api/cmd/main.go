@@ -488,7 +488,18 @@ func main() {
 		// grant closes a console, log or file stream that is already open.
 		p.Use(revalidateStreams(sessions, reg, streamRecheckInterval))
 
-		handlers.MountResources(p, reg, store, auditor)
+		// Precedence: a runtime, admin-configured key (DB row + labelled
+		// Secret, resolved lazily per registry.DBKeyFunc) always wins over
+		// the startup --curseforge-api-key flag, so adding/rotating a key
+		// via /admin/registries/{provider}/secret takes effect without a
+		// redeploy. The flag is consulted only when no DB key exists, so
+		// air-gapped/GitOps installs that never touch admin config keep
+		// working exactly as before.
+		regSet := registry.NewSet(Version, registry.FallbackKeys(
+			registry.DBKeyFunc(store, registry.NewK8sSecretReader(k8s, credentialsNS)),
+			registry.StaticKeys(map[string]string{"curseforge": cfg.curseforgeAPIKey}),
+		))
+		handlers.MountResourcesWithContent(p, reg, store, auditor, regSet, credentialsNS)
 		handlers.MountServerSettings(p, reg, auditor)
 		handlers.MountFleet(p, reg, store)
 		handlers.MountNamespaces(p, reg)
@@ -548,17 +559,6 @@ func main() {
 		handlers.MountRegistryShareWithOptions(p, k8s, credentialsNS, handlers.RegistryShareOptions{
 			StartupKeySet: cfg.curseforgeAPIKey != "",
 		})
-		// Precedence: a runtime, admin-configured key (DB row + labelled
-		// Secret, resolved lazily per registry.DBKeyFunc) always wins over
-		// the startup --curseforge-api-key flag, so adding/rotating a key
-		// via /admin/registries/{provider}/secret takes effect without a
-		// redeploy. The flag is consulted only when no DB key exists, so
-		// air-gapped/GitOps installs that never touch admin config keep
-		// working exactly as before.
-		regSet := registry.NewSet(Version, registry.FallbackKeys(
-			registry.DBKeyFunc(store, registry.NewK8sSecretReader(k8s, credentialsNS)),
-			registry.StaticKeys(map[string]string{"curseforge": cfg.curseforgeAPIKey}),
-		))
 		handlers.MountRegistryWithOptions(p, reg, regSet, handlers.RegistryOptions{
 			Audit:     auditor,
 			Home:      k8s,

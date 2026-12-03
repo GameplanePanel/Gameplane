@@ -177,6 +177,7 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, err)
 		return
 	}
+	inventory := inspectScope(req.Context(), scopeID)
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		workloadError(w, req, err)
@@ -211,16 +212,25 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, err)
 		return
 	}
+	prior := change.Remove
+	if change.PriorScope != nil && *change.PriorScope != scopeID {
+		prior = nil
+	}
+	change.scopeImpact, err = applyScopePreview(req.Context(), tx, a, inventory, prior, change.Add,
+		[]scopeAssignee{{UserID: subject, Scope: scopeID}}, change.apply)
+	if err == nil {
+		change.Preview, err = policyDigest(change)
+	}
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	if previewOnly {
 		writeJSON(w, change)
 		return
 	}
 	if body.Preview == "" || body.Preview != change.Preview {
 		workloadError(w, req, errScopeChanged)
-		return
-	}
-	if err := change.apply(req.Context(), tx); err != nil {
-		workloadError(w, req, err)
 		return
 	}
 	audit.Attribute(req.Context(), scopeID, "bindings:"+body.Operation, body.RoleName)
@@ -250,6 +260,7 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 }
 
 type bindingChange struct {
+	scopeImpact
 	ReviewID   string                  `json:"reviewId,omitempty"`
 	Subject    int64                   `json:"subjectId"`
 	Actor      int64                   `json:"actorId"`
@@ -347,9 +358,7 @@ func (h *userHandler) prepareBinding(ctx context.Context, tx *sql.Tx, a scopeAct
 		}
 		c.Add = &next
 	}
-	token, err := policyDigest(c)
-	c.Preview = token
-	return c, err
+	return c, nil
 }
 
 func policyDigest(value any) (string, error) {

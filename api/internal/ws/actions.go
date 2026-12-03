@@ -38,8 +38,9 @@ type stdinWriter interface {
 }
 
 type actionRunReq struct {
-	ID     string            `json:"id"`
-	Params map[string]string `json:"params,omitempty"`
+	ID         string            `json:"id"`
+	Definition string            `json:"definition,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
 }
 
 type actionRunResp struct {
@@ -144,6 +145,7 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 			http.Error(w, "invalid command parameters", http.StatusBadRequest)
 			return
 		}
+		body.Definition = gameaction.Definition(actionCommands(action), actionParams(action))
 		data, err := json.Marshal(body)
 		if err != nil {
 			http.Error(w, "invalid command", http.StatusBadRequest)
@@ -162,12 +164,19 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 		// about the request other than its body-read state has changed,
 		// and that was restored above.
 		if _, scoped := access.ServerFrom(req.Context()); scoped {
-			result, ok := gameResult(req, p.httpProxy("/actions/run"))
+			result, ok := gameResult(req, p.httpProxy("/scoped/actions/run"))
 			if !ok {
 				http.Error(w, "command unavailable", gameErrorStatus(result.status))
 				return
 			}
-			writeJSON(w, actionRunResp{OK: true})
+			response := actionRunResp{OK: true}
+			if action["command"] == "save-all flush" {
+				var ack actionRunResp
+				if json.Unmarshal(result.body.Bytes(), &ack) == nil && strings.TrimSpace(ack.Raw) == "Saved the game" {
+					response.Raw = "Saved the game"
+				}
+			}
+			writeJSON(w, response)
 			return
 		}
 		p.httpProxy("/actions/run")(w, req)

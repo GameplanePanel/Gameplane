@@ -871,7 +871,7 @@ export function uploadRestore(
 // stale value so a changed restore cannot be confirmed by accident.
 // `dropTopFolder` is the user's choice for an archive whose files all sit in
 // one top folder (status.upload.topFolder); the API requires it there.
-export function confirmRestore(cluster: string, ns: string | undefined, name: string, generation: number, dropTopFolder?: boolean, uid?: string): Promise<void> {
+export function confirmRestore(cluster: string, ns: string | undefined, name: string, uid: string, generation: number, dropTopFolder?: boolean): Promise<void> {
   const body = { generation, dropTopFolder, uid };
   return api<void>(withNS(`/restores/${encodeURIComponent(name)}:confirm`, ns), { method: "POST", body, cluster });
 }

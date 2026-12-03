@@ -50,6 +50,9 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 		if err := SavePublication(ctx, tx, next); err != nil {
 			t.Fatal(err)
 		}
+		if err := SaveReviewedDepartures(ctx, tx, p, next, []Target{first, alias}); err != nil {
+			t.Fatal(err)
+		}
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
@@ -125,6 +128,20 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 		t.Fatal("unchanged installation lost approval")
 	}
 	compare(alias, propose("reapprove", "pause", ""), request("pause"), Permitted)
+	// The operator has observed a full change and rollback while the panel
+	// was offline. This first request must already deny the returning control.
+	alias.Departures = map[string]string{"pause": "rollout-2"}
+	if f.snap(alias).Decide(request("pause"), gates).Status == Permitted ||
+		f.snap(alias).Decide(request("resume"), gates).Status != Permitted ||
+		f.snap(first).Decide(request("pause"), gates).Status != Permitted {
+		t.Fatal("disconnected rollout changed the wrong effective grants")
+	}
+	compare(alias, propose("reject", "", ""), request("pause"), Denied)
+	compare(alias, propose("reapprove", "pause", ""), request("pause"), Permitted)
+	alias.Departures["pause"] = "rollout-4"
+	if f.snap(alias).Decide(request("pause"), gates).Status == Permitted {
+		t.Fatal("previous review acknowledged a second unseen rollback")
+	}
 	c.BaseRoleAdditions = nil
 	compare(first, propose("approve", "", ""), request("pause"), Denied)
 	save(propose("withdraw", "", ""))

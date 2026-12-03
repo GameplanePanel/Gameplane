@@ -1,0 +1,229 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+const publicationIdentity = "oci:registry.example/games/arena#spki-sha256:publisher"
+const publicationOperatorNS = "gameplane-system"
+
+func publicationClient(t *testing.T, cluster, alias string) (*kube.Client, *unstructured.Unstructured) {
+	t.Helper()
+	spec := map[string]any{
+		"game": "cs2", "image": "registry.example/arena:stable",
+		"rcon":         map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"actions": []any{map[string]any{"id": "pause-match", "transport": "rcon", "command": "mp_pause_match"}}},
+		"configSchema": []any{map[string]any{"name": "message", "type": "string"}},
+		"serverAccess": map[string]any{
+			"permissions": []any{
+				map[string]any{"id": "pause", "action": "actions.run", "selector": map[string]any{"actionId": "pause-match"}},
+				map[string]any{"id": "field", "action": "settings.game.view", "selector": map[string]any{"field": "message"}},
+			},
+			"baseRoleAdditions": []any{map[string]any{"baseRole": sa.Operator, "permissions": []any{"pause", "field"}}},
+		},
+	}
+	obj := fleetObject("GameTemplate", "", alias, "tpl-"+cluster)
+	obj.Object["spec"] = spec
+	controller := true
+	owner := metav1.OwnerReference{APIVersion: obj.GetAPIVersion(), Kind: "Module", Name: alias, UID: types.UID("module-" + cluster), Controller: &controller}
+	obj.SetOwnerReferences([]metav1.OwnerReference{owner})
+	digest, err := provenance.SpecDigest(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := provenance.TemplateProof{Identity: publicationIdentity, Bundle: "sha256:bundle", TemplateUID: string(obj.GetUID()), ModuleUID: string(owner.UID), SpecDigest: digest}
+	obj.SetAnnotations(map[string]string{provenance.ProofAnnotation: proof.Name()})
+	raw, err := json.Marshal(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := fleetObject("GameServer", scope.DefaultNamespace, "arena", "server-"+cluster)
+	server.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": alias}}
+	client := fleetTestClient(obj, server)
+	for name, uid := range map[string]string{metav1.NamespaceSystem: "reg-" + cluster, scope.DefaultNamespace: "ns-" + cluster} {
+		if _, err := client.Typed.CoreV1().Namespaces().Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: proof.Name(), Namespace: publicationOperatorNS, OwnerReferences: []metav1.OwnerReference{owner}}, Immutable: &controller, Data: map[string]string{"proof.json": string(raw)}}
+	if _, err := client.Typed.CoreV1().ConfigMaps(publicationOperatorNS).Create(t.Context(), cm, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return client, obj
+}
+
+func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
+	store := newTestStore(t)
+	admin := bindingTestAdmin(t, store)
+	member := seedUser(t, store, "member", "@assigned-servers-only", "")
+	author := seedUser(t, store, "author", "@assigned-servers-only", "")
+	seedRole(t, store, "template-author", "templates:write")
+	local, installed := publicationClient(t, "local", "local-release")
+	remote, _ := publicationClient(t, "away", "renamed-release")
+	reg := kube.NewRegistry("local")
+	reg.Set("local", local)
+	registration := newCluster("away", nil, nil)
+	registration.SetUID("reg-away")
+	if _, err := local.Clusters().Create(t.Context(), registration, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reg.SetWithUID("away", "reg-away", remote)
+	templates := local.Dynamic.Resource(kube.GVRs["templates"])
+	copy := installed.DeepCopy()
+	copy.SetName("copied")
+	copy.SetUID("copy-uid")
+	if _, err := templates.Create(t.Context(), copy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, cl := range []string{"local", "away"} {
+		if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants) VALUES (?,?,?,'arena',?,?,?,'[]')`, member, cl, scope.DefaultNamespace, "reg-"+cl, "ns-"+cl, "server-"+cl); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES (?,?,?,?,?)`, member, "reg-"+cl, "ns-"+cl, "server-"+cl, sa.Operator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid) VALUES (?,'template-author','local','*','workload','reg-local')`, author); err != nil {
+		t.Fatal(err)
+	}
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	perms, err := sessions.LoadPerms(t.Context(), author)
+	if err != nil || !(&auth.User{Perms: perms}).Can("templates:write", false, "local", "") {
+		t.Fatalf("fixture cannot author templates: %v", err)
+	}
+	adminToken, adminCSRF, err := sessions.Create(t.Context(), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorToken, authorCSRF, err := sessions.Create(t.Context(), author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	router.Use(sessions.Authenticate)
+	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg, OperatorNamespace: publicationOperatorNS}, rbac.NewFileAccess(reg, reg)))
+	MountTemplateReview(router, store, audit.New(store))
+	call := func(token, csrf, method, path string, body any, status int, out any) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(raw))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, res.Code, status, res.Body)
+		}
+		if out != nil {
+			if err := json.Unmarshal(res.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const path = "/access/templates/local-release"
+	change := map[string]string{"operation": "approve"}
+	var before struct {
+		Candidate sa.Candidate
+		Policy    access.Publication
+	}
+	call(adminToken, adminCSRF, "GET", path, nil, 200, &before)
+	if before.Candidate.Identity != publicationIdentity || len(before.Candidate.Permissions) != 2 || len(before.Policy.Permissions) != 0 {
+		t.Fatalf("unexpected installed candidate: %+v", before)
+	}
+	var preview struct {
+		Targets         []policyTarget
+		Future, Partial bool
+		Preview         string
+	}
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	if preview.Preview == "" || !preview.Future || preview.Partial {
+		t.Fatalf("incomplete preview: %+v", preview)
+	}
+	seen := map[string]map[string]bool{}
+	for _, target := range preview.Targets {
+		if target.UserID != member {
+			continue
+		}
+		if target.UID != "server-"+target.Cluster || target.Namespace != scope.DefaultNamespace {
+			t.Fatalf("unverified preview target: %+v", target)
+		}
+		seen[target.Cluster] = map[string]bool{}
+		for _, d := range target.Decisions {
+			req := d.After.Request
+			if d.Before.Status == access.Permitted || d.After.Status != access.Permitted || req.Selector.Template != publicationIdentity || req.Selector.Definition == "" {
+				continue
+			}
+			if req.Action == "actions.run" && req.Selector.ActionID == "pause-match" || req.Action == "settings.game.view" && req.Selector.Field == "message" {
+				seen[target.Cluster][req.Action] = true
+			}
+		}
+	}
+	for _, cl := range []string{"local", "away"} {
+		if len(seen[cl]) != 2 {
+			t.Fatalf("%s action/field transitions missing: %+v", cl, seen)
+		}
+	}
+	change["preview"] = preview.Preview
+	call(authorToken, authorCSRF, "GET", path, nil, 403, nil)
+	call(authorToken, authorCSRF, "POST", path+"/preview", change, 403, nil)
+	call(authorToken, authorCSRF, "PUT", path, change, 403, nil)
+	changed := installed.DeepCopy()
+	if err := unstructured.SetNestedField(changed.Object, "registry.example/arena:changed", "spec", "image"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := templates.Update(t.Context(), changed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call(adminToken, adminCSRF, "PUT", path, change, 409, nil)
+	var read struct {
+		Candidate sa.Candidate
+		Policy    access.Publication
+	}
+	const alias = "/access/templates/renamed-release?cluster=away"
+	call(adminToken, adminCSRF, "GET", alias, nil, 200, &read)
+	if read.Policy.Identity != publicationIdentity || len(read.Policy.Permissions) != 0 {
+		t.Fatalf("stale preview published shared policy: %+v", read.Policy)
+	}
+	if _, err := templates.Update(t.Context(), installed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	delete(change, "preview")
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	change["preview"] = preview.Preview
+	call(adminToken, adminCSRF, "PUT", path, change, 204, nil)
+	call(adminToken, adminCSRF, "GET", alias, nil, 200, &read)
+	if read.Candidate.Identity != publicationIdentity || read.Policy.LastDecision != "approve" || len(read.Policy.Permissions) != 2 {
+		t.Fatalf("verified alias did not share publication: %+v", read)
+	}
+	var copied struct {
+		Candidate sa.Candidate
+		Policy    access.Publication
+	}
+	call(adminToken, adminCSRF, "GET", "/access/templates/copied", nil, 200, &copied)
+	if copied.Candidate.Identity != "installation:reg-local/copy-uid" || len(copied.Policy.Permissions) != 0 {
+		t.Fatalf("copied template shared provenance: %+v", copied)
+	}
+}

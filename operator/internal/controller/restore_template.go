@@ -24,19 +24,23 @@ func (r *RestoreReconciler) planRestoredTemplate(ctx context.Context, rs *gamepl
 	if source.Annotations[effectiveTemplateAnnotation] == "" && !reviewed {
 		return nil
 	}
-	tmpl, err := reviewedRestoreTemplate(ctx, r.apiReader(), rs, source)
-	if err != nil {
-		return err
-	}
 	identity := sha256.Sum256([]byte(string(rs.UID)))
 	name := fmt.Sprintf("restore-template-%x", identity[:16])
 	var existing corev1.ConfigMap
-	err = r.apiReader().Get(ctx, client.ObjectKey{Namespace: rs.Namespace, Name: name}, &existing)
+	err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: rs.Namespace, Name: name}, &existing)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	if err == nil {
-		if !metav1.IsControlledBy(&existing, rs) || existing.Immutable == nil || !*existing.Immutable {
+	found := err == nil
+	var tmpl *gameplanev1alpha1.GameTemplate
+	if reviewed || !found {
+		tmpl, err = reviewedRestoreTemplate(ctx, r.apiReader(), rs, source)
+		if err != nil {
+			return err
+		}
+	}
+	if found {
+		if !metav1.IsControlledBy(&existing, rs) || existing.Immutable == nil || !*existing.Immutable || !existing.DeletionTimestamp.IsZero() {
 			return fmt.Errorf("restore template plan is foreign or mutable")
 		}
 		if reviewed {

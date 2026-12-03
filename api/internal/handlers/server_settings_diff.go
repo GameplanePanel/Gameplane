@@ -12,9 +12,26 @@ import (
 // checkServerFieldDiff checks the payload actually submitted to generic PUT.
 // An omitted invisible field survives a round trip; explicit clears and mixed
 // writes require every selected field's effective view and mutation.
-func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unstructured.Unstructured) bool {
+func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unstructured.Unstructured, content *registryHandler) bool {
 	before, after := live.DeepCopy(), desired.DeepCopy()
-	if !contentIDsDiff(r, b, before, after, desired) || !gameFieldDiff(r, b, before, after, desired) {
+	ref := []string{"spec", "networking", "tunnel", "credentialsSecretRef"}
+	oldRef, hadRef, oldErr := unstructured.NestedFieldCopy(live.Object, ref...)
+	newRef, hasRef, newErr := unstructured.NestedFieldCopy(desired.Object, ref...)
+	if oldErr != nil || newErr != nil {
+		return false
+	}
+	if hadRef && !hasRef {
+		// Generic projections omit the write-only reference. The dedicated
+		// credential route coordinates the Secret and GameServer writes.
+		if err := unstructured.SetNestedField(desired.Object, oldRef, ref...); err != nil {
+			return false
+		}
+	} else if hadRef != hasRef || !reflect.DeepEqual(oldRef, newRef) {
+		return false
+	}
+	unstructured.RemoveNestedField(before.Object, ref...)
+	unstructured.RemoveNestedField(after.Object, ref...)
+	if !contentPackDiff(r, b, before, after, desired, content) || !contentIDsDiff(r, b, before, after, desired) || !gameFieldDiff(r, b, before, after, desired) {
 		return false
 	}
 	for _, section := range []string{"general", "version", "resources", "networking", "lifecycle", "placement", "security"} {

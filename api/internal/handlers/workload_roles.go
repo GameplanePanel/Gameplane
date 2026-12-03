@@ -90,6 +90,7 @@ type scopeRoleRequest struct {
 }
 
 type scopeRoleChange struct {
+	scopeImpact
 	Actor       int64                  `json:"actorId"`
 	Scope       scope.WorkloadIdentity `json:"scope"`
 	Before      *workloadRole          `json:"before,omitempty"`
@@ -183,6 +184,7 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 	}
 	resolver, _ := h.clusters.(scope.WorkloadResolver)
 	checked := auth.VerifiedScopes(ctx, resolver, toVerify)
+	inventory := inspectScope(ctx, scopeID)
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		workloadError(w, req, err)
@@ -198,7 +200,18 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 		workloadError(w, req, errScopeDenied)
 		return
 	}
-	change, err := prepareScopeRole(ctx, tx, actor, scopeID, body, checked)
+	assignments, err := scopeAssignees(ctx, tx, body.Name)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	change, err := prepareScopeRole(ctx, tx, actor, scopeID, body, checked, assignments)
+	if err == nil {
+		change.scopeImpact, err = applyScopePreview(ctx, tx, actor, inventory, change.Before, change.After, assignments, change.apply)
+	}
+	if err == nil {
+		change.Preview, err = policyDigest(change)
+	}
 	if err != nil {
 		workloadError(w, req, err)
 		return
@@ -209,10 +222,6 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 	}
 	if body.Preview == "" || body.Preview != change.Preview {
 		workloadError(w, req, errScopeChanged)
-		return
-	}
-	if err := change.apply(ctx, tx); err != nil {
-		workloadError(w, req, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -232,7 +241,7 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 	writeJSON(w, change.After)
 }
 
-func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scope.WorkloadIdentity, req scopeRoleRequest, checked map[scope.WorkloadIdentity]bool) (scopeRoleChange, error) {
+func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scope.WorkloadIdentity, req scopeRoleRequest, checked map[scope.WorkloadIdentity]bool, assignments []scopeAssignee) (scopeRoleChange, error) {
 	change := scopeRoleChange{Scope: id, Actor: actor.user.ID}
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM access_reset_state WHERE id=1 AND active=1").Scan(&change.Revision); err != nil {
 		return change, fmt.Errorf("load active policy: %w", err)
@@ -294,10 +303,6 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 		}
 		change.After = &next
 	}
-	assignments, err := scopeAssignees(ctx, tx, req.Name)
-	if err != nil {
-		return change, err
-	}
 	change.Assignments = len(assignments)
 	if req.Operation == "delete" && len(assignments) > 0 {
 		return change, errScopeChanged
@@ -310,8 +315,7 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 			return change, err
 		}
 	}
-	change.Preview, err = policyDigest(change)
-	return change, err
+	return change, nil
 }
 
 func (c scopeRoleChange) apply(ctx context.Context, tx *sql.Tx) error {

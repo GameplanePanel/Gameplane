@@ -1320,7 +1320,7 @@
     "description": "Outstanding reports from returning inventory, distinct from historical assignments"
   },
   "web.access.returning_status": {
-    "defaultMessage": "{status, select, unavailable {Inventaire indisponible} registration-changed {L’UID d’enregistrement a changé} former-registration-unknown {Ancien UID d’enregistrement inconnu} namespace-changed {L’UID de l’espace de noms a changé} namespace-matched {UID de l’espace de noms vérifié} former-namespace-unknown {Ancien UID de l’espace de noms inconnu} former-server-unknown {Ancien UID du serveur inconnu} server-changed {L’UID du serveur a changé} relationship-unverified {Ancienne attribution à vérifier} other {À vérifier}}",
+    "defaultMessage": "{status, select, unavailable {Inventaire indisponible} registration_changed {L’UID d’enregistrement a changé} former_registration_unknown {Ancien UID d’enregistrement inconnu} namespace_changed {L’UID de l’espace de noms a changé} namespace_matched {UID de l’espace de noms vérifié} former_namespace_unknown {Ancien UID de l’espace de noms inconnu} former_server_unknown {Ancien UID du serveur inconnu} server_changed {L’UID du serveur a changé} relationship_unverified {Ancienne attribution à vérifier} other {À vérifier}}",
     "description": "Identity comparisons between returning workload inventory and cutover evidence"
   },
   "web.access.returning_summary": {

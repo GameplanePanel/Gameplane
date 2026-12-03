@@ -35,13 +35,15 @@ type installInput struct {
 	Intent   string       `json:"intent,omitempty"`
 }
 
+const modUploadBodyLimit = 512 << 20
+
 func (p *proxy) contentHTTP(path string) http.HandlerFunc {
 	return p.agentRoute(func(selected *proxy) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			b, bound := access.ServerFrom(r.Context())
 			if !bound {
 				if path == "/mods/upload" {
-					selected.httpProxyLimit(path, 512<<20)(w, r)
+					selected.httpProxyLimit(path, modUploadBodyLimit)(w, r)
 				} else {
 					selected.httpProxy(path)(w, r)
 				}
@@ -52,7 +54,7 @@ func (p *proxy) contentHTTP(path string) http.HandlerFunc {
 				return
 			}
 			if path == "/mods/upload" {
-				selected.httpProxyLimit("/scoped/mods/upload", 512<<20)(w, r)
+				selected.httpProxyLimit("/scoped/mods/upload", modUploadBodyLimit)(w, r)
 				return
 			}
 			if path == "/mods/install" {
