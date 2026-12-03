@@ -7,14 +7,23 @@ This breaking 0.x cutover retires GameServer collaborator annotations and supple
 Use a release that pairs the reset-aware API and operator with the UID-aware SFTP daemon and matching module schema. Maintainers can review the daemon and published template changes in [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11) and [module #90](https://github.com/GameplanePanel/module/pull/90). Merge the companion changes and update the main repository's submodule pointers before building release images. Record each image digest with the upgrade checkpoint.
 
 1. Notify users when dashboard, REST, MCP, Files and SFTP access will stop. Running games can stay online. Notify automation owners that manual invites require an explicit primary role. Choose **Assigned servers only** for an account whose workload access comes entirely from assignments. Send its API role ID `@assigned-servers-only`.
-2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Provide a current, unexpired browser session for a built-in primary administrator through a protected input file or pipe. The commands below use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep the contents out of command arguments, logs and shell history.
+2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Authenticate with a current browser session for a built-in primary administrator or the local recovery credential described below. The session examples use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep credentials out of command arguments, logs and shell history.
 3. Collect the report. It identifies accounts, logical primary bindings, registered scopes, owners, revoked direct and supplemental access, missing views and incomplete inventory. The digest covers the inputs used by activation. Keep the report private.
 
 ```sh
 /api access-reset dry-run < /run/secrets/panel-session > preflight.json
 ```
 
-Arrange recovery for an admin account before draining sign-ins. Resolve accounts whose reported `hasPrimaryBinding` is false against the authoritative primary assignment and administrative records. An OIDC account with a manual override keeps the stored override. OIDC sign-ins using group-controlled assignments continue to synchronize the primary role. The operator can recover a usable local administrator through the documented bootstrap command. [Local administrator recovery](../security.md)
+**Verify recovery after session expiry before taking the cutover backup.** The backup must contain an enabled local login provider, a working password for a built-in primary administrator, and that account's `local/*` primary binding. For an OIDC-only installation, use the **currently deployed release** to prepare a local recovery account before the fence. Its `bootstrap-admin` command supports `--enable-local-login`, `--username` and `--password-stdin`. Record the credential in the operator's protected recovery store. On an existing pre-reset database, the upgraded bootstrap command is fenced until activation. [Local administrator recovery](../security.md#lockout-guard-and-break-glass)
+
+Prove the credential with the **new** binary. This dry run reads the same database without creating a browser session.
+
+```sh
+/api access-reset dry-run --local-admin recovery-admin \
+  < /run/secrets/recovery-admin-password > recovery-preflight.json
+```
+
+Resolve accounts whose reported `hasPrimaryBinding` is false against the authoritative primary assignment and administrative records. An OIDC account with a manual override keeps the stored override. OIDC sign-ins using group-controlled assignments continue to synchronize the primary role.
 
 ## Fence and activate
 
