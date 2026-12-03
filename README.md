@@ -287,8 +287,9 @@ cosign verify --key signing/cosign.pub \
   ghcr.io/gameplanepanel/gameplane/operator:<version>
 ```
 
-Pre-rotation releases (v0.2.0-beta.7 and earlier) were signed with the retired <!-- doc-versions: historical -->
-Ed25519 key and do not have transparency log entries — verify them with
+Releases v0.2.0-beta.8 through v0.5.0 were signed with the ECDSA key retired in <!-- doc-versions: historical -->
+December 2026; verify them with `signing/2026-12-03-cosign-legacy.pub`. Pre-rotation
+releases (v0.2.0-beta.7 and earlier) were signed with the retired Ed25519 key and do not have transparency log entries — verify them with <!-- doc-versions: historical -->
 `signing/2026-07-24-cosign-legacy.pub` and `--insecure-ignore-tlog=true`. See
 [`docs/key-rotation.md`](docs/key-rotation.md) for details.
 

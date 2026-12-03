@@ -41,6 +41,11 @@ case "$FROM_VERSION" in
 *) FROM_REGISTRY="ghcr.io/gameplanepanel" ;;
 esac
 CHART_REF="oci://$FROM_REGISTRY/charts/gameplane"
+# Releases up to v0.5.0 were signed with the key retired in December 2026.
+case "$FROM_VERSION" in
+0.[0-5].*) FROM_KEY="signing/2026-12-03-cosign-legacy.pub" ;;
+*) FROM_KEY="signing/cosign.pub" ;;
+esac
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "missing: $1" >&2; exit 1; }; }
 
@@ -85,7 +90,7 @@ up|install)
         previous_commit=$(git -C "$REPO" rev-parse --verify 'FETCH_HEAD^{commit}')
         repository=${CHART_REF#oci://}
         digest=$(oras resolve "$repository:$FROM_VERSION")
-        verify_release_signature "$repository" "$digest"
+        verify_release_signature "$repository" "$digest" "$FROM_KEY"
         CHART_REF="$CHART_REF@$digest"
         chart_args=()
         metadata=$(helm show chart "$CHART_REF")
@@ -94,7 +99,7 @@ up|install)
         printf '\nPrevious chart `%s@%s`, version `%s`, Git commit `%s`\n' \
             "$repository" "$digest" "$FROM_VERSION" "$previous_commit" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
         for component in api operator agent; do
-            verify_release_image "$FROM_REGISTRY/gameplane/$component" "$FROM_VERSION" "$previous_commit" "$GAMEPLANE_PREVIOUS_RELEASE_DIGESTS"
+            verify_release_image "$FROM_REGISTRY/gameplane/$component" "$FROM_VERSION" "$previous_commit" "$GAMEPLANE_PREVIOUS_RELEASE_DIGESTS" "$FROM_KEY"
         done
     fi
     echo "installing PUBLISHED chart ${CHART_REF}, version ${FROM_VERSION}"

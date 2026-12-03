@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Classic keyed cosign verification checks the digest. Also check the
 # repository named in the signed payload before trusting a component.
+# An optional third argument names the public key; releases before the
+# December 2026 key rotation (v0.5.0 and older) verify with the retired key.
 verify_release_signature() {
-  local repository=$1 digest=$2
-  if ! cosign verify --key signing/cosign.pub --new-bundle-format=false "$repository@$digest" |
+  local repository=$1 digest=$2 key=${3:-signing/cosign.pub}
+  if ! cosign verify --key "$key" --new-bundle-format=false "$repository@$digest" |
     jq -e --arg repo "$repository" --arg digest "$digest" 'any(.[];
       .critical.identity["docker-reference"] == $repo and
       .critical.image["docker-manifest-digest"] == $digest)' >/dev/null; then
@@ -21,11 +23,11 @@ verify_release_config() {
 }
 
 verify_release_image() {
-  local image=$1 version=$2 revision=$3 digest_file=$4
+  local image=$1 version=$2 revision=$3 digest_file=$4 key=${5:-signing/cosign.pub}
   local index ref index_json arch manifest manifest_json config layers layer
   index=$(oras resolve "$image:$version")
   ref="$image@$index"
-  verify_release_signature "$image" "$index"
+  verify_release_signature "$image" "$index" "$key"
   docker pull --platform linux/amd64 "$ref"
   printf '\n- `%s`\n' "$ref" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   index_json=$(oras manifest fetch "$ref")

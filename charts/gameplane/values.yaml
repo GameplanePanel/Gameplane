@@ -1148,8 +1148,8 @@ defaultModuleSource:
       enabled: true
       cosignPublicKey: |
         -----BEGIN PUBLIC KEY-----
-        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEptXw/hWES+fiWwez02SAqfPvvXzb
-        DleBuL5fwB4MM20CXQWykjj12Kx3ZHLmf0KTb6TN4QCjJ7B4tj2pc066ow==
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvKZUduB8EYCmFyagPs4HmmMZp8ps
+        KBk6CRGCpZYjEL00uWR7jSkhZ09Te5AH3bJF0TQw4AEJLwBrvxr24OeqXw==
         -----END PUBLIC KEY-----
 
 # Upload-backed ModuleSource: bundles uploaded through the dashboard
@@ -1217,8 +1217,8 @@ themes:
       # Keep this key byte-identical to signing/cosign.pub.
       cosignPublicKey: |
         -----BEGIN PUBLIC KEY-----
-        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEptXw/hWES+fiWwez02SAqfPvvXzb
-        DleBuL5fwB4MM20CXQWykjj12Kx3ZHLmf0KTb6TN4QCjJ7B4tj2pc066ow==
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvKZUduB8EYCmFyagPs4HmmMZp8ps
+        KBk6CRGCpZYjEL00uWR7jSkhZ09Te5AH3bJF0TQw4AEJLwBrvxr24OeqXw==
         -----END PUBLIC KEY-----
 
 # Optional network packet capture sidecar for GameServers. When enabled cluster-wide,
