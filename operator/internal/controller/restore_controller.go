@@ -348,6 +348,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, &tmpl, appliedFSGroup)
 		runAs.apply(&job.Spec.Template.Spec)
+		if err := applyRepoSSH(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+			return ctrl.Result{}, err
+		}
 		policy := r.GameWorkloadPolicy
 		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 			var rejected workloadPolicyRejection
