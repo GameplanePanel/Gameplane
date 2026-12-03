@@ -2789,6 +2789,30 @@
     "name": "Screen/Backups — Destinations — Add SFTP destination",
     "width": 1440,
     "height": 1458,
-    "hash": "0a967b1f7a28edd94309de6134ae694895c5d02aed579f5b19fa73ed5c8ea247"
+    "hash": "4a39c1688005c7448f2dee6f7de52e2cbbe0fb6b6868ea27b07b9e63623ee7f3"
+  },
+  {
+    "file": "1183133739-1",
+    "figId": "1183133739:1",
+    "name": "Screen/Backups — Destinations — Add S3 destination",
+    "width": 1440,
+    "height": 1458,
+    "hash": "e92adee0d9fcf1f673fabc66e193083677c887624a17b9aa9bb3a7d6eb12fb01"
+  },
+  {
+    "file": "1183133739-253",
+    "figId": "1183133739:253",
+    "name": "Screen/Backups — Destinations — Add B2 destination",
+    "width": 1440,
+    "height": 1458,
+    "hash": "b8c4cb8b04d8255cbe0dcf6ea39d02a7c0b0c58a403b9cd5cb2004488b30e78e"
+  },
+  {
+    "file": "1183133739-501",
+    "figId": "1183133739:501",
+    "name": "Screen/Backups — Destinations — Add Azure destination",
+    "width": 1440,
+    "height": 1458,
+    "hash": "32160fe01667b2f6d7c78126f34af72208c492ec2b03c9fa0201b5638fce500e"
   }
 ]

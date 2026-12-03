@@ -755,7 +755,7 @@
                       "height": 40,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
-                      "text": "Stored as a Secret labelled gameplane.local/backup-destination=true. Restic URL formats: s3:host/bucket, b2:bucket, azure:account/container, sftp:user@host:/path, etc.",
+                      "text": "Stored as a Secret labelled gameplane.local/backup-destination=true. Restic URL formats: s3:host/bucket, b2:bucket:/path, azure:container:/path, sftp:user@host:/path, etc.",
                       "font": ["Geist", 400, 14],
                       "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
