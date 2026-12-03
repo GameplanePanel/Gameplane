@@ -950,6 +950,8 @@ export interface BackupDestination {
   // sftp: destinations only: the SSH private key and known_hosts are stored
   // (never returned).
   hasSSHKey?: boolean;
+  // S3, B2 or Azure credentials are stored (never returned).
+  hasCredentials?: boolean;
   createdAt?: string;
 }
 

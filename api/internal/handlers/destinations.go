@@ -60,8 +60,11 @@ type destinationView struct {
 	HasPassword bool   `json:"hasPassword"`
 	// HasSSHKey reports that an sftp: destination holds its SSH private key
 	// and known_hosts; neither value is ever returned.
-	HasSSHKey bool   `json:"hasSSHKey"`
-	CreatedAt string `json:"createdAt,omitempty"`
+	HasSSHKey bool `json:"hasSSHKey"`
+	// HasCredentials reports stored S3, B2 or Azure credentials; their values
+	// are never returned.
+	HasCredentials bool   `json:"hasCredentials"`
+	CreatedAt      string `json:"createdAt,omitempty"`
 }
 
 type destinationCreate struct {
@@ -72,6 +75,10 @@ type destinationCreate struct {
 	// for any other kind (see validateDestinationSSH).
 	SSHPrivateKey string `json:"sshPrivateKey,omitempty"`
 	KnownHosts    string `json:"knownHosts,omitempty"`
+	// Credentials are provider keys named as restic's environment variables
+	// (AWS_ACCESS_KEY_ID, B2_ACCOUNT_KEY, AZURE_ACCOUNT_NAME, …); which ones a
+	// URL accepts is in destinationCredentialKeys.
+	Credentials map[string]string `json:"credentials,omitempty"`
 }
 
 type destinationListResp struct {
@@ -149,6 +156,10 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, err)
 		return
 	}
+	if err := validateDestinationCredentials(&in); err != nil {
+		httperr.WriteCode(w, req, http.StatusBadRequest, err)
+		return
+	}
 	data := destinationSecretData(&in)
 
 	desired := &corev1.Secret{
@@ -189,10 +200,15 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	patch := map[string]any{"stringData": data}
-	if !isSFTPURL(in.URL) {
-		// A destination that stops being sftp: drops its old SSH keys.
-		patch["data"] = map[string]any{destinationSSHKeyKey: nil, destinationKnownHostsKey: nil}
+	// Saving removes the SSH keys and credentials the new settings do not
+	// use, for example after a destination moves from sftp: to s3:.
+	drop := map[string]any{}
+	for _, k := range managedDestinationKeys() {
+		if _, keep := data[k]; !keep {
+			drop[k] = nil
+		}
 	}
+	patch["data"] = drop
 	patchBytes, _ := json.Marshal(patch)
 	updated, err := k.Typed.CoreV1().Secrets(ns).Patch(
 		req.Context(), in.Name, types.MergePatchType, patchBytes, metav1.PatchOptions{},
@@ -249,11 +265,12 @@ func project(s *corev1.Secret) destinationView {
 	_, hasPwData := s.Data["password"]
 	_, hasPwString := s.StringData["password"]
 	return destinationView{
-		Name:        s.Name,
-		URL:         redactRepoURL(url),
-		HasPassword: hasPwData || hasPwString,
-		HasSSHKey:   hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey),
-		CreatedAt:   s.CreationTimestamp.Format("2006-01-02T15:04:05Z"),
+		Name:           s.Name,
+		URL:            redactRepoURL(url),
+		HasPassword:    hasPwData || hasPwString,
+		HasSSHKey:      hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey),
+		HasCredentials: hasDestinationCredentials(s),
+		CreatedAt:      s.CreationTimestamp.Format("2006-01-02T15:04:05Z"),
 	}
 }
 

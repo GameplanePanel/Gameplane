@@ -205,6 +205,9 @@ export interface BackupDestinationCreate {
   // Required for sftp: URLs, refused for others.
   sshPrivateKey?: string;
   knownHosts?: string;
+  // S3, B2 or Azure keys named as restic's environment variables; the URL's
+  // scheme decides which are accepted.
+  credentials?: Record<string, string>;
 }
 
 

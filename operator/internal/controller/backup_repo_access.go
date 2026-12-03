@@ -10,6 +10,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// Repository access beyond "repo" and "password": provider credentials and
+// SSH keys.
+//
+// restic reads S3, B2 and Azure credentials only from its environment, never
+// from the repository URL. A destination Secret stores them under restic's
+// own variable names (resticCredentialKeys); every container that reads
+// RESTIC_REPOSITORY gets each one the Secret holds as an env var.
+//
 // SSH keys for sftp: backup repositories.
 //
 // A destination Secret whose "repo" is an sftp: URL also holds the private key
@@ -38,6 +46,15 @@ const (
 	// the Secret volume's owner, and nothing outside the pod sees the files.
 	repoSSHKeyMode int32 = 0o444
 )
+
+// resticCredentialKeys are the provider credentials a destination Secret may
+// hold, named as the restic environment variables they become. The API
+// writes the same list (api/internal/handlers/destinations_credentials.go).
+var resticCredentialKeys = []string{
+	"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION",
+	"B2_ACCOUNT_ID", "B2_ACCOUNT_KEY",
+	"AZURE_ACCOUNT_NAME", "AZURE_ACCOUNT_KEY",
+}
 
 // isSFTPRepo reports whether a restic repository URL uses the sftp backend.
 func isSFTPRepo(repo string) bool {
@@ -73,13 +90,15 @@ func repoUsesSSH(s *corev1.Secret) bool {
 	return isSFTPRepo(secretValue(s, "repo")) && secretValue(s, repoSSHKeyKey) != ""
 }
 
-// applyRepoSSH reads the repository Secret and, for an sftp: repository with
-// a key, adds the SSH helper to spec. Other repositories leave spec as it is.
-func applyRepoSSH(ctx context.Context, c client.Reader, namespace, secretName string, spec *corev1.PodSpec, agentImage string, pull corev1.PullPolicy) error {
+// applyRepoAccess reads the repository Secret, passes the provider
+// credentials it holds to the restic containers and, for an sftp: repository
+// with a key, adds the SSH helper. A Secret with neither leaves spec as it is.
+func applyRepoAccess(ctx context.Context, c client.Reader, namespace, secretName string, spec *corev1.PodSpec, agentImage string, pull corev1.PullPolicy) error {
 	var s corev1.Secret
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: secretName}, &s); err != nil {
 		return fmt.Errorf("read repo Secret %s/%s: %w", namespace, secretName, err)
 	}
+	addRepoCredentials(spec, &s)
 	if !repoUsesSSH(&s) {
 		return nil
 	}
@@ -88,6 +107,37 @@ func applyRepoSSH(ctx context.Context, c client.Reader, namespace, secretName st
 	}
 	addRepoSSH(spec, secretName, agentImage, pull)
 	return nil
+}
+
+// addRepoCredentials adds an env var for each provider credential the Secret
+// holds to every container that reads RESTIC_REPOSITORY. It is idempotent.
+func addRepoCredentials(spec *corev1.PodSpec, s *corev1.Secret) {
+	var keys []string
+	for _, k := range resticCredentialKeys {
+		if secretValue(s, k) != "" {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	patch := func(cs []corev1.Container) {
+		for i := range cs {
+			if !readsResticRepository(&cs[i]) {
+				continue
+			}
+			for _, k := range keys {
+				if hasEnv(&cs[i], k) {
+					continue
+				}
+				cs[i].Env = append(cs[i].Env, corev1.EnvVar{Name: k, ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: s.Name}, Key: k},
+				}})
+			}
+		}
+	}
+	patch(spec.InitContainers)
+	patch(spec.Containers)
 }
 
 // addRepoSSH adds the SSH helper volumes, the init container that installs it
@@ -142,8 +192,12 @@ func addRepoSSH(spec *corev1.PodSpec, secretName, agentImage string, pull corev1
 }
 
 func readsResticRepository(c *corev1.Container) bool {
+	return hasEnv(c, "RESTIC_REPOSITORY")
+}
+
+func hasEnv(c *corev1.Container, name string) bool {
 	for _, e := range c.Env {
-		if e.Name == "RESTIC_REPOSITORY" {
+		if e.Name == name {
 			return true
 		}
 	}

@@ -123,7 +123,7 @@ func (r *RestoreReconciler) ensureRecoveryPointCleanupJob(
 		Spec:   gameplanev1alpha1.BackupSpec{RepoRef: &gameplanev1alpha1.SecretKeySelector{Name: repo}},
 		Status: gameplanev1alpha1.BackupStatus{SnapshotID: id},
 	})
-	if err := applyRepoSSH(ctx, r.apiReader(), rs.Namespace, repo, &podSpec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+	if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, repo, &podSpec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 		return err
 	}
 	backoff := forgetJobBackoffLimit

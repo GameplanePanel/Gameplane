@@ -42,6 +42,9 @@ func destinationSecretData(in *destinationCreate) map[string]string {
 		data[destinationSSHKeyKey] = withTrailingNewline(in.SSHPrivateKey)
 		data[destinationKnownHostsKey] = withTrailingNewline(in.KnownHosts)
 	}
+	for k, v := range in.Credentials {
+		data[k] = v
+	}
 	return data
 }
 

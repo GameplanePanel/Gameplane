@@ -148,6 +148,7 @@ Open the backup in the dashboard, or
 | Message or symptom | Cause and fix |
 | --- | --- |
 | Repository Secret not found, or missing key | The Secret named in `repoRef` needs the keys `repo` and `password`, in the server's namespace. An `sftp:` repository also needs `ssh-privatekey` and `known_hosts`. |
+| `Access Denied`, `no credentials` or `AuthorizationFailure` from S3, B2 or Azure | The destination has no provider credentials, or the wrong ones. Save it again in the dashboard with the access key (S3), application key (B2) or account key (Azure); they are stored as `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `B2_ACCOUNT_ID`/`B2_ACCOUNT_KEY` or `AZURE_ACCOUNT_NAME`/`AZURE_ACCOUNT_KEY`. |
 | `gameplane ssh: ... knownhosts: key mismatch` or `has no entry` | The SFTP server's host key is not the one in the destination's known hosts. Check the server's fingerprint, then save the destination again with the right `known_hosts` line. |
 | The Job runs and times out connecting | Backup Pods may only reach the ports in `networkPolicies.backupEgress` (443 and 22 by default). Add your repository's port. |
 | `permission denied` on a file | The backup worker cannot read a file that only the game's user may read. Check the ownership of the server's files. |

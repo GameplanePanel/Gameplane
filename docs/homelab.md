@@ -130,7 +130,10 @@ or machine: a NAS over SFTP, an S3-compatible bucket, or a restic REST server.
 
 1. Add the repository as a backup destination in the dashboard, or create a
    Secret in `gameplane-games` with the keys `repo` (the restic repository
-   address) and `password`. For a NAS over SFTP (`sftp:user@nas.lan:/path`),
+   address) and `password`. An S3-compatible bucket also needs its access key
+   in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_DEFAULT_REGION`
+   if the store asks for one); B2 uses `B2_ACCOUNT_ID` and `B2_ACCOUNT_KEY`,
+   Azure `AZURE_ACCOUNT_NAME` and `AZURE_ACCOUNT_KEY`. For a NAS over SFTP (`sftp:user@nas.lan:/path`),
    also give the SSH private key (`ssh-privatekey`, without a passphrase) and
    the NAS's host key (`known_hosts`, for example from
    `ssh-keyscan nas.lan`); Gameplane only connects to a host key listed there.

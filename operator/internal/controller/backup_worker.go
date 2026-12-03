@@ -316,7 +316,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		job = batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: backupJobName(b.Name), Namespace: b.Namespace, Annotations: map[string]string{backupWorkerProtocolAnnotation: "v1"}}, Spec: batchv1.JobSpec{BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline,
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{backupRestoreJobLabel: backupRestoreJobValue, backupUIDLabel: string(b.UID)}}, Spec: r.buildPreparedBackupPodSpec(b, tmpl, source, bound.UID, preparation, appliedFSGroup)}}}
 		runAs.apply(&job.Spec.Template.Spec)
-		if err := applyRepoSSH(ctx, r.backupAPIReader(), b.Namespace, b.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+		if err := applyRepoAccess(ctx, r.backupAPIReader(), b.Namespace, b.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 			return ctrl.Result{}, err
 		}
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever

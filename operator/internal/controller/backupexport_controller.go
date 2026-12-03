@@ -301,7 +301,7 @@ func (r *BackupExportReconciler) ensureExportWorker(
 		return err
 	}
 	pod := r.buildExportPod(export, backup, ttl, manifest)
-	if err := applyRepoSSH(ctx, r.apiReader(), export.Namespace, backup.Spec.RepoRef.Name, &pod.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+	if err := applyRepoAccess(ctx, r.apiReader(), export.Namespace, backup.Spec.RepoRef.Name, &pod.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 		return err
 	}
 	return r.ensureOwned(ctx, export, pod)

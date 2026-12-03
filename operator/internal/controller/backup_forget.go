@@ -232,7 +232,7 @@ func (r *BackupReconciler) runForgetJob(ctx context.Context, b *gameplanev1alpha
 				forgetBackupLabel:     backupJobName(b.Name),
 			}
 			job.Spec.Template.Spec = r.buildForgetPodSpec(b)
-			if err := applyRepoSSH(ctx, r.backupAPIReader(), b.Namespace, b.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+			if err := applyRepoAccess(ctx, r.backupAPIReader(), b.Namespace, b.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 				return err
 			}
 		}
