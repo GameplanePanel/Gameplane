@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -124,6 +126,40 @@ func TestScopedActionReplyFiltersMinecraftSaveAcknowledgement(t *testing.T) {
 		if got := scopedActionReply(tc.command, []byte(tc.body)); got.Raw != tc.want {
 			t.Fatalf("projected %q, want %q", got.Raw, tc.want)
 		}
+	}
+}
+
+func TestScopedBanActionRequiresOnePlayerTarget(t *testing.T) {
+	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/players" {
+			t.Errorf("unexpected agent request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"online":0,"players":[]}`)
+	}))
+	defer agent.Close()
+	p := &proxy{transport: testDirectTransport(agent)}
+	route := chi.NewRouteContext()
+	route.URLParams.Add("name", "alpha")
+	ctx := context.WithValue(t.Context(), chi.RouteCtxKey, route)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/alpha/actions/run", nil)
+	for _, tc := range []struct {
+		name   string
+		params map[string]string
+		status int
+	}{
+		{"omitted", nil, http.StatusBadRequest},
+		{"empty", map[string]string{}, http.StatusBadRequest},
+		{"ambiguous", map[string]string{"player": "Alex", "target": "ref"}, http.StatusBadRequest},
+		{"unknown reference", map[string]string{"target": "ref"}, http.StatusForbidden},
+		{"offline player", map[string]string{"player": "Alex"}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			ok := p.preparePlayerAction(rr, req, access.Binding{}, "players.ban", tc.params)
+			if rr.Code != tc.status || ok != (tc.status == http.StatusOK) {
+				t.Fatalf("status = %d, accepted = %t", rr.Code, ok)
+			}
+		})
 	}
 }
 

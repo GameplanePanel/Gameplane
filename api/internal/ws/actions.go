@@ -133,13 +133,9 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 			return
 		}
 		if effect, _ := b.Server.NamedCommand(body.ID); strings.HasPrefix(effect, "players.") {
-			target, ok := p.currentTarget(req, b, effect, moderationRequest{Name: body.Params["player"], Target: body.Params["target"]})
-			if !ok {
-				http.Error(w, "target unavailable", http.StatusForbidden)
+			if !p.preparePlayerAction(w, req, b, effect, body.Params) {
 				return
 			}
-			delete(body.Params, "target")
-			body.Params["player"] = target
 		}
 		if _, err := gameaction.Resolve(actionParams(action), body.Params); err != nil {
 			http.Error(w, "invalid command parameters", http.StatusBadRequest)
@@ -178,6 +174,22 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	}
 
 	p.runStdinAction(w, req, ns, name, action, body.Params)
+}
+
+func (p *proxy) preparePlayerAction(w http.ResponseWriter, req *http.Request, b access.Binding, effect string, params map[string]string) bool {
+	body := moderationRequest{Name: params["player"], Target: params["target"]}
+	if !body.hasOneTarget() {
+		http.Error(w, "invalid player target", http.StatusBadRequest)
+		return false
+	}
+	target, ok := p.currentTarget(req, b, effect, body)
+	if !ok {
+		http.Error(w, "target unavailable", http.StatusForbidden)
+		return false
+	}
+	delete(params, "target")
+	params["player"] = target
+	return true
 }
 
 // resolveTransport picks how an action's commands reach the game: the

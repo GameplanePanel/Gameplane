@@ -290,6 +290,10 @@ type moderationRequest struct {
 	Target string `json:"target,omitempty"`
 }
 
+func (m moderationRequest) hasOneTarget() bool {
+	return (m.Name != "") != (m.Target != "")
+}
+
 func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Binding, path string) {
 	id := map[string]string{"/players/kick": "players.kick", "/players/ban": "players.ban", "/players/unban": "players.unban", "/players/whitelist/add": "allowlist.add", "/players/whitelist/remove": "allowlist.remove"}[path]
 	if id == "" || !gameOperation(req.Context(), b, id, "POST", path, sa.Selector{}) {
@@ -299,7 +303,7 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 	var body moderationRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<10))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || (body.Target == "") == (body.Name == "") {
+	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || !body.hasOneTarget() {
 		http.Error(w, "invalid player target", http.StatusBadRequest)
 		return
 	}
