@@ -607,7 +607,7 @@ func (s *SessionStore) LookupSFTPSession(ctx context.Context, digest string) (*U
 		SELECT s.id, s.user_id, s.cluster, s.credential, s.session_epoch, s.expires_at,
 		       u.username, u.display_name, u.email, u.role
 		FROM sftp_sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.digest = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch`,
+		WHERE s.digest = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch AND u.suspended = 0`,
 		digest,
 	).Scan(&sess.ID, &sess.UserID, &sess.Cluster, &sess.Credential, &sess.SessionEpoch, &expires,
 		&u.Username, &u.DisplayName, &u.Email, &u.Role)
@@ -689,7 +689,7 @@ func sftpSessionLive(ctx context.Context, tx *sql.Tx, cluster, digest string, no
 		SELECT s.expires_at
 		FROM sftp_sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.cluster = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch
-		  AND s.digest = ?`, cluster, digest)
+		  AND s.digest = ? AND u.suspended = 0`, cluster, digest)
 	if err != nil {
 		return false, fmt.Errorf("check sftp sessions: %w", err)
 	}

@@ -47,6 +47,7 @@ const (
 	resultGuardLastManager = "guard_last_manager"
 	resultRefusedDeny      = "refused_deny"
 	resultRefusedMissing   = "refused_missing_role"
+	resultSuspended        = "refused_suspended"
 )
 
 // sourceNew is the audit source= value for a user this sign-in creates.
@@ -86,7 +87,7 @@ type RoleAssignmentOutcome = RoleDecisionOutcome
 
 // Refused reports whether the sign-in must be refused with the generic 403.
 func (o *RoleDecisionOutcome) Refused() bool {
-	return o != nil && (o.Result == resultRefusedDeny || o.Result == resultRefusedMissing)
+	return o != nil && (o.Result == resultRefusedDeny || o.Result == resultRefusedMissing || o.Result == resultSuspended)
 }
 
 // ProviderPolicy carries a provider's group→role mapping configuration
@@ -636,7 +637,7 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 			return
 		}
 
-		sess, csrf, err := sessions.Create(req.Context(), user.ID)
+		sess, csrf, err := sessions.createAtEpoch(req.Context(), user.ID, user.sessionEpoch)
 		if err != nil {
 			slog.Error("oidc session create", "err", err)
 			http.Error(w, "login failed", http.StatusInternalServerError)
@@ -705,7 +706,7 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	// The decision is usable only when it names an existing role.
 	usable := !d.Deny
 	if usable && mappingOn {
-		ok, err := (db.Roles{Reader: tx}).RoleExists(ctx, d.Role)
+		ok, err := (db.Roles{Reader: tx}).PanelRoleExists(ctx, d.Role)
 		if err != nil {
 			return nil, nil, fmt.Errorf("check role %q: %w", d.Role, err)
 		}
@@ -742,6 +743,9 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	out.PreviousRole = u.Role
 	out.Source = source
 	switch {
+	case u.suspended:
+		out.Result = resultSuspended
+		return u, out, nil
 	case !mappingOn:
 		// Mapping off: the stored role and source are never touched.
 		out.NewRole = u.Role
@@ -785,14 +789,16 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 func lookupLinkedUser(ctx context.Context, tx *sql.Tx, issuer, sub string) (*User, string, error) {
 	var u User
 	var source string
+	var suspended int
 	err := tx.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source
+		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.session_epoch, u.suspended
 		FROM users u JOIN oidc_links l ON l.user_id = u.id
 		WHERE l.issuer = ? AND l.subject = ?`, issuer, sub,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &source)
+	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &source, &u.sessionEpoch, &suspended)
 	if err != nil {
 		return nil, "", fmt.Errorf("read OIDC identity: %w", err)
 	}
+	u.suspended = suspended != 0
 	return &u, source, nil
 }
 
@@ -834,7 +840,7 @@ func createLinkedUser(ctx context.Context, tx *sql.Tx, issuer string, p oidcProf
 	// Mirror the role into a cluster-wide role binding so RBAC resolves
 	// the new SSO user's permissions.
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO user_role_bindings(user_id, role_name, namespace) VALUES (?, ?, '*')`,
+		`INSERT INTO user_role_bindings(user_id, role_name, binding_kind, cluster, namespace) VALUES (?, ?, 'primary', 'local', '*')`,
 		uid, role,
 	); err != nil {
 		return nil, fmt.Errorf("insert role binding: %w", err)
@@ -886,6 +892,9 @@ func (o *OIDC) resolveOrLinkUserProfile(
 
 	u, _, err := lookupLinkedUser(ctx, tx, issuer, p.Sub)
 	if err == nil {
+		if u.suspended {
+			return u, &RoleAssignmentOutcome{PreviousRole: u.Role, NewRole: role, Result: resultSuspended}, nil
+		}
 		refreshProfileOrWarn(ctx, tx, u, issuer, p)
 		outcome := &RoleAssignmentOutcome{
 			PreviousRole: u.Role, NewRole: u.Role, Applied: true, MatchedGroup: "none",
@@ -982,7 +991,9 @@ func (o *OIDC) syncSSORole(ctx context.Context, tx *sql.Tx, userID int64, newRol
 	if err != nil {
 		return out, fmt.Errorf("check target role: %w", err)
 	}
-	if !newGrantsManage {
+	// A verified IdP decision is authoritative for an SSO-managed primary
+	// admin, even when removing its wildcard leaves no administrator.
+	if currentRole != "admin" && !newGrantsManage {
 		managesNow, err := roles.UserManagesUsers(ctx, userID)
 		if err != nil {
 			return out, fmt.Errorf("check current role: %w", err)

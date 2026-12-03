@@ -4,7 +4,42 @@ import (
 	"context"
 	"slices"
 	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+type testWorkloadResolver struct{}
+
+func (testWorkloadResolver) ResolveWorkloadScope(_ context.Context, cl, ns string) (scope.WorkloadIdentity, error) {
+	target := scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: cl + "-uid"}
+	if ns != "*" {
+		target.NamespaceUID = ns + "-uid"
+	}
+	return target, nil
+}
+
+func seedPermissionBinding(t *testing.T, store *db.Store, role, cluster, ns string) {
+	t.Helper()
+	if role == "viewer" && cluster == "local" && ns == "*" {
+		if err := store.SetClusterRoleBinding(t.Context(), nil, 1, cluster, role); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	id, _ := (testWorkloadResolver{}).ResolveWorkloadScope(t.Context(), cluster, ns)
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings
+		(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (1,?,?,?,'workload',?,?)`,
+		role, cluster, ns, id.RegistrationUID, id.NamespaceUID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func workloadTestStore(store *db.Store) *SessionStore {
+	ss := NewSessionStore(store)
+	ss.SetWorkloadPolicy(testWorkloadResolver{}, func(key string, _ bool) bool { return key == "servers:read" || key == "servers:write" })
+	return ss
+}
 
 func TestLoadPerms_GroupsByNamespace(t *testing.T) {
 	s := newAuthDB(t)
@@ -16,14 +51,10 @@ func TestLoadPerms_GroupsByNamespace(t *testing.T) {
 		{"viewer", "*"},
 		{"operator", "team-a"},
 	} {
-		if _, err := s.DB.ExecContext(context.Background(),
-			`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (1, ?, 'local', ?)`,
-			b.role, b.ns); err != nil {
-			t.Fatalf("insert binding %v: %v", b, err)
-		}
+		seedPermissionBinding(t, s, b.role, "local", b.ns)
 	}
 
-	ss := NewSessionStore(s)
+	ss := workloadTestStore(s)
 	perms, err := ss.LoadPerms(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("LoadPerms: %v", err)
@@ -77,14 +108,10 @@ func TestLoadPerms_MultipleClusterBuildsThreeLevelMap(t *testing.T) {
 		{"local", "operator", "team-a"},
 		{"prod", "operator", "*"},
 	} {
-		if _, err := s.DB.ExecContext(context.Background(),
-			`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (1, ?, ?, ?)`,
-			b.role, b.cluster, b.ns); err != nil {
-			t.Fatalf("insert binding %v: %v", b, err)
-		}
+		seedPermissionBinding(t, s, b.role, b.cluster, b.ns)
 	}
 
-	ss := NewSessionStore(s)
+	ss := workloadTestStore(s)
 	perms, err := ss.LoadPerms(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("LoadPerms: %v", err)
@@ -237,7 +264,7 @@ func TestUserCan(t *testing.T) {
 	}{
 		{"nil user denied", nil, "servers:read", true, "local", "team-a", false},
 		{"admin wildcard grants namespaced on same cluster", admin, "servers:write", true, "local", "team-a", true},
-		{"admin wildcard grants cluster perm", admin, "users:manage", false, "prod", "", true},
+		{"scoped wildcard cannot administer accounts", admin, "users:manage", false, "prod", "", false},
 		{"admin on local denied on prod", admin, "servers:write", true, "prod", "team-a", false},
 		{"prod admin grants on prod", prodAdmin, "servers:write", true, "prod", "team-a", true},
 		{"prod admin denied on local", prodAdmin, "servers:write", true, "local", "team-a", false},

@@ -385,17 +385,17 @@ func TestSignIn_SSOUserRefusedOnMissingRole(t *testing.T) {
 	f.wantLastEvent("oidc role decision: provider=corp rule=1 group=ops role=ghost source=sso result=refused_missing_role", http.StatusForbidden)
 }
 
-// The last-manager guard still applies, and its skip is now audited.
-func TestSignIn_SSOUserLastManagerGuardAudited(t *testing.T) {
+// A verified lower mapping applies even to the final SSO primary admin.
+func TestSignIn_FinalPrimaryAdminDemotionAudited(t *testing.T) {
 	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{{Group: "adm", Role: "admin"}}})
 	f.mustLogin("adm")
 	f.wantStored("admin", db.RoleSourceSSO)
 
 	f.mustLogin("unmapped")
 
-	f.wantStored("admin", db.RoleSourceSSO)
+	f.wantStored("viewer", db.RoleSourceSSO)
 	f.wantEvents(2)
-	f.wantLastEvent("oidc role decision: provider=corp rule=default group=- role=viewer source=sso result=guard_last_manager", http.StatusOK)
+	f.wantLastEvent("oidc role decision: provider=corp rule=default group=- role=viewer source=sso result=applied", http.StatusOK)
 }
 
 // --- Users returned to SSO control (T041) ---

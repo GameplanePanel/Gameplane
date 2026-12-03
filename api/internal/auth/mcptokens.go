@@ -303,7 +303,7 @@ func (s *SessionStore) lookupMCPToken(ctx context.Context, raw string) (*User, i
 	err := s.db.DB.QueryRowContext(ctx, `
 		SELECT t.id, u.id, u.username, u.display_name, u.email, u.role, t.expires_at
 		FROM mcp_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch`,
+		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch AND u.suspended = 0`,
 		sessionDigest(raw),
 	).Scan(&tokenID, &u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &expires)
 	if err != nil {
@@ -441,6 +441,10 @@ func mcpTokenRouteAllowed(path string) bool {
 	}
 	return false
 }
+
+// MCPReadRoute applies the token route allowlist to a projected prerequisite
+// or access preview. The regular request guard also checks the HTTP method.
+func MCPReadRoute(path string) bool { return mcpTokenRouteAllowed(path) }
 
 // statusRecorder captures the status code written by the wrapped handler.
 type statusRecorder struct {
