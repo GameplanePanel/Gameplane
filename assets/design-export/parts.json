@@ -13,7 +13,7 @@
     "name": "Gameplane/Role Editor Modal",
     "width": 480,
     "height": 513,
-    "hash": "112ec8b077ee108053ad04b6ca77608e5a738f96997c9bf5033c352fbe630241"
+    "hash": "b095566b6514934d5e90be814d5693858d3aca8588a68c85054821b1d7a6f6c6"
   },
   {
     "file": "DMnEi",
@@ -21,7 +21,7 @@
     "name": "Gameplane/Dialog/Add Module Source",
     "width": 480,
     "height": 885,
-    "hash": "672706a4ec6192b9ac768a01c2fdf119150e4354384bbfdef2d685084d38205f"
+    "hash": "a595cadfdfc496ec163de4129f84a61be51114968c1d89325668f7ec4dde2e67"
   },
   {
     "file": "E9EEv0",
@@ -29,7 +29,7 @@
     "name": "Gameplane/Dialog/Restore Backup",
     "width": 480,
     "height": 389,
-    "hash": "20b263c73fc98799612c7d2b38fa5d85d549abd959b168569d180ed622728206"
+    "hash": "fd6529b85edb9ec9f6e8cbb7e225f1c1e689f4993acc785e1fbd6d14d62193d7"
   },
   {
     "file": "Kp48V",
@@ -45,7 +45,7 @@
     "name": "Gameplane/Dialog/Reset Password",
     "width": 480,
     "height": 215,
-    "hash": "9f52270e2de733bcd5aca4d63e87ae5205ae71fb94e5439669aa2adf489e13da"
+    "hash": "696f8cc58ac228a05cf957ba03eaff537f236414dd6d14cce0ec599864ac8da5"
   },
   {
     "file": "NLDDv",
@@ -53,7 +53,7 @@
     "name": "Gameplane/Dialog/Invite User",
     "width": 480,
     "height": 560,
-    "hash": "710ad4a4aba37c444b9e2f5625b227d0a6ee7eb9c176391cc1ae3020d3e80a89"
+    "hash": "06bbb5f75b82fac2c64a2473615288cab8867be39fd885adb446ebe7ce904cd3"
   },
   {
     "file": "R65Xyx",
@@ -85,7 +85,7 @@
     "name": "Gameplane/Dialog/Share Link Created",
     "width": 480,
     "height": 380,
-    "hash": "346120fbcb5a7e20fc019d87792bcf57b5cce3022edb51ea7c33a7421e9d4c02"
+    "hash": "c39f3b7045443006442d0a0aeb0f4e7d18e3b7ede19f575d52321cfa083909d4"
   },
   {
     "file": "XL5ZU",
@@ -101,7 +101,7 @@
     "name": "Gameplane/Dialog/Create Share Link",
     "width": 480,
     "height": 302,
-    "hash": "b1a4e615f5c62e90369b57d5c00ef1c8de0ab3848f9886f32e42ca32aa70bb6e"
+    "hash": "fc31bfb3d63773b2bd49d2fd5aa4bf2d714daaff4a24eb458a7a7a4e090faed5"
   },
   {
     "file": "bHJy6",
@@ -125,7 +125,7 @@
     "name": "Gameplane/Dialog/Edit User",
     "width": 480,
     "height": 438,
-    "hash": "ba3c6be6f448740623447b0541d41a4ce48d3e9926dda039101627a173334160"
+    "hash": "c9d51b74c55a6e051ebfe253f5dc2a1ee4979065b0e7c5aa30cd3dcb311ae79f"
   },
   {
     "file": "uw0dB",
@@ -149,7 +149,7 @@
     "name": "Gameplane/Backup Detail Drawer",
     "width": 440,
     "height": 760,
-    "hash": "3fad33f6535ff25edc9c61bc1c55ccd36ad43020a7252ae1483ae39e2715bcae"
+    "hash": "9dfbbe244a4029d4082d93b075b31191e2e50185dd11833d6fe29fe9304563fe"
   },
   {
     "file": "security-advanced",
@@ -165,7 +165,7 @@
     "name": "Gameplane/Security Advanced/Mobile",
     "width": 327,
     "height": 891,
-    "hash": "19032c633c2f1e9318b44dbbbfcbbeb36ab6cfffb41c49065e5405ba3c9d427a"
+    "hash": "174e03f805cfbb15d32c2b1cd81376607a1d5c62175f34905da06a476c07131e"
   },
   {
     "file": "dialog-risky-security-value",
@@ -181,7 +181,7 @@
     "name": "Gameplane/Dialog/Security File Access Warning",
     "width": 480,
     "height": 286,
-    "hash": "c9a5790fd122b1e653c28e096481d1748912adb681c8f1a4d21bca3e1739e3b0"
+    "hash": "f9362773a9ac13c151527195147e615bd19e446c7c8a54973b7751411e159f9d"
   },
   {
     "file": "cluster-security-panel",
@@ -189,7 +189,7 @@
     "name": "Gameplane/Cluster Security Panel",
     "width": 1132,
     "height": 209,
-    "hash": "25c919af071fa6dfca255d4efad6cf82cab7419f52fba61dff5806e5a0b3e400"
+    "hash": "13a3478e0657396cc1cba58d7cab3ed88681da54e504981278f7f1cb7216ea2b"
   },
   {
     "file": "UserMenu",

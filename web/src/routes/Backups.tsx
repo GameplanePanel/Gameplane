@@ -255,6 +255,10 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
           if (selectedBackup) setRestoringBackup({ ...b, fleetTarget: selectedBackup.fleetTarget, fleetPermissions: selectedBackup.fleetPermissions });
           setSelectedBackup(null);
         }}
+        onDownload={(b) => {
+          if (selectedBackup) setDownloadingBackup({ ...b, fleetTarget: selectedBackup.fleetTarget, fleetPermissions: selectedBackup.fleetPermissions });
+          setSelectedBackup(null);
+        }}
       />
     </div>
   );

@@ -3,7 +3,7 @@ import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissio
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Drawer, Button } from "@heroui/react";
-import { RotateCcw, Trash2 } from "lucide-react";
+import { Download, RotateCcw, Trash2 } from "lucide-react";
 
 import { formatRelative } from "@/lib/utils";
 import { BackupSize } from "@/components/backups/BackupSize";
@@ -13,6 +13,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { backupReadOptions, isAuthorizationError, useBackupAccessKey } from "@/lib/backupReadOptions";
 import { useConditionMessage } from "@/lib/i18n/conditionMessage";
+import { canDownloadBackups, isDownloadableBackup, isSnapshotBackup } from "@/lib/backupArchives";
 
 interface Props {
   target?: ResourceTarget;
@@ -21,9 +22,11 @@ interface Props {
   ns?: string;
   onClose: () => void;
   onRestore: (backup: Backup) => void;
+  // When set, the footer offers Download (spec 041), as the backup rows do; omitted where downloads are not wired.
+  onDownload?: (backup: Backup) => void;
 }
 
-export function BackupDetailDrawer({ name, ns, onClose, onRestore, target: explicitTarget, permissions: explicitPermissions }: Props) {
+export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, target: explicitTarget, permissions: explicitPermissions }: Props) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: name ?? "", namespace: ns }, explicitTarget);
   const resourceClient = useResourceClient(resourceTarget);
@@ -39,8 +42,10 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, target: expli
     ...backupReadOptions(open, 5000),
   });
   const backup = open && !isAuthorizationError(error) ? backupData : undefined;
-  const allowed = useServerActionDecisions(resourceTarget, backup?.metadata.uid ? {
-    remove: {...httpAction("backups.delete", "DELETE /backups/{name}"), resource: {name: backup.metadata.name, uid: backup.metadata.uid, generation: backup.metadata.generation}},
+  const resource = backup?.metadata.uid ? { name: backup.metadata.name, uid: backup.metadata.uid, generation: backup.metadata.generation } : undefined;
+  const allowed = useServerActionDecisions(resourceTarget, resource ? {
+    remove: { ...httpAction("backups.delete", "DELETE /backups/{name}"), resource },
+    download: { ...httpAction("backups.download", "GET /backups/{name}:download"), resource },
   } : {});
   const canRestore = hasServerAction(access, backup?.spec.strategy === "volume-snapshot" ? "restores.createNew" : "restores.applyExisting", resourceCan(permissions, "backups:restore"));
   const remove = useMutation({
@@ -56,6 +61,9 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, target: expli
     backup?.status?.phase === "Succeeded" && !backupAwaitingSnapshot(backup.status);
   const consistency = useConditionMessage(backup?.status?.conditions?.find((c) => c.type === "Consistency"));
   const manifest = backup?.status?.captureManifest;
+  const offersDownload = Boolean(backup && onDownload && allowed("download", canDownloadBackups(permissions)));
+  const snapshotBackup = offersDownload && backup !== undefined && isSnapshotBackup(backup);
+  const downloadable = offersDownload && backup !== undefined && isDownloadableBackup(backup);
 
   return (
     <Drawer
@@ -142,6 +150,9 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, target: expli
             </Drawer.Body>
 
             <Drawer.Footer className="mt-0 shrink-0 flex items-center justify-end gap-2 border-t border-border p-4">
+              {snapshotBackup && (
+                <p className="mr-auto text-xs text-muted">{intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.snapshot_download_note", defaultMessage: "Snapshot backups stay inside the storage system.", description: "Backup details drawer: note in the footer, shown instead of a Download button for a volume snapshot backup" })}</p>
+              )}
               <Button
                 variant="danger"
                 size="sm"
@@ -151,6 +162,12 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, target: expli
                 <Trash2 className="h-3.5 w-3.5" />
                 {remove.isPending ? intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.deleting", defaultMessage: "Deleting…", description: "Backup detail drawer: delete button label while the delete request is pending" }) : intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.delete", defaultMessage: "Delete", description: "Backup detail drawer: delete button label" })}
               </Button>
+              {downloadable && backup && onDownload && (
+                <Button variant="outline" size="sm" onPress={() => onDownload(backup)}>
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  {intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.download", defaultMessage: "Download", description: "Backup details drawer: footer button that opens the download dialog for this backup; keep it short" })}
+                </Button>
+              )}
               <Button
                 variant="primary"
                 size="sm"
