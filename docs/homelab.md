@@ -130,7 +130,10 @@ or machine: a NAS over SFTP, an S3-compatible bucket, or a restic REST server.
 
 1. Add the repository as a backup destination in the dashboard, or create a
    Secret in `gameplane-games` with the keys `repo` (the restic repository
-   address) and `password`.
+   address) and `password`. For a NAS over SFTP (`sftp:user@nas.lan:/path`),
+   also give the SSH private key (`ssh-privatekey`, without a passphrase) and
+   the NAS's host key (`known_hosts`, for example from
+   `ssh-keyscan nas.lan`); Gameplane only connects to a host key listed there.
 2. On the server's **Backups** tab, run a backup and add a schedule.
 3. Write the repository password down somewhere that is not this machine.
    Nobody can read the repository without it.

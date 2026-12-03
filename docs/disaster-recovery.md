@@ -37,8 +37,9 @@ failed cluster is not a backup.
    [Back up the panel database](#back-up-the-panel-database) below.
 3. **Every backup repository Secret.** A Backup reads its restic repository
    address from the key `repo` and its password from the key `password` of the
-   Secret named in `spec.repoRef`. Without the password the repository cannot
-   be read by anyone.
+   Secret named in `spec.repoRef` (an `sftp:` repository also logs in with
+   the keys `ssh-privatekey` and `known_hosts`). Without the password the
+   repository cannot be read by anyone.
 4. **The other Secrets you created yourself.** For example the OIDC client
    secret, the PostgreSQL DSN Secret, the TLS Secret `gameplane-tls`, registry
    pull Secrets, mod registry keys and tunnel credentials.
