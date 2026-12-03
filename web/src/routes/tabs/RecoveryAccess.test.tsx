@@ -20,8 +20,8 @@ function renderTab() {
   </ResourceTargetProvider>);
 }
 
-it("shows a ready redacted backup, preserves the selected schedule and submits only the approved recovery target", async()=>{
-  const user=userEvent.setup(), previews:ActionRequest[] = [], write=vi.fn(),restore=vi.fn();
+function mountRecovery() {
+  const previews:ActionRequest[] = [], write=vi.fn(),restore=vi.fn();
   let schedule=sched;
   server.use(
     http.get("/backups",()=>HttpResponse.json({items:[snapshot]})),
@@ -39,21 +39,39 @@ it("shows a ready redacted backup, preserves the selected schedule and submits o
       return HttpResponse.json(body.requests.map(r=>({status:rights.includes(r.action)?"permitted":"denied"})));
     }),
     http.get("/servers",()=>HttpResponse.json({items:[{metadata:{name:"alpha",uid:target.uid}}]})),
-    http.post("/restores",async({request})=>{restore(await request.json());return HttpResponse.json({});}),
+    http.post("/restores",async({request})=>{
+      restore(request.headers.get("X-Gameplane-Server-UID"),request.headers.get("X-Gameplane-Backup-UID"),await request.json());
+      return HttpResponse.json({});
+    }),
   );
   renderTab();
+  return {write,restore,previews};
+}
+
+it("pauses only the selected schedule after its operation preview permits the change",async()=>{
+  const user=userEvent.setup();
+  const {write}=mountRecovery();
+  const pause=await screen.findByRole("button",{name:"Pause schedule"});
+  await waitFor(()=>expect(pause).toBeEnabled());
+  await user.click(pause);
+  await waitFor(()=>expect(write).toHaveBeenCalledWith(expect.objectContaining({metadata:expect.objectContaining({uid:"schedule-uid",resourceVersion:"2"}),spec:{...sched.spec,suspend:true}})));
+  expect(screen.getByRole("button",{name:"Delete"})).toBeDisabled();
+});
+
+it("restores a ready redacted backup only after both target and archive previews permit it",async()=>{
+  const user=userEvent.setup();
+  const {restore,previews}=mountRecovery();
   await screen.findByText("Succeeded");
   expect(screen.queryByText(/Awaiting snapshot ID/)).toBeNull();
   expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
   expect(screen.queryByRole("button",{name:"Upload backup"})).toBeNull();
-  await user.click(await screen.findByRole("button",{name:"Pause schedule"}));
-  await waitFor(()=>expect(write).toHaveBeenCalledWith(expect.objectContaining({metadata:expect.objectContaining({uid:"schedule-uid",resourceVersion:"2"}),spec:{...sched.spec,suspend:true}})));
-  expect(screen.getByRole("button",{name:"Delete"})).toBeDisabled();
-  await user.click(screen.getByRole("button",{name:"Restore"}));
+  const open=await screen.findByRole("button",{name:"Restore"});
+  await waitFor(()=>expect(open).toBeEnabled());
+  await user.click(open);
   const confirm=within(await screen.findByRole("dialog")).getByRole("button",{name:"Restore"});
   await waitFor(()=>expect(confirm).toBeEnabled());
   await user.click(confirm);
-  await waitFor(()=>expect(restore).toHaveBeenCalledWith(expect.objectContaining({spec:{backupRef:{name:"weekly"},serverRef:{name:"alpha"}}})));
+  await waitFor(()=>expect(restore).toHaveBeenCalledWith(target.uid,"backup-uid",expect.objectContaining({spec:{backupRef:{name:"weekly"},serverRef:{name:"alpha"}}})));
   expect(previews).toContainEqual(expect.objectContaining({action:"restores.applyExisting",resource:{name:"weekly",uid:"backup-uid",generation:1}}));
 });
 
