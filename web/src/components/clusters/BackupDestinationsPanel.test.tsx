@@ -189,5 +189,84 @@ describe("BackupDestinationsPanel", () => {
     expect(await screen.findByText(/Delete backup destination\?/i)).toBeInTheDocument();
   });
 
+  it("asks for an SSH key and known hosts for an sftp: URL and sends them", async () => {
+    let body: unknown;
+    server.use(http.post("/backup-destinations", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ name: "nas", url: "sftp:backup@nas.lan:/srv", hasPassword: true, hasSSHKey: true });
+    }));
+    renderWithQuery(<BackupDestinationsPanel clusterId="local" />);
+    await userEvent.click(await screen.findByRole("button", { name: /Add destination/i }));
+    await userEvent.type(screen.getByLabelText("Name (DNS label)"), "nas");
+    await userEvent.type(screen.getByLabelText("Restic URL"), "sftp:backup@nas.lan:/srv");
+    await userEvent.type(screen.getByLabelText("Repository password"), "pw");
+    const save = screen.getByRole("button", { name: /Save destination/i });
+    expect(screen.getByText("SSH connection")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Private key"), "-----BEGIN OPENSSH PRIVATE KEY-----");
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Known hosts"), "nas.lan ssh-ed25519 AAAA");
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() => expect(body).toEqual({
+      name: "nas", url: "sftp:backup@nas.lan:/srv", password: "pw",
+      sshPrivateKey: "-----BEGIN OPENSSH PRIVATE KEY-----", knownHosts: "nas.lan ssh-ed25519 AAAA",
+    }));
+  });
+
+  it("hides the SSH fields and sends no SSH values for other URLs", async () => {
+    let body: unknown;
+    server.use(http.post("/backup-destinations", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ name: "s3", url: "s3:host/bucket", hasPassword: true });
+    }));
+    renderWithQuery(<BackupDestinationsPanel clusterId="local" />);
+    await userEvent.click(await screen.findByRole("button", { name: /Add destination/i }));
+    await userEvent.type(screen.getByLabelText("Name (DNS label)"), "s3");
+    await userEvent.type(screen.getByLabelText("Restic URL"), "s3:host/bucket");
+    await userEvent.type(screen.getByLabelText("Repository password"), "pw");
+    expect(screen.queryByText("SSH connection")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Save destination/i }));
+    await waitFor(() => expect(body).toEqual({ name: "s3", url: "s3:host/bucket", password: "pw" }));
+  });
+
+  it("shows S3 credential fields, needs both keys together and sends them", async () => {
+    let body: unknown;
+    server.use(http.post("/backup-destinations", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ name: "minio", url: "s3:https://minio.lan:9000/b", hasPassword: true, hasCredentials: true });
+    }));
+    renderWithQuery(<BackupDestinationsPanel clusterId="local" />);
+    await userEvent.click(await screen.findByRole("button", { name: /Add destination/i }));
+    await userEvent.type(screen.getByLabelText("Name (DNS label)"), "minio");
+    await userEvent.type(screen.getByLabelText("Restic URL"), "s3:https://minio.lan:9000/b");
+    await userEvent.type(screen.getByLabelText("Repository password"), "pw");
+    expect(screen.getByText("S3 credentials")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: /Save destination/i });
+    await userEvent.type(screen.getByLabelText("Access key ID"), "id");
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Secret access key"), "secret");
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() => expect(body).toEqual({
+      name: "minio", url: "s3:https://minio.lan:9000/b", password: "pw",
+      credentials: { AWS_ACCESS_KEY_ID: "id", AWS_SECRET_ACCESS_KEY: "secret" },
+    }));
+  });
+
+  it("requires both B2 keys", async () => {
+    renderWithQuery(<BackupDestinationsPanel clusterId="local" />);
+    await userEvent.click(await screen.findByRole("button", { name: /Add destination/i }));
+    await userEvent.type(screen.getByLabelText("Name (DNS label)"), "offsite");
+    await userEvent.type(screen.getByLabelText("Restic URL"), "b2:bucket:/restic");
+    await userEvent.type(screen.getByLabelText("Repository password"), "pw");
+    const save = screen.getByRole("button", { name: /Save destination/i });
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Key ID"), "id");
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Application key"), "key");
+    await waitFor(() => expect(save).toBeEnabled());
+  });
+
 
 });
