@@ -331,24 +331,12 @@ function ScopePanel({
     !!visibleBindings &&
     (!assignment.rebind || mayRebind) &&
     bindingStillCurrent;
-  useEffect(() => {
-    if (edit && !canEdit) setEdit(undefined);
-    if (
-      assignment &&
-      !canBind &&
-      (principal.isError || (!principal.isPending && !roles.isLoading && !bindings.isLoading))
-    )
-      setAssignment(undefined);
-  }, [
-    edit,
-    canEdit,
-    assignment,
-    canBind,
-    principal.isError,
-    principal.isPending,
-    roles.isLoading,
-    bindings.isLoading,
-  ]);
+  if (edit && !canEdit) setEdit(undefined);
+  if (
+    assignment &&
+    !canBind &&
+    (principal.isError || (!principal.isPending && !roles.isLoading && !bindings.isLoading))
+  ) setAssignment(undefined);
   async function refresh() {
     await qc.invalidateQueries({ queryKey: ["access"] });
     setEdit(undefined);

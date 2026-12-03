@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import { Link } from "@tanstack/react-router";
@@ -60,9 +60,7 @@ export function PersonAccess({
         b.registrationUid === revoking.registrationUid &&
         b.namespaceUid === revoking.namespaceUid,
     );
-  useEffect(() => {
-    if (revoking && !bindingCurrent) setRevoking(undefined);
-  }, [revoking, bindingCurrent]);
+  if (revoking && !bindingCurrent) setRevoking(undefined);
   if (revoking && bindingCurrent) {
     return (
       <BindingForm
