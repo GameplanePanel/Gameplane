@@ -7,8 +7,8 @@ the old key can confirm the new one is authorized.
 | File | Key | Verifies |
 | --- | --- | --- |
 | [`signing/cosign.pub`](../signing/cosign.pub) | ECDSA P-256, from 2026-12 | **Current** key: v0.6.0 onward, edge images built after the rotation, official modules and themes. |
-| [`signing/2026-12-03-cosign-legacy.pub`](../signing/2026-12-03-cosign-legacy.pub) | ECDSA P-256, 2026-07 to 2026-12 | v0.2.0-beta.8 through v0.5.0, and the cross-signature over the current key. |
-| [`signing/2026-07-24-cosign-legacy.pub`](../signing/2026-07-24-cosign-legacy.pub) | Ed25519, retired 2026-07 | v0.2.0-beta.7 and earlier, and the cross-signature over the 2026-07 key. |
+| [`signing/2026-12-03-cosign-legacy.pub`](../signing/2026-12-03-cosign-legacy.pub) | ECDSA P-256, 2026-07 to 2026-12 | v0.2.0-beta.8 through v0.5.0, and the cross-signature over the current key. <!-- doc-versions: historical --> |
+| [`signing/2026-07-24-cosign-legacy.pub`](../signing/2026-07-24-cosign-legacy.pub) | Ed25519, retired 2026-07 | v0.2.0-beta.7 and earlier, and the cross-signature over the 2026-07 key. <!-- doc-versions: historical --> |
 | [`signing/cosign.pub.legacy-sig`](../signing/cosign.pub.legacy-sig) | — | The 2026-07 key's signature over the current `signing/cosign.pub`. |
 | [`signing/2026-12-03-cosign-legacy.pub.legacy-sig`](../signing/2026-12-03-cosign-legacy.pub.legacy-sig) | — | The Ed25519 key's signature over the 2026-07 key. |
 
@@ -36,7 +36,7 @@ cosign verify-blob --key signing/2026-12-03-cosign-legacy.pub --insecure-ignore-
   --signature signing/2026-12-03-cosign-legacy.pub.legacy-sig signing/2026-12-03-cosign-legacy.pub
 ```
 
-Installs get the new key with the v0.6.0 chart. A v0.5.0 install keeps
+Installs get the new key with the v0.6.0 chart. A v0.5.0 install keeps <!-- doc-versions: historical -->
 verifying official modules with the 2026-07 key until it is upgraded, so module
 versions first published with v0.6.0 install only after the chart upgrade.
 
@@ -63,7 +63,7 @@ flowchart LR
   Current["2026-07 ECDSA P-256 key<br/>signing/2026-12-03-cosign-legacy.pub"]
   Legacy -->|"cross-signature<br/>2026-12-03-cosign-legacy.pub.legacy-sig"| Current
   Legacy -->|"verifies releases before rotation"| Old["Pre-rotation artifacts (keyed, unlogged)"]
-  Current -->|"verifies releases through v0.5.0"| New["v0.2.0-beta.8 to v0.5.0 (recorded in Rekor)"]
+  Current -->|"verifies releases until the 2026-12 rotation"| New["2026-07 to 2026-12 artifacts (recorded in Rekor)"]
 ```
 
 ### Verify the cross-signature
@@ -87,7 +87,7 @@ cosign verify-blob --key signing/2026-07-24-cosign-legacy.pub --insecure-ignore-
 
 ### Verifying artifacts
 
-- **From this rotation to v0.5.0:** use `signing/2026-12-03-cosign-legacy.pub` (see
+- **From this rotation to v0.5.0:** use `signing/2026-12-03-cosign-legacy.pub` (see <!-- doc-versions: historical -->
   [`install.md`](install.md#verifying-image-signatures)). New signatures are
   recorded in the public Rekor log.
 - **Before the rotation:** use `signing/2026-07-24-cosign-legacy.pub` with
