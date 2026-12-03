@@ -183,6 +183,18 @@ func TestDNSZonesList(t *testing.T) {
 		dnsFxFail(f.dyn, "list", "dnszones", &meta.NoResourceMatchError{PartialResource: kube.GVRDNSZone})
 		dnsFxWant(t, f.admin(http.MethodGet, "/dns/zones", ""), http.StatusNotFound, "")
 	})
+
+	t.Run("DNS layer off: a 403 on DNSZone reads as not found", func(t *testing.T) {
+		f := newDNSFx(t)
+		dnsFxFail(f.dyn, "list", "dnszones", apierrors.NewForbidden(kube.GVRDNSZone.GroupResource(), "", errors.New("no rule")))
+		dnsFxWant(t, f.admin(http.MethodGet, "/dns/zones", ""), http.StatusNotFound, "")
+	})
+
+	t.Run("a 403 on another resource stays forbidden", func(t *testing.T) {
+		f := newDNSFx(t)
+		dnsFxFail(f.dyn, "list", "dnszones", apierrors.NewForbidden(kube.GVRDNSRecordSet.GroupResource(), "", errors.New("no rule")))
+		dnsFxWant(t, f.admin(http.MethodGet, "/dns/zones", ""), http.StatusForbidden, "")
+	})
 }
 
 func TestDNSZonesGet(t *testing.T) {

@@ -684,10 +684,24 @@
       "variables": {"strokes/0/color": "border/border"},
       "children": [
         {
+          "name": "Snapshot download note",
+          "type": "TEXT",
+          "x": 0,
+          "y": 44,
+          "width": 275,
+          "height": 16,
+          "visible": false,
+          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+          "layoutGrow": 1,
+          "text": "Snapshot backups stay inside the storage system.",
+          "font": ["Geist", 400, 12],
+          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "muted"}
+        },
+        {
           "id": "1:10150",
           "name": "Btn Delete",
           "type": "FRAME",
-          "x": 254,
+          "x": 142,
           "y": 17,
           "width": 86,
           "height": 32,
@@ -746,6 +760,28 @@
               ]
             }
           ]
+        },
+        {
+          "name": "Btn Download",
+          "type": "INSTANCE",
+          "x": 236,
+          "y": 17,
+          "width": 104,
+          "height": 32,
+          "component": "Gameplane/Button/Outline",
+          "componentId": "1:770",
+          "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "strokes": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+          "strokeWeight": 1,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["HUG", "HUG"]
+          },
+          "texts": ["Download"]
         },
         {
           "id": "1:10152",

@@ -1959,6 +1959,10 @@
     "defaultMessage": "Deleting…",
     "description": "Backup detail drawer: delete button label while the delete request is pending"
   },
+  "web.components.backups.backup_detail_drawer.download": {
+    "defaultMessage": "Download",
+    "description": "Backup details drawer: footer button that opens the download dialog for this backup; keep it short"
+  },
   "web.components.backups.backup_detail_drawer.included": {
     "defaultMessage": "Included",
     "description": "Backup volume: this claim is selected for copying; success is reported separately"
@@ -1994,6 +1998,10 @@
   "web.components.backups.backup_detail_drawer.size": {
     "defaultMessage": "Size",
     "description": "Backup details drawer: field label above the backup's size; a dash is shown when the size is unknown"
+  },
+  "web.components.backups.backup_detail_drawer.snapshot_download_note": {
+    "defaultMessage": "Snapshot backups stay inside the storage system.",
+    "description": "Backup details drawer: note in the footer, shown instead of a Download button for a volume snapshot backup"
   },
   "web.components.backups.backup_detail_drawer.snapshot_id": {
     "defaultMessage": "Snapshot ID",

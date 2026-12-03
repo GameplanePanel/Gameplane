@@ -1,8 +1,8 @@
 {
-  "file": "1183133739-1",
-  "name": "Screen/Backups — Destinations — Add S3 destination",
+  "file": "328960456-253",
+  "name": "Screen/Backups — Destinations — Add B2 destination",
   "type": "FRAME",
-  "x": 3280,
+  "x": 4920,
   "y": 74916,
   "width": 1440,
   "height": 1458,
@@ -369,7 +369,7 @@
               "x": 24,
               "y": 157,
               "width": 1132,
-              "height": 818,
+              "height": 746,
               "fills": [{"type": "SOLID", "color": "#1C1A20"}],
               "strokes": [{"type": "SOLID", "color": "#2C2932"}],
               "strokeWeight": 1,
@@ -717,7 +717,7 @@
                   "x": 20,
                   "y": 246,
                   "width": 1092,
-                  "height": 504,
+                  "height": 432,
                   "strokes": [{"type": "SOLID", "color": "#2C2932"}],
                   "strokeWeight": 1,
                   "cornerRadius": 12,
@@ -834,7 +834,7 @@
                                 "fills/0/color": "field/background",
                                 "strokes/0/color": "field/border"
                               },
-                              "texts": ["minio"]
+                              "texts": ["offsite-b2"]
                             }
                           ]
                         },
@@ -895,7 +895,7 @@
                                 "fills/0/color": "field/background",
                                 "strokes/0/color": "field/border"
                               },
-                              "texts": ["s3:https://minio.lan:9000/gameplane"]
+                              "texts": ["b2:gameplane-offsite:/restic"]
                             }
                           ]
                         },
@@ -968,7 +968,7 @@
                       "x": 16,
                       "y": 244,
                       "width": 1060,
-                      "height": 196,
+                      "height": 124,
                       "layout": {
                         "mode": "VERTICAL",
                         "gap": 12,
@@ -988,7 +988,7 @@
                           "height": 20,
                           "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                           "layoutAlignSelf": "STRETCH",
-                          "text": "S3 credentials",
+                          "text": "B2 credentials",
                           "font": ["Geist", 500, 14],
                           "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
                           "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
@@ -1002,7 +1002,7 @@
                           "height": 20,
                           "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                           "layoutAlignSelf": "STRETCH",
-                          "text": "The access key restic signs in with. Leave both empty only when the cluster already gives pods access to the bucket, for example an AWS node role.",
+                          "text": "An application key from Backblaze with access to this bucket.",
                           "font": ["Geist", 400, 14],
                           "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
                           "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
@@ -1013,7 +1013,7 @@
                           "x": 0,
                           "y": 64,
                           "width": 1060,
-                          "height": 132,
+                          "height": 60,
                           "layout": {
                             "mode": "HORIZONTAL",
                             "gap": 12,
@@ -1025,7 +1025,7 @@
                           "clips": true,
                           "children": [
                             {
-                              "name": "Access key ID field",
+                              "name": "Key ID field",
                               "type": "FRAME",
                               "x": 0,
                               "y": 0,
@@ -1050,7 +1050,7 @@
                                   "height": 18,
                                   "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                                   "layoutAlignSelf": "STRETCH",
-                                  "text": "Access key ID",
+                                  "text": "Key ID",
                                   "font": ["Geist", 400, 14],
                                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
                                 },
@@ -1081,12 +1081,12 @@
                                     "fills/0/color": "field/background",
                                     "strokes/0/color": "field/border"
                                   },
-                                  "texts": ["gameplane-backup"]
+                                  "texts": ["0051a2b3c4d5e6f0000000001"]
                                 }
                               ]
                             },
                             {
-                              "name": "Secret access key field",
+                              "name": "Application key field",
                               "type": "FRAME",
                               "x": 536,
                               "y": 0,
@@ -1111,7 +1111,7 @@
                                   "height": 18,
                                   "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                                   "layoutAlignSelf": "STRETCH",
-                                  "text": "Secret access key",
+                                  "text": "Application key",
                                   "font": ["Geist", 400, 14],
                                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
                                 },
@@ -1145,67 +1145,6 @@
                                   "texts": ["••••••••••••••••••••"]
                                 }
                               ]
-                            },
-                            {
-                              "name": "Region (optional) field",
-                              "type": "FRAME",
-                              "x": 0,
-                              "y": 72,
-                              "width": 524,
-                              "height": 60,
-                              "layout": {
-                                "mode": "VERTICAL",
-                                "gap": 6,
-                                "padding": [0, 0, 0, 0],
-                                "primary": "MIN",
-                                "counter": "MIN",
-                                "sizing": ["HUG", "HUG"]
-                              },
-                              "clips": true,
-                              "children": [
-                                {
-                                  "name": "Repository password label",
-                                  "type": "TEXT",
-                                  "x": 0,
-                                  "y": 0,
-                                  "width": 524,
-                                  "height": 18,
-                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                                  "layoutAlignSelf": "STRETCH",
-                                  "text": "Region (optional)",
-                                  "font": ["Geist", 400, 14],
-                                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
-                                },
-                                {
-                                  "name": "Repository password input",
-                                  "type": "INSTANCE",
-                                  "x": 0,
-                                  "y": 24,
-                                  "width": 524,
-                                  "height": 36,
-                                  "component": "Gameplane/Input",
-                                  "componentId": "1:706",
-                                  "fills": [{"type": "SOLID", "color": "#17151A"}],
-                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
-                                  "strokeWeight": 1,
-                                  "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
-                                  "cornerRadius": 12,
-                                  "layout": {
-                                    "mode": "HORIZONTAL",
-                                    "gap": 0,
-                                    "padding": [8, 12, 8, 12],
-                                    "primary": "MIN",
-                                    "counter": "CENTER",
-                                    "sizing": ["FIXED", "FIXED"]
-                                  },
-                                  "variables": {
-                                    "cornerRadius": "radius/xl",
-                                    "fills/0/color": "field/background",
-                                    "strokes/0/color": "field/border"
-                                  },
-                                  "texts": ["us-east-1"]
-                                }
-                              ]
                             }
                           ]
                         }
@@ -1215,7 +1154,7 @@
                       "name": "Actions",
                       "type": "FRAME",
                       "x": 16,
-                      "y": 452,
+                      "y": 380,
                       "width": 1060,
                       "height": 36,
                       "layout": {
@@ -1290,7 +1229,7 @@
                   "name": "Add backup destination",
                   "type": "INSTANCE",
                   "x": 20,
-                  "y": 762,
+                  "y": 690,
                   "width": 159,
                   "height": 36,
                   "component": "Button/Primary/MD",
@@ -1320,7 +1259,7 @@
               "name": "Backup destinations · remote-lab",
               "type": "FRAME",
               "x": 24,
-              "y": 995,
+              "y": 923,
               "width": 1132,
               "height": 175,
               "fills": [{"type": "SOLID", "color": "#1C1A20"}],
