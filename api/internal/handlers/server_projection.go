@@ -14,7 +14,7 @@ import (
 // before projecting a collection item. The original Kubernetes object never
 // becomes the response to an unauthorized or unavailable lookup.
 func evaluateServer(ctx context.Context, rt *access.Runtime, actor int64, cl, ns string, obj *unstructured.Unstructured) (access.Binding, bool) {
-	s, err := rt.Inspect(ctx, cl, ns, obj)
+	s, err := rt.CurrentInventory(ctx, cl, ns, obj)
 	if err != nil {
 		return access.Binding{}, false
 	}
@@ -26,14 +26,14 @@ func evaluateServer(ctx context.Context, rt *access.Runtime, actor int64, cl, ns
 	return b, snap.Decide(access.Request{Action: "server.view", Operation: access.Projection("server.view")}, s.Gates(ctx)).Status == access.Permitted
 }
 
-func projectServers(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList) {
+func projectServers(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList, cfgRules *configRuleCache) {
 	items := make([]unstructured.Unstructured, 0, len(list.Items))
 	u := auth.UserFromContext(ctx)
 	if u != nil {
 		for i := range list.Items {
 			b, ok := evaluateServer(ctx, rt, u.ID, cl, ns, &list.Items[i])
 			if ok {
-				items = append(items, *projectServer(ctx, b, &list.Items[i]))
+				items = append(items, *projectCurrentServer(ctx, b, cfgRules))
 			}
 		}
 	}
@@ -41,6 +41,13 @@ func projectServers(ctx context.Context, rt *access.Runtime, cl, ns string, list
 	// Kubernetes pagination metadata counts entries from its broader collection.
 	list.SetRemainingItemCount(nil)
 	list.SetContinue("")
+}
+
+func projectCurrentServer(ctx context.Context, b access.Binding, cfgRules *configRuleCache) *unstructured.Unstructured {
+	current := b.Server.Object.DeepCopy()
+	gateStaleAgent(current)
+	cfgRules.redact(ctx, current)
+	return projectServer(ctx, b, current)
 }
 
 func projectServer(ctx context.Context, b access.Binding, original *unstructured.Unstructured) *unstructured.Unstructured {

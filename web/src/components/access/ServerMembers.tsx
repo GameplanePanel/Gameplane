@@ -65,7 +65,6 @@ export function groupGrants(items: Grant[]) {
   return [...merged.values()];
 }
 
-
 export function ServerMembers({
   target,
   initialUser,

@@ -5,12 +5,83 @@ import (
 	"time"
 
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestReviewedRestoreTracksConfigurationNotStatus(t *testing.T) {
+	ctx := t.Context()
+	gs := &gp.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "staging", Namespace: "games", UID: "source", Generation: 2},
+		Spec: gp.GameServerSpec{TemplateRef: gp.GameTemplateRef{Name: "arena"}}}
+	tmpl := &gp.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: "arena", UID: "arena-uid", Generation: 7}}
+	reader := exportTestClient(t, gs, tmpl)
+	rs := &gp.Restore{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+		accessSourceServerUID: "source", accessSourceGeneration: "2", accessTemplateUID: "arena-uid",
+		accessTemplateGeneration: "7", accessTemplateRevision: "",
+	}}}
+	if _, err := reviewedRestoreTemplate(ctx, reader, rs, gs); err != nil {
+		t.Fatal(err)
+	}
+	gs.ResourceVersion = "after-status-update"
+	if _, err := reviewedRestoreTemplate(ctx, reader, rs, gs); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{accessSourceServerUID, accessSourceGeneration, accessTemplateUID, accessTemplateGeneration, accessTemplateRevision} {
+		t.Run(key, func(t *testing.T) {
+			changed := rs.DeepCopy()
+			changed.Annotations[key] = "replacement"
+			if _, err := reviewedRestoreTemplate(ctx, reader, changed, gs); err == nil {
+				t.Fatal("worker accepted a changed restore source")
+			}
+		})
+	}
+	delete(rs.Annotations, accessTemplateRevision)
+	if _, err := reviewedRestoreTemplate(ctx, reader, rs, gs); err == nil {
+		t.Fatal("missing explicit unpinned-template selection")
+	}
+}
+
+func TestModpackBackupRetainsReviewedDestination(t *testing.T) {
+	r, gs, _ := revisionFixture(t)
+	ctx := t.Context()
+	selected := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "selected", Namespace: gs.Namespace, UID: "selected-uid", Labels: map[string]string{backupDestinationLabel: "true"}}}
+	first := selected.DeepCopy()
+	first.Name, first.UID = "aaa", "other-uid"
+	for _, obj := range []*corev1.Secret{selected, first} {
+		if err := r.Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gs.Annotations[modpackBackupDestinationName] = selected.Name
+	gs.Annotations[modpackBackupDestinationUID] = string(selected.UID)
+	name, err := r.createModpackBackup(ctx, gs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job gp.Backup
+	if err := r.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: name}, &job); err != nil {
+		t.Fatal(err)
+	}
+	if !modpackBackupMatches(gs, &job) || job.Spec.RepoRef.Name != selected.Name || job.Annotations[accessServerUID] != string(gs.UID) {
+		t.Fatal("queued backup lost its authorized identities")
+	}
+	recreated := gs.DeepCopy()
+	recreated.UID = "replaced-server"
+	if modpackBackupMatches(recreated, &job) {
+		t.Fatal("backup request followed a reused server name")
+	}
+	selected.Labels = nil
+	if err := r.Update(ctx, selected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.modpackBackupRepo(ctx, gs); err == nil {
+		t.Fatal("worker silently rerouted a retired backup destination")
+	}
+}
 
 func TestRestoreSourceBoundToCaptureAndLiveIdentities(t *testing.T) {
 	ctx := t.Context()

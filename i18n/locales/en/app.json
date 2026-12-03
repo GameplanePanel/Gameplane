@@ -1623,9 +1623,17 @@
     "defaultMessage": "Add server access",
     "description": "Add optional direct server grants to the invitation"
   },
+  "web.access.affected_visible": {
+    "defaultMessage": "{count, plural, one {# visible server affected} other {# visible servers affected}}",
+    "description": "Current servers with visible effective access changes in the selected workload scope"
+  },
   "web.access.after": {
     "defaultMessage": "After",
     "description": "Proposed grants in an access impact preview"
+  },
+  "web.access.api_key": {
+    "defaultMessage": "API key",
+    "description": "Write-only mod provider key"
   },
   "web.access.assign_role": {
     "defaultMessage": "Assign role",
@@ -1642,6 +1650,10 @@
   "web.access.auth_providers": {
     "defaultMessage": "Authentication providers",
     "description": "Readable sign-in providers for a panel settings reviewer"
+  },
+  "web.access.authorization_header": {
+    "defaultMessage": "Authorization header",
+    "description": "Optional authorization header for a notification endpoint"
   },
   "web.access.back_people": {
     "defaultMessage": "Back to users",
@@ -1691,6 +1703,10 @@
     "defaultMessage": "Create Block",
     "description": "Open the protected Block editor"
   },
+  "web.access.credential_token": {
+    "defaultMessage": "Token",
+    "description": "Optional notification service token"
+  },
   "web.access.custom": {
     "defaultMessage": "Custom permissions",
     "description": "Assign individual server actions"
@@ -1730,6 +1746,10 @@
   "web.access.enable_account": {
     "defaultMessage": "Reactivate account",
     "description": "Allow the selected suspended person to sign in again"
+  },
+  "web.access.endpoint_url": {
+    "defaultMessage": "Endpoint URL",
+    "description": "Write-only notification destination URL"
   },
   "web.access.exact": {
     "defaultMessage": "Exact path",
@@ -1791,6 +1811,10 @@
     "defaultMessage": "Loading access…",
     "description": "Loading authenticated access information"
   },
+  "web.access.matching_visible": {
+    "defaultMessage": "{count, plural, one {# visible server matches} other {# visible servers match}}",
+    "description": "Current verified servers with this effective template"
+  },
   "web.access.named": {
     "defaultMessage": "Named roles",
     "description": "Choose reusable server roles for a member"
@@ -1818,6 +1842,10 @@
   "web.access.open_scope": {
     "defaultMessage": "Open scope",
     "description": "Load the selected cluster or namespace access details"
+  },
+  "web.access.operation_saved": {
+    "defaultMessage": "Operation completed",
+    "description": "The scoped credential operation completed successfully"
   },
   "web.access.owner": {
     "defaultMessage": "Owner",
@@ -1874,6 +1902,14 @@
   "web.access.remove": {
     "defaultMessage": "Remove",
     "description": "Remove the selected access entry"
+  },
+  "web.access.remove_credential": {
+    "defaultMessage": "Remove credential",
+    "description": "Remove the managed credential for this saved registration or sink"
+  },
+  "web.access.replace_credential": {
+    "defaultMessage": "Replace credential",
+    "description": "Replace the write-only credential for this saved registration or sink"
   },
   "web.access.reset_counts": {
     "defaultMessage": "{people} people · {servers} server assignments · {scopes} scope assignments · {unknown} unknown",
@@ -1955,6 +1991,34 @@
     "defaultMessage": "Server access",
     "description": "Exact per-server assignments for a person"
   },
+  "web.access.smtp_from": {
+    "defaultMessage": "Sender address",
+    "description": "Sender email address for SMTP delivery"
+  },
+  "web.access.smtp_host": {
+    "defaultMessage": "SMTP host",
+    "description": "SMTP server hostname"
+  },
+  "web.access.smtp_password": {
+    "defaultMessage": "SMTP password",
+    "description": "Optional write-only SMTP password"
+  },
+  "web.access.smtp_port": {
+    "defaultMessage": "SMTP port",
+    "description": "Optional SMTP server port"
+  },
+  "web.access.smtp_tls": {
+    "defaultMessage": "TLS mode",
+    "description": "Optional SMTP encryption mode"
+  },
+  "web.access.smtp_to": {
+    "defaultMessage": "Recipient address",
+    "description": "Recipient email address for SMTP delivery"
+  },
+  "web.access.smtp_user": {
+    "defaultMessage": "SMTP username",
+    "description": "Optional SMTP account username"
+  },
   "web.access.subtree": {
     "defaultMessage": "Subtree",
     "description": "Access includes descendants of the selected path"
@@ -1967,6 +2031,10 @@
     "defaultMessage": "GameTemplate permission proposals",
     "description": "Review permissions and role proposals from installed templates"
   },
+  "web.access.test_delivery": {
+    "defaultMessage": "Test delivery",
+    "description": "Send one test notification using its saved settings"
+  },
   "web.access.uid_changed": {
     "defaultMessage": "This server identity has changed. Refresh the assignment before continuing.",
     "description": "A saved server access link references a different UID"
@@ -1978,6 +2046,10 @@
   "web.access.username": {
     "defaultMessage": "Exact username",
     "description": "Enter the exact identifier of an account"
+  },
+  "web.access.verified_installations": {
+    "defaultMessage": "Verified installations",
+    "description": "Installed template aliases whose origins match this proposal"
   },
   "web.admin_settings.language.default_hint": {
     "defaultMessage": "Used when someone has not chosen a language and none of their browser's languages are available. Notification sinks set to Instance default use it too.",

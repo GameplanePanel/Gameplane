@@ -35,6 +35,8 @@ Arrange recovery for an admin account before draining sign-ins. Resolve accounts
 
 The drain and isolation fields are operator attestations. Verify them against your process inventory and database access controls. Add an account ID to `confirmPrimary` only after checking which primary role belongs to it. Activation recreates only that logical binding from the current authoritative primary role. Every supplemental row goes through the reset.
 
+For Helm, scale the published API Deployment to zero while ingress and external writers are fenced. Upgrade with your existing release values and `--set api.accessMaintenance=true`. This installs the new service account permissions and holds the API Deployment at zero on SQLite and PostgreSQL. Check that every previous API pod has exited before opening the database from the maintenance job. Keep your usual `api.replicas` setting. Set `api.accessMaintenance=false` when starting the reset-aware replicas for verification.
+
 ```sh
 /api access-reset activate --fence-file fence.json --backup-file panel.backup \
   < /run/secrets/panel-session
@@ -62,6 +64,8 @@ The API accepts `POST /access/review/{inventoryItemId}/returning/preview` with `
 ## Restore under a fence
 
 Restore the SQL backup and corresponding workload authorization metadata with all readers, sign-ins and writers fenced. For a pre-reset backup, repeat the fenced dry run and activation before starting an API. For a post-reset backup, verify the boundary, policy fingerprint, workload identities and audit position against independently retained evidence.
+
+Include the GameServer annotations, server-owned immutable template and permission-history ConfigMaps, and operator-managed module provenance records in the workload backup. The checkpoint covers each observed server’s history reference and SQL approvals. A restored server needs its history pages to verify previously changed controls. After an offline rollout or rollback, review each suspended permission before granting it again.
 
 If the backup's session has expired, use the existing password of a built-in primary administrator with local login enabled in that backup. All four reset commands accept `--local-admin USERNAME` and read the password from standard input. The command verifies the stored account, logical primary binding, provider and password inside the recovered database without creating a session. The following example reads a private recovery secret.
 

@@ -92,12 +92,16 @@ def check_api_availability():
                     # the API on an older operator-only release must skip the
                     # migration instead of PATCHing an absent resource.
                     assert not any(c["name"] == "migrate-api-strategy" for c in job["spec"]["template"]["spec"].get("initContainers", []))
+            held = render({"operator": values["operator"], "api": {**values["api"], "accessMaintenance": True}}, upgrade=True)
+            assert one(held, "Deployment", "gameplane-api")["spec"]["replicas"] == 0
             for replicas in (0, 2, -1, 1.5):
                 values["api"]["replicas"] = replicas
                 render(values, failure="api requires api.replicas=1")
     # A remote installation with no API has no singleton requirement.
     render({"api": {"enabled": False, "replicas": 0}})
     ha = {"replicas": 2, "postgresHA": {"enabled": True}, "db": {"driver": "postgres", "existingSecret": "panel-dsn"}}
+    held = render({"api": {**ha, "accessMaintenance": True}}, upgrade=True)
+    assert one(held, "Deployment", "gameplane-api")["spec"]["replicas"] == 0
     for upgrade in (False, True):
         objects = render({"api": ha}, upgrade=upgrade)
         dep = one(objects, "Deployment", "gameplane-api")["spec"]

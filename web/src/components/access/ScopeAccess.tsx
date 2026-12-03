@@ -38,10 +38,24 @@ interface ScopeOptions {
   serverRoles: { id: string; name: string; templateIdentity?: string }[];
 }
 interface ScopeCoverage {
-  coverage?: {cluster:string;namespace:string;server:string;uid:string;beforeRoleIds:string[];afterRoleIds:string[]}[];
-  targets?: {cluster:string;namespace:string;server:string;uid:string;userId:number;decisions:Change[]}[];
-  partial?:boolean;
-  future?:boolean;
+  coverage?: {
+    cluster: string;
+    namespace: string;
+    server: string;
+    uid: string;
+    beforeRoleIds: string[];
+    afterRoleIds: string[];
+  }[];
+  targets?: {
+    cluster: string;
+    namespace: string;
+    server: string;
+    uid: string;
+    userId: number;
+    decisions: Change[];
+  }[];
+  partial?: boolean;
+  future?: boolean;
 }
 interface RoleImpact extends ScopeCoverage {
   before?: ScopeRole;
@@ -59,23 +73,68 @@ interface BindingImpact extends ScopeCoverage {
 }
 type Operation = "create" | "edit" | "delete";
 
-function Coverage({impact}:{impact:ScopeCoverage}) {
-  const intl=useOptionalIntl();
-  const visible=new Set(impact.targets?.map(t=>t.uid));
-  return <section className="space-y-2">
-    {impact.targets&&<p>{intl.formatMessage({id:"web.access.affected_visible",defaultMessage:"{count, plural, one {# visible server affected} other {# visible servers affected}}",description:"Current servers with visible effective access changes in the selected workload scope"},{count:visible.size})}</p>}
-    {impact.coverage?.map(t=><div className="border-t border-border pt-2" key={t.uid}>
-      <strong className="break-words font-mono text-xs">{[t.cluster,t.namespace,t.server,t.uid].join(" / ")}</strong>
-      <p>{intl.formatMessage(m.before)} · {t.beforeRoleIds?.join(", ")||intl.formatMessage(m.none)}</p>
-      <p>{intl.formatMessage(m.after)} · {t.afterRoleIds?.join(", ")||intl.formatMessage(m.none)}</p>
-    </div>)}
-    {impact.targets?.map(t=><div className="border-t border-border pt-2" key={t.uid+"/"+t.userId}>
-      <strong className="break-words font-mono text-xs">{[t.cluster,t.namespace,t.server,t.uid,"#"+t.userId].join(" / ")}</strong>
-      <DecisionChanges changes={t.decisions}/>
-    </div>)}
-    {impact.partial&&<p>{intl.formatMessage({id:"web.access.partial_inventory",defaultMessage:"Some workload scopes are unavailable.",description:"The impact preview includes an unknown or offline scope"})}</p>}
-    {impact.future&&<p className="text-sm text-muted">{intl.formatMessage(m.future)}</p>}
-  </section>
+function Coverage({ impact }: { impact: ScopeCoverage }) {
+  const intl = useOptionalIntl();
+  const visible = new Set(impact.targets?.map((t) => t.uid));
+  return (
+    <section className="space-y-2">
+      {impact.targets && (
+        <p>
+          {intl.formatMessage(
+            {
+              id: "web.access.affected_visible",
+              defaultMessage:
+                "{count, plural, one {# visible server affected} other {# visible servers affected}}",
+              description:
+                "Current servers with visible effective access changes in the selected workload scope",
+            },
+            { count: visible.size },
+          )}
+        </p>
+      )}
+      {impact.coverage?.map((t) => (
+        <div className="border-t border-border pt-2" key={t.uid}>
+          <strong className="break-words font-mono text-xs">
+            {[t.cluster, t.namespace, t.server, t.uid].join(" / ")}
+          </strong>
+          <p>
+            {intl.formatMessage(m.before)} ·{" "}
+            {t.beforeRoleIds?.join(", ") || intl.formatMessage(m.none)}
+          </p>
+          <p>
+            {intl.formatMessage(m.after)} ·{" "}
+            {t.afterRoleIds?.join(", ") || intl.formatMessage(m.none)}
+          </p>
+        </div>
+      ))}
+      {impact.targets?.map((t) => (
+        <div
+          className="border-t border-border pt-2"
+          key={t.uid + "/" + t.userId}
+        >
+          <strong className="break-words font-mono text-xs">
+            {[t.cluster, t.namespace, t.server, t.uid, "#" + t.userId].join(
+              " / ",
+            )}
+          </strong>
+          <DecisionChanges changes={t.decisions} />
+        </div>
+      ))}
+      {impact.partial && (
+        <p>
+          {intl.formatMessage({
+            id: "web.access.partial_inventory",
+            defaultMessage: "Some workload scopes are unavailable.",
+            description:
+              "The impact preview includes an unknown or offline scope",
+          })}
+        </p>
+      )}
+      {impact.future && (
+        <p className="text-sm text-muted">{intl.formatMessage(m.future)}</p>
+      )}
+    </section>
+  );
 }
 
 function RoleDetails({ role }: { role?: ScopeRole }) {
@@ -551,7 +610,7 @@ function ScopeRoleForm({
           <p>
             {intl.formatMessage(m.assignments)} · {preview.data.assignments}
           </p>
-          <Coverage impact={preview.data}/>
+          <Coverage impact={preview.data} />
         </>
       )}
       <EditorFooter
@@ -685,7 +744,7 @@ function BindingForm({
               .join(" / ")}
           </p>
           <PanelPair before={preview.data.remove} after={preview.data.add} />
-          <Coverage impact={preview.data}/>
+          <Coverage impact={preview.data} />
         </>
       )}
       <EditorFooter

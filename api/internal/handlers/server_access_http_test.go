@@ -108,7 +108,8 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	}
 	call("POST", "/servers/survival:restart", "", 202)
 	call("GET", "/servers/survival/activity", "", 403)
-	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='survival'", `[{"action":"activity.view"}]`)
+	exec("DELETE FROM server_access_member_roles WHERE user_id=39 AND server_uid='uid-survival'")
+	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='survival'", `[{"action":"activity.view"},{"action":"server.view"}]`)
 	activity := call("GET", "/servers/survival/activity", "", 200)
 	if !strings.Contains(activity, "power.restart") || !strings.Contains(activity, "alex") || strings.Contains(activity, "/servers/") {
 		t.Fatalf("redacted UID history: %s", activity)
@@ -118,6 +119,8 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		t.Fatal("sibling activity exposed")
 	}
 	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='staging'", grants)
+	exec("UPDATE server_access_memberships SET grants='[]' WHERE server_name='survival'")
+	exec("INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES(39,'cluster-live','ns-live','uid-survival','power-user')")
 	live, err := k.GetServer(ctx, ns, "survival")
 	if err != nil || live.GetAnnotations()[restartRequestedAnnotation] == "" {
 		t.Fatalf("restart not persisted: %v", err)
@@ -125,6 +128,25 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	call("POST", "/servers/staging:restart", "", 403)
 	call("GET", "/servers/production", "", 404)
 	call("POST", "/servers/production:restart", "", 404)
+	stale := obj("staging")
+	stale.SetResourceVersion("12")
+	if err := unstructured.SetNestedField(stale.Object, "stale hostname", "spec", "networking", "hostname"); err != nil {
+		t.Fatal(err)
+	}
+	rt := &access.Runtime{Registry: reg, Store: store}
+	b, visible := evaluateServer(ctx, rt, 39, "local", ns, stale)
+	if !visible {
+		t.Fatal("same UID disappeared after controller update")
+	}
+	projected := projectCurrentServer(ctx, b, newConfigRuleCache(k))
+	freshHost, _, _ := unstructured.NestedString(projected.Object, "spec", "networking", "hostname")
+	if freshHost != "old" || projected.GetResourceVersion() != "15" {
+		t.Fatalf("returned stale inventory revision: %v", projected)
+	}
+	stale.SetUID("previous-server")
+	if _, visible := evaluateServer(ctx, rt, 39, "local", ns, stale); visible {
+		t.Fatal("replaced inventory UID was visible")
+	}
 	for _, path := range []string{"/servers", "/fleet/servers", "/users/me/servers"} {
 		data := call("GET", path, "", 200)
 		if strings.Contains(data, "production") || strings.Contains(data, "hidden-field") || !strings.Contains(data, "staging") || !strings.Contains(data, "survival") {

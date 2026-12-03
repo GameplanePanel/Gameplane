@@ -52,8 +52,8 @@
     "figId": "1:10285",
     "name": "Gameplane/Dialog/Invite User",
     "width": 480,
-    "height": 516,
-    "hash": "de1a9acc6b3e29875117ac3beef6f1bbdbd7b7d5d97831c3fcf436e3a5458911"
+    "height": 560,
+    "hash": "710ad4a4aba37c444b9e2f5625b227d0a6ee7eb9c176391cc1ae3020d3e80a89"
   },
   {
     "file": "R65Xyx",
@@ -124,8 +124,8 @@
     "figId": "1:10302",
     "name": "Gameplane/Dialog/Edit User",
     "width": 480,
-    "height": 558,
-    "hash": "38dcb3179ae07b2f45b1ea1f454eb592c9febc6ee47cefa32a1865ca3c6bfcdd"
+    "height": 438,
+    "hash": "ba3c6be6f448740623447b0541d41a4ce48d3e9926dda039101627a173334160"
   },
   {
     "file": "uw0dB",

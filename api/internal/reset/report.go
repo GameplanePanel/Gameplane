@@ -31,11 +31,12 @@ type Scope struct {
 	Servers      []Server `json:"servers"`
 }
 
-// Server contains only immutable identity, ownership and raw beta subjects.
+// Server records immutable identity, ownership, rollout evidence and beta subjects.
 type Server struct {
 	Name          string   `json:"name"`
 	UID           string   `json:"uid"`
 	Owner         string   `json:"ownerId,omitempty"`
+	HistoryDigest string   `json:"historyDigest,omitempty"`
 	Collaborators []string `json:"collaborators,omitempty"`
 }
 

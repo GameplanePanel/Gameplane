@@ -1,3 +1,4 @@
+import {SectionCredentialActions} from "@/components/access/SectionCredentialActions";
 import { useModRegistrySave, type RegistryChange } from "@/lib/useModRegistrySave";
 import { ZoneList } from "@/components/dns/ZoneList";
 import { useInstallation } from "@/lib/useInstallation";
@@ -140,8 +141,8 @@ export function AdminSettingsPage() {
         {view("general")&&<fieldset disabled={!writable("general")}><GeneralSection initial={cfg.data.general}/></fieldset>}
         {view("auth")&&cfg.data.auth&&<section><h2 className="font-semibold">{intl.formatMessage({id:"web.access.auth_providers",defaultMessage:"Authentication providers",description:"Readable sign-in providers for a panel settings reviewer"})}</h2><ul>{cfg.data.auth.providers?.map(p=><li key={p.name}>{p.name} · {p.kind}</li>)}</ul></section>}
         {view("i18n")&&<fieldset disabled={!writable("i18n")}><LanguageSection initial={cfg.data.i18n}/></fieldset>}
-        {view("notifications")&&<fieldset disabled={!writable("notifications")}><NotificationsSection initial={cfg.data.notifications}/></fieldset>}
-        {view("modRegistries")&&<fieldset disabled={!writable("modRegistries")}><ModRegistriesSection initial={cfg.data.modRegistries}/></fieldset>}
+        {view("notifications")&&<><fieldset disabled={!writable("notifications")}><NotificationsSection initial={cfg.data.notifications}/></fieldset><SectionCredentialActions notifications={cfg.data.notifications}/></>}
+        {view("modRegistries")&&<><fieldset disabled={!writable("modRegistries")}><ModRegistriesSection initial={cfg.data.modRegistries}/></fieldset><SectionCredentialActions registries={cfg.data.modRegistries}/></>}
         {view("telemetry")&&<fieldset disabled={!writable("telemetry")}><TelemetrySection initial={cfg.data.telemetry}/></fieldset>}
       </>}
     </div>;
@@ -177,7 +178,7 @@ export function AdminSettingsPage() {
           )}
           {cfg.data && section === "general"       && <GeneralSection       initial={cfg.data.general} />}
           {cfg.data && section === "general"       && <LanguageSection      initial={cfg.data.i18n} />}
-          {cfg.data && section === "auth"          && <AuthSection          initial={cfg.data.auth} general={cfg.data.general} installTimeSettings={cfg.data.installTimeSettings} />}
+          {cfg.data && section === "auth"          && <fieldset disabled={!can(me,"*")}><AuthSection initial={cfg.data.auth} general={cfg.data.general} installTimeSettings={cfg.data.installTimeSettings} /></fieldset>}
           {section === "backups"                   && <LegacyBackupSettings />}
           {section === "modules"                   && <ModuleSourcesPanel />}
           {cfg.data && section === "modRegistries" && <ModRegistriesSection initial={cfg.data.modRegistries} />}
@@ -1021,6 +1022,9 @@ function CurseForgeShareRow() {
 }
 
 function ModRegistriesSection({ initial }: { initial?: ModRegistriesCfg }) {
+  const identity=useMe().data;
+  const replaceKey=can(identity,"config:manage")||can(identity,"config:modRegistries:replaceCredential");
+  const removeKey=can(identity,"config:manage")||can(identity,"config:modRegistries:removeCredential");
   const intl = useOptionalIntl();
   const save = useModRegistrySave();
   const saving = useRef(false);
@@ -1088,11 +1092,11 @@ function ModRegistriesSection({ initial }: { initial?: ModRegistriesCfg }) {
               {editing?.provider !== provider && (
                 configured ? (
                   <>
-                    <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.replace", defaultMessage: "Replace", description: "Admin settings: button on a configured module registry that opens the dialog to replace its API key; keep it short" })}</Button>
-                    <Button variant="danger" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => { void persist({ kind: "remove", provider, expected: entry }); }}>{intl.formatMessage({ id: "web.routes.admin_settings.remove", defaultMessage: "Remove", description: "Admin settings: button that removes the API key entry of a module registry; keep it short" })}</Button>
+                    <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null || !replaceKey} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.replace", defaultMessage: "Replace", description: "Admin settings: button on a configured module registry that opens the dialog to replace its API key; keep it short" })}</Button>
+                    <Button variant="danger" size="sm" isDisabled={save.isPending || editing !== null || !removeKey} onPress={() => { void persist({ kind: "remove", provider, expected: entry }); }}>{intl.formatMessage({ id: "web.routes.admin_settings.remove", defaultMessage: "Remove", description: "Admin settings: button that removes the API key entry of a module registry; keep it short" })}</Button>
                   </>
                 ) : (
-                  <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.set_api_key", defaultMessage: "Set API key", description: "Admin settings: button on an unconfigured module registry that opens the dialog to add its API key; keep it short" })}</Button>
+                  <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null || !replaceKey} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.set_api_key", defaultMessage: "Set API key", description: "Admin settings: button on an unconfigured module registry that opens the dialog to add its API key; keep it short" })}</Button>
                 )
               )}
             </li>
@@ -1483,6 +1487,10 @@ function TelemetrySwitch({ isSelected, onChange, ariaLabel, isDisabled }: { isSe
 }
 
 function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
+  const identity=useMe().data;
+  const testAllowed=can(identity,"config:manage")||can(identity,"config:notifications:test");
+  const replaceAllowed=can(identity,"config:manage")||can(identity,"config:notifications:replaceCredential");
+  const removeAllowed=can(identity,"config:manage")||can(identity,"config:notifications:removeCredential");
   const f = useSectionForm<NotificationsCfg>(initial ?? defaultNotif, "notifications");
   const [adding, setAdding] = useState(false);
   const [testResults, setTestResults] = useState<
@@ -1557,10 +1565,10 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
                 <div className="truncate text-xs text-muted">
                   {/* The stored kind identifier, not a translated label. */}
                   {s.kind}
-                  {s.configRef ? <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_secret_ref", defaultMessage: "· Secret: {ref}", description: "Admin settings: secret reference shown under a notification sink; {ref} is the Secret name" }, { ref: s.configRef })}</> : <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_no_secret", defaultMessage: "· no Secret configured", description: "Admin settings: shown under a notification sink that has no Secret configured" })}</>}
+                  {s.configRef ? <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_secret_ref", defaultMessage: "· Secret: {ref}", description: "Admin settings: secret reference shown under a notification sink; {ref} is the Secret name" }, { ref: s.configRef })}</> : s.credentialReferenceConfigured ? null : <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_no_secret", defaultMessage: "· no Secret configured", description: "Admin settings: shown under a notification sink that has no Secret configured" })}</>}
                 </div>
               </div>
-              {s.configRef ? (
+              {s.configRef || s.credentialReferenceConfigured ? (
                 <div className="hidden items-center gap-1.5 lg:flex">
                   <EventChips events={s.events} />
                 </div>
@@ -1616,7 +1624,7 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
               )}
               <TestButton
                 dirty={dirty}
-                disabled={!s.configRef || dirty || test.isPending}
+                disabled={!testAllowed || (!s.configRef && !s.credentialReferenceConfigured) || dirty || test.isPending}
                 onPress={() => runTest(s.name)}
               >{intl.formatMessage({ id: "web.routes.admin_settings.send_test", defaultMessage: "Send test", description: "Admin settings: button that sends a test message to a notification sink; keep it short" })}</TestButton>
               <Switch
@@ -1638,6 +1646,7 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
               <Button
                 variant="ghost"
                 isIconOnly
+                isDisabled={Boolean(s.configRef||s.credentialReferenceConfigured)&&!removeAllowed}
                 aria-label={intl.formatMessage({ id: "web.routes.admin_settings.delete_sink_name", defaultMessage: "Delete sink {name}", description: "Admin settings: aria-label of the button that deletes a notification sink; {name} is the sink name" }, { name: s.name })}
                 onPress={() => {
                   // The API-managed Secret is removed only by the Save
@@ -1671,7 +1680,7 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
           onClose={() => setAdding(false)}
         />
       ) : (
-        <Button variant="outline" size="sm" onPress={() => setAdding(true)}>
+        <Button variant="outline" size="sm" isDisabled={!replaceAllowed} onPress={() => setAdding(true)}>
           <Plus className="mr-1.5 h-4 w-4" />{intl.formatMessage({ id: "web.routes.admin_settings.add_sink", defaultMessage: "Add sink", description: "Admin settings: heading of the add-sink form, and the button in its footer that adds the sink; keep it short" })}</Button>
       )}
     </SectionCard>

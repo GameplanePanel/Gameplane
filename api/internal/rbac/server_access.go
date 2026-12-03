@@ -19,7 +19,13 @@ import (
 
 // MiddlewareWithServerAccess uses the live UID policy for server dispatch.
 // Handlers for projected collections authorize each returned UID.
-func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(http.Handler) http.Handler {
+func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors ...*audit.Auditor) func(http.Handler) http.Handler {
+	var auditor *audit.Auditor
+	if len(auditors) > 0 {
+		auditor = auditors[0]
+	} else if rt != nil && rt.Store != nil {
+		auditor = audit.New(rt.Store)
+	}
 	return func(next http.Handler) http.Handler {
 		fleet := MiddlewareWithFiles(rt.Registry, files)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,9 +92,15 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				return
 			}
 			cl := scope.RequestedCluster(r)
+			duty, capture := captureDuty(r, u, name, cl, ns)
+			recordDenial := func(reason string, status int) bool {
+				return !capture || recordCaptureDenial(w, r, auditor, name, reason, status)
+			}
 			server, err := rt.Resolve(ctx, cl, ns, name)
 			if err != nil {
-				writeHidden(w, r, name)
+				if recordDenial("server_not_found", http.StatusNotFound) {
+					writeHidden(w, r, name)
+				}
 				return
 			}
 			load := func(ctx context.Context, s access.Server, id int64) (access.Snapshot, error) {
@@ -101,7 +113,6 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 			}
 			view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
 			gates := server.Gates(ctx)
-			duty, capture := captureDuty(r, u, name, cl, ns)
 			captureView := capture && (InfrastructureAllowed(u, cl, ns, "captures:server:read", "captures:manage") || InfrastructureAllowed(u, cl, ns, "captures:node:read", "captures:manage"))
 			visible := func(s access.Snapshot, g access.Gates) bool {
 				if captureView {
@@ -110,7 +121,9 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				return s.Decide(view, g).Status == access.Permitted
 			}
 			if !visible(snap, gates) {
-				writeHidden(w, r, name)
+				if recordDenial("server_unavailable", http.StatusNotFound) {
+					writeHidden(w, r, name)
+				}
 				return
 			}
 			ops, dispatch := serverRoute(r, name)
@@ -139,7 +152,9 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				return true
 			}
 			if !permitted(snap, server, ctx) {
-				httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+				if recordDenial("forbidden", http.StatusForbidden) {
+					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+				}
 				return
 			}
 			if dispatch == "retired" {
@@ -159,13 +174,17 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 			r = r.WithContext(ctx)
 			if capture {
 				if !duty.Server && !duty.Node {
-					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					if recordDenial("forbidden", http.StatusForbidden) {
+						httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					}
 					return
 				}
 				if r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file" {
 					pinned, ok := bindCaptureDownload(ctx, binding, rt, duty, r.URL.Query().Get("id"))
 					if !ok {
-						writeHidden(w, r, name)
+						if recordDenial("not_found", http.StatusNotFound) {
+							writeHidden(w, r, name)
+						}
 						return
 					}
 					ctx = access.WithBinding(ctx, pinned)

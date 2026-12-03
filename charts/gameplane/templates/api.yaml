@@ -237,7 +237,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.api.replicas }}
+  replicas: {{ ternary 0 .Values.api.replicas (.Values.api.accessMaintenance | default false) }}
   {{- if $ha }}
   minReadySeconds: 5
   {{- end }}

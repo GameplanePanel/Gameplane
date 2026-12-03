@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"github.com/GameplanePanel/gameplane/gp-module/pkg/validator"
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -34,10 +35,7 @@ func activeDefinitions(gs *gp.GameServer, tmpl *gp.GameTemplate) map[string]stri
 	if json.Unmarshal(raw, &spec) != nil {
 		return nil
 	}
-	candidate, err := sa.TemplateCandidate(string(tmpl.UID), spec, resolveImage(gs, tmpl, version), effectiveMountPath(tmpl))
-	if err != nil {
-		return nil
-	}
+	candidate, _ := validator.EffectiveAccess(string(tmpl.UID), spec, resolveImage(gs, tmpl, version), effectiveMountPath(tmpl))
 	current := map[string]string{}
 	for _, p := range candidate.Permissions {
 		current[p.ID] = sa.DefinitionKey(string(tmpl.UID), p.ID, p.Definition)

@@ -22,8 +22,11 @@ func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, tag, admin, 
 	t.Helper()
 	ctx := t.Context()
 	const ns = "gameplane-system"
+	if out, err := envInstance.Kubectl(ctx, "-n", ns, "scale", "deployment/gameplane-api", "--replicas=0"); err != nil {
+		t.Fatalf("drain published API: %v %s", err, out)
+	}
 	args := append([]string{}, upgradeArgs...)
-	args = append(args, "--set", "api.replicas=0")
+	args = append(args, "--set", "api.accessMaintenance=true")
 	if out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput(); err != nil {
 		t.Fatalf("fence the API for cutover: %v %s", err, out)
 	}

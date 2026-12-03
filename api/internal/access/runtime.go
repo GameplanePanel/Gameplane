@@ -63,7 +63,9 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 			if verifyErr == nil {
 				markers, err := k.AccessDepartures(ctx, obj, string(tmpl.GetUID()), def.Definitions)
 				if err == nil {
-					s.Candidate = def.Candidate
+					if def.Reviewable {
+						s.Candidate = def.Candidate
+					}
 					s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
 					s.Target.Departures = markers
 				}
@@ -109,6 +111,9 @@ func (rt Runtime) ReviewCandidate(ctx context.Context, cluster, namespace, templ
 	if err != nil {
 		return sa.Candidate{}, err
 	}
+	if !def.Reviewable {
+		return sa.Candidate{}, db.ErrAccessConflict
+	}
 	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
 	if err != nil || again != scope {
 		return sa.Candidate{}, db.ErrAccessConflict
@@ -118,11 +123,21 @@ func (rt Runtime) ReviewCandidate(ctx context.Context, cluster, namespace, templ
 
 // Inspect rejects a stale inventory item instead of authorizing its replacement.
 func (rt Runtime) Inspect(ctx context.Context, cluster, namespace string, obj *unstructured.Unstructured) (Server, error) {
+	s, err := rt.CurrentInventory(ctx, cluster, namespace, obj)
+	if err == nil && s.Object.GetResourceVersion() != obj.GetResourceVersion() {
+		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), obj.GetName())
+	}
+	return s, err
+}
+
+// CurrentInventory resolves an inventory UID to its current version. Project
+// the returned object so policy and values describe the same server revision.
+func (rt Runtime) CurrentInventory(ctx context.Context, cluster, namespace string, obj *unstructured.Unstructured) (Server, error) {
 	if obj == nil || obj.GetNamespace() != namespace || obj.GetUID() == "" {
 		return Server{}, fmt.Errorf("unverified inventory identity")
 	}
 	s, err := rt.Resolve(ctx, cluster, namespace, obj.GetName())
-	if err == nil && (s.Target.UID != string(obj.GetUID()) || s.Object.GetResourceVersion() != obj.GetResourceVersion()) {
+	if err == nil && s.Target.UID != string(obj.GetUID()) {
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), obj.GetName())
 	}
 	return s, err

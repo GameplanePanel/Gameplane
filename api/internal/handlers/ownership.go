@@ -245,11 +245,7 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 				httperr.Write(w, req, err)
 				return
 			}
-			for i := range list.Items {
-				gateStaleAgent(&list.Items[i])
-			}
-			newConfigRuleCache(k).redactList(req.Context(), list)
-			projectServers(req.Context(), rt, cl, ns, list)
+			projectServers(req.Context(), rt, cl, ns, list, newConfigRuleCache(k))
 			out.Items = append(out.Items, list.Items...)
 		}
 		writeJSON(w, out)

@@ -21,6 +21,7 @@ type AccessTemplate struct {
 	serveraccess.Candidate
 	Definitions   map[string]string
 	TemplateRoles map[string]bool
+	Reviewable    bool
 }
 
 // ResolveAccessTemplate checks the worker's immutable operator evidence. A
@@ -60,17 +61,7 @@ func ResolveAccessTemplate(ctx context.Context, client *Client, operatorNamespac
 			}
 		}
 	}
-	findings, err := validator.ValidateAccessSpec(spec)
-	if err != nil {
-		return result, err
-	}
-	if len(findings) > 0 {
-		return result, fmt.Errorf("invalid template permission declaration: %s", findings[0].Message)
-	}
-	result.Candidate, err = serveraccess.TemplateCandidate(result.Identity, spec, image, dataRoot)
-	if err != nil {
-		return result, err
-	}
+	result.Candidate, result.Reviewable = validator.EffectiveAccess(result.Identity, spec, image, dataRoot)
 	for _, p := range result.Permissions {
 		result.Definitions[p.ID] = p.Definition
 	}

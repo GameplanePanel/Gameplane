@@ -37,9 +37,14 @@ interface Policy {
   lastDecision?: string;
 }
 interface Impact {
-  installations?:{cluster:string;template:string;uid:string}[];
-  matchingServers?:{cluster:string;namespace:string;server:string;uid:string}[];
-  affectedServerCount?:number;
+  installations?: { cluster: string; template: string; uid: string }[];
+  matchingServers?: {
+    cluster: string;
+    namespace: string;
+    server: string;
+    uid: string;
+  }[];
+  affectedServerCount?: number;
   preview: string;
   before: Policy;
   after: Policy;
@@ -205,11 +210,61 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
                   </div>
                 ))}
               </div>
-              {preview.data.installations && <section><h5>{intl.formatMessage({id:"web.access.verified_installations",defaultMessage:"Verified installations",description:"Installed template aliases whose origins match this proposal"})}</h5>
-                {preview.data.installations.map(t=><p key={[t.cluster,t.uid].join("/")} className="font-mono text-xs">{[t.cluster,t.template,t.uid].join(" / ")}</p>)}</section>}
-              {preview.data.matchingServers&&<section><h5>{intl.formatMessage({id:"web.access.matching_visible",defaultMessage:"{count, plural, one {# visible server matches} other {# visible servers match}}",description:"Current verified servers with this effective template"},{count:preview.data.matchingServers.length})}</h5>
-                {preview.data.matchingServers.map(t=><p key={t.uid} className="font-mono text-xs">{[t.cluster,t.namespace,t.server,t.uid].join(" / ")}</p>)}</section>}
-              {preview.data.affectedServerCount!==undefined&&<p>{intl.formatMessage({id:"web.access.affected_visible",defaultMessage:"{count, plural, one {# visible server affected} other {# visible servers affected}}",description:"Current servers with visible effective access changes in the selected workload scope"},{count:preview.data.affectedServerCount})}</p>}
+              {preview.data.installations && (
+                <section>
+                  <h5>
+                    {intl.formatMessage({
+                      id: "web.access.verified_installations",
+                      defaultMessage: "Verified installations",
+                      description:
+                        "Installed template aliases whose origins match this proposal",
+                    })}
+                  </h5>
+                  {preview.data.installations.map((t) => (
+                    <p
+                      key={[t.cluster, t.uid].join("/")}
+                      className="font-mono text-xs"
+                    >
+                      {[t.cluster, t.template, t.uid].join(" / ")}
+                    </p>
+                  ))}
+                </section>
+              )}
+              {preview.data.matchingServers && (
+                <section>
+                  <h5>
+                    {intl.formatMessage(
+                      {
+                        id: "web.access.matching_visible",
+                        defaultMessage:
+                          "{count, plural, one {# visible server matches} other {# visible servers match}}",
+                        description:
+                          "Current verified servers with this effective template",
+                      },
+                      { count: preview.data.matchingServers.length },
+                    )}
+                  </h5>
+                  {preview.data.matchingServers.map((t) => (
+                    <p key={t.uid} className="font-mono text-xs">
+                      {[t.cluster, t.namespace, t.server, t.uid].join(" / ")}
+                    </p>
+                  ))}
+                </section>
+              )}
+              {preview.data.affectedServerCount !== undefined && (
+                <p>
+                  {intl.formatMessage(
+                    {
+                      id: "web.access.affected_visible",
+                      defaultMessage:
+                        "{count, plural, one {# visible server affected} other {# visible servers affected}}",
+                      description:
+                        "Current servers with visible effective access changes in the selected workload scope",
+                    },
+                    { count: preview.data.affectedServerCount },
+                  )}
+                </p>
+              )}
               {preview.data.partial && (
                 <p>
                   {intl.formatMessage({

@@ -195,6 +195,12 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if err := stable.Verify(stable); err != nil {
 		t.Fatal(err)
 	}
+	input[0].Servers[0].HistoryDigest = "different-rollout-history"
+	replayed, err := reset.Checkpoint(ctx, s, cookie, input)
+	if err != nil || replayed.Verify(stable) == nil {
+		t.Fatalf("workload history replacement passed independent recovery verification: %v", err)
+	}
+	input[0].Servers[0].HistoryDigest = ""
 	restoreReconciled := backup()
 	// Restore the actual pre-upgrade image under the maintenance fence. Both
 	// sources are excluded again and independently recorded later grants are

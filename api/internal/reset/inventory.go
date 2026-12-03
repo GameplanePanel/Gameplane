@@ -2,6 +2,8 @@ package reset
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sort"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Observe inventories every registered cluster including disconnected ones.
@@ -99,6 +102,10 @@ func observeNamespace(ctx context.Context, reg *kube.Registry, cluster, ns, regi
 		}
 		ann := obj.GetAnnotations()
 		s := Server{Name: obj.GetName(), UID: string(obj.GetUID()), Owner: ann["gameplane.local/owner-id"]}
+		if history := ann[sa.HistoryAnnotation]; history != "" {
+			digest := sha256.Sum256([]byte(history))
+			s.HistoryDigest = hex.EncodeToString(digest[:])
+		}
 		if raw := ann["gameplane.local/collaborators"]; raw != "" {
 			s.Collaborators = strings.Split(raw, ",")
 			slices.Sort(s.Collaborators)

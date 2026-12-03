@@ -6,6 +6,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -36,7 +37,7 @@ func dispatchRegistration(w http.ResponseWriter, r *http.Request, next http.Hand
 	local := rt.Registry.DefaultID()
 	if key == "cluster:joinNode" || key == "cluster:issueKubeconfig" {
 		if scope.RequestedCluster(r) != local {
-			http.Error(w, "local registration required", http.StatusBadRequest)
+			httperr.WriteRemoteClusterNotImplemented(w)
 			return
 		}
 		name = local

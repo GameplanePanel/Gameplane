@@ -202,16 +202,17 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 		}
 		if err == nil && list != nil && gvr.Resource == "gameservers" {
 			cfgRules := newConfigRuleCache(k)
-			for i := range list.Items {
-				gateStaleAgent(&list.Items[i])
-				cfgRules.redact(req.Context(), &list.Items[i])
-			}
 			if rt := access.RuntimeFrom(req.Context()); rt != nil {
 				ns, ok := resolveNS(w, req)
 				if !ok {
 					return
 				}
-				projectServers(req.Context(), rt, scope.RequestedCluster(req), ns, list)
+				projectServers(req.Context(), rt, scope.RequestedCluster(req), ns, list, cfgRules)
+			} else {
+				for i := range list.Items {
+					gateStaleAgent(&list.Items[i])
+				}
+				cfgRules.redactList(req.Context(), list)
 			}
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil && access.RuntimeFrom(req.Context()) != nil {

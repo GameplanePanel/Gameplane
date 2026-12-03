@@ -397,9 +397,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	viewer := envInstance.APIClient(t, viewerName, viewerPW)
 	defer viewer.Close()
 
-	// Sanity check first: the viewer's default-cluster read still works, so
-	// a subsequent 403 below is provably about the cluster dimension and not
-	// a broken viewer session.
+	// Establish that the local viewer session can read its home collection.
 	resp, body, err = viewer.Get("/servers")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("viewer GET /servers (default cluster): status=%v err=%v body=%s", resp, err, string(body))
@@ -410,9 +408,11 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("viewer GET /servers?cluster=%s: %v", clusterID, err)
 	}
-	if resp.StatusCode != http.StatusForbidden {
-		t.Errorf("viewer GET /servers?cluster=%s: status=%d want=%d body=%s",
-			clusterID, resp.StatusCode, http.StatusForbidden, string(body))
+	var visible struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &visible) != nil || visible.Items == nil || len(visible.Items) != 0 {
+		t.Errorf("viewer saw an unassigned remote collection: status=%d body=%s", resp.StatusCode, body)
 	}
 	resp.Body.Close()
 
@@ -422,7 +422,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
+		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("local viewer remote %s: status=%d body=%s", route, resp.StatusCode, body)
 		}
 	}
@@ -610,7 +610,7 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 		}
 		response.Body.Close()
 		if response.StatusCode != http.StatusNotImplemented {
-			t.Errorf("central-only %s: status=%d want=501 body=%s", path, response.StatusCode, raw)
+			t.Errorf("central-only %s: status=%d body=%s", path, response.StatusCode, raw)
 		}
 	}
 }

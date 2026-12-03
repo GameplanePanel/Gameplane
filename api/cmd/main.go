@@ -482,7 +482,7 @@ func main() {
 		p.Use(mutationRateLimit)
 		serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: cfg.namespace}
 		fileAccess.Runtime = serverRuntime
-		p.Use(rbac.MiddlewareWithServerAccess(serverRuntime, fileAccess))
+		p.Use(rbac.MiddlewareWithServerAccess(serverRuntime, fileAccess, auditor))
 		// Every long stream (WebSocket, SSE, file and log transfers) is re-checked on SQLite and
 		// PostgreSQL alike, so logout, expiry, a password reset or a removed permission or server
 		// grant closes a console, log or file stream that is already open.

@@ -6,7 +6,7 @@
   "x": 3816,
   "y": 5341,
   "width": 480,
-  "height": 516,
+  "height": 560,
   "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
   "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
   "strokeWeight": 1,
@@ -79,7 +79,7 @@
       "x": 20,
       "y": 90,
       "width": 440,
-      "height": 354,
+      "height": 398,
       "layout": {
         "mode": "VERTICAL",
         "gap": 12,
@@ -409,6 +409,41 @@
               "texts": ["Choose access"]
             }
           ]
+        },
+        {
+          "name": "Add server access",
+          "type": "FRAME",
+          "x": 0,
+          "y": 366,
+          "width": 151,
+          "height": 32,
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 6,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 0, 0, 0],
+            "primary": "CENTER",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "clips": true,
+          "variables": {"strokes/0/color": "field/border"},
+          "children": [
+            {
+              "name": "Role label",
+              "type": "TEXT",
+              "x": 14.5,
+              "y": 7,
+              "width": 122,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+              "text": "Add server access",
+              "font": ["Geist", 500, 14],
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+            }
+          ]
         }
       ]
     },
@@ -416,7 +451,7 @@
       "name": "mFooter",
       "type": "FRAME",
       "x": 20,
-      "y": 444,
+      "y": 488,
       "width": 440,
       "height": 52,
       "layout": {

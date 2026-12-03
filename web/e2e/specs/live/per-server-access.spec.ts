@@ -145,7 +145,6 @@ test.describe("per-server access on a live panel", () => {
         page.getByRole("button", { name: "Create user", exact: true }),
       ).toBeDisabled();
 
-
       const account = {
         username: who,
         password: pwd,
@@ -163,31 +162,67 @@ test.describe("per-server access on a live panel", () => {
       expect(absent.status()).toBe(404);
       await page.locator("#invite-password").fill(pwd);
       await page.locator("#invite-role").click();
-      await page.getByRole("option",{name:"Assigned servers only",exact:true}).click();
-      await page.getByRole("button",{name:"Add server access",exact:true}).click();
-      const picker=page.getByRole("group",{name:"Server access",exact:true});
-      const choose=async(t:typeof x)=>{
-        await picker.getByRole("combobox").selectOption({label:[t.cluster,t.namespace,t.name].join(" / ")});
-        await picker.getByRole("button",{name:"Add",exact:true}).click();
-        return picker.locator("div").filter({has:page.locator("strong").filter({hasText:t.uid})}).filter({has:page.getByRole("radio",{name:"Custom permissions"})}).last();
+      await page
+        .getByRole("option", { name: "Assigned servers only", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Add server access", exact: true })
+        .click();
+      const picker = page.getByRole("group", {
+        name: "Server access",
+        exact: true,
+      });
+      const choose = async (t: typeof x) => {
+        await picker
+          .getByRole("combobox")
+          .selectOption({
+            label: [t.cluster, t.namespace, t.name].join(" / "),
+          });
+        await picker.getByRole("button", { name: "Add", exact: true }).click();
+        return picker
+          .locator("div")
+          .filter({ has: page.locator("strong").filter({ hasText: t.uid }) })
+          .filter({
+            has: page.getByRole("radio", { name: "Custom permissions" }),
+          })
+          .last();
       };
-      const first=await choose(x);
-      await expect(page.getByRole("button",{name:"Preview impact",exact:true})).toBeDisabled();
-      await first.getByRole("radio",{name:"Custom permissions"}).check();
-      for(const key of ["server.view","members.view","members.invite","logs.live"]){
-        await first.getByRole("checkbox",{name:key,exact:true}).check();
+      const first = await choose(x);
+      await expect(
+        page.getByRole("button", { name: "Preview impact", exact: true }),
+      ).toBeDisabled();
+      await first.getByRole("radio", { name: "Custom permissions" }).check();
+      for (const key of [
+        "server.view",
+        "members.view",
+        "members.invite",
+        "logs.live",
+      ]) {
+        await first.getByRole("checkbox", { name: key, exact: true }).check();
       }
-      const second=await choose(y);
-      await second.getByRole("radio",{name:"Named roles"}).check();
-      await second.getByRole("checkbox",{name:id,exact:true}).check();
-      await page.getByRole("button",{name:"Preview impact",exact:true}).click();
-      await expect(page.getByRole("heading",{name:new RegExp(x.uid)})).toBeVisible();
-      await expect(page.getByRole("heading",{name:new RegExp(y.uid)})).toBeVisible();
-      const createdResponse=page.waitForResponse(r=>new URL(r.url()).pathname==="/users/invitations"&&r.request().method()==="POST");
-      await page.getByRole("button",{name:"Confirm change",exact:true}).click();
-      const created=await createdResponse;
-      expect(created.ok(),await created.text()).toBe(true);
-      createdID=(await created.json()).id;
+      const second = await choose(y);
+      await second.getByRole("radio", { name: "Named roles" }).check();
+      await second.getByRole("checkbox", { name: id, exact: true }).check();
+      await page
+        .getByRole("button", { name: "Preview impact", exact: true })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: new RegExp(x.uid) }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: new RegExp(y.uid) }),
+      ).toBeVisible();
+      const createdResponse = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === "/users/invitations" &&
+          r.request().method() === "POST",
+      );
+      await page
+        .getByRole("button", { name: "Confirm change", exact: true })
+        .click();
+      const created = await createdResponse;
+      expect(created.ok(), await created.text()).toBe(true);
+      createdID = (await created.json()).id;
       expect(createdID).toBeGreaterThan(0);
       const alex = await ctx.newPage();
       await alex.goto("/login");
@@ -332,25 +367,57 @@ test.describe("per-server access on a live panel", () => {
       await expect(alex.getByText(z.name, { exact: true })).toHaveCount(0);
 
       // Keep both direct and inherited authority effective when the UID-specific Block is applied.
-      await change(request,"/users/"+createdID+"/bindings",{operation:"assign",roleName:scopeRole,kind:"workload",cluster:"local",namespace},"POST");
-      for (const target of [x,y]){
-        const transferred=await apiSend(request,"POST","/servers/"+target.name+":transfer"+scopeQuery,{userId:createdID});
-        expect(transferred.ok(),await transferred.text()).toBe(true);
+      await change(
+        request,
+        "/users/" + createdID + "/bindings",
+        {
+          operation: "assign",
+          roleName: scopeRole,
+          kind: "workload",
+          cluster: "local",
+          namespace,
+        },
+        "POST",
+      );
+      for (const target of [x, y]) {
+        const transferred = await apiSend(
+          request,
+          "POST",
+          "/servers/" + target.name + ":transfer" + scopeQuery,
+          { userId: createdID },
+        );
+        expect(transferred.ok(), await transferred.text()).toBe(true);
       }
-      const stream=await ctx.newPage();
+      const stream = await ctx.newPage();
       await stream.goto("/servers");
-      await expect.poll(async()=>{
-        return stream.evaluate(async path=>{
-          const state=window as Window & {accessTestWS?:WebSocket};
-          if(state.accessTestWS?.readyState===WebSocket.OPEN)return true;
-          const ws=new WebSocket(new URL(path,window.location.href.replace(/^http/,"ws")));
-          state.accessTestWS=ws;
-          return new Promise<boolean>(resolve=>{
-            ws.onopen=()=>setTimeout(()=>resolve(ws.readyState===WebSocket.OPEN),500);
-            ws.onclose=()=>resolve(false);ws.onerror=()=>resolve(false);
-          });
-        },"/ws/servers/"+x.name+"/logs/pod"+scopeQuery);
-      },{timeout:60_000}).toBe(true);
+      await expect
+        .poll(
+          async () => {
+            return stream.evaluate(
+              async (path) => {
+                const state = window as Window & { accessTestWS?: WebSocket };
+                if (state.accessTestWS?.readyState === WebSocket.OPEN)
+                  return true;
+                const ws = new WebSocket(
+                  new URL(path, window.location.href.replace(/^http/, "ws")),
+                );
+                state.accessTestWS = ws;
+                return new Promise<boolean>((resolve) => {
+                  ws.onopen = () =>
+                    setTimeout(
+                      () => resolve(ws.readyState === WebSocket.OPEN),
+                      500,
+                    );
+                  ws.onclose = () => resolve(false);
+                  ws.onerror = () => resolve(false);
+                });
+              },
+              "/ws/servers/" + x.name + "/logs/pod" + scopeQuery,
+            );
+          },
+          { timeout: 60_000 },
+        )
+        .toBe(true);
       const rule = {
         id: block,
         cluster: "local",
@@ -371,13 +438,37 @@ test.describe("per-server access on a live panel", () => {
         rule,
       });
       blockCreated = true;
-      await expect.poll(()=>stream.evaluate(()=>(window as Window & {accessTestWS?:WebSocket}).accessTestWS?.readyState),{timeout:8_000,intervals:[100,200,300]}).toBe(3);
-      for(const [method,suffix] of [["POST",":transfer"],["POST",":wipe-data"],["DELETE",""]] as const){
-        const refused=await apiSend(ctx.request,method,"/servers/"+x.name+suffix+scopeQuery,{userId:other.id});
+      await expect
+        .poll(
+          () =>
+            stream.evaluate(
+              () =>
+                (window as Window & { accessTestWS?: WebSocket }).accessTestWS
+                  ?.readyState,
+            ),
+          { timeout: 8_000, intervals: [100, 200, 300] },
+        )
+        .toBe(3);
+      for (const [method, suffix] of [
+        ["POST", ":transfer"],
+        ["POST", ":wipe-data"],
+        ["DELETE", ""],
+      ] as const) {
+        const refused = await apiSend(
+          ctx.request,
+          method,
+          "/servers/" + x.name + suffix + scopeQuery,
+          { userId: other.id },
+        );
         expect(refused.status()).toBe(404);
       }
-      const siblingTransfer=await apiSend(ctx.request,"POST","/servers/"+y.name+":transfer"+scopeQuery,{userId:other.id});
-      expect(siblingTransfer.ok(),await siblingTransfer.text()).toBe(true);
+      const siblingTransfer = await apiSend(
+        ctx.request,
+        "POST",
+        "/servers/" + y.name + ":transfer" + scopeQuery,
+        { userId: other.id },
+      );
+      expect(siblingTransfer.ok(), await siblingTransfer.text()).toBe(true);
       await alex.goto("/servers");
       await expect(
         alex.getByText(y.name, { exact: true }).first(),
@@ -397,9 +488,15 @@ test.describe("per-server access on a live panel", () => {
           })
         ).status(),
       ).toBe(200);
-      await change(request,"/access/blocks/"+block,{operation:"remove"});
-      blockCreated=false;
-      expect((await ctx.request.get(location(x.name),{headers:{Accept:"application/json"}})).status()).toBe(200);
+      await change(request, "/access/blocks/" + block, { operation: "remove" });
+      blockCreated = false;
+      expect(
+        (
+          await ctx.request.get(location(x.name), {
+            headers: { Accept: "application/json" },
+          })
+        ).status(),
+      ).toBe(200);
       await stream.close();
     } finally {
       await ctx.close();
@@ -432,6 +529,196 @@ test.describe("per-server access on a live panel", () => {
       }
       if (roleCreated)
         await change(request, rolePath(id), { operation: "delete" });
+    }
+  });
+
+  test("a template-only referee sees existing and future matches while independent assignments survive scope edits", async ({
+    page,
+    browser,
+    request,
+  }) => {
+    test.setTimeout(240_000);
+    const tag = Date.now().toString(36),
+      roleName = "match-crew-" + tag;
+    const scopeQuery = "?namespace=" + namespace;
+    const clean: Seeded[] = [];
+    const ctx = await browser.newContext({
+      baseURL: "http://localhost:5173",
+      storageState: { cookies: [], origins: [] },
+    });
+    const workRolePath = "/scope-roles/" + roleName + scopeQuery;
+    let roleCreated = false;
+    let policyPath = "";
+    try {
+      const cs2 = await seedTemplate(request, "cs2-" + tag, {
+          permissions: [{ id: "match-status", action: "server.view" }],
+          roles: [
+            {
+              id: "match-referee",
+              displayName: "Match referee " + tag,
+              permissions: ["match-status"],
+            },
+          ],
+        }),
+        valheim = await seedTemplate(request, "valheim-" + tag);
+      clean.push(cs2, valheim);
+      policyPath = "/access/templates/" + cs2.name;
+      await change(request, policyPath, { operation: "approve" });
+      const publication = await read<{
+        candidate: { identity: string };
+        policy: { roles: Record<string, { id: string }> };
+      }>(request, policyPath);
+      const scopeRoleId = Object.keys(publication.policy.roles).find(
+        (k) => publication.policy.roles[k].id === "match-referee",
+      );
+      expect(scopeRoleId).toBeTruthy();
+      const ref = await seedUser(request, {
+        username: "ref-" + tag,
+        role: "@assigned-servers-only",
+      });
+      clean.push(ref);
+      const createServer = async (label: string, template: string) => {
+        const item = await seedServer(request, {
+          name: label + "-" + tag,
+          template,
+        });
+        clean.push(item);
+        return item;
+      };
+      const existing = await createServer("match", cs2.name);
+      const outsider = await createServer("other", valheim.name);
+      const independent = await createServer("direct", valheim.name);
+      const directPath = "/servers/" + independent.name + "/access/members";
+      await change(
+        request,
+        directPath + scopeQuery,
+        {
+          operation: "invite",
+          userId: ref.id,
+          grants: [{ action: "server.view" }],
+        },
+        "POST",
+        directPath + "/preview" + scopeQuery,
+      );
+      await change(
+        request,
+        "/scope-roles" + scopeQuery,
+        {
+          operation: "create",
+          name: roleName,
+          permissions: ["audit:scope:read"],
+          serverRoleIds: [scopeRoleId],
+        },
+        "POST",
+        "/scope-roles/preview" + scopeQuery,
+      );
+      roleCreated = true;
+      const bindings = "/users/" + ref.id + "/bindings";
+      await change(
+        request,
+        bindings,
+        {
+          operation: "assign",
+          roleName,
+          kind: "workload",
+          cluster: "local",
+          namespace,
+        },
+        "POST",
+      );
+      const reviewer = await ctx.newPage();
+      await reviewer.goto("/login");
+      await new LoginPage(reviewer).login(ref.username, ref.password);
+      await reviewer.waitForURL((url) => !url.pathname.startsWith("/login"));
+      const expectVisibility = async (seen: Seeded[], unseen: Seeded[]) => {
+        await reviewer.goto("/servers");
+        for (const s of seen)
+          await expect(
+            reviewer.getByText(s.name, { exact: true }).first(),
+          ).toBeVisible();
+        for (const s of unseen) {
+          await expect(reviewer.getByText(s.name, { exact: true })).toHaveCount(
+            0,
+          );
+          expect(
+            (
+              await ctx.request.get(location(s.name), {
+                headers: { Accept: "application/json" },
+              })
+            ).status(),
+          ).toBe(404);
+        }
+      };
+      await expectVisibility([existing, independent], [outsider]);
+      const match = await createServer("future-match", cs2.name),
+        elsewhere = await createServer("future-other", valheim.name);
+      await expectVisibility(
+        [existing, match, independent],
+        [outsider, elsewhere],
+      );
+      const savedBindings = await read<{ roleName: string }[]>(
+        request,
+        bindings + "?cluster=local",
+      );
+      expect(savedBindings.filter((b) => b.roleName === roleName)).toHaveLength(
+        1,
+      );
+      await page.goto("/clusters/local?tab=access&ns=" + namespace);
+      const card = page
+        .locator("div.border-t")
+        .filter({ has: page.getByText(roleName, { exact: true }) })
+        .filter({
+          has: page.getByRole("button", { name: "Edit", exact: true }),
+        });
+      await card.getByRole("button", { name: "Edit", exact: true }).click();
+      await page
+        .getByRole("checkbox", { name: new RegExp("Match referee " + tag) })
+        .uncheck();
+      await page.getByRole("button", { name: "Preview impact" }).click();
+      await expect(
+        page.getByText(new RegExp(existing.name)).first(),
+      ).toBeVisible();
+      await expect(
+        page.getByText(new RegExp(match.name)).first(),
+      ).toBeVisible();
+      await expect(page.getByText(/future servers/i)).toBeVisible();
+      const scopeSaved = page.waitForResponse(
+        (r) =>
+          r.request().method() === "PUT" &&
+          new URL(r.url()).pathname === "/scope-roles/" + roleName,
+      );
+      await page.getByRole("button", { name: "Confirm change" }).click();
+      expect((await scopeSaved).ok()).toBe(true);
+      await expectVisibility(
+        [independent],
+        [existing, match, outsider, elsewhere],
+      );
+      expect(
+        (
+          await ctx.request.get("/scope-audit" + scopeQuery, {
+            headers: { Accept: "application/json" },
+          })
+        ).status(),
+      ).toBe(200);
+    } finally {
+      await ctx.close();
+      for (const item of clean.reverse()) await item.cleanup(request);
+      if (roleCreated) {
+        const p = await apiSend(
+          request,
+          "POST",
+          "/scope-roles/preview" + scopeQuery,
+          { operation: "delete", name: roleName },
+        );
+        if (p.ok())
+          await apiSend(
+            request,
+            "DELETE",
+            workRolePath +
+              "&preview=" +
+              encodeURIComponent((await p.json()).preview),
+          );
+      }
     }
   });
 });

@@ -154,13 +154,20 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		t.Fatalf("unexpected installed candidate: %+v", before)
 	}
 	var preview struct {
-		Targets         []policyTarget
-		Future, Partial bool
-		Preview         string
+		Targets             []policyTarget
+		Installations       []templateInstallation
+		MatchingServers     []templateMatch
+		AffectedServerCount int
+		Future, Partial     bool
+		Preview             string
 	}
 	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
 	if preview.Preview == "" || !preview.Future || preview.Partial {
 		t.Fatalf("incomplete preview: %+v", preview)
+	}
+	if len(preview.Installations) != 2 || preview.Installations[0].Template != "renamed-release" ||
+		preview.Installations[1].Template != "local-release" || len(preview.MatchingServers) != 2 || preview.AffectedServerCount != 2 {
+		t.Fatalf("expected distinct verified aliases and targets: %+v", preview)
 	}
 	seen := map[string]map[string]bool{}
 	for _, target := range preview.Targets {

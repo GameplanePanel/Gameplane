@@ -77,7 +77,7 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	}
 	call("POST", "/cluster/nodes:join", 501)
 	call("POST", "/cluster/kubeconfig", 403)
-	call("POST", "/cluster/nodes:join?cluster=west", 400)
+	call("POST", "/cluster/nodes:join?cluster=west", 501)
 	call("POST", "/clusters", 403)
 	call("PUT", "/clusters/east/gateway", 404)
 	call("DELETE", "/clusters/west/gateway", 403)

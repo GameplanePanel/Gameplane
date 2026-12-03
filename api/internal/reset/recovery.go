@@ -79,7 +79,7 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 			return result, err
 		}
 		for _, server := range s.Servers {
-			if err := encoder.Encode([]string{server.UID, server.Owner}); err != nil {
+			if err := encoder.Encode([]string{server.UID, server.Owner, server.HistoryDigest}); err != nil {
 				return result, err
 			}
 		}

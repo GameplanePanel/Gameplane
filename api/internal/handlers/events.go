@@ -146,8 +146,6 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		for event := range events {
 			u := event.object
 			if event.kind == "servers" {
-				u = u.DeepCopy()
-				newConfigRuleCache(k).redact(ctx, u)
 				if rt := access.RuntimeFrom(ctx); rt != nil {
 					b, ok := evaluateServer(ctx, rt, caller.ID, clusterID, ns, u)
 					if !ok {
@@ -157,7 +155,10 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 					if b.Snapshot.Decide(r, b.Server.Gates(ctx)).Status != access.Permitted {
 						continue
 					}
-					u = projectServer(ctx, b, u)
+					u = projectCurrentServer(ctx, b, newConfigRuleCache(k))
+				} else {
+					u = u.DeepCopy()
+					newConfigRuleCache(k).redact(ctx, u)
 				}
 			}
 			if rt := access.RuntimeFrom(ctx); rt != nil && access.RecoveryKind(event.kind) != "" {

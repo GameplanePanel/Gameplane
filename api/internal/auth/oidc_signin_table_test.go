@@ -45,13 +45,17 @@ type signInFixture struct {
 
 func newSignInFixture(t *testing.T, pol *ProviderPolicy) *signInFixture {
 	t.Helper()
+	return newSignInFixtureWithStore(t, pol, newAuthDB(t))
+}
+
+func newSignInFixtureWithStore(t *testing.T, pol *ProviderPolicy, store *db.Store) *signInFixture {
+	t.Helper()
 	SetFastHashParams(t)
 	idp := newFakeIDP(t, "client-1")
 	o, err := NewOIDCWithPolicy(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb", pol)
 	if err != nil {
 		t.Fatalf("NewOIDCWithPolicy: %v", err)
 	}
-	store := newAuthDB(t)
 	o.AttachStore(store)
 	rec := &decisionRecorder{}
 	o.AttachAuditWriteSyncFunc(rec.write)

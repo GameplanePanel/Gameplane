@@ -375,6 +375,20 @@ describe("AdminSettings sections", () => {
     expect(screen.getByText("Gameplane")).toBeInTheDocument();
   });
 
+  it("lets a notification tester test a saved sink without offering credential replacement",async()=>{
+    const sent=vi.fn();
+    server.use(
+      http.get("/users/me",()=>HttpResponse.json(makeUser({role:"tester",permissionsByCluster:{local:{"*":["config:notifications:read","config:notifications:test"]}}}))),
+      http.get("/admin/config",()=>HttpResponse.json({notifications:{sinks:[{name:"alerts",kind:"webhook",enabled:true,credentialReferenceConfigured:true}]}})),
+      http.post("/admin/notifications/sinks/alerts/test",()=>{sent();return HttpResponse.json({delivered:true})}),
+    );
+    renderWithQuery(<AdminSettingsPage/>);
+    await userEvent.click(await screen.findByRole("button",{name:"Test delivery"}));
+    await waitFor(()=>expect(sent).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("button",{name:"Replace credential"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Remove credential"})).toBeNull();
+  });
+
   it("allows a language-only editor to save without mounting another settings section", async () => {
     const put = vi.fn();
     server.use(

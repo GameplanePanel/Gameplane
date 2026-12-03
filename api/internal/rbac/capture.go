@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,6 +16,19 @@ import (
 // CaptureDuty carries the backends allowed by the current operation and target.
 type CaptureDuty struct{ Server, Node bool }
 type captureKey struct{}
+
+func recordCaptureDenial(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, name, reason string, status int) bool {
+	target := name
+	if id := r.URL.Query().Get("id"); id != "" {
+		target += ":" + id
+	}
+	if auditor == nil || auditor.WriteSync(r.Context(), r.Method, r.URL.Path, target, reason, status) != nil {
+		http.Error(w, "audit write failed", http.StatusInternalServerError)
+		return false
+	}
+	audit.MarkRecorded(r.Context())
+	return true
+}
 
 func captureDuty(req *http.Request, u *auth.User, name, cl, ns string) (CaptureDuty, bool) {
 	path := strings.TrimPrefix(req.URL.Path, "/servers/"+name)

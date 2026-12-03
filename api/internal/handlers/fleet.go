@@ -426,9 +426,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 						continue
 					}
 					permissions = effectiveFleetAccess(ctx, b)
-					gateStaleAgent(&obj)
-					cfgRules.redact(ctx, &obj)
-					obj = *projectServer(ctx, b, &obj)
+					obj = *projectCurrentServer(ctx, b, cfgRules)
 				} else if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
 					continue
 				} else {

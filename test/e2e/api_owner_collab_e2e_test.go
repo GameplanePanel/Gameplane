@@ -27,7 +27,8 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	// Bootstrap and create admin client.
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin.retryMutationLimit = true
+	t.Cleanup(admin.Close)
 
 	// Create a zero-permission custom role for the test users. POST /users
 	// always mirrors the primary role into a cluster-wide binding, so a user
@@ -131,9 +132,11 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 
 	// Create authenticated clients for owner and collaborator.
 	owner := envInstance.APIClient(t, ownerName, ownerPW)
+	owner.retryMutationLimit = true
 	defer owner.Close()
 
 	collab := envInstance.APIClient(t, collabName, collabPW)
+	collab.retryMutationLimit = true
 	defer collab.Close()
 
 	// Test: owner can GET the server despite having no namespace role bindings.
