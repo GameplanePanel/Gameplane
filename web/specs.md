@@ -666,6 +666,7 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 - Shows recorded capture coverage with archive roots and saved recovery prerequisites. Coverage guidance states that primary-only backups exclude extra data volumes and separate mod claims, and that rebuildable volumes are excluded.
 - Retention expiry badge (green/yellow/red based on days remaining)
 - Associated backup file listing (if applicable)
+- Footer Download (spec 041), when the page passes `onDownload` and the user has `backups:read`: a finished restic backup with a snapshot ID gets an outline Download button between Delete and Restore; a volume-snapshot backup gets the note "Snapshot backups stay inside the storage system." instead; other backups get neither. Download closes the drawer and opens `BackupDownloadDialog` for that backup, keeping its cluster and namespace on the Backups page and on a server's Backups tab.
 - Close button or swipe-to-close
 
 **RestoreDialog.tsx:**

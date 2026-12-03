@@ -294,4 +294,37 @@ describe("BackupDetailDrawer", () => {
       expect(screen.getByText(/2026-05-07T03:00:00Z/)).toBeInTheDocument();
     });
   });
+
+  it("offers Download for a finished restic backup and calls onDownload", async () => {
+    const onDownload = vi.fn();
+    server.use(http.get("/backups/alpha-1", () => HttpResponse.json(makeBackup({
+      metadata: { name: "alpha-1" },
+      status: { phase: "Succeeded", snapshotID: "abc123" },
+    }))));
+    renderWithQuery(<BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} onDownload={onDownload} />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Download$/i }));
+    expect(onDownload).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ name: "alpha-1" }) }));
+  });
+
+  it("shows the snapshot note instead of Download for a volume snapshot backup", async () => {
+    server.use(http.get("/backups/snap-1", () => HttpResponse.json(makeBackup({
+      metadata: { name: "snap-1" },
+      spec: { serverRef: { name: "alpha" }, strategy: "volume-snapshot" },
+      status: { phase: "Succeeded", snapshotID: "snap" },
+    }))));
+    renderWithQuery(<BackupDetailDrawer permissions={["*"]} name="snap-1" onClose={() => {}} onRestore={() => {}} onDownload={() => {}} />);
+    expect(await screen.findByText("Snapshot backups stay inside the storage system.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Download$/i })).not.toBeInTheDocument();
+  });
+
+  it("offers no Download for a backup that has not finished", async () => {
+    server.use(http.get("/backups/alpha-1", () => HttpResponse.json(makeBackup({
+      metadata: { name: "alpha-1" },
+      status: { phase: "Running" },
+    }))));
+    renderWithQuery(<BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} onDownload={() => {}} />);
+    expect(await screen.findByText("alpha")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Download$/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("Snapshot backups stay inside the storage system.")).not.toBeInTheDocument();
+  });
 });

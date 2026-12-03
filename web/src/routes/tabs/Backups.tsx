@@ -385,6 +385,10 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
           setSelectedBackup(null);
           setRestoringBackup(b);
         }}
+        onDownload={(b) => {
+          setSelectedBackup(null);
+          setDownloadingBackup(b);
+        }}
       />
     </div>
   );
