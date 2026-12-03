@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -92,10 +93,15 @@ func repoUsesSSH(s *corev1.Secret) bool {
 
 // applyRepoAccess reads the repository Secret, passes the provider
 // credentials it holds to the restic containers and, for an sftp: repository
-// with a key, adds the SSH helper. A Secret with neither leaves spec as it is.
+// with a key, adds the SSH helper. A Secret with neither leaves spec as it is,
+// and so does a missing Secret: the pod's own Secret references then keep it
+// from starting, as they did before, and the reconcilers report that.
 func applyRepoAccess(ctx context.Context, c client.Reader, namespace, secretName string, spec *corev1.PodSpec, agentImage string, pull corev1.PullPolicy) error {
 	var s corev1.Secret
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: secretName}, &s); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
 		return fmt.Errorf("read repo Secret %s/%s: %w", namespace, secretName, err)
 	}
 	addRepoCredentials(spec, &s)
