@@ -354,14 +354,13 @@ func (c scopeRoleChange) apply(ctx context.Context, tx *sql.Tx) error {
 				return fmt.Errorf("select inherited role: %w", err)
 			}
 		}
-		for key, uids := range c.After.Selections {
-			for _, uid := range uids {
-				if _, err := tx.ExecContext(ctx, "INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES(?,?,?)", c.After.Name, key, uid); err != nil {
-					return err
-				}
-			}
+		if err := saveRoleSelections(ctx, tx, c.After.Name, c.After.Selections); err != nil {
+			return err
 		}
 	} else {
+		if err := saveRoleSelections(ctx, tx, c.Before.Name, nil); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM workload_role_scopes WHERE role_name=?", c.Before.Name); err != nil {
 			return fmt.Errorf("delete declared scope: %w", err)
 		}

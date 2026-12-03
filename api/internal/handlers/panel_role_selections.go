@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -227,14 +228,15 @@ func preparePanelSelections(ctx context.Context, tx *sql.Tx, actor *auth.User, r
 	return next, nil
 }
 
-func savePanelSelections(ctx context.Context, tx *sql.Tx, role string, choices panelChoiceSet) error {
+// Replace all selections explicitly because SQLite may have FK cascades disabled.
+func saveRoleSelections(ctx context.Context, tx *sql.Tx, role string, choices map[string][]string) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM workload_permission_targets WHERE role_name=?", role); err != nil {
-		return err
+		return fmt.Errorf("clear target selections for role %q: %w", role, err)
 	}
 	for key, ids := range choices {
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES (?,?,?)", role, key, id); err != nil {
-				return err
+				return fmt.Errorf("insert target selection for role %q permission %q: %w", role, key, err)
 			}
 		}
 	}

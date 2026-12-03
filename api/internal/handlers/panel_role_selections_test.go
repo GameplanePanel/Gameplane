@@ -112,7 +112,7 @@ func TestHistoricalPanelSecurityFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := savePanelSelections(ctx, tx, "historical-security", next); err != nil {
+	if err := saveRoleSelections(ctx, tx, "historical-security", next); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := readTargetSelections(ctx, tx, "historical-security")

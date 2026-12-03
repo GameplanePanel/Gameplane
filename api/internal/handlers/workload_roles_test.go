@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"testing"
@@ -63,15 +64,51 @@ func commitScopeRole(t *testing.T, r http.Handler, verb, name, query string, bod
 		t.Fatal(err)
 	}
 	body["preview"] = preview.Preview
-	method, path := http.MethodPost, "/scope-roles"
-	if verb == "edit" {
-		method, path = http.MethodPut, "/scope-roles/"+name
+	method, path, status := http.MethodPost, "/scope-roles", http.StatusCreated
+	switch verb {
+	case "edit":
+		method, path, status = http.MethodPut, "/scope-roles/"+name, http.StatusOK
+	case "delete":
+		method, path, status = http.MethodDelete, "/scope-roles/"+name, http.StatusNoContent
+		query += "&preview=" + url.QueryEscape(preview.Preview)
+		body = nil
 	}
 	rr = rawBindingRequest(t, r, method, path+query, body)
-	if rr.Code != 200 && rr.Code != 201 {
+	if rr.Code != status {
 		t.Fatalf("commit %s %s: HTTP %d %s", verb, name, rr.Code, rr.Body)
 	}
 	return preview
+}
+
+func TestScopedRoleTargetSelectionsReplacedAndDeleted(t *testing.T) {
+	store := newTestStore(t)
+	ctx := t.Context()
+	if _, err := store.DB.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		t.Fatal(err)
+	}
+	router, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
+	const role = "selected-security"
+	const permission = "servers:security"
+	query := "?cluster=remote&namespace=" + scope.DefaultNamespace
+	check := func(want ...string) {
+		t.Helper()
+		got, err := readTargetSelections(ctx, store.DB, role)
+		if err != nil || !slices.Equal(got[permission], want) {
+			t.Fatalf("persisted target selections = %v, want %v (err %v)", got, want, err)
+		}
+	}
+	commitScopeRole(t, router, "create", role, query, map[string]any{
+		"permissions": []string{permission},
+		"selections":  map[string][]string{permission: {"runAsGroup", "runAsUser"}},
+	})
+	commitScopeRole(t, router, "edit", role, query, map[string]any{
+		"selections": map[string][]string{permission: {"runAsUser"}},
+	})
+	check("runAsUser")
+	commitScopeRole(t, router, "delete", role, query, map[string]any{})
+	check()
+	commitScopeRole(t, router, "create", role, query, map[string]any{"permissions": []string{"servers:inventory"}})
+	check()
 }
 
 func TestScopedRoleInheritanceAndStalePreview(t *testing.T) {

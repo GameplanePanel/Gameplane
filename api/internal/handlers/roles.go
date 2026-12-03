@@ -265,7 +265,7 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	if err := savePanelSelections(req.Context(), tx, body.Name, choices); err != nil {
+	if err := saveRoleSelections(req.Context(), tx, body.Name, choices); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -404,7 +404,7 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, err)
 			return
 		}
-		if err := savePanelSelections(req.Context(), tx, name, choices); err != nil {
+		if err := saveRoleSelections(req.Context(), tx, name, choices); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
@@ -489,8 +489,7 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// SQLite may have FK cascades disabled.
-	if err := savePanelSelections(req.Context(), tx, name, nil); err != nil {
+	if err := saveRoleSelections(req.Context(), tx, name, nil); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
