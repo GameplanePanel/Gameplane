@@ -34,6 +34,12 @@ rules:
   - apiGroups: [""]
     resources: [nodes, events]
     verbs: [get, list, watch]
+  # Pin workload grants to the local cluster incarnation and to the exact
+  # managed namespace UID. Neither operation needs namespace enumeration.
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: {{ uniq (concat (list "kube-system" .Values.gamesNamespace) $rbac.additionalAPIGameNamespaces) | toJson }}
+    verbs: [get]
   # Per-node pod counts for the dashboard's cluster meters
   # (countNodePods in api/internal/handlers/cluster.go lists pods cluster-wide).
   - apiGroups: [""]

@@ -99,7 +99,7 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 	}
 	for _, g := range out {
 		if err := sa.ValidateGrant(g); err != nil {
-			return nil, fmt.Errorf("%w: %v", db.ErrAccessChange, err)
+			return nil, fmt.Errorf("%w: %w", db.ErrAccessChange, err)
 		}
 	}
 	return out, nil

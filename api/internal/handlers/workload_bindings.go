@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -30,6 +31,7 @@ type bindingDTO struct {
 }
 
 type addBindingReq struct {
+	ReviewID    string `json:"reviewId,omitempty"`
 	RoleName    string `json:"roleName"`
 	Namespace   string `json:"namespace"`
 	Cluster     string `json:"cluster"`
@@ -210,6 +212,16 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, err)
 		return
 	}
+	if err := db.ResolveReview(req.Context(), tx, body.ReviewID, actor.ID, "assigned"); err != nil {
+		writeAccessError(w, req, err)
+		return
+	}
+	if body.ReviewID != "" {
+		if err := audit.New(h.db).AppendChangeTx(req.Context(), tx, audit.Event{Actor: a.user.Username, Method: req.Method, Path: req.URL.Path, Target: body.ReviewID, Status: http.StatusCreated, Reason: body.RoleName}); err != nil {
+			workloadError(w, req, err)
+			return
+		}
+	}
 	if _, err := tx.ExecContext(req.Context(), "DELETE FROM sessions WHERE user_id=?", subject); err != nil {
 		workloadError(w, req, err)
 		return
@@ -226,6 +238,7 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 }
 
 type bindingChange struct {
+	ReviewID   string                  `json:"reviewId,omitempty"`
 	Subject    int64                   `json:"subjectId"`
 	Actor      int64                   `json:"actorId"`
 	Scope      scope.WorkloadIdentity  `json:"scope"`
@@ -237,7 +250,13 @@ type bindingChange struct {
 }
 
 func (h *userHandler) prepareBinding(ctx context.Context, tx *sql.Tx, a scopeActor, subject int64, id scope.WorkloadIdentity, req addBindingReq) (bindingChange, error) {
-	c := bindingChange{Subject: subject, Actor: a.user.ID, Scope: id}
+	c := bindingChange{Subject: subject, Actor: a.user.ID, Scope: id, ReviewID: req.ReviewID}
+	if req.ReviewID != "" && req.Operation != "assign" {
+		return c, db.ErrAccessChange
+	}
+	if err := db.CheckReplacement(ctx, tx, req.ReviewID, a.user.ID, subject, "supplemental", id.RegistrationUID, id.NamespaceUID, ""); err != nil {
+		return c, err
+	}
 	if err := db.CheckScopeAssignmentGuards(ctx, tx, a.user.ID, subject, id.Cluster, id.Namespace, id.RegistrationUID, id.NamespaceUID, a.user.IsPrimaryAdmin()); err != nil {
 		return c, err
 	}
@@ -311,7 +330,7 @@ func (h *userHandler) prepareBinding(ctx context.Context, tx *sql.Tx, a scopeAct
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_role_bindings WHERE user_id=? AND role_name=? AND cluster=? AND namespace=? AND binding_kind='workload'`, subject, next.Name, id.Cluster, id.Namespace).Scan(&n); err != nil {
 			return c, fmt.Errorf("check duplicate binding: %w", err)
 		}
-		if n > 0 && !(req.Rebind && remove == next.Name) {
+		if n > 0 && (!req.Rebind || remove != next.Name) {
 			return c, errScopeChanged
 		}
 		c.Add = &next

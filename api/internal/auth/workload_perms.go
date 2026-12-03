@@ -16,6 +16,7 @@ type WorkloadGrants struct {
 	Permissions []string
 }
 
+// ReadWorkloadGrants loads candidates whose identities must still be verified.
 func ReadWorkloadGrants(ctx context.Context, q db.Reader, userID int64) ([]WorkloadGrants, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT b.role_name, b.cluster, b.namespace, b.registration_uid, b.namespace_uid,
@@ -70,8 +71,10 @@ func VerifiedScopes(ctx context.Context, resolver scope.WorkloadResolver, grants
 	return verified
 }
 
+// WorkloadEligibility checks the catalog scope for one fleet key.
 type WorkloadEligibility func(key string, exactNamespace bool) bool
 
+// AddWorkloadPerms merges eligible workload grants with their verified scopes.
 func AddWorkloadPerms(perms map[string]map[string]map[string]struct{}, grants []WorkloadGrants, verified map[scope.WorkloadIdentity]bool, eligible WorkloadEligibility) {
 	if eligible == nil {
 		return

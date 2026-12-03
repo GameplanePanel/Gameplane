@@ -14,6 +14,7 @@ import (
 
 type filePolicyKey struct{}
 
+// BoundFilePolicy returns the policy pinned to this request's server identity.
 func BoundFilePolicy(ctx context.Context) (sa.FilePolicy, bool) {
 	p, ok := ctx.Value(filePolicyKey{}).(sa.FilePolicy)
 	return p, ok
@@ -58,7 +59,9 @@ func filePathsAllowed(p sa.FilePolicy, action FileAction, paths []string) bool {
 				return false
 			}
 		case FileWrite:
-			if !(p.Allows("files.write", name) && p.Allows("files.read", name) || p.Allows("files.create", name) && p.Allows("files.list", name)) {
+			create := p.Allows("files.create", name) && p.Allows("files.list", name)
+			replace := p.Allows("files.write", name) && p.Allows("files.read", name)
+			if !create && !replace {
 				return false
 			}
 		case FileCreate, FileMkdir:
@@ -78,8 +81,7 @@ func filePathsAllowed(p sa.FilePolicy, action FileAction, paths []string) bool {
 	return true
 }
 
-func bindFileRequest(req *http.Request, b access.Binding, action FileAction) (context.Context, error) {
-	ctx := req.Context()
+func bindFileRequest(ctx context.Context, req *http.Request, b access.Binding, action FileAction) (context.Context, error) {
 	rt := access.RuntimeFrom(ctx)
 	_, sftp := auth.SFTPCallerFromContext(ctx)
 	policy, ok := b.Snapshot.FilePolicy(ctx, b.Server, sftp)
@@ -91,6 +93,21 @@ func bindFileRequest(req *http.Request, b access.Binding, action FileAction) (co
 		return ctx, ErrFileAccessDenied
 	}
 	paths := q["path"]
+	if sftp && (len(q["expectedUID"]) != 1 || q.Get("expectedUID") != b.Server.Target.UID) {
+		return ctx, ErrFileAccessDenied
+	}
+	if intent := q.Get("intent"); intent != "" {
+		if !sftp || action != FileStat || len(q["intent"]) != 1 || len(paths) != 1 {
+			return ctx, ErrFileAccessDenied
+		}
+		p, ok := sa.CanonicalFilePath(paths[0])
+		if !ok || !policy.CanProbe(intent, p) {
+			return ctx, ErrFileAccessDenied
+		}
+		// The agent returns only the values needed to open the authorized
+		// operation and checks the actual filesystem object before doing so.
+		action = ""
+	}
 	if strings.HasSuffix(req.URL.Path, "/archive") {
 		if len(paths) == 0 {
 			return ctx, ErrFileAccessDenied
@@ -112,7 +129,7 @@ func bindFileRequest(req *http.Request, b access.Binding, action FileAction) (co
 	} else {
 		paths = nil
 	}
-	if !filePathsAllowed(policy, action, paths) {
+	if action != "" && !filePathsAllowed(policy, action, paths) {
 		return ctx, ErrFileAccessDenied
 	}
 	target := b.Server.Target

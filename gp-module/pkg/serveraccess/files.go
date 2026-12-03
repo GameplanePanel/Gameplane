@@ -16,8 +16,10 @@ type FilePolicy struct {
 	Block map[string][]Selector `json:"block,omitempty"`
 }
 
+// FilePolicyHeader carries the panel's UID-bound selector projection over mTLS.
 const FilePolicyHeader = "X-Gameplane-File-Policy"
 
+// CanonicalFilePath converts an API path to a canonical relative path.
 func CanonicalFilePath(raw string) (string, bool) {
 	if raw == "" || raw == "/" || raw == "." {
 		return ".", true
@@ -26,6 +28,7 @@ func CanonicalFilePath(raw string) (string, bool) {
 	return p, p != "." && ValidPath(p)
 }
 
+// Encode bounds the policy before placing it in an agent request header.
 func (p FilePolicy) Encode() (string, error) {
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -36,6 +39,8 @@ func (p FilePolicy) Encode() (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
+
+// DecodeFilePolicy reads a policy received on the authenticated agent route.
 func DecodeFilePolicy(header string) (FilePolicy, error) {
 	var p FilePolicy
 	if header == "" || len(header) > 128<<10 {
@@ -55,6 +60,8 @@ func DecodeFilePolicy(header string) (FilePolicy, error) {
 func matchesPath(s Selector, p string) bool {
 	return (s.Mode == "exact" || s.Mode == "subtree") && (s.Path == p || s.Mode == "subtree" && (s.Path == "." || strings.HasPrefix(p, s.Path+"/")))
 }
+
+// Allows checks one canonical entry, giving matching Blocks precedence.
 func (p FilePolicy) Allows(action, target string) bool {
 	if !ValidPath(target) {
 		return false
@@ -123,4 +130,22 @@ func (p FilePolicy) AllowsTree(action, dir string) bool {
 	return false
 }
 
+// FileChild joins a canonical parent and a validated directory entry name.
 func FileChild(parent, name string) string { return path.Join(parent, name) }
+
+// CanProbe checks the SFTP open operation before resolving an entry at the agent.
+// Plain metadata requests use files.stat independently.
+func (p FilePolicy) CanProbe(intent, name string) bool {
+	switch intent {
+	case "read":
+		return p.Allows("files.read", name) && p.Allows("files.download", name)
+	case "write":
+		return p.Allows("files.upload", name) && (p.Allows("files.create", name) && p.Allows("files.list", name) || p.Allows("files.write", name) && p.Allows("files.read", name))
+	case "mkdir":
+		return p.Allows("files.mkdir", name) && p.Allows("files.list", name)
+	case "delete":
+		return p.Allows("files.delete", name) && (p.Allows("files.read", name) || p.Allows("files.list", name))
+	default:
+		return false
+	}
+}

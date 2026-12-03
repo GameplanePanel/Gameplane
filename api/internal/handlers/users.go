@@ -168,11 +168,11 @@ func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	req, allowed := primaryRequest(w, req, tx)
+	actor, allowed := primaryActor(w, req, tx)
 	if !allowed {
 		return
 	}
-	actor := auth.UserFromContext(req.Context())
+	req = req.WithContext(auth.WithUser(req.Context(), actor))
 	duty := "users:invite"
 	if hash != "" {
 		duty = "users:create"
@@ -696,12 +696,11 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	roles := db.Roles{Reader: tx}
 	// Authorize role changes under the same writer lock as the update.
 	if body.Role != nil || body.RoleSource != nil {
-		var ok bool
-		req, ok = primaryRequest(w, req, tx)
+		actor, ok := primaryActor(w, req, tx)
 		if !ok {
 			return
 		}
-		actor := auth.UserFromContext(req.Context())
+		req = req.WithContext(auth.WithUser(req.Context(), actor))
 		if !panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read") || !panelCan(actor, "users:profile:read", "users:read") {
 			accountDenied(w, req)
 			return
@@ -959,18 +958,6 @@ func hasSSOLink(ctx context.Context, q db.Reader, id int64) (bool, error) {
 		return false, fmt.Errorf("check sso link: %w", err)
 	}
 	return n > 0, nil
-}
-
-// invalidateSessions clears the target user's sessions so a binding change
-// takes effect immediately. Permissions are resolved per request, so this
-// is belt-and-suspenders — it forces a clean re-auth under the new grants.
-func (h *userHandler) invalidateSessions(req *http.Request, id int64, reason string) {
-	if h.sessions == nil {
-		return
-	}
-	if err := h.sessions.DeleteForUser(req.Context(), id); err != nil {
-		slog.Warn("invalidate sessions", "err", err, "user", id, "reason", reason)
-	}
 }
 
 func (h *userHandler) fetchByID(ctx context.Context, id int64) (userDTO, error) {

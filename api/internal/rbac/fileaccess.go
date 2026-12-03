@@ -50,6 +50,7 @@ type FileTarget struct {
 
 // ServerRef names one GameServer.
 type ServerRef struct {
+	UID       string
 	Cluster   string
 	Namespace string
 	Name      string
@@ -215,7 +216,7 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 				if !ok || !policy.Reachable("files.list", ".") {
 					continue
 				}
-				out = append(out, ServerRef{Cluster: cluster, Namespace: ns, Name: obj.GetName(), CanUpload: policy.Reachable("files.upload", ".") && (policy.Reachable("files.create", ".") || policy.Reachable("files.write", "."))})
+				out = append(out, ServerRef{UID: srv.Target.UID, Cluster: cluster, Namespace: ns, Name: obj.GetName(), CanUpload: policy.Reachable("files.upload", ".") && (policy.Reachable("files.create", ".") || policy.Reachable("files.write", "."))})
 				continue
 			}
 			if !readAll && ownershipRole(obj, user.ID) == roleNone {

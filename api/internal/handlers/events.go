@@ -12,11 +12,13 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/watch"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // MountEvents exposes /events as a Server-Sent Events stream mirroring
@@ -69,11 +71,16 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		// ResponseWriter (the old code raced 4+ goroutines on it), and a
 		// write error cancels ctx so every watcher stops (the old code
 		// ignored write errors and leaked watchers on client disconnect).
-		events := make(chan []byte, 32)
+		type watchedEvent struct {
+			kind   string
+			typ    watch.EventType
+			object *unstructured.Unstructured
+		}
+		events := make(chan watchedEvent, 32)
 		var wg sync.WaitGroup
 		for path, gvr := range kube.GVRs {
 			path, gvr := path, gvr
-			if !canReadKind(caller, path, clusterID, ns) {
+			if !(path == "servers" && access.RuntimeFrom(ctx) != nil && caller != nil) && !canReadKind(caller, path, clusterID, ns) {
 				continue
 			}
 			ri := k.Dynamic.Resource(gvr)
@@ -122,23 +129,8 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 						if !ok {
 							continue
 						}
-						if path == "servers" {
-							// Watch objects are shared with the client's cache: redact a copy.
-							u = u.DeepCopy()
-							// Fresh cache per event: a template edited since the previous
-							// event must take effect immediately.
-							newConfigRuleCache(k).redact(ctx, u)
-						}
-						b, mErr := json.Marshal(map[string]any{
-							"kind":      path,
-							"eventType": ev.Type,
-							"object":    u.Object,
-						})
-						if mErr != nil {
-							continue
-						}
 						select {
-						case events <- b:
+						case events <- watchedEvent{path, ev.Type, u}:
 						case <-ctx.Done():
 							return
 						}
@@ -150,7 +142,27 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		// loop below terminates cleanly.
 		go func() { wg.Wait(); close(events) }()
 
-		for b := range events {
+		for event := range events {
+			u := event.object
+			if event.kind == "servers" {
+				u = u.DeepCopy()
+				newConfigRuleCache(k).redact(ctx, u)
+				if rt := access.RuntimeFrom(ctx); rt != nil {
+					b, ok := evaluateServer(ctx, rt, caller.ID, clusterID, ns, u)
+					if !ok {
+						continue
+					}
+					r := access.Request{Action: "server.view", Operation: sa.Operation{Transport: "SSE", Name: "GET /events"}}
+					if b.Snapshot.Decide(r, b.Server.Gates(ctx)).Status != access.Permitted {
+						continue
+					}
+					u = projectServer(ctx, b, u)
+				}
+			}
+			b, mErr := json.Marshal(map[string]any{"kind": event.kind, "eventType": event.typ, "object": u.Object})
+			if mErr != nil {
+				continue
+			}
 			if _, werr := fmt.Fprintf(w, "data: %s\n\n", b); werr != nil {
 				cancel() // client gone → stop the watchers
 				break

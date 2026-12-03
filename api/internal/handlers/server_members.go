@@ -39,6 +39,7 @@ func MountServerMembers(r chi.Router, store *db.Store, auditor *audit.Auditor) {
 type memberChange struct {
 	Operation string `json:"operation"`
 	Subject   string `json:"subject"`
+	ReviewID  string `json:"reviewId,omitempty"`
 	UserID    int64  `json:"userId,omitempty"`
 	access.DirectAssignment
 	Preview string `json:"preview,omitempty"`
@@ -222,6 +223,14 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			writeAccessError(w, r, db.ErrPendingAccessReview)
 			return
 		}
+		if body.ReviewID != "" && body.Operation == "remove" {
+			writeAccessError(w, r, db.ErrAccessChange)
+			return
+		}
+		if err := db.CheckReplacement(ctx, tx, body.ReviewID, u.ID, subject, "collaborator", t.RegistrationUID, t.NamespaceUID, t.UID); err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
 		old, err := access.LoadIn(ctx, tx, subject, t)
 		if err != nil {
 			httperr.Write(w, r, err)
@@ -239,7 +248,7 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			return
 		}
 		token, err := policyDigest([]any{u.ID, subject, t.UID, t.NamespaceUID, t.RegistrationUID, t.Template, t.OwnerID, b.Server.Object.GetResourceVersion(), revision,
-			before, body.DirectAssignment, body.Operation, changes, pending})
+			before, body.DirectAssignment, body.Operation, changes, pending, body.ReviewID})
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -259,7 +268,11 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		delta, err := json.Marshal(map[string]any{"subject": subject, "before": before, "after": body.DirectAssignment})
+		if err := db.ResolveReview(ctx, tx, body.ReviewID, u.ID, "assigned"); err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		delta, err := json.Marshal(map[string]any{"subject": subject, "before": before, "after": body.DirectAssignment, "reviewId": body.ReviewID})
 		if err == nil {
 			err = h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: u.Username, Method: r.Method, Path: r.URL.Path, Target: t.UID, Status: http.StatusNoContent, Reason: string(delta)})
 		}

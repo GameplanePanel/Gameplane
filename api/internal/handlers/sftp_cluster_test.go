@@ -51,7 +51,10 @@ func newSFTPClusterTestEnv(t *testing.T, localAddress string) sftpClusterTestEnv
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 1, Username: "admin", Role: "admin"})))
+			if auth.UserFromContext(req.Context()) == nil {
+				req = req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 1, Perms: map[string]map[string]map[string]struct{}{"local": {"*": {"cluster:manage": {}}}}}))
+			}
+			next.ServeHTTP(w, req)
 		})
 	})
 	r.Route("/clusters", func(r chi.Router) { mountSFTPClusterRoutes(r, deps) })

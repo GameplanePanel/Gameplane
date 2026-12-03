@@ -1,0 +1,233 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/reset"
+)
+
+// MountAccessReview exposes the primary administrator's persistent reset queue.
+func MountAccessReview(r chi.Router, store *db.Store, auditor *audit.Auditor) {
+	h := serverRolesHandler{store, auditor}
+	r.Get("/access/review", h.review)
+	r.Get("/access/people/{id}", h.personAccess)
+	r.Post("/access/review/{id}/preview", h.keepRemoved(true))
+	r.Put("/access/review/{id}", h.keepRemoved(false))
+}
+
+func reviewItems(ctx context.Context, q db.Reader, subject int64) ([]reset.Item, error) {
+	rows, err := q.QueryContext(ctx, `SELECT evidence,observed_at,disposition FROM access_reset_review WHERE disposition='pending'
+	 AND (subject_id=? OR ?=0) ORDER BY cluster,namespace,server_name,subject_id,id`, subject, subject)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []reset.Item{}
+	for rows.Next() {
+		var raw string
+		var item reset.Item
+		var observed, status string
+		if err := rows.Scan(&raw, &observed, &status); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &item); err != nil {
+			return nil, err
+		}
+		item.Observed, item.Disposition = observed, status
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (h serverRolesHandler) review(w http.ResponseWriter, r *http.Request) {
+	if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
+		return
+	}
+	items, err := reviewItems(r.Context(), h.store.DB, 0)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	people := map[int64]bool{}
+	var servers, scopes, unknown int
+	for _, item := range items {
+		if item.Subject != 0 {
+			people[item.Subject] = true
+		}
+		switch item.Source {
+		case "collaborator":
+			servers++
+		case "supplemental":
+			scopes++
+		case "inventory":
+			unknown++
+		}
+	}
+	writeJSON(w, map[string]any{"items": items, "people": len(people), "servers": servers, "scopes": scopes, "unknown": unknown})
+}
+
+func (h serverRolesHandler) keepRemoved(preview bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		var body struct {
+			Operation string `json:"operation"`
+			Preview   string `json:"preview,omitempty"`
+		}
+		if !decodeAccessRequest(w, r, &body) {
+			return
+		}
+		if body.Operation != "keep-removed" {
+			writeAccessError(w, r, db.ErrAccessChange)
+			return
+		}
+		tx, err := h.store.BeginUserManagement(ctx)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		user, ok := protectedAccessWriter(w, r, tx)
+		if !ok {
+			return
+		}
+		id := chi.URLParam(r, "id")
+		var raw, status string
+		var revision int64
+		if err := tx.QueryRowContext(ctx, `SELECT evidence,disposition,revision FROM access_reset_review CROSS JOIN access_reset_state
+			WHERE access_reset_state.id=1 AND access_reset_review.id=?`, id).Scan(&raw, &status, &revision); err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		if status != "pending" {
+			writeAccessError(w, r, db.ErrAccessConflict)
+			return
+		}
+		token, err := policyDigest([]any{user.ID, revision, id, raw, body.Operation})
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		if preview {
+			writeJSON(w, map[string]any{"preview": token, "item": json.RawMessage(raw), "grantsAdded": 0})
+			return
+		}
+		if body.Preview != token {
+			writeAccessError(w, r, db.ErrAccessConflict)
+			return
+		}
+		if err := db.ResolveReview(ctx, tx, id, user.ID, body.Operation); err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1"); err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		if err := h.auditor.AppendChangeTx(ctx, tx, audit.Event{Actor: user.Username, Method: r.Method, Path: r.URL.Path, Target: id, Status: 204, Reason: body.Operation}); err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeAccessError(w, r, db.ErrAccessChange)
+		return
+	}
+	tx, err := h.store.BeginUserManagement(ctx)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, ok := protectedAccessWriter(w, r, tx); !ok {
+		return
+	}
+	var role, source string
+	if err := tx.QueryRowContext(ctx, "SELECT role,role_source FROM users WHERE id=?", id).Scan(&role, &source); err != nil {
+		writeAccessError(w, r, err)
+		return
+	}
+	review, err := reviewItems(ctx, tx, id)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	bindings := []bindingDTO{}
+	rows, err := tx.QueryContext(ctx, `SELECT role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid FROM user_role_bindings
+		WHERE user_id=? AND binding_kind='workload' ORDER BY cluster,namespace,role_name`, id)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	for rows.Next() {
+		var b bindingDTO
+		if err = rows.Scan(&b.RoleName, &b.Cluster, &b.Namespace, &b.Kind, &b.RegistrationUID, &b.NamespaceUID); err != nil {
+			break
+		}
+		bindings = append(bindings, b)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	_ = rows.Close()
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT cluster,namespace,server_name,registration_uid,namespace_uid,server_uid FROM server_access_memberships WHERE user_id=? ORDER BY cluster,namespace,server_name,server_uid`, id)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	type member struct {
+		Cluster      string                  `json:"cluster"`
+		Namespace    string                  `json:"namespace"`
+		Name         string                  `json:"server"`
+		Registration string                  `json:"registrationUid"`
+		NamespaceUID string                  `json:"namespaceUid"`
+		UID          string                  `json:"serverUid"`
+		Assignment   access.DirectAssignment `json:"assignment"`
+	}
+	members := []member{}
+	for rows.Next() {
+		var m member
+		if err = rows.Scan(&m.Cluster, &m.Namespace, &m.Name, &m.Registration, &m.NamespaceUID, &m.UID); err != nil {
+			break
+		}
+		members = append(members, m)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	_ = rows.Close()
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	for i, m := range members {
+		members[i].Assignment, _, err = access.DirectMembership(ctx, tx, id, access.Target{RegistrationUID: m.Registration, NamespaceUID: m.NamespaceUID, UID: m.UID})
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, map[string]any{"primary": map[string]string{"role": role, "source": source}, "bindings": bindings, "memberships": members, "review": review})
+}

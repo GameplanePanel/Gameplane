@@ -31,20 +31,20 @@ func accountDenied(w http.ResponseWriter, req *http.Request) bool {
 
 // Reload privileges after acquiring the same writer lock used to change primary
 // roles. A role reassignment racing an invitation must not lend a stale grant.
-func primaryRequest(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*http.Request, bool) {
+func primaryActor(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*auth.User, bool) {
 	user := auth.UserFromContext(req.Context())
 	if user == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
-		return req, false
+		return nil, false
 	}
 	perms, err := auth.LoadPrimaryPerms(req.Context(), tx, user.ID)
 	if err != nil {
 		httperr.Write(w, req, err)
-		return req, false
+		return nil, false
 	}
 	actor := *user
 	actor.Perms = perms
-	return req.WithContext(auth.WithUser(req.Context(), &actor)), true
+	return &actor, true
 }
 
 func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reader, role string) bool {

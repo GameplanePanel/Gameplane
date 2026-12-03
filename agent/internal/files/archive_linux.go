@@ -27,11 +27,11 @@ const (
 var errArchiveLimit = errors.New("selection exceeds archive limits")
 
 func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
-	if !h.archiveLock.TryLock() {
+	if !h.volume().archiveLock.TryLock() {
 		http.Error(w, "another archive is in progress", http.StatusConflict)
 		return
 	}
-	defer h.archiveLock.Unlock()
+	defer h.volume().archiveLock.Unlock()
 	selected, prefix, err := h.archivePaths(req.URL.Query()["path"])
 	if err != nil {
 		h.fail(w, err)
@@ -169,7 +169,13 @@ func (a *selectionArchive) add(components []string, name string) error {
 		return fmt.Errorf("stat archive entry: %w", err)
 	}
 	if info.IsDir() {
+		if !a.h.allowed(relative(components), a.h.operation, "list") {
+			return os.ErrPermission
+		}
 		return a.addFolder(components, name, entry, info)
+	}
+	if !a.h.allowed(relative(components), a.h.operation, "read") || a.h.operation == "archiveDownload" && !a.h.allowed(relative(components), "download") {
+		return os.ErrPermission
 	}
 	if !info.Mode().IsRegular() {
 		return errBadPath

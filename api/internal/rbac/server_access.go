@@ -28,7 +28,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
 				return
 			}
-			if r.Method == "GET" && (r.URL.Path == "/servers" || r.URL.Path == "/servers/") {
+			if r.Method == "GET" && (r.URL.Path == "/servers" || r.URL.Path == "/servers/" || r.URL.Path == "/events") {
 				next.ServeHTTP(w, r)
 				return
 			}

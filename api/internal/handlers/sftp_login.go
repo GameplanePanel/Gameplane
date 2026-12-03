@@ -69,6 +69,7 @@ type sftpLoginReq struct {
 }
 
 type sftpLoginTarget struct {
+	UID       string `json:"uid,omitempty"`
 	Namespace string `json:"namespace"`
 	Server    string `json:"server"`
 }
@@ -188,12 +189,13 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 	epoch = dbEpoch
 
 	if target != nil {
-		// A namespace-level servers:read passes Allow for any name, so the server must exist too.
-		exists, err := h.targetServerExists(ctx, user, caller.Cluster, target.Namespace, target.Server)
-		if err != nil || !exists {
+		// Pin a targeted login to a visible inventory entry before issuing the token.
+		visible, err := h.targetServer(ctx, user, caller.Cluster, target.Namespace, target.Server)
+		if err != nil || visible == nil {
 			refuse("no-access")
 			return
 		}
+		target.UID = visible.UID
 	}
 
 	token, expires, err := h.sessions.IssueSFTPSessionForToken(ctx, user.ID, caller.Cluster, credential, epoch, caller.ServiceTokenID)
@@ -229,20 +231,18 @@ func (h *sftpLoginHandler) auditLoginFailure(ctx context.Context, req *http.Requ
 	audit.MarkRecorded(ctx)
 }
 
-// targetServerExists reports whether the named server exists on cluster and is visible to user. The file
-// checker has no direct server getter, so it uses the visible-server listing, which covers every server
-// the user may reach through a namespace grant or through ownership.
-func (h *sftpLoginHandler) targetServerExists(ctx context.Context, user *auth.User, cluster, ns, name string) (bool, error) {
+// targetServer returns only entries visible through SFTP discovery.
+func (h *sftpLoginHandler) targetServer(ctx context.Context, user *auth.User, cluster, ns, name string) (*rbac.ServerRef, error) {
 	refs, err := h.files.VisibleServers(ctx, user, cluster)
 	if err != nil {
-		return false, fmt.Errorf("list sftp target servers: %w", err)
+		return nil, fmt.Errorf("list sftp target servers: %w", err)
 	}
 	for _, ref := range refs {
 		if ref.Namespace == ns && ref.Name == name {
-			return true, nil
+			return &ref, nil
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 // check reports which of the endpoint's session tokens are no longer valid. Never audited.
@@ -332,6 +332,7 @@ type sftpServersHandler struct {
 }
 
 type sftpServerItem struct {
+	UID       string `json:"uid,omitempty"`
 	Namespace string `json:"namespace"`
 	Server    string `json:"server"`
 	// Write reports whether the file-access check lets the session change files on this server, so the
@@ -364,7 +365,7 @@ func (h *sftpServersHandler) list(w http.ResponseWriter, req *http.Request) {
 		if h.files.Runtime == nil {
 			write = h.files.Allow(ctx, user, rbac.FileCreate, target) == nil
 		}
-		items = append(items, sftpServerItem{Namespace: ref.Namespace, Server: ref.Name, Write: write})
+		items = append(items, sftpServerItem{UID: ref.UID, Namespace: ref.Namespace, Server: ref.Name, Write: write})
 	}
 	writeJSON(w, map[string]any{"items": items})
 }

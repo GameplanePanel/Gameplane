@@ -26,13 +26,7 @@ import (
 // real rbac middleware. Every request is made as a user holding perms on the default cluster.
 func sftpEnvtestServer(t *testing.T, store *db.Store, sessions *auth.SessionStore, perms ...string) *httptest.Server {
 	t.Helper()
-	set := map[string]struct{}{}
-	for _, p := range perms {
-		set[p] = struct{}{}
-	}
-	caller := &auth.User{ID: 1, Username: "admin", Role: "admin", Perms: map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"*": set},
-	}}
+	caller := sftpDutyActor(t, store, perms...)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

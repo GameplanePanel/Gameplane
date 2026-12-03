@@ -78,6 +78,18 @@ var Catalog = []PermGroup{
 		{Key: "bindings:assign", Label: "Assign a scoped role", Namespaced: true},
 		{Key: "bindings:revoke", Label: "Revoke a scoped role assignment", Namespaced: true},
 	}},
+	{Resource: "userSftp", Label: "Account SFTP credentials", Permissions: []Permission{
+		{Key: "userSftp:read", Label: "View another account's SFTP credential status"},
+		{Key: "userSftp:revokeKey", Label: "Revoke an account's SFTP key"},
+		{Key: "userSftp:revokePassword", Label: "Revoke an account's SFTP password"},
+	}},
+	{Resource: "sftp", Label: "Cluster SFTP service", Permissions: []Permission{
+		{Key: "sftp:endpoint:read", Label: "View the SFTP endpoint"},
+		{Key: "sftp:endpoint:edit", Label: "Configure the SFTP endpoint"},
+		{Key: "sftp:tokens:read", Label: "View service-token metadata"},
+		{Key: "sftp:tokens:issue", Label: "Issue an SFTP service token"},
+		{Key: "sftp:tokens:revoke", Label: "Revoke an SFTP service token"},
+	}},
 	{Resource: "scopeRoles", Label: "Scoped roles", Permissions: []Permission{
 		{Key: "scopeRoles:read", Label: "View scoped role definitions", Namespaced: true},
 		{Key: "scopeRoles:create", Label: "Create a scoped role", Namespaced: true},

@@ -212,7 +212,14 @@ func (s *SessionStore) DeleteSFTPKey(ctx context.Context, userID, keyID int64) e
 		return fmt.Errorf("delete sftp key: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.DeleteSFTPKeyTx(ctx, tx, userID, keyID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// DeleteSFTPKeyTx permits a protected-account check under the same writer lock.
+func (s *SessionStore) DeleteSFTPKeyTx(ctx context.Context, tx *sql.Tx, userID, keyID int64) error {
 	res, err := tx.ExecContext(ctx, `DELETE FROM sftp_ssh_keys WHERE id = ? AND user_id = ?`, keyID, userID)
 	if err != nil {
 		return fmt.Errorf("delete sftp key: %w", err)
@@ -226,9 +233,6 @@ func (s *SessionStore) DeleteSFTPKey(ctx context.Context, userID, keyID int64) e
 	}
 	if err := s.RevokeSFTPSessions(ctx, tx, userID, fmt.Sprintf("key:%d", keyID)); err != nil {
 		return fmt.Errorf("delete sftp key: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete sftp key: commit: %w", err)
 	}
 	return nil
 }
@@ -320,7 +324,14 @@ func (s *SessionStore) DeleteSFTPPassword(ctx context.Context, userID int64) err
 		return fmt.Errorf("delete sftp password: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.DeleteSFTPPasswordTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// DeleteSFTPPasswordTx revokes the password and its sessions under the caller's writer lock.
+func (s *SessionStore) DeleteSFTPPasswordTx(ctx context.Context, tx *sql.Tx, userID int64) error {
 	res, err := tx.ExecContext(ctx, `DELETE FROM sftp_passwords WHERE user_id = ?`, userID)
 	if err != nil {
 		return fmt.Errorf("delete sftp password: %w", err)
@@ -334,9 +345,6 @@ func (s *SessionStore) DeleteSFTPPassword(ctx context.Context, userID int64) err
 	}
 	if err := s.RevokeSFTPSessions(ctx, tx, userID, sftpCredentialPassword); err != nil {
 		return fmt.Errorf("delete sftp password: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("delete sftp password: commit: %w", err)
 	}
 	return nil
 }

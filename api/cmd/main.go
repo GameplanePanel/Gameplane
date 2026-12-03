@@ -79,6 +79,12 @@ func main() {
 		switch args[0] {
 		case "serve":
 			args = args[1:]
+		case "access-reset":
+			if err := runAccessReset(ctx, args[1:], os.Stdin, os.Stdout); err != nil {
+				logger.Error("access-reset", "err", err)
+				os.Exit(1)
+			}
+			return
 		case "gateway":
 			if err := runGateway(ctx, args[1:]); err != nil {
 				logger.Error("gateway", "err", err)
@@ -209,7 +215,7 @@ func main() {
 	if cfg.allowNewerSchema {
 		logger.Warn("--allow-newer-schema is set: starting on a database schema newer than this binary; use only for an emergency rollback")
 	}
-	if err := store.Migrate(ctx); err != nil {
+	if err := store.PrepareServing(ctx); err != nil {
 		logger.Error("migrate", "err", err)
 		os.Exit(1)
 	}
@@ -498,6 +504,9 @@ func main() {
 		handlers.MountRolesWithHelm(p, store, helmPolicy, reg)
 		handlers.MountServerRoles(p, store, auditor)
 		handlers.MountServerMembers(p, store, auditor)
+		handlers.MountMemberOptions(p, store)
+		handlers.MountAccessBlocks(p, store, auditor)
+		handlers.MountAccessReview(p, store, auditor)
 		handlers.MountAudit(p, auditor)
 		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)

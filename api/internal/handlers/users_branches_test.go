@@ -3,10 +3,14 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -18,15 +22,15 @@ import (
 // is the cleanest way to hit the "bad request" branch through doReq.
 
 func TestUsers_Create_ValidationBranches(t *testing.T) {
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, _, _ := newAdminUsersServer(t)
 	cases := []struct {
 		name string
 		body any
 		want int
 	}{
 		{"bad json", []int{1}, http.StatusBadRequest},
-		{"invalid username", map[string]any{"username": "bad name!", "password": "longenoughpw1"}, http.StatusBadRequest},
-		{"invalid email", map[string]any{"username": "okuser", "email": "not-an-email", "password": "longenoughpw1"}, http.StatusBadRequest},
+		{"invalid username", map[string]any{"username": "bad name!", "role": "viewer", "password": "longenoughpw1"}, http.StatusBadRequest},
+		{"invalid email", map[string]any{"username": "okuser", "role": "viewer", "email": "not-an-email", "password": "longenoughpw1"}, http.StatusBadRequest},
 		{"invalid role", map[string]any{"username": "okuser2", "role": "superhero", "password": "longenoughpw1"}, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
@@ -39,9 +43,9 @@ func TestUsers_Create_ValidationBranches(t *testing.T) {
 	}
 }
 
-func TestUsers_Create_NoPasswordDefaultsToPendingViewer(t *testing.T) {
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	status, body := doReq(t, "POST", srv.URL+"/users", map[string]any{"username": "pendinguser"})
+func TestUsers_Create_ExplicitViewerInvitationIsPending(t *testing.T) {
+	srv, _, _ := newAdminUsersServer(t)
+	status, body := doReq(t, "POST", srv.URL+"/users", map[string]any{"username": "pendinguser", "role": "viewer"})
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%s", status, body)
 	}
@@ -53,7 +57,7 @@ func TestUsers_Create_NoPasswordDefaultsToPendingViewer(t *testing.T) {
 		t.Fatalf("provider=%q want pending", u.Provider)
 	}
 	if u.Role != "viewer" {
-		t.Fatalf("role=%q want viewer (default)", u.Role)
+		t.Fatalf("role=%q want selected viewer", u.Role)
 	}
 }
 
@@ -179,7 +183,7 @@ func TestUsers_Delete_BadID(t *testing.T) {
 }
 
 func TestUsers_Update_Branches(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "ulla", "viewer", "longenoughpw1")
 	sid := strconv.FormatInt(id, 10)
 
@@ -218,11 +222,12 @@ func TestUsers_Update_Branches(t *testing.T) {
 // Demoting the only user who can manage users is refused even when the
 // caller is someone else (the system-wide last-manager guard).
 func TestUsers_Update_DemoteLastManagerRejected(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "soleadmin", "admin", "longenoughpw1")
+	pgBind(t, store, id, "admin")
 	status, body := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(id, 10), map[string]any{"role": "viewer"})
-	if status != http.StatusBadRequest {
-		t.Fatalf("status=%d body=%s want 400", status, body)
+	if status != http.StatusConflict {
+		t.Fatalf("status=%d body=%s want 409", status, body)
 	}
 }
 
@@ -305,43 +310,31 @@ func TestUsers_Bindings_Branches(t *testing.T) {
 // remove user-management access; without serialization, both requests would
 // pass the guard before either writes.
 func TestUsers_LastUserManagerSurvivesConcurrentDemotions(t *testing.T) {
-	// The caller exists only in the request context (no stored row), so A
-	// and B are the only stored user managers; both are demoted at once.
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Username: "admin-caller", Role: "admin"})
-	a := seedUser(t, store, "um-user-a", "admin", "")
-	b := seedUser(t, store, "um-user-b", "admin", "")
-	// Two stored managers: A and B.
-
+	store := newTestStore(t)
+	a := seedUser(t, store, "um-user-a", "admin", "account-a-password")
+	b := seedUser(t, store, "um-user-b", "admin", "account-b-password")
+	pgBind(t, store, a, "admin")
+	pgBind(t, store, b, "admin")
+	router := chi.NewRouter()
+	MountUsers(router, store, auth.NewSessionStore(store), testClusterLister{})
+	demote := func(actor, target int64) int {
+		ctx := auth.WithUser(t.Context(), &auth.User{ID: actor, Role: "admin"})
+		req := httptest.NewRequestWithContext(ctx, "PATCH", "/users/"+strconv.FormatInt(target, 10), strings.NewReader(`{"role":"viewer"}`))
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr.Code
+	}
 	var wg sync.WaitGroup
 	var statusA, statusB int
 	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		s, _ := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(a, 10), map[string]any{
-			"role": "viewer",
-		})
-		statusA = s
-	}()
-	go func() {
-		defer wg.Done()
-		s, _ := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(b, 10), map[string]any{
-			"role": "viewer",
-		})
-		statusB = s
-	}()
+	go func() { defer wg.Done(); statusA = demote(a, b) }()
+	go func() { defer wg.Done(); statusB = demote(b, a) }()
 	wg.Wait()
-
-	// At least one request must be refused (400) to preserve a manager.
-	if statusA != http.StatusBadRequest && statusB != http.StatusBadRequest {
-		t.Fatalf("concurrent demotions of last managers: want ≥1 request 400, got statusA=%d statusB=%d", statusA, statusB)
+	if (statusA != http.StatusOK || statusB != http.StatusForbidden) && (statusB != http.StatusOK || statusA != http.StatusForbidden) {
+		t.Fatalf("concurrent demotions returned %d and %d", statusA, statusB)
 	}
-
-	// Verify at least one manager remains.
 	count, err := store.UserManagerCount(t.Context())
-	if err != nil {
-		t.Fatalf("UserManagerCount: %v", err)
-	}
-	if count < 1 {
-		t.Fatalf("no user managers left; want ≥1")
+	if count != 1 || err != nil {
+		t.Fatalf("remaining managers=%d, err=%v", count, err)
 	}
 }

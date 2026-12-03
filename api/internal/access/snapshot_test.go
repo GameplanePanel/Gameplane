@@ -96,7 +96,7 @@ func field(id, key string) Request {
 func supported() Gates {
 	return Gates{
 		Credential: func(Request) bool { return true },
-		Resolve: func(r Request, a sa.Action) ([]Request, bool) {
+		Resolve: func(_ Request, a sa.Action) ([]Request, bool) {
 			switch a.Check {
 			case "redacted-field", "redacted-uid-projection", "all-changed-fields-and-effects", "confined-path", "replace-existing-file", "console-transport":
 				return nil, true
@@ -146,7 +146,8 @@ func TestAlexAndImmutableTargetsAcrossReplicas(t *testing.T) {
 func TestInheritedRolesBlocksAndReplacement(t *testing.T) {
 	f := newPolicy(t)
 	old, future := target("old"), target("new")
-	f.binding(old, "game-maintenance", "*", "", "power-user")
+	f.exec("INSERT INTO server_access_roles(id,name,grants) SELECT 'routine','Routine',grants FROM server_access_roles WHERE id='power-user'")
+	f.binding(old, "game-maintenance", "*", "", "routine")
 	f.binding(old, "namespace-reader", old.Namespace, old.NamespaceUID, "viewer")
 	f.direct(old, "viewer")
 	before := status(t, f.snap(old), req("server.view"), Permitted)
@@ -154,7 +155,7 @@ func TestInheritedRolesBlocksAndReplacement(t *testing.T) {
 		t.Fatal(before)
 	}
 	status(t, f.snap(future), req("power.restart"), Permitted)
-	f.exec("UPDATE server_access_roles SET retired=1 WHERE id='power-user'") // Existing refs survive retirement.
+	f.exec("UPDATE server_access_roles SET retired=1 WHERE id='routine'") // Existing refs survive retirement.
 	status(t, f.snap(future), req("power.restart"), Permitted)
 	f.exec(`INSERT INTO access_blocks(id,subject_role,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
 		VALUES('block','viewer','local','registration-a','games','namespace-a','old','old-uid','server.view','[]')`)

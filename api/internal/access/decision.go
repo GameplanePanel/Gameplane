@@ -78,6 +78,7 @@ type Snapshot struct {
 	fleet        []fleetGrant
 	blocks       []block
 	Mismatches   []Suspension
+	approved map[string]approved
 }
 
 // The status vocabulary is identical for enforcement and preview.
@@ -116,6 +117,10 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 	}
 	visiting[req] = true
 	defer delete(visiting, req)
+	if req.Action=="actions.run" && !s.reviewedCommand(req.Selector) {
+		d.Status=Unavailable
+		return d
+	}
 	d.Grants = s.sources(req)
 	d.Blocks = s.blockSources(req)
 	if len(d.Blocks) > 0 {

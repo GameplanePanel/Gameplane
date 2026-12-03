@@ -20,13 +20,13 @@ package rbac
 
 import (
 	"context"
-	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
@@ -219,7 +219,7 @@ func serveFileRoute(w http.ResponseWriter, req *http.Request, next http.Handler,
 	}
 	ctx := req.Context()
 	if b, ok := access.ServerFrom(ctx); ok {
-		ctx, err = bindFileRequest(req, b, action)
+		ctx, err = bindFileRequest(ctx, req, b, action)
 	} else {
 		ctx, err = files.AllowBound(ctx, u, action, FileTarget{Cluster: cl, Namespace: ns, Server: server})
 	}
@@ -257,6 +257,13 @@ type rule struct {
 var rules = []rule{
 	// Each handler checks the protected primary identity in the current SQL snapshot.
 	{method: "GET", segment: "access", prefix: "/access/roles", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/blocks", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/people/", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/review", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/review/", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/review/", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/blocks/", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/blocks/", perm: "*"},
 	{method: "PUT", segment: "access", prefix: "/access/roles/", perm: "*"},
 	{method: "POST", segment: "access", prefix: "/access/roles/", perm: "*"},
 	// Fleet handlers filter every scope and object themselves, including

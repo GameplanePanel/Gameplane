@@ -53,7 +53,7 @@ func mountSFTPRoutes(r chi.Router, sessions *auth.SessionStore, store *db.Store)
 	r.Post("/me/sftp/password", h.generatePassword)
 	r.Delete("/me/sftp/password", h.revokePassword)
 	// Admin view and revoke of another user's SFTP credentials (users:manage in rbac.go).
-	admin := &sftpAdminHandler{sessions: sessions}
+	admin := &sftpAdminHandler{sessions: sessions, store: store}
 	r.Get("/{id}/sftp", admin.get)
 	r.Delete("/{id}/sftp/keys/{keyId}", admin.deleteKey)
 	r.Delete("/{id}/sftp/password", admin.revokePassword)
@@ -284,6 +284,28 @@ func (h *sftpSelfHandler) revokePassword(w http.ResponseWriter, req *http.Reques
 // sftpAdminHandler serves the admin routes on another user's SFTP credentials. Every route needs users:manage.
 type sftpAdminHandler struct {
 	sessions *auth.SessionStore
+	store    *db.Store
+}
+
+func (h *sftpAdminHandler) revokeTx(w http.ResponseWriter, req *http.Request, userID int64, key string) (*sql.Tx, bool) {
+	tx, err := h.store.BeginUserManagement(req.Context())
+	if err != nil {
+		httperr.Write(w, req, err)
+		return nil, false
+	}
+	actor, ok := primaryActor(w, req, tx)
+	if ok {
+		if !panelCan(actor, "users:manage", "userSftp:read") || !panelCan(actor, "users:manage", key) {
+			ok = accountDenied(w, req)
+		} else {
+			ok = allowTargetChange(w, req.WithContext(auth.WithUser(req.Context(), actor)), tx, userID)
+		}
+	}
+	if !ok {
+		_ = tx.Rollback()
+		return nil, false
+	}
+	return tx, true
 }
 
 // sftpAdminKey is the admin view of one key: no public key body, and the algorithm name in place of it.
@@ -322,6 +344,10 @@ func (h *sftpAdminHandler) adminUser(w http.ResponseWriter, req *http.Request, u
 // get returns one user's keys and password metadata. The password hash and key bodies are never included.
 func (h *sftpAdminHandler) get(w http.ResponseWriter, req *http.Request) {
 	if refuseNonSession(w, req) {
+		return
+	}
+	if !panelCan(auth.UserFromContext(req.Context()), "users:manage", "userSftp:read") {
+		accountDenied(w, req)
 		return
 	}
 	userID, ok := parseIDParam(w, req, "id")
@@ -382,8 +408,17 @@ func (h *sftpAdminHandler) deleteKey(w http.ResponseWriter, req *http.Request) {
 	if _, ok := h.adminUser(w, req, userID); !ok {
 		return
 	}
-	if err := h.sessions.DeleteSFTPKey(req.Context(), userID, keyID); err != nil {
+	tx, ok := h.revokeTx(w, req, userID, "userSftp:revokeKey")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := h.sessions.DeleteSFTPKeyTx(req.Context(), tx, userID, keyID); err != nil {
 		writeSFTPErr(w, req, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httperr.Write(w, req, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -401,11 +436,20 @@ func (h *sftpAdminHandler) revokePassword(w http.ResponseWriter, req *http.Reque
 	if _, ok := h.adminUser(w, req, userID); !ok {
 		return
 	}
-	if err := h.sessions.DeleteSFTPPassword(req.Context(), userID); err != nil {
+	tx, ok := h.revokeTx(w, req, userID, "userSftp:revokePassword")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := h.sessions.DeleteSFTPPasswordTx(req.Context(), tx, userID); err != nil {
 		if errors.Is(err, auth.ErrSFTPNotFound) {
 			httperr.WriteMessage(w, req, messages.New("server.sftp.password_not_found", nil))
 			return
 		}
+		httperr.Write(w, req, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}

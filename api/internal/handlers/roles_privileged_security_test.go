@@ -42,7 +42,7 @@ func TestRolesPriv_CreatePrivilegedPermissionGate(t *testing.T) {
 	}
 
 	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	caller.Perms = pgPrimaryAdmin().Perms
 	status, body = doReq(t, "POST", srv.URL+"/roles/", map[string]any{
 		"name": "rp-create-admin", "permissions": []string{"users:manage"},
 	})
@@ -76,7 +76,7 @@ func TestRolesPriv_UpdateAddingPrivilegedPermissionGate(t *testing.T) {
 	}
 
 	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	caller.Perms = pgPrimaryAdmin().Perms
 	status, body = doReq(t, "PATCH", srv.URL+"/roles/rp-edit-target", map[string]any{
 		"permissions": []string{"servers:read", "users:manage"},
 	})

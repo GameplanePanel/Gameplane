@@ -10,8 +10,15 @@ replace github.com/GameplanePanel/gameplane/netguard => ../netguard
 // both inside the workspace (go.work) and in standalone module/Docker builds.
 replace github.com/GameplanePanel/gameplane/gameaction => ../gameaction
 
+replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
+
+replace github.com/GameplanePanel/gameplane/i18n => ../i18n
+
+replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
+
 require (
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
+	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
 	github.com/coder/websocket v1.8.15
 	github.com/go-chi/chi/v5 v5.5.0
@@ -56,7 +63,7 @@ require (
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/term v0.47.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect

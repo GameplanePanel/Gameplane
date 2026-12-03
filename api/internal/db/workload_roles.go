@@ -25,6 +25,7 @@ func (r Roles) PanelRoleExists(ctx context.Context, name string) (bool, error) {
 	return true, nil
 }
 
+// PanelRoleExists reports whether name can serve as a primary account role.
 func (s *Store) PanelRoleExists(ctx context.Context, name string) (bool, error) {
 	return (Roles{s.DB}).PanelRoleExists(ctx, name)
 }

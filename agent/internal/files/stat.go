@@ -1,8 +1,10 @@
 package files
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -19,6 +21,28 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	e, err := h.statEntry(comps)
+	if h.policy != nil && req.URL.Query().Get("intent") != "" {
+		name := relative(comps)
+		intent := req.URL.Query().Get("intent")
+		if intent == "write" && (errors.Is(err, os.ErrNotExist) && !h.allowed(name, "create", "list") || err == nil && !h.allowed(name, "write", "read")) {
+			h.fail(w, os.ErrPermission)
+			return
+		}
+		if intent == "delete" && err == nil && (e.Dir && !h.allowed(name, "list") || !e.Dir && !h.allowed(name, "read")) {
+			h.fail(w, os.ErrPermission)
+			return
+		}
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		projected := map[string]any{"dir": e.Dir}
+		if intent == "read" {
+			projected["size"] = e.Size
+		}
+		httpjson.Write(w, http.StatusOK, projected)
+		return
+	}
 	if err != nil {
 		h.fail(w, err)
 		return

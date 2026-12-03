@@ -201,6 +201,13 @@ func (h *handler) walkDirs(rootFD int, comps []string, create, target bool) (int
 	for i, name := range comps {
 		next, oerr := h.openChild(cur, comps[:i], name, dirFlags)
 		if errors.Is(oerr, unix.ENOENT) && create {
+			// Once an ancestor is missing all later components will need creation.
+			for j := i + 1; j <= len(comps); j++ {
+				if !h.allowed(relative(comps[:j]), "mkdir", "list") {
+					closeFD(cur)
+					return -1, os.ErrPermission
+				}
+			}
 			merr := unix.Mkdirat(cur, name, dirMode)
 			if merr != nil && !errors.Is(merr, unix.EEXIST) {
 				closeFD(cur)
@@ -382,6 +389,33 @@ const (
 func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mode storeMode, fill func(io.Writer) error) error {
 	var access fileAccess
 	var err error
+	p := strings.TrimPrefix(entryPath(parents, name), "/")
+	if h.policy != nil {
+		if (h.operation == "upload" || h.operation == "stream") && !h.allowed(p, "upload") {
+			return os.ErrPermission
+		}
+		// Probe through this directory descriptor. Absence is committed only
+		// with RENAME_NOREPLACE, including the ordinary write and stream routes.
+		var st unix.Stat_t
+		err = unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		switch {
+		case errors.Is(err, unix.ENOENT):
+			if !h.allowed(p, "create", "list") {
+				return os.ErrPermission
+			}
+			mode = storeCreate
+		case err != nil:
+			return err
+		case mode == storeCreate:
+			if !h.allowed(p, "create", "list") {
+				return os.ErrPermission
+			}
+		default:
+			if !h.allowed(p, "write", "read") || st.Mode&unix.S_IFMT != unix.S_IFREG {
+				return os.ErrPermission
+			}
+		}
+	}
 	if mode == storeCreate {
 		// This probe avoids copying a body for an existing name. It never
 		// opens the entry or inspects a symlink target; the commit syscall,
@@ -400,6 +434,9 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 		access, err = h.destAccess(dirFD, parents, name)
 		if err != nil {
 			return err
+		}
+		if h.policy != nil && !access.exists {
+			return errPreserveAccess
 		}
 	}
 	tmp, tmpName, err := createTemp(dirFD, prefix)
@@ -429,6 +466,9 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 		return abort(fmt.Errorf("close %q: %w", name, err))
 	}
 	h.fire("commit", parents, name)
+	if h.policy != nil && h.ctx.Err() != nil {
+		return abort(h.ctx.Err())
+	}
 	if mode == storeCreate {
 		if err = unix.Renameat2(dirFD, tmpName, dirFD, name, unix.RENAME_NOREPLACE); err != nil {
 			if errors.Is(err, unix.EEXIST) {
@@ -516,6 +556,9 @@ func (h *handler) removePath(comps []string, recursive bool) error {
 	}
 	defer closeFD(parentFD)
 	parents := parentsOf(comps)
+	if err := h.entryEffects(parentFD, parents, name, "", recursive); err != nil {
+		return err
+	}
 	if !recursive {
 		h.fire("remove", parents, name)
 		return removeEntry(parentFD, name)
@@ -564,6 +607,9 @@ func (h *handler) checkNoDotAt(dirFD int, parents []string, name string) error {
 // removeTree removes name inside dirFD, recursing into real directories only.
 // A missing entry is not an error (os.RemoveAll semantics).
 func (h *handler) removeTree(dirFD int, parents []string, name string) error {
+	if err := h.entryEffects(dirFD, parents, name, "", false); err != nil {
+		return err
+	}
 	var st unix.Stat_t
 	err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) {

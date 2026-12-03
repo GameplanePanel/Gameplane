@@ -32,7 +32,7 @@ func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.Fil
 		return policy, false
 	}
 	if sftp {
-		gates.Resolve = func(r Request, a sa.Action) ([]Request, bool) { return nil, a.ID == "sftp.connect" }
+		gates.Resolve = func(_ Request, a sa.Action) ([]Request, bool) { return nil, a.ID == "sftp.connect" }
 		if s.Decide(Request{Action: "sftp.connect", Operation: sa.Operation{Transport: "SFTP", Name: "file operations"}}, gates).Status != Permitted {
 			return policy, false
 		}

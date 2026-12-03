@@ -98,7 +98,7 @@ func TestUsers_CreateValidatesPassword(t *testing.T) {
 }
 
 func TestUsers_CreatePersistsAndLists(t *testing.T) {
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, _, _ := newAdminUsersServer(t)
 	in := map[string]any{
 		"username":    "alice",
 		"displayName": "Alice",
@@ -126,7 +126,7 @@ func TestUsers_CreatePersistsAndLists(t *testing.T) {
 	if err := json.Unmarshal(body, &listed); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if len(listed) != 1 || listed[0].Username != "alice" {
+	if len(listed) != 2 || listed[1].Username != "alice" {
 		t.Fatalf("unexpected list: %+v", listed)
 	}
 }
@@ -134,7 +134,7 @@ func TestUsers_CreatePersistsAndLists(t *testing.T) {
 // POST /users must return createdAt as RFC 3339 like GET and PATCH do,
 // not the empty string the DTO zero value produced before.
 func TestUsers_CreateReturnsRFC3339CreatedAt(t *testing.T) {
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, _, _ := newAdminUsersServer(t)
 	status, body := doReq(t, "POST", srv.URL+"/users", map[string]any{
 		"username": "carol",
 		"password": "longenoughpw1",
@@ -160,7 +160,7 @@ func TestUsers_CreateReturnsRFC3339CreatedAt(t *testing.T) {
 	if err := json.Unmarshal(body, &listed); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if len(listed) != 1 || listed[0].CreatedAt != created.CreatedAt {
+	if len(listed) != 2 || listed[1].CreatedAt != created.CreatedAt {
 		t.Fatalf("list createdAt = %+v, want %q", listed, created.CreatedAt)
 	}
 }
@@ -168,7 +168,7 @@ func TestUsers_CreateReturnsRFC3339CreatedAt(t *testing.T) {
 // Creating a user mirrors their primary role into a cluster-wide ("*")
 // role binding — without it the user would resolve to no permissions.
 func TestUsers_CreateBindsClusterRole(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	status, body := doReq(t, "POST", srv.URL+"/users", map[string]any{
 		"username": "ivy",
 		"password": "longenoughpw1",
@@ -192,7 +192,7 @@ func TestUsers_CreateBindsClusterRole(t *testing.T) {
 
 // A custom role can be assigned to a user once it exists in the roles table.
 func TestUsers_CreateAcceptsCustomRole(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO roles(name, builtin) VALUES ('support', 0)`); err != nil {
 		t.Fatalf("seed role: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestUsers_RoleBindings(t *testing.T) {
 }
 
 func TestUsers_PatchEditsAllFields(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "bob", "viewer", "longenoughpw1")
 
 	status, body := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(id, 10), map[string]any{
@@ -289,7 +289,7 @@ func TestUsers_PatchEditsAllFields(t *testing.T) {
 }
 
 func TestUsers_PatchRejectsInvalidRole(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "carol", "viewer", "longenoughpw1")
 	status, _ := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(id, 10), map[string]any{
 		"role": "superadmin",
@@ -305,6 +305,7 @@ func TestUsers_PatchRejectsInvalidRole(t *testing.T) {
 func TestUsers_PatchSelfDemoteRejected(t *testing.T) {
 	store := newTestStore(t)
 	id := seedUser(t, store, "evan", "admin", "longenoughpw1")
+	pgBind(t, store, id, "admin")
 	sessions := auth.NewSessionStore(store)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -329,6 +330,8 @@ func TestUsers_PatchSelfDemoteRejected(t *testing.T) {
 func TestUsers_PatchRoleInvalidatesSessions(t *testing.T) {
 	store := newTestStore(t)
 	target := seedUser(t, store, "trish", "operator", "longenoughpw1")
+	actorID := seedUser(t, store, "acting-admin", "admin", "account-admin-password")
+	pgBind(t, store, actorID, "admin")
 	sessions := auth.NewSessionStore(store)
 	if _, _, err := sessions.Create(context.Background(), target); err != nil {
 		t.Fatalf("create session: %v", err)
@@ -340,7 +343,7 @@ func TestUsers_PatchRoleInvalidatesSessions(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 999, Role: "admin"})))
+			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: actorID, Role: "admin"})))
 		})
 	})
 	MountUsers(r, store, sessions, testClusterLister{})
@@ -666,7 +669,7 @@ func TestUsers_ListReturnsRFC3339Timestamps(t *testing.T) {
 }
 
 func TestUsers_FetchByIDReturnsRFC3339(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "bob", "viewer", "pw")
 
 	status, body := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(id, 10), map[string]any{

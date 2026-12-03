@@ -21,6 +21,7 @@ func (s WorkloadIdentity) Covers(target WorkloadIdentity) bool {
 	return s.Namespace == "*" || s.Namespace == target.Namespace && s.NamespaceUID == target.NamespaceUID
 }
 
+// Verified checks that every generation required by this scope is present.
 func (s WorkloadIdentity) Verified() bool {
 	if s.Cluster == "" || s.Cluster == "*" || s.RegistrationUID == "" || s.Namespace == "" {
 		return false

@@ -1,0 +1,168 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/coder/websocket"
+	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// Exercise a real panel session, migration, SQL decisions, middleware, chi
+// handlers and Kubernetes mutations in one fixture covering Alex's namespace.
+func TestServerAccessAlexHTTP(t *testing.T) {
+	ctx := t.Context()
+	store, err := db.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := store.DB.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO roles(name) VALUES ('assigned-only')")
+	exec("INSERT INTO users(id,username,role) VALUES(39,'alex','assigned-only')")
+	ns := scope.DefaultNamespace
+	obj := func(name string) *unstructured.Unstructured {
+		o := fleetObject("GameServer", ns, name, "uid-"+name)
+		o.SetResourceVersion("15")
+		o.SetAnnotations(map[string]string{"gameplane.local/collaborators": "39"})
+		o.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": "game"}, "networking": map[string]any{"hostname": "old"}}
+		o.Object["status"] = map[string]any{"phase": "Running", "secret": "hidden-field"}
+		return o
+	}
+	k := fleetTestClient(obj("survival"), obj("staging"), obj("production"))
+	for name, uid := range map[string]string{ns: "ns-live", metav1.NamespaceSystem: "cluster-live"} {
+		if _, err := k.Typed.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := kube.NewRegistry("local")
+	reg.Set("local", k)
+	grants := `[{"action":"server.view"},{"action":"settings.networking.view","selectors":[{"field":"hostname"}]},{"action":"settings.networking.edit","selectors":[{"field":"hostname"}]}]`
+	for name, raw := range map[string]string{"survival": "[]", "staging": grants} {
+		exec(`INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+			VALUES(39,'local',?,?,'cluster-live','ns-live',?,?)`, ns, name, "uid-"+name, raw)
+	}
+	exec(`INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES(39,'cluster-live','ns-live','uid-survival','power-user')`)
+	sessions := auth.NewSessionStore(store)
+	token, csrf, err := sessions.Create(ctx, 39)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(sessions.Authenticate)
+	r.Use(sessions.MCPTokenGuard)
+	r.Use(sessions.SFTPSessionGuard)
+	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, rbac.NewFileAccess(reg, reg)))
+	r.Use(sessions.RevalidateStreams(func(req *http.Request) bool { return strings.HasPrefix(req.URL.Path, "/ws/") }, 2500*time.Millisecond, rbac.StreamGrantValidator(reg)))
+	closed := make(chan struct{})
+	r.Get("/ws/servers/{name}/logs", func(w http.ResponseWriter, req *http.Request) {
+		conn, err := websocket.Accept(w, req, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow(); close(closed) }()
+		<-req.Context().Done()
+	})
+	MountResources(r, reg, store)
+	MountServerSettings(r, reg, nil)
+	MountLifecycle(r, reg)
+	MountFleet(r, reg, store)
+	call := func(method, path, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s (want %d)", method, path, w.Code, w.Body, want)
+		}
+		return w.Body.String()
+	}
+	call("POST", "/servers/survival:restart", "", 202)
+	live, err := k.GetServer(ctx, ns, "survival")
+	if err != nil || live.GetAnnotations()[restartRequestedAnnotation] == "" {
+		t.Fatalf("restart not persisted: %v", err)
+	}
+	call("POST", "/servers/staging:restart", "", 403)
+	call("GET", "/servers/production", "", 404)
+	call("POST", "/servers/production:restart", "", 404)
+	for _, path := range []string{"/servers", "/fleet/servers"} {
+		data := call("GET", path, "", 200)
+		if strings.Contains(data, "production") || strings.Contains(data, "hidden-field") || !strings.Contains(data, "staging") || !strings.Contains(data, "survival") {
+			t.Fatalf("projection %s: %s", path, data)
+		}
+	}
+	call("PUT", "/servers/staging/settings/networking", `{"uid":"uid-staging","resourceVersion":"15","fields":{"hostname":"new","expose":"LoadBalancer"}}`, 403)
+	live, err = k.GetServer(ctx, ns, "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _, _ := unstructured.NestedString(live.Object, "spec", "networking", "hostname")
+	if host != "old" {
+		t.Fatal("mixed write persisted")
+	}
+	call("PUT", "/servers/staging/settings/networking", `{"uid":"uid-staging","resourceVersion":"15","fields":{"hostname":"new"}}`, 200)
+	live, err = k.GetServer(ctx, ns, "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _, _ = unstructured.NestedString(live.Object, "spec", "networking", "hostname")
+	if host != "new" {
+		t.Fatal("authorized edit did not persist")
+	}
+	preview := func(want string) {
+		t.Helper()
+		body := call("POST", "/servers/staging/access/preview", `{"requests":[{"action":"settings.networking.edit","selector":{"field":"hostname"},"operation":{"transport":"HTTP","name":"PUT /servers/{name}/settings/networking"},"value":"another"}]}`, 200)
+		var decisions []access.Decision
+		if err := json.Unmarshal([]byte(body), &decisions); err != nil || len(decisions) != 1 || decisions[0].Status != want {
+			t.Fatalf("preview: %s (%v)", body, err)
+		}
+	}
+	preview(access.Permitted)
+	exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+		VALUES('host',39,'local','cluster-live',?,'ns-live','settings.networking.view','[{"field":"hostname"}]')`, ns)
+	preview(access.Denied)
+	call("PUT", "/servers/staging/settings/networking", `{"uid":"uid-staging","resourceVersion":"`+live.GetResourceVersion()+`","fields":{"hostname":"another"}}`, 403)
+	panel := httptest.NewServer(r)
+	defer panel.Close()
+	headers := http.Header{"Cookie": {(&http.Cookie{Name: "gameplane_session", Value: token}).String()}}
+	stream, resp, err := websocket.Dial(ctx, strings.Replace(panel.URL, "http://", "ws://", 1)+"/ws/servers/survival/logs", &websocket.DialOptions{HTTPHeader: headers})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.CloseNow() }()
+	exec("DELETE FROM server_access_member_roles WHERE user_id=39")
+	call("POST", "/servers/survival:restart", "", 404)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("active stream survived revocation for five seconds")
+	}
+}

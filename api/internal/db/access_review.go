@@ -57,3 +57,58 @@ func IsPrimaryPanelAdmin(ctx context.Context, q Reader, id int64) (bool, error) 
 	}
 	return n == 1, nil
 }
+
+// CheckReplacement binds an explicit review decision to the original subject
+// and immutable target. A replacement UID needs its own new assignment.
+func CheckReplacement(ctx context.Context, tx *sql.Tx, id string, actor, subject int64, kind, registration, namespace, server string) error {
+	if id == "" {
+		return nil
+	}
+	ok, err := IsPrimaryPanelAdmin(ctx, tx, actor)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrPendingAccessReview
+	}
+	var n int
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE id=? AND disposition='pending' AND subject_id=?
+		AND source=? AND registration_uid=? AND namespace_uid=? AND server_uid=? AND registration_uid<>'' AND (namespace='*' OR namespace_uid<>'')`, id, subject, kind, registration, namespace, server).Scan(&n)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrAccessConflict
+	}
+	return nil
+}
+
+// ResolveReview records one explicit decision in the same transaction as any
+// replacement grant. Concurrent editors cannot resolve a row twice.
+func ResolveReview(ctx context.Context, tx *sql.Tx, id string, actor int64, decision string) error {
+	if id == "" {
+		return nil
+	}
+	ok, err := IsPrimaryPanelAdmin(ctx, tx, actor)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrPendingAccessReview
+	}
+	if decision != "assigned" && decision != "keep-removed" {
+		return ErrAccessChange
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE access_reset_review SET disposition=?,decided_by=?,decided_at=? WHERE id=? AND disposition='pending'`, decision, actor, NowTimestamp(), id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrAccessConflict
+	}
+	return nil
+}

@@ -24,6 +24,7 @@ type Binding struct {
 	Revalidate func(context.Context, int64) bool
 }
 
+// WithBinding attaches the live target and its policy snapshot to a request.
 func WithBinding(ctx context.Context, b Binding) context.Context {
 	return context.WithValue(ctx, bindingKey{}, b)
 }

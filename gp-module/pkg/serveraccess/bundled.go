@@ -33,6 +33,11 @@ func shippedTF2(s Selector) Selector {
 	return s
 }
 
+// ReviewedCommand reports exact mappings published in the shipped catalog.
+func ReviewedCommand(s Selector) bool {
+	return s.ActionID=="broadcast" && s==shippedTF2(Selector{ActionID:"broadcast"})
+}
+
 func shippedPalworldMetric() Selector {
 	return Selector{
 		Template:   officialSource + "palworld" + officialSigner,

@@ -44,7 +44,7 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 			return fmt.Errorf("open db: %w", err)
 		}
 		defer func() { _ = store.Close() }()
-		if err := store.Migrate(ctx); err != nil {
+		if err := store.PrepareServing(ctx); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
 		return enableLocalLogin(ctx, store, stderr)
@@ -66,7 +66,7 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 		return fmt.Errorf("open db: %w", err)
 	}
 	defer func() { _ = store.Close() }()
-	if err := store.Migrate(ctx); err != nil {
+	if err := store.PrepareServing(ctx); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	if bf.enableLocalLogin {

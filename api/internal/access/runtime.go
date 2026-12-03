@@ -167,12 +167,12 @@ func (s Server) Gates(ctx context.Context) Gates {
 				enabled, _, _ := unstructured.NestedBool(s.Object.Object, "spec", "idle", "enabled")
 				return nil, enabled
 			case "console-transport":
-				if s.templateSpec == nil {
-					return nil, false
-				}
-				mode, _ := s.templateSpec["consoleMode"].(string)
-				rcon, _, _ := unstructured.NestedMap(s.templateSpec, "rcon")
-				return nil, mode == "stdin" || mode == "rcon" || mode == "" && rcon != nil
+				if s.templateSpec==nil{return nil,false}
+				mode:=s.consoleMode()
+				if strings.HasSuffix(r.Operation.Name,"/console-pty"){return nil,mode=="pty"}
+				return nil,mode=="rcon" || mode=="pty" && r.Operation==Projection("console.send")
+			case "effective-module-metric","module-player-projection","visible-player-projection","supported-kick","supported-ban-and-roster-if-live","supported-unban","module-allowlist","reviewed-command-and-effects":
+				return s.gameGate(r)
 			case "all-changed-fields-and-effects":
 				// These typed fields only change the resource named in the
 				// projection. Other fields require the adapter's effect plan.

@@ -81,7 +81,7 @@ func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
 		if suspend {
 			key, state = "users:disable", 1
 		}
-		if !actor.Can(key, false, "", "") || !(actor.Can("users:profile:read", false, "", "") || actor.Can("users:read", false, "", "")) {
+		if !panelCan(actor, key) || !panelCan(actor, "users:profile:read", "users:read") {
 			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return
 		}

@@ -1,0 +1,48 @@
+package access
+
+import (
+	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+func TestFilePolicyCredentialAndLiveTarget(t *testing.T) {
+	f := newPolicy(t)
+	a := target("a")
+	srv := Server{Target: a}
+	sel := sa.Selector{Path: "maps/event", Mode: "subtree"}
+	f.direct(a, "", sa.Grant{Action: "server.view"}, sa.Grant{Action: "files.list", Selectors: []sa.Selector{sel}}, sa.Grant{Action: "files.stat", Selectors: []sa.Selector{{Path: "notes", Mode: "exact"}}})
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	p, ok := f.snap(a).FilePolicy(ctx, srv, false)
+	if !ok || !p.Reachable("files.list", ".") || p.Reachable("files.list", "maps/sibling") || !p.Allows("files.stat", "notes") || p.Allows("files.read", "notes") {
+		t.Fatalf("file decisions %+v", p)
+	}
+	sftp := auth.WithSFTPCaller(ctx, auth.SFTPCaller{SessionID: 1, Cluster: a.Cluster})
+	if _, ok := f.snap(a).FilePolicy(sftp, srv, true); ok {
+		t.Fatal("credential alone permitted SFTP")
+	}
+	f.exec("INSERT INTO server_access_roles(id,name,grants) VALUES('connect','SFTP',?)", grantsJSON(t, []sa.Grant{{Action: "sftp.connect"}}))
+	f.binding(a, "transport", "*", "", "connect")
+	if _, ok := f.snap(a).FilePolicy(sftp, srv, true); !ok {
+		t.Fatal("direct paths with live inherited transport denied")
+	}
+	if _, ok := f.snap(a).FilePolicy(auth.WithSFTPCaller(ctx, auth.SFTPCaller{SessionID: 1, Cluster: "elsewhere"}), srv, true); ok {
+		t.Fatal("session used outside its cluster")
+	}
+	if p, ok := f.snap(a).FilePolicy(auth.WithMCPToken(ctx, 1), srv, false); ok && p.Reachable("files.stat", ".") {
+		t.Fatal("MCP credential read files")
+	}
+	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors) VALUES('transport',?,'local','registration-a','games','namespace-a','sftp.connect','[]')`, alex)
+	if _, ok := f.snap(a).FilePolicy(sftp, srv, true); ok {
+		t.Fatal("new Block did not revoke open transport on revalidation")
+	}
+	if p, ok := f.snap(a).FilePolicy(ctx, srv, false); !ok || !p.Allows("files.stat", "notes") {
+		t.Fatal("SFTP Block closed dashboard")
+	}
+	replacement := a
+	replacement.UID = "new"
+	if p, ok := f.snap(replacement).FilePolicy(ctx, Server{Target: replacement}, false); ok && p.Allows("files.stat", "notes") {
+		t.Fatal("direct access followed a replacement")
+	}
+}

@@ -7,8 +7,10 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"io"
 	"log/slog"
 	"net/http"
@@ -75,6 +77,10 @@ func (h *handler) readComponents(rel string) ([]string, error) {
 }
 
 type handler struct {
+	policy      *sa.FilePolicy
+	shared      *handler
+	operation   string
+	ctx         context.Context
 	archiveLock sync.Mutex
 	root        string
 
@@ -122,6 +128,7 @@ func Mount(r chi.Router, root string, opts ...Option) {
 	for _, opt := range opts {
 		opt(h)
 	}
+	h.mountScoped(r)
 	r.Route("/files", func(r chi.Router) {
 		// Transfers can legitimately outlive the ordinary operation timeout.
 		r.Get("/download", h.download)
@@ -176,6 +183,15 @@ func (h *handler) resolve(rel string) (string, error) {
 // components validates rel and returns its path components below the root
 // (nil for the root itself).
 func (h *handler) components(rel string) ([]string, error) {
+	if h.policy != nil {
+		p, ok := sa.CanonicalFilePath(rel)
+		if !ok {
+			return nil, errBadPath
+		}
+		if p == "." {
+			return nil, nil
+		}
+	}
 	p, err := h.resolve(rel)
 	if err != nil {
 		return nil, err
@@ -218,6 +234,20 @@ func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		h.fail(w, err)
 		return
+	}
+	if h.policy != nil {
+		visible := out[:0]
+		for _, entry := range out {
+			p := strings.TrimPrefix(entry.Path, "/")
+			if h.allowed(p, "list") {
+				visible = append(visible, entry)
+				continue
+			}
+			if entry.Dir && h.policy.Reachable("files.list", p) {
+				visible = append(visible, Entry{Name: entry.Name, Path: entry.Path, Dir: true})
+			}
+		}
+		out = visible
 	}
 	httpjson.Write(w, http.StatusOK, out)
 }
@@ -354,6 +384,14 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 	comps, err := h.components(req.URL.Query().Get("path"))
 	if err != nil {
 		h.fail(w, err)
+		return
+	}
+	if h.policy != nil {
+		if err := h.scopedUpload(mr, comps); err != nil {
+			h.fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if err := h.makeDirs(comps); err != nil {
