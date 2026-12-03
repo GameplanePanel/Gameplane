@@ -35,8 +35,9 @@ const (
 	// KeyDir is where the operator mounts the destination Secret's
 	// ssh-privatekey and known_hosts keys.
 	KeyDir = "/gameplane-ssh"
-	// PrivateKeyFile and KnownHostsFile are the two files read from KeyDir.
+	// PrivateKeyFile is the client key read from KeyDir.
 	PrivateKeyFile = KeyDir + "/ssh-privatekey"
+	// KnownHostsFile holds the pinned server host keys, read from KeyDir.
 	KnownHostsFile = KeyDir + "/known_hosts"
 
 	// dialTimeout bounds the TCP connect and the SSH handshake.
