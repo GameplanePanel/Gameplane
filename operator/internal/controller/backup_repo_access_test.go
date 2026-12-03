@@ -116,8 +116,9 @@ func TestApplyRepoSSH(t *testing.T) {
 	if err := applyRepoAccess(ctx, c, "games", "nas", &corev1.PodSpec{}, "", ""); err == nil || !strings.Contains(err.Error(), "no agent image") {
 		t.Fatalf("no agent image: %v", err)
 	}
-	if err := applyRepoAccess(ctx, c, "games", "missing", &corev1.PodSpec{}, "agent", ""); err == nil || !strings.Contains(err.Error(), "read repo Secret games/missing") {
-		t.Fatalf("missing Secret: %v", err)
+	missing := corev1.PodSpec{}
+	if err := applyRepoAccess(ctx, c, "games", "missing", &missing, "agent", ""); err != nil || len(missing.InitContainers) != 0 || len(missing.Volumes) != 0 {
+		t.Fatalf("missing Secret: err=%v, spec=%+v", err, missing)
 	}
 }
 
