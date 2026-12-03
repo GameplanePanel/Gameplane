@@ -2369,7 +2369,7 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. Bump at release time to the previous
       # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.4.3
+      GAMEPLANE_UPGRADE_FROM: 0.5.0
     steps: *e2e-upgrade-steps
 
   e2e-web-live:
