@@ -288,7 +288,9 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 					continue
 				}
 				granted := u.Can(fleetReadPermission(kind), true, c.id, ns)
-				if kind=="servers" && u.Can("servers:inventory",true,c.id,ns){granted=true}
+				if kind == "servers" && serverpolicy.RuntimeFrom(ctx) != nil && u.Can("servers:inventory", true, c.id, ns) {
+					granted = true
+				}
 				if granted {
 					out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id, Namespace: ns})
 				}

@@ -46,7 +46,7 @@ func Load(ctx context.Context, store *db.Store, userID int64, target Target) (Sn
 // LoadIn reads through the caller's repeatable-read or serialized management
 // transaction. It performs no writes and never consults a legacy grant.
 func LoadIn(ctx context.Context, q db.Reader, userID int64, target Target) (Snapshot, error) {
-	return loadWithDirect(ctx, q, userID, target, nil, nil)
+	return loadPolicy(ctx, q, userID, target, policyChange{})
 }
 
 // DirectAssignment is one explicit per-UID membership. An empty proposed
@@ -59,10 +59,22 @@ type DirectAssignment struct {
 // LoadWithMembership previews a replacement without writing any policy. The
 // inherited grants, template approvals and Blocks use the same snapshot as LoadIn.
 func LoadWithMembership(ctx context.Context, q db.Reader, userID int64, target Target, proposed DirectAssignment) (Snapshot, error) {
-	return loadWithDirect(ctx, q, userID, target, &proposed, nil)
+	return loadPolicy(ctx, q, userID, target, policyChange{membership: &proposed})
 }
 
-func loadWithDirect(ctx context.Context, q db.Reader, userID int64, target Target, proposed *DirectAssignment, publication *Publication) (Snapshot, error) {
+type policyChange struct {
+	membership  *DirectAssignment
+	role        *db.LiveServerRole
+	publication *Publication
+}
+
+// PreviewRole resolves all existing sources and their prerequisites with the
+// prospective role grants, without changing assignments or writing to SQL.
+func PreviewRole(ctx context.Context, q db.Reader, userID int64, target Target, role *db.LiveServerRole) (Snapshot, error) {
+	return loadPolicy(ctx, q, userID, target, policyChange{role: role})
+}
+
+func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, change policyChange) (Snapshot, error) {
 	s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}}
 	if !target.verified() || userID <= 0 {
 		return s, nil
@@ -116,16 +128,23 @@ func loadWithDirect(ctx context.Context, q db.Reader, userID int64, target Targe
 			return Snapshot{}, err
 		}
 	}
-	if proposed == nil {
+	if change.membership == nil {
 		err = s.readMembership(ctx, q)
 	} else {
-		err = s.proposedMembership(ctx, q, *proposed)
+		err = s.proposedMembership(ctx, q, *change.membership)
 	}
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if publication != nil && publication.Identity == target.Template {
-		err = s.applyPublication(ctx, q, *publication)
+	if role := change.role; role != nil {
+		for i, entry := range s.allows {
+			if entry.source.Role == role.ID {
+				s.allows[i].grants = role.Grants
+			}
+		}
+	}
+	if change.publication != nil && change.publication.Identity == target.Template {
+		err = s.applyPublication(ctx, q, *change.publication)
 	} else {
 		err = s.readTemplate(ctx, q)
 	}

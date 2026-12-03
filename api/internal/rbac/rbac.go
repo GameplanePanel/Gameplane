@@ -590,6 +590,17 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 		// account with a local credential and rechecks after locking.
 		return u.Can("users:manage", false, "", "") || u.Can("users:create", false, "", "") || u.Can("users:invite", false, "", "")
 	}
+	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if len(parts) >= 3 && parts[0] == "users" && parts[1] != "me" {
+		switch {
+		case len(parts) == 3 && parts[2] == "reset-password" && method == http.MethodPost:
+			return u.Can("users:manage", false, "", "") || u.Can("users:resetPassword", false, "", "")
+		case len(parts) == 3 && parts[2] == "mcp-tokens" && method == http.MethodGet:
+			return u.Can("users:read", false, "", "") || u.Can("userTokens:read", false, "", "")
+		case len(parts) == 4 && parts[2] == "mcp-tokens" && method == http.MethodDelete:
+			return u.Can("users:manage", false, "", "") || u.Can("userTokens:revoke", false, "", "")
+		}
+	}
 	if method == http.MethodGet && (p == "/users/lookup" || r.perm == "users:profile:read") {
 		return u.Can("users:read", false, "", "") || p == "/users/lookup" && u.Can("users:lookup", false, "", "") || r.perm == "users:profile:read" && u.Can(r.perm, false, "", "")
 	}

@@ -405,10 +405,12 @@ func TestUsers_ResetPasswordHashesAndInvalidatesSessions(t *testing.T) {
 		t.Fatalf("seed sanity: session count = %d, want 1", got)
 	}
 
+	caller := &auth.User{ID: seedUser(t, store, "recovery-admin", "admin", "")}
+	bindAccountActor(t, store, caller, "admin")
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 999, Role: "admin"})))
+			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), caller)))
 		})
 	})
 	MountUsers(r, store, sessions, testClusterLister{})

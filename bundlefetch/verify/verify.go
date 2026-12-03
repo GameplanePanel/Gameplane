@@ -131,16 +131,23 @@ func newKeyed(ctx context.Context, pubPEM []byte, auth authn.Authenticator, inse
 		}
 		return co
 	}
-	pub, err := ver.PublicKey()
+	publisher, err := keyedPublisher(ver.PublicKey())
 	if err != nil {
-		return nil, fmt.Errorf("read verification public key: %w", err)
+		return nil, err
+	}
+	return &cosignVerifier{mkOpts: mk, insecure: insecure, publisher: publisher}, nil
+}
+
+func keyedPublisher(pub crypto.PublicKey, err error) (string, error) {
+	if err != nil {
+		return "", fmt.Errorf("read verification public key: %w", err)
 	}
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
-		return nil, fmt.Errorf("encode verification public key: %w", err)
+		return "", fmt.Errorf("encode verification public key: %w", err)
 	}
 	digest := sha256.Sum256(der)
-	return &cosignVerifier{mkOpts: mk, insecure: insecure, publisher: "spki-sha256:" + hex.EncodeToString(digest[:])}, nil
+	return "spki-sha256:" + hex.EncodeToString(digest[:]), nil
 }
 
 // tufRootEnv is the variable the deprecated sigstore/pkg/tuf client read to
@@ -242,9 +249,13 @@ func newKeyless(ctx context.Context, issuer, identity string, auth authn.Authent
 		co.Identities = []cosign.Identity{{Issuer: issuer, Subject: identity}}
 		return co
 	}
+	return &cosignVerifier{mkOpts: mk, insecure: insecure, publisher: keylessPublisher(issuer, identity)}, nil
+}
+
+func keylessPublisher(issuer, identity string) string {
 	// NUL separates issuer and certificate subject without URL normalization.
 	digest := sha256.Sum256([]byte(issuer + "\x00" + identity))
-	return &cosignVerifier{mkOpts: mk, insecure: insecure, publisher: "fulcio-sha256:" + hex.EncodeToString(digest[:])}, nil
+	return "fulcio-sha256:" + hex.EncodeToString(digest[:])
 }
 
 // NewKeyed returns the Verifier for a keyed policy: pubPEM is a PEM-encoded

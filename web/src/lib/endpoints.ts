@@ -286,6 +286,7 @@ export const Users = {
 };
 
 export interface RoleWrite {
+  selections?: Record<string,string[]>;
   name?: string;
   description?: string;
   permissions: string[];
@@ -1086,7 +1087,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     moderate: (
       server: string,
       action: ModerateAction,
-      body: { name: string; reason?: string },
+      body: ({name:string} | {target:string}) & {reason?:string},
       ns?: string,
     ) =>
       api<{ ok: boolean; raw?: string }>(

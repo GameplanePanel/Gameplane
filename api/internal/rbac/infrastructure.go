@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -76,6 +78,30 @@ var infrastructureRoutes = map[string]infrastructureDuty{
 	"PUT /templates/{}":                    {"templates:edit", "templates:write"},
 	"DELETE /templates/{}":                 {"templates:delete", "templates:write"},
 	"POST /servers":                        {"servers:create", "servers:write"},
+}
+
+func attributeInfrastructure(req *http.Request, rt *access.Runtime) {
+	if req.Method == http.MethodGet {
+		return
+	}
+	d, ok := infrastructureDutyFor(req.Method, req.URL.Path)
+	if !ok {
+		return
+	}
+	def := fleetRegistry[d.key]
+	ns := "*"
+	if def.Scope == FleetNamespace {
+		var err error
+		ns, err = scope.Resolve(req)
+		if err != nil {
+			return
+		}
+	}
+	id, err := rt.Registry.ResolveWorkloadScope(req.Context(), scope.RequestedCluster(req), ns)
+	if err != nil {
+		return
+	}
+	audit.Attribute(req.Context(), id, d.key, def.Operations[0].Target)
 }
 
 func infrastructureDutyFor(method, path string) (infrastructureDuty, bool) {

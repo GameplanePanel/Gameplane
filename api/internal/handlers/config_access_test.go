@@ -1,0 +1,80 @@
+package handlers
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/go-chi/chi/v5"
+)
+
+func settingsAdminContext(ctx context.Context) context.Context {
+	return auth.WithUser(ctx, &auth.User{ID: 1, Perms: map[string]map[string]map[string]struct{}{"*": {"*": {"*": {}}}}})
+}
+
+func settingsAdminFixture(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(settingsAdminContext(r.Context())))
+	})
+}
+
+func TestSectionSettingsProjectionAndWrite(t *testing.T) {
+	store := newTestStore(t)
+	r := chi.NewRouter()
+	MountConfig(r, store, nil, false, "private-class", nil)
+	request := func(keys []string, method, path, body string) *httptest.ResponseRecorder {
+		u := &auth.User{Perms: map[string]map[string]map[string]struct{}{"local": {"*": {}}}}
+		for _, k := range keys {
+			u.Perms["local"]["*"][k] = struct{}{}
+		}
+		req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), u), method, path, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	language := []string{"config:i18n:read", "config:i18n:manage"}
+	for _, tc := range []struct {
+		keys               []string
+		method, path, body string
+		want               int
+	}{
+		{language, "PUT", "/admin/config/i18n", `{"defaultLanguage":"en"}`, 200},
+		{language, "PUT", "/admin/config/general", `{"defaultNamespace":"games"}`, 403},
+		{language, "PUT", "/admin/config/i18n", `{"defaultLanguage":"en","auth":{}}`, 422},
+		{[]string{"config:i18n:manage"}, "PUT", "/admin/config/i18n", `{"defaultLanguage":"en"}`, 403},
+	} {
+		rec := request(tc.keys, tc.method, tc.path, tc.body)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s = %d, want %d: %s", tc.method, tc.path, rec.Code, tc.want, rec.Body)
+		}
+	}
+	got := request(language, "GET", "/admin/config", "")
+	if got.Code != 200 || !strings.Contains(got.Body.String(), "defaultLanguage") || strings.Contains(got.Body.String(), "installTimeSettings") || strings.Contains(got.Body.String(), "providers") {
+		t.Fatalf("language editor response %d %s", got.Code, got.Body)
+	}
+	const path = "/admin/config/notifications"
+	const initial = `{"sinks":[{"name":"alerts","kind":"slack","enabled":true,"configRef":"gameplane-notify-alerts"}]}`
+	write := []string{"config:notifications:read", "config:notifications:manage"}
+	replace := append(append([]string{}, write...), "config:notifications:replaceCredential")
+	if got := request(write, "PUT", path, initial); got.Code != 403 {
+		t.Fatalf("bound secret via ordinary edit: %d", got.Code)
+	}
+	if got := request(replace, "PUT", path, initial); got.Code != 200 || strings.Contains(got.Body.String(), "gameplane-notify-alerts") {
+		t.Fatalf("replace response %d %s", got.Code, got.Body)
+	}
+	if got := request(write, "PUT", path, `{"sinks":[{"name":"alerts","kind":"slack","enabled":false,"credentialReferenceConfigured":true}]}`); got.Code != 200 {
+		t.Fatalf("round trip: %d %s", got.Code, got.Body)
+	}
+	if got := request(write, "PUT", path, `{"sinks":[]}`); got.Code != 403 {
+		t.Fatalf("removed bound sink: %d", got.Code)
+	}
+	if got := request(write, "PUT", path, `{"sinks":[{"name":"alerts","kind":"smtp","configRef":"gameplane-notify-alerts"}]}`); got.Code != 403 {
+		t.Fatalf("changed bound kind: %d", got.Code)
+	}
+	if got := request(append(write, "config:notifications:removeCredential"), "PUT", path, `{"sinks":[]}`); got.Code != 200 {
+		t.Fatalf("remove: %d %s", got.Code, got.Body)
+	}
+}

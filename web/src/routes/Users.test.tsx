@@ -429,6 +429,8 @@ describe("InviteModal", () => {
     await user.type(within(dialog).getByPlaceholderText("alice@example.com"), "new@example.com");
     await user.type(within(dialog).getByPlaceholderText(/At least 12 characters/), "password-1234");
 
+    await user.click(document.getElementById("invite-role")!);
+    await user.click(await screen.findByRole("option",{name:"viewer"}));
     await user.click(within(dialog).getByRole("button", { name: "Create user" }));
 
     await waitFor(() =>
@@ -451,6 +453,8 @@ describe("InviteModal", () => {
 
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByPlaceholderText("alice"), "oidc-user");
+    await user.click(document.getElementById("invite-role")!);
+    await user.click(await screen.findByRole("option",{name:"viewer"}));
     await user.click(within(dialog).getByRole("button", { name: "Create user" }));
 
     await waitFor(() =>
@@ -486,6 +490,8 @@ describe("InviteModal", () => {
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByPlaceholderText("alice"), "duplicate");
     await user.type(within(dialog).getByPlaceholderText(/At least 12 characters/), "password-1234");
+    await user.click(document.getElementById("invite-role")!);
+    await user.click(await screen.findByRole("option",{name:"viewer"}));
     await user.click(within(dialog).getByRole("button", { name: "Create user" }));
 
     expect(await screen.findByText("User already exists")).toBeInTheDocument();
@@ -767,265 +773,66 @@ describe("UsersPage roles tab extended", () => {
   });
 });
 
-describe("NamespaceGrants", () => {
-  it("displays namespace grants in edit modal", async () => {
-    const user = userEvent.setup();
-    const binding = {
-      roleName: "operator",
-      namespace: "gameplane-games",
-    };
-    bindings.mockResolvedValue([binding]);
+describe("delegated workload assignments",()=>{
+  function mockScope(){
+    const scope={cluster:"remote-1",namespace:"games",registrationUid:"registered",namespaceUid:"games-uid"};
+    const role={name:"inventory",description:"",permissions:["servers:inventory"],serverRoles:[]};
+    server.use(http.get("/admin/installation",()=>HttpResponse.json({standalone:true,localCluster:false})),
+      http.get("/scope-roles",()=>HttpResponse.json([role])),
+      http.get("/scope-roles/options",()=>HttpResponse.json({permissions:["servers:inventory"],serverRoles:[]})),
+      http.get("/scope-bindings",()=>HttpResponse.json([])));
+    return {scope,role};
+  }
+  async function openEditor(){
+    const user=userEvent.setup();
     renderPage();
     await user.click(await screen.findByLabelText("Actions for alice"));
     await user.click(await screen.findByText("Edit user"));
-
-    expect(await screen.findByText("Cluster & namespace grants")).toBeInTheDocument();
-    // "operator" also matches the table's role badge and the two role
-    // <select> option lists on this page, so scope to the specific grant
-    // row instead of an ambiguous unscoped getByText.
-    const removeBtn = await screen.findByLabelText("Remove operator in gameplane-games on local");
-    const row = removeBtn.closest("li");
-    expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText("operator")).toBeInTheDocument();
-    expect(within(row as HTMLElement).getByText("gameplane-games")).toBeInTheDocument();
-  });
-
-  it("displays error when removing binding fails", async () => {
-    const user = userEvent.setup();
-    const binding = {
-      roleName: "viewer",
-      namespace: "prod",
-    };
-    bindings.mockResolvedValue([binding]);
-    removeBinding.mockRejectedValue(new Error("Permission denied"));
-    renderPage();
-    await user.click(await screen.findByLabelText("Actions for alice"));
-    await user.click(await screen.findByText("Edit user"));
-
-    const removeBtn = await screen.findByLabelText(/Remove viewer in prod/);
-    await user.click(removeBtn);
-
-    expect(await screen.findByText("Permission denied")).toBeInTheDocument();
-  });
-
-  it("shows no empty-state line when no namespace grants exist", async () => {
-    const user = userEvent.setup();
-    bindings.mockResolvedValue([]);
-    renderPage();
-    await user.click(await screen.findByLabelText("Actions for alice"));
-    await user.click(await screen.findByText("Edit user"));
-
-    expect(await screen.findByText("Cluster & namespace grants")).toBeInTheDocument();
-    expect(screen.queryByText("No per-namespace grants.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Grant role/i })).toBeInTheDocument();
-  });
-
-  it("removes a namespace grant", async () => {
-    const user = userEvent.setup();
-    const binding = {
-      roleName: "operator",
-      namespace: "gameplane-games",
-    };
-    bindings.mockResolvedValue([binding]);
-    removeBinding.mockResolvedValue(undefined);
-    renderPage();
-    await user.click(await screen.findByLabelText("Actions for alice"));
-    await user.click(await screen.findByText("Edit user"));
-
-    const removeBtn = await screen.findByLabelText(
-      /Remove operator in gameplane-games/,
-    );
-    await user.click(removeBtn);
-
-    await waitFor(() =>
-      expect(removeBinding).toHaveBeenCalledWith(2, "operator", "gameplane-games", "local"),
-    );
-  });
-
-  it("adds a namespace grant", async () => {
-    const user = userEvent.setup();
-    bindings.mockResolvedValue([]);
-    addBinding.mockResolvedValue({ roleName: "viewer", namespace: "custom-ns" });
-    renderPage();
-    await user.click(await screen.findByLabelText("Actions for alice"));
-    await user.click(await screen.findByText("Edit user"));
-
-    // The grant-role Select (aria-label "Grant role") defaults to
-    // "operator". Target it by name, not the Primary role Select: picking
-    // on that one would change alice's cluster-wide role instead of the
-    // per-namespace grant, and addBinding would never see roleName "viewer".
-    const grantSelect = await screen.findByRole("button", { name: /Grant role/i });
-    await user.click(grantSelect);
-    await user.click(await screen.findByRole("option", { name: "viewer" }));
-
-    const nsInput = await screen.findByPlaceholderText("namespace");
-    await user.type(nsInput, "custom-ns");
-
-    const addBtn = await screen.findByRole("button", { name: /Add/i });
-    await user.click(addBtn);
-
-    await waitFor(() =>
-      expect(addBinding).toHaveBeenCalledWith(
-        2,
-        expect.objectContaining({ roleName: "viewer", namespace: "custom-ns" }),
-      ),
-    );
-  });
-
-  it("disables add button when namespace is empty", async () => {
-    const user = userEvent.setup();
-    bindings.mockResolvedValue([]);
-    renderPage();
-    await user.click(await screen.findByLabelText("Actions for alice"));
-    await user.click(await screen.findByText("Edit user"));
-
-    const addBtn = await screen.findByRole("button", { name: /Add/i });
-    expect(addBtn).toBeDisabled();
-  });
-
-  it("displays error when adding binding fails", async () => {
-    const user = userEvent.setup();
-    bindings.mockResolvedValue([]);
-    addBinding.mockRejectedValue(new Error("Namespace not found"));
-    renderPage();
-    await user.click(await screen.findByLabelText("Actions for alice"));
-    await user.click(await screen.findByText("Edit user"));
-
-    const nsInput = await screen.findByPlaceholderText("namespace");
-    await user.type(nsInput, "invalid-ns");
-
-    const addBtn = screen.getByRole("button", { name: /Add/i });
-    await user.click(addBtn);
-
-    expect(await screen.findByText("Namespace not found")).toBeInTheDocument();
-  });
-});
-
-describe("Cluster grants", () => {
-  async function openGrantEditor() {
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByLabelText("Actions for alice"));
-    await user.click(await screen.findByText("Edit user"));
-    await screen.findByText("Cluster & namespace grants");
+    const picker=await screen.findByLabelText("Grant cluster");
+    expect(picker).toHaveValue("");
+    expect(within(picker).queryByRole("option",{name:/local/i})).not.toBeInTheDocument();
+    await user.selectOptions(picker,"remote-1");
     return user;
   }
-
-  async function selectRemote(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(await screen.findByRole("button", { name: /Grant cluster/ }));
-    await user.click(await screen.findByRole("option", { name: "Chicago 2 (remote-1)" }));
-  }
-
-  it("requires an explicit remote target and omits Local cluster on standalone panels", async () => {
-    server.use(http.get("/admin/installation", () => HttpResponse.json({ standalone: true, localCluster: false })));
-    const user = await openGrantEditor();
-    expect(screen.getByText(/primary role above manages panel access/)).toBeInTheDocument();
-    await user.type(screen.getByLabelText("Grant namespace"), "games");
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: /Grant cluster/ }));
-    expect(await screen.findByRole("option", { name: "Chicago 2 (remote-1)" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Local cluster" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: "Chicago 2 (remote-1)" }));
-    expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+  it("requires an explicit cluster, namespace and role before preview or confirmation",async()=>{
+    const {scope,role}=mockScope();
+    const preview=vi.fn(),save=vi.fn();
+    server.use(http.post("/users/2/bindings/preview",async({request})=>{preview(await request.json());return HttpResponse.json({scope,add:role,preview:"impact"});}),
+      http.post("/users/2/bindings",async({request})=>{save(await request.json());return HttpResponse.json({});}));
+    const user=await openEditor();
+    const namespace=await screen.findByLabelText("Namespace");
+    await user.clear(namespace);await user.type(namespace,"games");
+    await user.click(screen.getByRole("button",{name:"Open scope"}));
+    await user.click(await screen.findByRole("button",{name:"Assign role"}));
+    expect(screen.getByRole("button",{name:"Preview impact"})).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Role name"),"inventory");
+    await user.click(screen.getByRole("button",{name:"Preview impact"}));
+    expect(await screen.findByText(/registered \/ games-uid/)).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({cluster:"remote-1",namespace:"games",roleName:"inventory"}));
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button",{name:"Confirm change"}));
+    await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({preview:"impact",cluster:"remote-1",namespace:"games"})));
   });
-
-  it("grants module and template administration across a remote cluster", async () => {
-    rolesList.mockResolvedValue([...ROLE_DEFS, {
-      name: "module-admin", description: "Manage remote modules and templates.", builtin: false,
-      permissions: ["modules:read", "modules:manage", "templates:read", "templates:write"],
-    }]);
-    addBinding.mockResolvedValue({ roleName: "module-admin", namespace: "*", cluster: "remote-1" });
-    const user = await openGrantEditor();
-    await selectRemote(user);
-    await user.click(screen.getByRole("button", { name: /Grant role/ }));
-    await user.click(await screen.findByRole("option", { name: "module-admin" }));
-    const allNamespaces = screen.getByRole("button", { name: "All namespaces" });
-    await waitFor(() => expect(allNamespaces).toBeEnabled());
-    await user.click(allNamespaces);
-    await user.click(screen.getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(addBinding).toHaveBeenCalledWith(2, { roleName: "module-admin", namespace: "*", cluster: "remote-1" }));
+  it("revokes only the selected row's exact namespace after confirmation",async()=>{
+    const {scope,role}=mockScope(),del=vi.fn();
+    server.use(http.get("/scope-bindings",()=>HttpResponse.json([{cluster:"remote-1",namespace:"games",userId:2,username:"alice",roleName:"inventory",active:true}])),
+      http.post("/users/2/bindings/preview",()=>HttpResponse.json({scope,remove:role,preview:"revocation"})),
+      http.delete("/users/2/bindings/inventory/games",({request})=>{del(new URL(request.url).searchParams.get("cluster"));return new HttpResponse(null,{status:204});}));
+    const user=await openEditor();
+    await user.click(await screen.findByRole("button",{name:"Remove"}));
+    expect(del).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button",{name:"Preview impact"}));
+    await user.click(await screen.findByRole("button",{name:"Confirm change"}));
+    await waitFor(()=>expect(del).toHaveBeenCalledWith("remote-1"));
   });
-
-  it("grants a custom inventory role to all namespaces on the selected remote cluster", async () => {
-    rolesList.mockResolvedValue([...ROLE_DEFS, {
-      name: "cluster-reader", description: "Read one cluster's inventory.", builtin: false,
-      permissions: ["cluster:read"],
-    }]);
-    addBinding.mockResolvedValue({ roleName: "cluster-reader", namespace: "*", cluster: "remote-1" });
-    const user = await openGrantEditor();
-    await selectRemote(user);
-    await user.click(screen.getByRole("button", { name: /Grant role/ }));
-    await user.click(await screen.findByRole("option", { name: "cluster-reader" }));
-    const allNamespaces = screen.getByRole("button", { name: "All namespaces" });
-    await waitFor(() => expect(allNamespaces).toBeEnabled());
-    await user.click(allNamespaces);
-    await user.click(screen.getByRole("button", { name: "Add" }));
-
-    await waitFor(() => expect(addBinding).toHaveBeenCalledWith(2, {
-      roleName: "cluster-reader", namespace: "*", cluster: "remote-1",
-    }));
-    expect(rolesCreate).not.toHaveBeenCalled();
-  });
-
-  it("shows and revokes a remote cluster-wide grant without touching the local primary role", async () => {
-    rolesList.mockResolvedValue([...ROLE_DEFS, {
-      name: "cluster-reader", description: "Read inventory.", builtin: false, permissions: ["cluster:read"],
-    }]);
-    bindings.mockResolvedValue([
-      { roleName: "operator", namespace: "*", cluster: "local" },
-      { roleName: "cluster-reader", namespace: "*", cluster: "remote-1" },
-    ]);
-    removeBinding.mockResolvedValue(undefined);
-    const user = await openGrantEditor();
-    const primaryLabel = await screen.findByText("Primary role (managed above)");
-    const primaryRow = primaryLabel.closest("li");
-    expect(primaryRow).not.toBeNull();
-    expect(within(primaryRow as HTMLElement).queryByRole("button")).not.toBeInTheDocument();
-    const revoke = await screen.findByLabelText("Remove cluster-reader in * on remote-1");
-    const remoteRow = revoke.closest("li");
-    expect(remoteRow).not.toBeNull();
-    expect(within(remoteRow as HTMLElement).getByText("all namespaces")).toBeInTheDocument();
-    expect(within(remoteRow as HTMLElement).getByText("remote-1")).toBeInTheDocument();
-    await user.click(revoke);
-    await waitFor(() => expect(removeBinding).toHaveBeenCalledWith(2, "cluster-reader", "*", "remote-1"));
-  });
-
-  it("preserves legacy remote cluster-wide control-plane bindings", async () => {
-    bindings.mockResolvedValue([{ roleName: "admin", namespace: "*", cluster: "remote-1" }]);
-    await openGrantEditor();
-    expect(await screen.findByText("Managed outside this editor")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Remove admin in * on remote-1")).not.toBeInTheDocument();
-    expect(removeBinding).not.toHaveBeenCalled();
-  });
-
-  it("protects a legacy local primary binding and rejects local wildcard grants", async () => {
-    bindings.mockResolvedValue([{ roleName: "operator", namespace: "*" }]);
-    const user = await openGrantEditor();
-    expect(await screen.findByText("Primary role (managed above)")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Remove operator in * on local")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "All namespaces" })).toBeDisabled();
-    await user.type(screen.getByLabelText("Grant namespace"), "*");
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
-    expect(screen.getByText(/local primary role is managed above/)).toBeInTheDocument();
-    expect(addBinding).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { name: "admin", permissions: ["*"] },
-    { name: "inventory-auditor", permissions: ["cluster:read", "audit:read"] },
-  ])("rejects remote wildcard grants for the $name central administration role", async ({ name, permissions }) => {
-    rolesList.mockResolvedValue([
-      ...ROLE_DEFS.filter((role) => role.name !== name),
-      { name, description: "Central permissions.", builtin: false, permissions },
-    ]);
-    const user = await openGrantEditor();
-    await selectRemote(user);
-    await user.click(screen.getByRole("button", { name: /Grant role/ }));
-    await user.click(await screen.findByRole("option", { name: String(name) }));
-    expect(screen.getByRole("button", { name: "All namespaces" })).toBeDisabled();
-    await user.type(screen.getByLabelText("Grant namespace"), "*");
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
-    expect(screen.getByText(/Central administration permissions are not allowed/)).toBeInTheDocument();
-    expect(addBinding).not.toHaveBeenCalled();
+  it("shows a stale preview failure without saving an assignment",async()=>{
+    mockScope();const save=vi.fn();
+    server.use(http.post("/users/2/bindings/preview",()=>new HttpResponse("Scope changed",{status:409})),http.post("/users/2/bindings",()=>{save();return HttpResponse.json({})}));
+    const user=await openEditor();
+    await user.click(await screen.findByRole("button",{name:"Assign role"}));
+    await user.selectOptions(screen.getByLabelText("Role name"),"inventory");
+    await user.click(screen.getByRole("button",{name:"Preview impact"}));
+    await waitFor(()=>expect(screen.getAllByRole("alert").some(e=>e.textContent?.includes("Scope changed"))).toBe(true));
+    expect(save).not.toHaveBeenCalled();
   });
 });

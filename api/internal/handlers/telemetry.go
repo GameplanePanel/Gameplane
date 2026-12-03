@@ -15,6 +15,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 	"github.com/GameplanePanel/gameplane/telemetryschema"
 )
@@ -155,6 +156,12 @@ func (h *telemetryHandler) getTelemetry(w http.ResponseWriter, req *http.Request
 	if destSends(dest) {
 		resp.Destination.Host = nullString(dest.Host)
 	}
+	if !auth.UserFromContext(ctx).Can("config:read", false, "", "") {
+		// Section readers can inspect consent and delivery health. The full
+		// report includes fleet counts, install identity and game inventory.
+		writeJSON(w, resp)
+		return
+	}
 	if c.Extended {
 		resp.InstallID = nullString(st.InstallID)
 	}
@@ -232,7 +239,7 @@ type noticeResponse struct {
 // a destination is in effect, no admin has made a choice yet (consent_source
 // is "default"), and u has not dismissed it.
 func (h *telemetryHandler) pending(ctx context.Context, u *auth.User) (bool, error) {
-	if !u.Can("config:manage", false, "", "") {
+	if !rbac.SectionAllowed(u, "telemetry", "manage") {
 		return false, nil
 	}
 	if h.settings.Dest.Kind == telemetry.KindDisabled || h.settings.Dest.Kind == telemetry.KindNone {

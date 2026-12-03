@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"slices"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -17,27 +16,7 @@ func permittedCapture(ctx context.Context, nc *kube.NetworkCapture) bool {
 		return true
 	}
 	b, ok := access.ServerFrom(ctx)
-	if !ok || !slices.ContainsFunc(nc.OwnerReferences, func(r metav1.OwnerReference) bool {
-		return string(r.UID) == b.Server.Target.UID && r.Kind == "GameServer" && r.Name == b.Server.Target.Name && r.APIVersion == "gameplane.local/v1alpha1"
-	}) {
-		return false
-	}
-	switch {
-	case nc.Annotations[kube.NodeCaptureNamespaceAnnotation] != "" || slices.Contains(nc.Finalizers, "gameplane.local/node-capture-cleanup"):
-		return d.Node
-	case nc.Annotations["gameplane.local/capture-pod-uid"] != "":
-		return d.Server
-	}
-	// Before the controller chooses a backend trust only the admission pin.
-	// Historical captures with no verifiable backend require both duties.
-	switch nc.Annotations[kube.CaptureBackendAnnotation] {
-	case "node":
-		return d.Node
-	case "server":
-		return d.Server
-	default:
-		return d.Node && d.Server
-	}
+	return ok && d.Allows(b.Server.Target, nc)
 }
 
 func captureWorkloadBackend(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) (string, bool) {

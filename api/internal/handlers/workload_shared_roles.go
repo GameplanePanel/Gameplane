@@ -55,6 +55,9 @@ func sharedEditAllowed(req *http.Request, tx *sql.Tx, name string, update roleUp
 		return err
 	}
 	next := prior
+	if update.Selections != nil {
+		next.Selections = *update.Selections
+	}
 	if update.Permissions != nil {
 		next.Permissions = *update.Permissions
 	}

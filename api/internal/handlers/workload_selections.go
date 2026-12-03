@@ -167,25 +167,11 @@ func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstruct
 	}
 	u := auth.UserFromContext(req.Context())
 	cl := scope.RequestedCluster(req)
+	if _, present, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "storage", "dataSource"); present {
+		return errScopeDenied
+	}
 	if !rbac.InfrastructureAllowed(u, cl, ns, "servers:create", "servers:write") {
 		return errScopeDenied
-	}
-	name, _, _ := unstructured.NestedString(obj.Object, "spec", "templateRef", "name")
-	if name == "" {
-		return errors.New("a template is required")
-	}
-	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil || tmpl.GetDeletionTimestamp() != nil {
-		return errScopeDenied
-	}
-	if !u.Can("templates:read", true, cl, "") {
-		uids, err := selectedUIDs(req.Context(), rt, u, cl, ns, "templates:use")
-		if err != nil {
-			return err
-		}
-		if !uids[string(tmpl.GetUID())] {
-			return errScopeDenied
-		}
 	}
 	if !u.Can("servers:write", true, cl, ns) {
 		spec, _, _ := unstructured.NestedMap(obj.Object, "spec")
@@ -197,10 +183,65 @@ func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstruct
 			}
 		}
 		// Workload-owned metadata on a new server comes from the API/operator.
+		for _, group := range []struct {
+			section string
+			allowed []string
+		}{
+			{"templateRef", []string{"name"}},
+			{"storage", []string{"size"}},
+			{"resources", []string{"limits", "requests"}},
+		} {
+			fields, _, err := unstructured.NestedMap(obj.Object, "spec", group.section)
+			if err != nil {
+				return errScopeDenied
+			}
+			for name := range fields {
+				if !slices.Contains(group.allowed, name) {
+					return errScopeDenied
+				}
+			}
+		}
 		if len(obj.GetLabels()) != 0 || len(obj.GetAnnotations()) != 0 {
 			return errScopeDenied
 		}
 	}
+	return checkProvisionTemplate(req, k, ns, obj)
+}
+
+func checkProvisionTemplate(req *http.Request, k *kube.Client, ns string, obj *unstructured.Unstructured) error {
+	rt := access.RuntimeFrom(req.Context())
+	if rt == nil {
+		return nil
+	}
+	u := auth.UserFromContext(req.Context())
+	cl := scope.RequestedCluster(req)
+	if !rbac.InfrastructureAllowed(u, cl, ns, "servers:create", "servers:write") {
+		return errScopeDenied
+	}
+	name := strAt(obj, "spec", "templateRef", "name")
+	if name == "" {
+		return errors.New("a template is required")
+	}
+	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), name, metav1.GetOptions{})
+	if err != nil || tmpl.GetDeletionTimestamp() != nil {
+		return errScopeDenied
+	}
+	if u.Can("templates:read", true, cl, "") {
+		return nil
+	}
+	uids, err := selectedUIDs(req.Context(), rt, u, cl, ns, "templates:use")
+	if err != nil {
+		return err
+	}
+	if !uids[string(tmpl.GetUID())] {
+		return errScopeDenied
+	}
+	ann := obj.GetAnnotations()
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	ann["gameplane.local/provisioned-template-uid"] = string(tmpl.GetUID())
+	obj.SetAnnotations(ann)
 	return nil
 }
 
@@ -216,7 +257,7 @@ func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured 
 		fields []string
 	}{
 		{"versions", []string{"id", "displayName", "loader"}},
-		{"configSchema", []string{"key", "type", "label", "description", "required", "min", "max", "options", "placeholder"}},
+		{"configSchema", []string{"name", "displayName", "type", "description", "required", "enum", "min", "max", "placeholder", "applyOnRestart"}},
 	} {
 		entries, found, _ := unstructured.NestedSlice(obj.Object, "spec", group.key)
 		if !found {

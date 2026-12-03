@@ -192,7 +192,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 						out.Entries = append(out.Entries, row)
 					}
 				}
-				writeJSON(w, http.StatusOK, out)
+				writeJSON(w, out)
 				return
 			}
 			if path == "/status" {
@@ -220,7 +220,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 						names[i] = "Player"
 					}
 				}
-				writeJSON(w, http.StatusOK, names)
+				writeJSON(w, names)
 				return
 			}
 			var raw []rosterEntry
@@ -237,7 +237,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				row, _ := projectPlayer(ctx, b, e, can("players.identityDetails"), can("players.banDetails"), actions)
 				out = append(out, row)
 			}
-			writeJSON(w, http.StatusOK, out)
+			writeJSON(w, out)
 		}
 	})
 }
@@ -271,7 +271,7 @@ func (p *proxy) metricResponse(w http.ResponseWriter, req *http.Request, b acces
 			out = append(out, value)
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, out)
 }
 
 type moderationRequest struct {
@@ -317,7 +317,7 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 		http.Error(w, "moderation unavailable", gameErrorStatus(buf.status))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, body moderationRequest) (string, bool) {

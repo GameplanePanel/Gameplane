@@ -1,4 +1,5 @@
 import { api } from "@/lib/api";
+import type { Change } from "@/components/access/ServerMembers";
 
 export interface Selector {
   field?: string;
@@ -11,7 +12,7 @@ export interface Selector {
 export interface Grant {
   action: string;
   selectors?: Selector[];
-  templatePermission?: { template: string; id: string };
+  templatePermission?: { template: string; id: string; definition: string };
 }
 export interface ServerAction {
   id: string;
@@ -40,6 +41,9 @@ export interface RoleImpact {
   before: ServerRole | null;
   after: ServerRole | null;
   references: RoleReference[] | null;
+  targets: { cluster: string; namespace: string; server: string; uid: string; userId: number; decisions: Change[] }[];
+  future: boolean;
+  partial: boolean;
 }
 export type RoleOperation = "create" | "edit" | "retire" | "delete";
 export interface RoleChange {
@@ -48,17 +52,39 @@ export interface RoleChange {
   grants?: Grant[];
 }
 export const roleLibraryKey = ["access", "server-roles"] as const;
-export const permanentRoles = new Set(["viewer", "power-user", "operator", "administrator"]);
+export const permanentRoles = new Set([
+  "viewer",
+  "power-user",
+  "operator",
+  "administrator",
+]);
 export const serverRoles = {
-  list: () => api<{ roles: ServerRole[]; actions: ServerAction[] }>("/access/roles", {cluster:"local"}),
-  preview: (id: string, body: RoleChange) => api<{ impact: RoleImpact; preview: string }>(`/access/roles/${encodeURIComponent(id)}/preview`, {method:"POST", body, cluster:"local"}),
-  save: (id: string, body: RoleChange, preview: string) => api(`/access/roles/${encodeURIComponent(id)}`, {method:"PUT",body:{...body,preview}, cluster:"local"}),
+  list: () =>
+    api<{ roles: ServerRole[]; actions: ServerAction[] }>("/access/roles", {
+      cluster: "local",
+    }),
+  preview: (id: string, body: RoleChange) =>
+    api<{ impact: RoleImpact; preview: string }>(
+      `/access/roles/${encodeURIComponent(id)}/preview`,
+      { method: "POST", body, cluster: "local" },
+    ),
+  save: (id: string, body: RoleChange, preview: string) =>
+    api(`/access/roles/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: { ...body, preview },
+      cluster: "local",
+    }),
 };
 
 export function describeGrant(grant: Grant): string {
-  const selections = (grant.selectors ?? []).map(s => [
-    s.template, s.definition, s.field ?? s.actionId ?? s.path, s.mode,
-  ].filter(Boolean).join(" / "));
-  if (grant.templatePermission) selections.unshift(grant.templatePermission.template + " / " + grant.templatePermission.id);
+  const selections = (grant.selectors ?? []).map((s) =>
+    [s.template, s.definition, s.field ?? s.actionId ?? s.path, s.mode]
+      .filter(Boolean)
+      .join(" / "),
+  );
+  if (grant.templatePermission)
+    selections.unshift(
+      grant.templatePermission.template + " / " + grant.templatePermission.id,
+    );
   return [grant.action, ...selections].join(" · ");
 }

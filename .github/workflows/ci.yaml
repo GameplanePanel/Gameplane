@@ -1854,7 +1854,10 @@ jobs:
         env:
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
           GAMEPLANE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: go test -tags postgres -count=1 ./internal/db/... ./internal/controlplane/... ./cmd
+        run: |
+          go test -tags postgres -count=1 ./internal/db/... ./internal/controlplane/... ./cmd
+          go test -tags postgres -v -count=1 ./internal/db -run '^Test(SQLite|Postgres)AccessCutover$'
+          go test -tags postgres -v -count=1 ./internal/handlers -run '^TestPostgresAtomicInvitation$'
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on

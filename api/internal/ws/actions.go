@@ -148,7 +148,7 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 				http.Error(w, "command unavailable", gameErrorStatus(result.status))
 				return
 			}
-			writeJSON(w, http.StatusOK, actionRunResp{OK: true})
+			writeJSON(w, actionRunResp{OK: true})
 			return
 		}
 		p.httpProxy("/actions/run")(w, req)
@@ -311,11 +311,11 @@ func (p *proxy) runStdinAction(w http.ResponseWriter, req *http.Request, ns, nam
 			fmt.Errorf("write stdin to pod %s/%s: %w", ns, pod, err))
 		return
 	}
-	writeJSON(w, http.StatusOK, actionRunResp{OK: true})
+	writeJSON(w, actionRunResp{OK: true})
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+func writeJSON(w http.ResponseWriter, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(body)
 }

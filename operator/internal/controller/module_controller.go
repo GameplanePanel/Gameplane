@@ -110,6 +110,9 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if err != nil {
 		return r.markFailed(ctx, &mod, "SourceNotFound", err)
 	}
+	if uid := mod.Annotations["gameplane.local/approved-source-uid"]; uid != "" && string(src.UID) != uid {
+		return r.markFailed(ctx, &mod, "SourceIdentityChanged", fmt.Errorf("approved module source was replaced"))
+	}
 	entry := byCatalogName(src.Status.Modules, mod.Spec.Name)
 	if entry == nil {
 		return r.markPending(ctx, &mod, "WaitingForCatalog",

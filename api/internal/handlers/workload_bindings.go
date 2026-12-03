@@ -161,6 +161,17 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, err)
 		return
 	}
+	if body.Operation == "assign" {
+		proposed, err := readWorkloadRole(req.Context(), h.db.DB, body.RoleName)
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		if err := h.verifyFleetChoices(req.Context(), scopeID, proposed.Selections); err != nil {
+			workloadError(w, req, err)
+			return
+		}
+	}
 	verified, err := h.verifyCaller(req.Context(), actor.ID)
 	if err != nil {
 		workloadError(w, req, err)

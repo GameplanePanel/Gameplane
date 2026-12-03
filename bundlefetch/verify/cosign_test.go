@@ -7,11 +7,26 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 )
+
+func TestPublisherBoundaries(t *testing.T) {
+	failure := errors.New("provider unavailable")
+	if got, err := keyedPublisher(nil, failure); !errors.Is(err, failure) || got != "" {
+		t.Fatalf("failed key provider gave %q, %v", got, err)
+	}
+	if got, err := keyedPublisher(struct{}{}, nil); err == nil || got != "" {
+		t.Fatalf("unsupported key gave %q, %v", got, err)
+	}
+	id := keylessPublisher("issuer/a", "b")
+	if id == keylessPublisher("issuer/", "ab") || id == keylessPublisher("other", "b") || id != keylessPublisher("issuer/a", "b") {
+		t.Fatal("publisher identity failed to distinguish an issuer or subject")
+	}
+}
 
 func testPubPEM(t *testing.T) []byte {
 	t.Helper()

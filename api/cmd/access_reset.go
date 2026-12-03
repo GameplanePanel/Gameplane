@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/controlplane"
@@ -134,11 +135,23 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 }
 
 func loadResetInput(path string, target any) error {
-	f, err := os.Open(path)
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	f, err := dir.Open(filepath.Base(path))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return errors.New("expected a regular reset input file of at most 1 MiB")
+	}
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()
 	if err := d.Decode(target); err != nil {

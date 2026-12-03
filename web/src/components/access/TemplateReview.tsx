@@ -91,7 +91,7 @@ export function TemplateReview() {
           {intl.formatMessage({
             id: "web.access.cluster",
             defaultMessage: "Cluster",
-            description: "Registered workload cluster",
+            description: "Verified workload registration",
           })}
           <Input
             value={cluster}

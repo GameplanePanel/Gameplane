@@ -174,8 +174,9 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	runtime := access.RuntimeFrom(req.Context())
+	actor, cluster := auth.UserFromContext(req.Context()), scope.RequestedCluster(req)
 	can := func(key string) bool {
-		return runtime == nil || rbac.InfrastructureAllowed(auth.UserFromContext(req.Context()), scope.RequestedCluster(req), ns, key, "destinations:manage")
+		return runtime == nil || rbac.InfrastructureAllowed(actor, cluster, ns, key, "destinations:manage")
 	}
 	if (in.URL == "" || in.Password == "") && runtime == nil {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("url and password are required"))
@@ -230,10 +231,13 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 	}
 	if v, ok := existing.StringData["repo"]; ok {
 		current = v
+	} else if v, ok := existing.StringData["url"]; ok {
+		current = v
 	}
 	fields := map[string]string{}
 	if in.URL != "" && in.URL != current {
-		if !can("destinations:edit") || in.Password == "" || !can("destinations:replaceCredential") {
+		hasCredential := project(existing).HasPassword || current != redactRepoURL(current)
+		if !can("destinations:edit") || hasCredential && (in.Password == "" || !can("destinations:replaceCredential")) {
 			http.Error(w, "changing the repository requires permission to edit it and a replacement credential", http.StatusForbidden)
 			return
 		}
@@ -245,6 +249,10 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		fields["password"] = in.Password
+	}
+	if newCredential := in.URL != "" && in.URL != redactRepoURL(in.URL); newCredential && !can("destinations:replaceCredential") {
+		http.Error(w, "changing embedded repository credentials requires credential replacement permission", http.StatusForbidden)
+		return
 	}
 	if len(fields) == 0 {
 		if !can("destinations:edit") {
@@ -325,6 +333,9 @@ func project(s *corev1.Secret) destinationView {
 // (rest:https://user:pass@host/repo), so destinations:read holders never see it.
 // URLs without a userinfo password are returned unchanged.
 func redactRepoURL(repo string) string {
+	if end := strings.IndexAny(repo, "?#"); end >= 0 {
+		repo = repo[:end]
+	}
 	i := strings.Index(repo, "://")
 	if i < 0 {
 		return repo

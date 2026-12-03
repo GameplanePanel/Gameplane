@@ -104,7 +104,10 @@ func allowRoleGrant(w http.ResponseWriter, req *http.Request, q db.Reader, role 
 // permission. Callers may still change their own account; the self-demotion
 // guards apply there.
 func allowTargetChange(w http.ResponseWriter, req *http.Request, q db.Reader, targetID int64) bool {
-	u := auth.UserFromContext(req.Context())
+	return allowTargetChangeAs(w, req, q, targetID, auth.UserFromContext(req.Context()))
+}
+
+func allowTargetChangeAs(w http.ResponseWriter, req *http.Request, q db.Reader, targetID int64, u *auth.User) bool {
 	if isFullAdmin(u) || (u != nil && u.ID == targetID) {
 		return true
 	}

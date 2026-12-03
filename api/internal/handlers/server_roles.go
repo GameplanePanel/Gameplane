@@ -1,14 +1,17 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -79,6 +82,19 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 		if !decodeAccessRequest(w, r, &body) {
 			return
 		}
+		if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
+			return
+		}
+		var servers []access.Server
+		partial := false
+		if body.Operation == "edit" {
+			rt := access.RuntimeFrom(ctx)
+			if rt != nil {
+				servers, partial = policyInventory(ctx, rt, "")
+			} else {
+				partial = true
+			}
+		}
 		tx, err := h.store.BeginUserManagement(ctx)
 		if err != nil {
 			httperr.Write(w, r, err)
@@ -100,13 +116,18 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		token, err := policyDigest([]any{user.ID, revision, id, body.Operation, impact})
+		effective, err := roleDecisionImpact(ctx, tx, impact, servers, partial)
+		if err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		token, err := policyDigest([]any{user.ID, revision, id, body.Operation, effective})
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		if previewOnly {
-			writeJSON(w, map[string]any{"impact": impact, "preview": token})
+			writeJSON(w, map[string]any{"impact": effective, "preview": token})
 			return
 		}
 		if body.Preview != token {
@@ -130,8 +151,45 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 			httperr.Write(w, r, err)
 			return
 		}
-		writeJSON(w, impact)
+		writeJSON(w, effective)
 	}
+}
+
+type roleImpact struct {
+	db.ServerRoleImpact
+	Targets []policyTarget `json:"targets"`
+	Future  bool           `json:"future"`
+	Partial bool           `json:"partial"`
+}
+
+func roleDecisionImpact(ctx context.Context, q db.Reader, impact db.ServerRoleImpact, servers []access.Server, partial bool) (roleImpact, error) {
+	out := roleImpact{ServerRoleImpact: impact, Targets: []policyTarget{}, Partial: partial && len(impact.References) > 0}
+	var subjects []int64
+	for _, ref := range impact.References {
+		out.Future = out.Future || ref.ScopeRole != ""
+		if ref.UserID > 0 {
+			subjects = append(subjects, ref.UserID)
+		}
+	}
+	slices.Sort(subjects)
+	subjects = slices.Compact(subjects)
+	for _, server := range servers {
+		for _, id := range subjects {
+			before, err := access.LoadIn(ctx, q, id, server.Target)
+			if err != nil {
+				return out, err
+			}
+			after, err := access.PreviewRole(ctx, q, id, server.Target, impact.After)
+			if err != nil {
+				return out, err
+			}
+			target := policyDelta(ctx, server, id, before, after)
+			if len(target.Decisions) > 0 {
+				out.Targets = append(out.Targets, target)
+			}
+		}
+	}
+	return out, nil
 }
 
 func writeAccessError(w http.ResponseWriter, r *http.Request, err error) {

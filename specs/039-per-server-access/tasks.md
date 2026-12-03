@@ -33,6 +33,29 @@ The branch now includes the shared UID evaluator, direct and scoped grants, memb
 
 The SFTP daemon now carries the authorized server UID into file operations. Its companion branch passed both architectures, lint, image build and vulnerability checks. Integrated local and remote checks must exercise that candidate alongside the API. [SFTP PR #11](https://github.com/GameplanePanel/sftp/pull/11)
 
+### Release-criterion evidence
+
+The PostgreSQL service job passed at `0511b1d6e` with the cutover rehearsals and database parity tests. The catalog passed on both CPU architectures. The next database run prints each rehearsal separately and exercises the atomic invitation transaction on PostgreSQL. [PostgreSQL service job](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979810444) · [Catalog on amd64](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979811385) · [Catalog on arm64](https://github.com/GameplanePanel/Gameplane/actions/runs/47026084836/job/143979811269)
+
+| Criterion | Evidence being collected | Outstanding verification |
+| --- | --- | --- |
+| SC-01 | Alex HTTP fixture and deployed same-namespace journey | Complete the deployed and dashboard runs, including same names across clusters. |
+| SC-02 | Both SQL rehearsals exercise the old schema, offline inventory, reassignment, retry and actual backup restoration. | Verify returning-cluster review and the dashboard flow on the final head. |
+| SC-03 | Database and account fixtures cover the protected primary and last-admin transaction. | Verify OIDC demotion, recovery and stream revocation together. |
+| SC-04 | CI verified the four seed definitions and immutable target storage. | Verify scoped provisioning, mixed-field denial, and independent owner gates through production dispatch. |
+| SC-05 | The API and MCP use the same UID-bound server projections. | Verify dashboard, archive and active stream parity in CI. |
+| SC-06 | Direct and inherited assignments resolve live role definitions on each request. | Verify the role editor preview against both replicas, retirement and future inheritance. |
+| SC-07 | The invitation handler validates an explicit account choice and all selected servers in one transaction. | Verify dashboard blank choices and SQLite/PostgreSQL rollback. |
+| SC-08 | CI verified catalog size, seeds and the historical permission fixture. | Reconcile the reference-panel comparison against independent route-level allows and denials. |
+| SC-09 | Grant ceilings, per-UID Blocks and owner recovery have dedicated handlers. | Verify all three blocked owner mutations, sibling access and the stream deadline. |
+| SC-10 | Scoped fixtures exercise registration and namespace replacement, future coverage and independent sources. | Verify the full mixed-template journey and scope editor. |
+| SC-11 | Language-section projection, account protection, scope delegation and scoped audit have separate CI cases. | Verify help-desk credential mutations and counts through the production handlers. |
+| SC-12 | Provisioning, module, destination and capture handlers compare exact duties and views. | Verify source/placement identities and adjacent denials. |
+| SC-13 | The seed catalog passed. Recovery and game fixtures exercise typed effects. | Compare the real operations with previews for all four roles and overlapping grants. |
+| SC-14 | Template publication fixtures cover two installs, independent contributions and approval epochs. | Verify rollout and rollback, changed semantics, and approval through the protected panel endpoint. |
+| SC-15 | The paired image job checked out the reviewed SFTP daemon. Local and remote cases exercise selected paths and credential loss. | Verify both end-to-end jobs and the archive confirmation cases. |
+| SC-16 | CI fixtures cover SFTP credentials, generation-bound targets and security field selectors. | Verify remote endpoint/token separation and root-policy direction alongside the dry run. |
+
 - [ ] T008 In CI, verify release criteria across interfaces, databases and games. Check every catalog key with an allow and a denial, preview and API parity, existing and future servers, matching and unmatched templates, overlapping scopes, Blocks, stale counts, revocation, immutable scope replacement and preserved primary grants. Cover a custom role alone, a CS2-only role alone on a mixed namespace with current and future nonmatching games, a provisioning-only role with no server roles, and clearing the last inherited role while retaining infrastructure rights and independent direct access. Reject an empty direct server assignment. Record verified reference-panel workflows and gaps. [Verification matrix](plan.md#6--verify-the-new-model-before-cutover)
 - [ ] T009 Implement the primary panel admin’s read-only dry run for both retired grant sources. Report expected losses, independent surviving rights, missing required views, the primary-admin expansion, offline inventories and ambiguous identities. Test primary-role preservation and that the report executes no writes or workload actions on SQLite and PostgreSQL. [Beta reset](plan.md#7--reset-beta-access-and-review-assignments)
 - [ ] T010 Rehearse the maintenance window and installation-wide reset. Fence old readers and writers, back up recovery inputs, rerun the dry run and verify no old collaborator annotation or supplemental binding can confer access. Retire the collaborator API. Exercise offline/recreated targets, crash/retry after new grants, rollback and recovery. Publish the breaking upgrade and automation changes. [Maintenance window and recovery](plan.md#7--reset-beta-access-and-review-assignments)

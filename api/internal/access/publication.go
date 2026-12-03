@@ -41,7 +41,7 @@ type PublicationChange struct {
 // PreviewPublication uses the same evaluator and alternate in-memory policy
 // for every affected user. Existing approval-epoch suspensions still apply.
 func PreviewPublication(ctx context.Context, q db.Reader, subject int64, target Target, p Publication) (Snapshot, error) {
-	return loadWithDirect(ctx, q, subject, target, nil, &p)
+	return loadPolicy(ctx, q, subject, target, policyChange{publication: &p})
 }
 
 func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publication) error {

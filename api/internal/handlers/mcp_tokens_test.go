@@ -50,11 +50,16 @@ func newMCPTokenEnv(t *testing.T) mcpTokenEnv {
 
 // mcpTokenRouter serves the token routes as user uid. tokenAuthed marks the
 // request as authenticated by an MCP token, which the routes must refuse.
-func mcpTokenRouter(sessions *auth.SessionStore, uid int64, tokenAuthed bool) http.Handler {
+func mcpTokenRouter(env mcpTokenEnv, uid int64, tokenAuthed bool) http.Handler {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			ctx := auth.WithUser(req.Context(), &auth.User{ID: uid, Username: "caller", Role: "admin"})
+			perms, err := auth.LoadPrimaryPerms(req.Context(), env.store.DB, uid)
+			if err != nil {
+				http.Error(w, "fixture unavailable", 500)
+				return
+			}
+			ctx := auth.WithUser(req.Context(), &auth.User{ID: uid, Username: "caller", Perms: perms})
 			if tokenAuthed {
 				ctx = auth.WithMCPToken(ctx, 77)
 			}
@@ -62,7 +67,7 @@ func mcpTokenRouter(sessions *auth.SessionStore, uid int64, tokenAuthed bool) ht
 		})
 	})
 	r.Route("/users", func(r chi.Router) {
-		mountMCPTokenRoutes(r, sessions)
+		mountMCPTokenRoutes(r, env.sessions, env.store)
 	})
 	return r
 }
@@ -128,7 +133,7 @@ func mcpTokenCreate(t *testing.T, h http.Handler, name string, days int) mcpCrea
 
 func TestMCPTokens_CreateListRevokeSelf(t *testing.T) {
 	env := newMCPTokenEnv(t)
-	h := mcpTokenRouter(env.sessions, env.alice, false)
+	h := mcpTokenRouter(env, env.alice, false)
 
 	created := mcpTokenCreate(t, h, "laptop", 30)
 	if !strings.HasPrefix(created.Token, auth.MCPTokenPrefix) || len(created.Token) != len(auth.MCPTokenPrefix)+43 {
@@ -177,10 +182,11 @@ func TestMCPTokens_CreateListRevokeSelf(t *testing.T) {
 
 func TestMCPTokens_AdminListAndRevokeByUserID(t *testing.T) {
 	env := newMCPTokenEnv(t)
-	bobSelf := mcpTokenRouter(env.sessions, env.bob, false)
+	bobSelf := mcpTokenRouter(env, env.bob, false)
 	bobTok := mcpTokenCreate(t, bobSelf, "bob-laptop", 90)
 
-	admin := mcpTokenRouter(env.sessions, env.alice, false)
+	pgBind(t, env.store, env.alice, "admin")
+	admin := mcpTokenRouter(env, env.alice, false)
 	list := mcpTokenDo(t, admin, http.MethodGet, fmt.Sprintf("/users/%d/mcp-tokens", env.bob), nil)
 	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"bob-laptop"`) {
 		t.Fatalf("admin list for bob: code=%d body=%s", list.Code, list.Body.String())
@@ -218,7 +224,7 @@ func TestMCPTokens_ErrorIDs(t *testing.T) {
 		id     string
 	}
 	env := newMCPTokenEnv(t)
-	h := mcpTokenRouter(env.sessions, env.alice, false)
+	h := mcpTokenRouter(env, env.alice, false)
 	mcpTokenCreate(t, h, "dup", 30)
 
 	cases := []errCase{
@@ -249,7 +255,7 @@ func TestMCPTokens_ErrorIDs(t *testing.T) {
 
 	t.Run("limit reached", func(t *testing.T) {
 		limitEnv := newMCPTokenEnv(t)
-		lh := mcpTokenRouter(limitEnv.sessions, limitEnv.alice, false)
+		lh := mcpTokenRouter(limitEnv, limitEnv.alice, false)
 		for i := range 10 {
 			mcpTokenCreate(t, lh, fmt.Sprintf("t%d", i), 7)
 		}
@@ -263,7 +269,7 @@ func TestMCPTokens_ErrorIDs(t *testing.T) {
 
 func TestMCPTokens_RefusesTokenCaller(t *testing.T) {
 	env := newMCPTokenEnv(t)
-	h := mcpTokenRouter(env.sessions, env.alice, true)
+	h := mcpTokenRouter(env, env.alice, true)
 
 	requests := []struct {
 		method, path string

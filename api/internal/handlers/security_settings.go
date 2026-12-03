@@ -16,9 +16,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -160,15 +162,14 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
-// decodeAllowRootOverrides reads {"allowRootOverrides": bool}. Other members
-// are ignored. A missing or non-boolean value is an error.
+// decodeAllowRootOverrides accepts exactly the requested policy switch.
 func decodeAllowRootOverrides(body []byte) (bool, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return false, fmt.Errorf("body must be a JSON object: %w", err)
 	}
 	v, ok := raw[securitySettingsKey].(bool)
-	if !ok {
+	if !ok || len(raw) != 1 {
 		return false, errors.New("allowRootOverrides must be true or false")
 	}
 	return v, nil
@@ -210,6 +211,10 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 	want, err := decodeAllowRootOverrides(body)
 	if err != nil {
 		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
+		return
+	}
+	if !rbac.CanChangeRootPolicy(auth.UserFromContext(req.Context()), cl, want) {
+		accountDenied(w, req)
 		return
 	}
 

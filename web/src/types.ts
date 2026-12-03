@@ -1424,6 +1424,7 @@ export interface DNSZone {
 
 // A named set of catalog permissions.
 export interface Role {
+  selections?: Record<string,string[]>;
   name: string;
   description: string;
   builtin: boolean;
@@ -1540,7 +1541,9 @@ export interface PlayerCapabilities {
 }
 
 export interface PlayerEntry {
-  steamId: string;
+  steamId?: string;
+  name?: string;
+  targets?: Record<string,string>;
   faction?: string;
   displayName?: string;
 }
@@ -1564,6 +1567,7 @@ export interface ServerOperator {
 
 export interface BannedPlayer {
   name: string;
+  targets?: Record<string,string>;
   reason?: string;
   source?: string;
 }

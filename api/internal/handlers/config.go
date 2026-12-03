@@ -20,6 +20,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 	"github.com/GameplanePanel/gameplane/netguard"
@@ -79,6 +80,7 @@ type configHandler struct {
 }
 
 func (h *configHandler) getAll(w http.ResponseWriter, req *http.Request) {
+	u := auth.UserFromContext(req.Context())
 	rows, err := h.db.DB.QueryContext(req.Context(),
 		`SELECT key, value FROM config`)
 	if err != nil {
@@ -97,16 +99,25 @@ func (h *configHandler) getAll(w http.ResponseWriter, req *http.Request) {
 		// Skip rows for sections we no longer recognize; the table
 		// allows arbitrary keys at the schema level but the API
 		// surface only ever exposes the validated set.
-		if _, ok := h.validators[key]; !ok {
+		if _, ok := h.validators[key]; !ok || !rbac.SectionAllowed(u, key, "read") {
 			continue
 		}
-		out[key] = json.RawMessage(value)
+		projected, err := sectionProjection(u, key, json.RawMessage(value))
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		out[key] = projected
+	}
+	if err := rows.Err(); err != nil {
+		httperr.Write(w, req, err)
+		return
 	}
 
 	// Add installTimeSettings: a read-only snapshot of install-time configuration.
 	// Present if gameDataStorageClass is set or helmPolicy is configured.
 	installSettings := h.buildInstallTimeSettings()
-	if installSettings != nil {
+	if installSettings != nil && u.Can("config:read", false, "", "") {
 		out["installTimeSettings"] = installSettings
 	}
 
@@ -120,6 +131,11 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.config.unknown_section", nil))
 		return
 	}
+	u := auth.UserFromContext(req.Context())
+	if !rbac.SectionAllowed(u, section, "manage") {
+		accountDenied(w, req)
+		return
+	}
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		httperr.WriteMessage(w, req, messages.New("server.config.read_body", nil))
@@ -127,6 +143,32 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 	if len(body) == 0 {
 		httperr.WriteMessage(w, req, messages.New("server.empty_body", nil))
+		return
+	}
+	if section == "notifications" || section == "modRegistries" {
+		canon, err := h.saveCredentialSection(req.Context(), u, section, body)
+		var m *httperr.Message
+		switch {
+		case errors.Is(err, errSectionCredential):
+			accountDenied(w, req)
+		case errors.As(err, &m):
+			httperr.WriteMessage(w, req, m)
+		case errors.Is(err, errInvalidSection):
+			httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
+		case err != nil:
+			httperr.Write(w, req, err)
+		default:
+			value, err := sectionProjection(u, section, canon)
+			if err != nil {
+				httperr.Write(w, req, err)
+				return
+			}
+			writeJSON(w, map[string]any{"section": section, "value": value})
+		}
+		return
+	}
+	if err := checkSectionShape(section, body); err != nil {
+		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 		return
 	}
 	canon, err := validate(body)

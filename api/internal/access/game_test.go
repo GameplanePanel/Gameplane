@@ -1,8 +1,9 @@
 package access
 
 import (
-	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"testing"
+
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 func TestNamedActionChecksExactReviewedEffectAndPostBlockViews(t *testing.T) {

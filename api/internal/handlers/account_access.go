@@ -47,8 +47,7 @@ func primaryActor(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*auth.U
 	return &actor, true
 }
 
-func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reader, role string) bool {
-	actor := auth.UserFromContext(req.Context())
+func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reader, role string, actor *auth.User) bool {
 	if actor.IsPrimaryAdmin() {
 		return true
 	}

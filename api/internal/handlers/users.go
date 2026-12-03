@@ -52,7 +52,7 @@ func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clus
 		r.Post("/{id}/bindings/preview", h.previewBinding)
 		r.Delete("/{id}/bindings/{role}/{namespace}", h.deleteBinding)
 		// Personal MCP tokens: /me/* for the caller, /{id}/* for admins.
-		mountMCPTokenRoutes(r, sessions)
+		mountMCPTokenRoutes(r, sessions, store)
 		// Personal SFTP credentials (spec 040): /me/sftp/* for the caller only.
 		mountSFTPRoutes(r, sessions, store)
 	})
@@ -195,7 +195,6 @@ func authorizeManualAccount(w http.ResponseWriter, req *http.Request, tx *sql.Tx
 	if !allowed {
 		return false
 	}
-	req = req.WithContext(auth.WithUser(req.Context(), actor))
 	duty := "users:invite"
 	if body.Password != "" {
 		duty = "users:create"
@@ -215,7 +214,7 @@ func authorizeManualAccount(w http.ResponseWriter, req *http.Request, tx *sql.Tx
 		httperr.WriteMessage(w, req, messages.New("server.users.invalid_role", nil))
 		return false
 	}
-	if !panelRoleWithinCeiling(w, req, tx, body.Role) {
+	if !panelRoleWithinCeiling(w, req, tx, body.Role, actor) {
 		return false
 	}
 	return true
@@ -716,12 +715,14 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 	roles := db.Roles{Reader: tx}
 	// Authorize role changes under the same writer lock as the update.
+	actor := auth.UserFromContext(req.Context())
 	if body.Role != nil || body.RoleSource != nil {
-		actor, ok := primaryActor(w, req, tx)
+		var ok bool
+		actor, ok = primaryActor(w, req, tx)
 		if !ok {
 			return
 		}
-		req = req.WithContext(auth.WithUser(req.Context(), actor))
+
 		if !panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read") || !panelCan(actor, "users:profile:read", "users:read") {
 			accountDenied(w, req)
 			return
@@ -740,7 +741,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, err)
 			return
 		}
-		if !panelRoleWithinCeiling(w, req, tx, oldRole) {
+		if !panelRoleWithinCeiling(w, req, tx, oldRole, actor) {
 			return
 		}
 	} else if !panelCan(auth.UserFromContext(req.Context()), "users:manage") {
@@ -756,10 +757,10 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if !allowTargetChange(w, req, tx, id) {
+	if !allowTargetChangeAs(w, req, tx, id, actor) {
 		return
 	}
-	if body.Role != nil && !panelRoleWithinCeiling(w, req, tx, *body.Role) {
+	if body.Role != nil && !panelRoleWithinCeiling(w, req, tx, *body.Role, actor) {
 		return
 	}
 	caller := auth.UserFromContext(req.Context())
@@ -915,7 +916,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.users.password_too_short", nil))
 		return
 	}
-	if !allowTargetChange(w, req, h.db.DB, id) {
+	if refuseTokenCaller(w, req) {
 		return
 	}
 	hash, err := auth.HashPassword(req.Context(), body.Password)
@@ -936,7 +937,29 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	if !allowTargetChange(w, req, tx, id) {
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:manage", "users:resetPassword") || !panelCan(actor, "users:read", "users:profile:read") {
+		accountDenied(w, req)
+		return
+	}
+	if !allowTargetChangeAs(w, req, tx, id, actor) {
+		return
+	}
+	var local int
+	err = tx.QueryRowContext(req.Context(), "SELECT CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END FROM users WHERE id=?", id).Scan(&local)
+	if errors.Is(err, sql.ErrNoRows) {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if local == 0 {
+		accountDenied(w, req)
 		return
 	}
 	res, err := tx.ExecContext(req.Context(),

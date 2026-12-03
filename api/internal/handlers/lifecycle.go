@@ -243,6 +243,10 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
 		// never grants host-level diagnostic privileges to the new server.
 		unstructured.RemoveNestedField(clone.Object, "spec", "capture", "nodeDiagnostic")
 		stampOwner(clone, req)
+		if err := checkProvisionTemplate(req, k, ns, clone); err != nil {
+			workloadError(w, req, err)
+			return
+		}
 		configRules := newConfigRuleCache(k)
 		if err := configRules.validateCloneConfig(req.Context(), src, clone); err != nil {
 			httperr.WriteCode(w, req, http.StatusConflict, err)

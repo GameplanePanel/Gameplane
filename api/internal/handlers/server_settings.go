@@ -188,7 +188,13 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 	if rq.Action == "settings.networking.edit" && rq.Selector.Field == "tunnel.frp.remotePorts" {
 		return mappingDecision(r, b, rq, value)
 	}
-	gates := b.Server.Gates(r.Context())
+	ctx := r.Context()
+	security := false
+	if rq.Action == "settings.security.edit" {
+		fields, err := selectedUIDs(ctx, access.RuntimeFrom(ctx), auth.UserFromContext(ctx), b.Server.Target.Cluster, b.Server.Target.Namespace, "servers:security")
+		security = err == nil && fields[rq.Selector.Field]
+	}
+	gates := b.Server.Gates(ctx)
 	base := gates.Resolve
 	gates.Resolve = func(check access.Request, a sa.Action) ([]access.Request, bool) {
 		if check != rq {
@@ -196,8 +202,7 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		}
 		switch rq.Action {
 		case "settings.security.edit":
-			fields, err := selectedUIDs(r.Context(), access.RuntimeFrom(r.Context()), auth.UserFromContext(r.Context()), b.Server.Target.Cluster, b.Server.Target.Namespace, "servers:security")
-			return nil, err == nil && fields[rq.Selector.Field]
+			return nil, security
 		case "settings.resources.edit", "settings.version.edit", "settings.placement.edit":
 			return nil, true
 		case "settings.networking.edit":

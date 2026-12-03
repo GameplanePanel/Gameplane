@@ -297,7 +297,7 @@ func TestRemoteBindings_ConcurrentRoleChangesCannotEscalate(t *testing.T) {
 					if action == "delete-recreate" {
 						want = http.StatusConflict
 					}
-					if change.Code != want && !(action == "widen" && change.Code == http.StatusForbidden) {
+					if change.Code != want && (action != "widen" || change.Code != http.StatusForbidden) {
 						t.Fatalf("grant succeeded alongside unsafe change: grant=%d change=%d", grant.Code, change.Code)
 					}
 				} else if grant.Code != http.StatusBadRequest && grant.Code != http.StatusConflict && grant.Code != http.StatusNotFound {

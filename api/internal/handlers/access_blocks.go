@@ -271,10 +271,14 @@ func blockInventory(ctx context.Context, rt *access.Runtime, b *access.BlockRule
 	}
 	items, err := rt.Registry.ListServers(ctx, b.Cluster, b.Namespace)
 	if err != nil {
-		return nil, true, nil
+		// The scope identity was verified above. An offline workload leaves
+		// the preview explicitly partial and cannot contribute target counts.
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
 	}
 	out := []access.Server{}
-	partial := false
+	partial := err != nil
 	for i := range items {
 		s, err := rt.Inspect(ctx, b.Cluster, b.Namespace, &items[i])
 		if err != nil {

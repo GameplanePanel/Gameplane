@@ -523,6 +523,10 @@
     "defaultMessage": "The module source configuration is invalid.",
     "description": "Module condition for a broken source setup."
   },
+  "condition.pulling.sourceidentitychanged": {
+    "defaultMessage": "The approved module source was replaced.",
+    "description": "Module installation stops when the source registration UID changes."
+  },
   "condition.pulling.sourcenotfound": {
     "defaultMessage": "The module source was not found.",
     "description": "Module condition when the named ModuleSource does not exist."
@@ -647,6 +651,10 @@
     "defaultMessage": "The module source configuration is invalid.",
     "description": "Module condition for a broken source setup."
   },
+  "condition.ready.sourceidentitychanged": {
+    "defaultMessage": "The approved module source was replaced.",
+    "description": "Module installation stops when the source registration UID changes."
+  },
   "condition.ready.sourcenotfound": {
     "defaultMessage": "The module source was not found.",
     "description": "Module condition when the named ModuleSource does not exist."
@@ -726,6 +734,10 @@
   "condition.schedulevalid.cronvalid": {
     "defaultMessage": "The schedule is a valid cron expression.",
     "description": "ScheduleValid condition for a good schedule."
+  },
+  "condition.schedulevalid.targetreplaced": {
+    "defaultMessage": "The server authorized for this schedule is no longer present.",
+    "description": "A schedule cannot target another server created under the same name."
   },
   "condition.sidecarstopfailed.sidecar_stop_failed": {
     "defaultMessage": "Stopping the capture sidecar failed.",
@@ -1578,6 +1590,326 @@
   "server.ws.invalid_server_name": {
     "defaultMessage": "invalid server name",
     "description": "API error from the console and log WebSocket routes (attach.go:handle, podlogs.go:handle)."
+  },
+  "web.access.account_id": {
+    "defaultMessage": "Account ID",
+    "description": "Exact account number for the selected person"
+  },
+  "web.access.action": {
+    "defaultMessage": "Action",
+    "description": "One explicitly selected server action"
+  },
+  "web.access.actions": {
+    "defaultMessage": "Server actions",
+    "description": "Selectable action grants on a server"
+  },
+  "web.access.add": {
+    "defaultMessage": "Add",
+    "description": "Add a selected permission or assignment"
+  },
+  "web.access.add_selector": {
+    "defaultMessage": "Add selector",
+    "description": "Add another field, path or game action to this grant"
+  },
+  "web.access.add_server": {
+    "defaultMessage": "Add server access",
+    "description": "Add optional direct server grants to the invitation"
+  },
+  "web.access.after": {
+    "defaultMessage": "After",
+    "description": "Proposed grants in an access impact preview"
+  },
+  "web.access.assign_role": {
+    "defaultMessage": "Assign role",
+    "description": "Start assigning a workload role to an explicit person"
+  },
+  "web.access.assigned_servers_only": {
+    "defaultMessage": "Assigned servers only",
+    "description": "Explicit choice giving an account zero panel permissions"
+  },
+  "web.access.assignments": {
+    "defaultMessage": "Assignments",
+    "description": "Links between accounts and scoped role definitions"
+  },
+  "web.access.back_people": {
+    "defaultMessage": "Back to users",
+    "description": "Return to the account directory"
+  },
+  "web.access.before": {
+    "defaultMessage": "Before",
+    "description": "Current grants in an access impact preview"
+  },
+  "web.access.block_policy": {
+    "defaultMessage": "Block policy",
+    "description": "Editor for a protected Block on one server or namespace"
+  },
+  "web.access.blocks": {
+    "defaultMessage": "Blocks",
+    "description": "Protected exceptions that deny specific server effects"
+  },
+  "web.access.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Close an access editor"
+  },
+  "web.access.choose_access": {
+    "defaultMessage": "Choose access",
+    "description": "Placeholder before selecting a person's access"
+  },
+  "web.access.choose_server": {
+    "defaultMessage": "Choose a server",
+    "description": "Blank option before selecting the exact server for a direct grant"
+  },
+  "web.access.cluster": {
+    "defaultMessage": "Cluster",
+    "description": "Registered workload cluster"
+  },
+  "web.access.cluster_wide": {
+    "defaultMessage": "Whole cluster",
+    "description": "Scope covering all managed namespaces on one cluster"
+  },
+  "web.access.command": {
+    "defaultMessage": "Game action ID",
+    "description": "Exact identifier of a trusted game action"
+  },
+  "web.access.confirm": {
+    "defaultMessage": "Confirm change",
+    "description": "Apply the exact previewed access change"
+  },
+  "web.access.create_block": {
+    "defaultMessage": "Create Block",
+    "description": "Open the protected Block editor"
+  },
+  "web.access.custom": {
+    "defaultMessage": "Custom permissions",
+    "description": "Assign individual server actions"
+  },
+  "web.access.definition": {
+    "defaultMessage": "Definition",
+    "description": "Effective template definition qualifying a selector"
+  },
+  "web.access.delete": {
+    "defaultMessage": "Delete",
+    "description": "Delete an unused role"
+  },
+  "web.access.denied": {
+    "defaultMessage": "Access details are unavailable.",
+    "description": "Projected access view is unavailable to this caller"
+  },
+  "web.access.description": {
+    "defaultMessage": "Description",
+    "description": "Description of a role's intended duties"
+  },
+  "web.access.duties": {
+    "defaultMessage": "Infrastructure permissions",
+    "description": "Fleet duties within a workload scope"
+  },
+  "web.access.edit": {
+    "defaultMessage": "Edit",
+    "description": "Edit the selected role or assignment"
+  },
+  "web.access.exact": {
+    "defaultMessage": "Exact path",
+    "description": "Limit access to the selected path"
+  },
+  "web.access.field": {
+    "defaultMessage": "Field",
+    "description": "An explicit field selector"
+  },
+  "web.access.filter": {
+    "defaultMessage": "Find an action",
+    "description": "Search action identifiers in the permission picker"
+  },
+  "web.access.future": {
+    "defaultMessage": "A scope assignment also covers matching future servers. Current fleet coverage may be incomplete.",
+    "description": "Explain scope references with incomplete live inventory"
+  },
+  "web.access.inherited": {
+    "defaultMessage": "Inherited access",
+    "description": "Permissions supplied by panel and workload scope roles"
+  },
+  "web.access.inherited_roles": {
+    "defaultMessage": "Inherited server roles",
+    "description": "Named roles inherited on matching servers"
+  },
+  "web.access.invite": {
+    "defaultMessage": "Invite member",
+    "description": "Start an explicit direct server assignment"
+  },
+  "web.access.keep_removed": {
+    "defaultMessage": "Keep access removed",
+    "description": "Preview acknowledging this legacy access without adding a grant"
+  },
+  "web.access.library": {
+    "defaultMessage": "Server role library",
+    "description": "Primary administrator's library of reusable server roles"
+  },
+  "web.access.library_note": {
+    "defaultMessage": "Changes apply to existing assignments. Preview a role before saving.",
+    "description": "Server role library introduction"
+  },
+  "web.access.list": {
+    "defaultMessage": "Direct memberships",
+    "description": "Individual assignments bound to the current server"
+  },
+  "web.access.loading": {
+    "defaultMessage": "Loading access…",
+    "description": "Loading authenticated access information"
+  },
+  "web.access.named": {
+    "defaultMessage": "Named roles",
+    "description": "Choose reusable server roles for a member"
+  },
+  "web.access.namespace": {
+    "defaultMessage": "Namespace",
+    "description": "Managed namespace for a workload scope"
+  },
+  "web.access.new_role": {
+    "defaultMessage": "Create role",
+    "description": "Start creating a reusable role"
+  },
+  "web.access.no_grants_added": {
+    "defaultMessage": "No grants will be added.",
+    "description": "Explicit consequence of resolving a review by keeping access removed"
+  },
+  "web.access.none": {
+    "defaultMessage": "None",
+    "description": "Empty access assignment or grant list"
+  },
+  "web.access.open_proposal": {
+    "defaultMessage": "Open proposal",
+    "description": "Read the candidate's current and published definitions"
+  },
+  "web.access.open_scope": {
+    "defaultMessage": "Open scope",
+    "description": "Load the selected cluster or namespace access details"
+  },
+  "web.access.owner": {
+    "defaultMessage": "Owner",
+    "description": "Owner of this verified server"
+  },
+  "web.access.panel_access": {
+    "defaultMessage": "Panel access",
+    "description": "Access supplied by a person's primary panel role"
+  },
+  "web.access.partial_inventory": {
+    "defaultMessage": "Some workload scopes are unavailable.",
+    "description": "The impact preview includes an unknown or offline scope"
+  },
+  "web.access.path": {
+    "defaultMessage": "Path",
+    "description": "Path relative to server data"
+  },
+  "web.access.path_mode": {
+    "defaultMessage": "Path scope",
+    "description": "Choose exact path or subtree"
+  },
+  "web.access.person": {
+    "defaultMessage": "Access",
+    "description": "View a person's three layers of access"
+  },
+  "web.access.prerequisites": {
+    "defaultMessage": "Required views",
+    "description": "Views that an action requires"
+  },
+  "web.access.preview": {
+    "defaultMessage": "Preview impact",
+    "description": "Request the server's current before and after access projection"
+  },
+  "web.access.rebind": {
+    "defaultMessage": "Rebind",
+    "description": "Review and bind a stale assignment to a new workload identity"
+  },
+  "web.access.references": {
+    "defaultMessage": "Affected assignments",
+    "description": "Current direct or scoped references to this live role"
+  },
+  "web.access.remove": {
+    "defaultMessage": "Remove",
+    "description": "Remove the selected access entry"
+  },
+  "web.access.reset_counts": {
+    "defaultMessage": "{people} people · {servers} server assignments · {scopes} scope assignments · {unknown} unknown",
+    "description": "Outstanding reset inventory counts"
+  },
+  "web.access.reset_review": {
+    "defaultMessage": "Review access removed during the upgrade",
+    "description": "Breaking access reset review banner for primary administrators"
+  },
+  "web.access.retains_owner": {
+    "defaultMessage": "Ownership is retained.",
+    "description": "Independent ownership survives a reset of a supplemental assignment"
+  },
+  "web.access.retire": {
+    "defaultMessage": "Retire",
+    "description": "Prevent new assignments of a custom role"
+  },
+  "web.access.retired": {
+    "defaultMessage": "Retired",
+    "description": "Role is unavailable for new assignments"
+  },
+  "web.access.review_assignments": {
+    "defaultMessage": "Review assignments",
+    "description": "Expand or collapse the outstanding access decisions"
+  },
+  "web.access.review_target": {
+    "defaultMessage": "Review target",
+    "description": "Open the exact subject and workload of a removed assignment"
+  },
+  "web.access.role_id": {
+    "defaultMessage": "Role ID",
+    "description": "Permanent identifier for a role"
+  },
+  "web.access.role_name": {
+    "defaultMessage": "Role name",
+    "description": "Display name for a role"
+  },
+  "web.access.role_permissions": {
+    "defaultMessage": "Roles & permissions",
+    "description": "Cluster access administration tab"
+  },
+  "web.access.running_server": {
+    "defaultMessage": "Running server (optional)",
+    "description": "Select the server’s effective template revision"
+  },
+  "web.access.scope_roles": {
+    "defaultMessage": "Role definitions",
+    "description": "Definitions available for a workload scope"
+  },
+  "web.access.scopes": {
+    "defaultMessage": "Cluster / namespace access",
+    "description": "Workload scope assignments for a person"
+  },
+  "web.access.server_optional": {
+    "defaultMessage": "Server (leave blank for the whole namespace)",
+    "description": "Target for a protected namespace or exact-server Block"
+  },
+  "web.access.servers": {
+    "defaultMessage": "Server access",
+    "description": "Exact per-server assignments for a person"
+  },
+  "web.access.subtree": {
+    "defaultMessage": "Subtree",
+    "description": "Access includes descendants of the selected path"
+  },
+  "web.access.template": {
+    "defaultMessage": "Template identity",
+    "description": "Trusted template identifier qualifying a selector"
+  },
+  "web.access.template_review": {
+    "defaultMessage": "GameTemplate permission proposals",
+    "description": "Review permissions and role proposals from installed templates"
+  },
+  "web.access.uid_changed": {
+    "defaultMessage": "This server identity has changed. Refresh the assignment before continuing.",
+    "description": "A saved server access link references a different UID"
+  },
+  "web.access.unknown_inventory": {
+    "defaultMessage": "Inventory unavailable. Coverage is unknown.",
+    "description": "Unavailable cluster inventory in an access review"
+  },
+  "web.access.username": {
+    "defaultMessage": "Exact username",
+    "description": "Enter the exact identifier of an account"
   },
   "web.admin_settings.language.default_hint": {
     "defaultMessage": "Used when someone has not chosen a language and none of their browser's languages are available. Notification sinks set to Instance default use it too.",
@@ -6282,10 +6614,6 @@
   "web.components.ui.admin.invite_user_dialog.password_must_be_at_least_characters": {
     "defaultMessage": "Password must be at least {min} characters",
     "description": "Invite user dialog: validation error when the initial password is shorter than the minimum; {min} is the minimum password length"
-  },
-  "web.components.ui.admin.invite_user_dialog.role": {
-    "defaultMessage": "Role",
-    "description": "Invite user dialog: label above the role dropdown, shown only when roles are available"
   },
   "web.components.ui.admin.invite_user_dialog.username": {
     "defaultMessage": "Username",
@@ -12539,46 +12867,6 @@
     "defaultMessage": "Whitelisted",
     "description": "Players tab: stat card label for the number of whitelisted players; shown only when the game supports a whitelist"
   },
-  "web.routes.tabs.settings.access.add": {
-    "defaultMessage": "Add",
-    "description": "Button that adds the typed username as a collaborator"
-  },
-  "web.routes.tabs.settings.access.add_collaborator_by_username": {
-    "defaultMessage": "Add collaborator by username…",
-    "description": "Settings access section: placeholder in the box for adding a collaborator by username; pressing Enter adds them"
-  },
-  "web.routes.tabs.settings.access.collaborators": {
-    "defaultMessage": "Collaborators",
-    "description": "Label for the list of users who can manage this server"
-  },
-  "web.routes.tabs.settings.access.collaborators_get_full_control_of_this": {
-    "defaultMessage": "Collaborators get full control of this server (console, files, settings). They can't transfer ownership or edit this list.",
-    "description": "Settings access section: hint under the Collaborators label saying collaborators get full control of the server but cannot transfer ownership or edit this list"
-  },
-  "web.routes.tabs.settings.access.collaborators_were_modified_outside_the": {
-    "defaultMessage": "Collaborators were modified outside the dashboard.",
-    "description": "Settings access section: warning shown when the collaborators list was changed outside the dashboard"
-  },
-  "web.routes.tabs.settings.access.failed": {
-    "defaultMessage": "failed",
-    "description": "Access: fallback error shown when changing collaborators fails and the server gives no message"
-  },
-  "web.routes.tabs.settings.access.loading": {
-    "defaultMessage": "Loading…",
-    "description": "Settings access section: loading text shown while the server access details are fetched"
-  },
-  "web.routes.tabs.settings.access.none_yet": {
-    "defaultMessage": "None yet",
-    "description": "Settings access section: empty-state text in the collaborators area when there are no collaborators"
-  },
-  "web.routes.tabs.settings.access.owner": {
-    "defaultMessage": "Owner",
-    "description": "Label for the server owner's username"
-  },
-  "web.routes.tabs.settings.access.remove_collaborator": {
-    "defaultMessage": "Remove {name}",
-    "description": "Access: aria-label of the remove button on a collaborator chip; {name} is the collaborator's username"
-  },
   "web.routes.tabs.settings.backups.active": {
     "defaultMessage": "Active",
     "description": "Backups: status label next to the suspend switch when off"
@@ -14763,26 +15051,6 @@
     "defaultMessage": "Actions for {name}",
     "description": "Users: aria-label of the row actions menu; {name} is the username"
   },
-  "web.routes.users.add": {
-    "defaultMessage": "Add",
-    "description": "Users: button that adds the grant to the user; keep it short"
-  },
-  "web.routes.users.additional_grants_apply_only_to_their": {
-    "defaultMessage": "Additional grants apply only to their named cluster and namespace.",
-    "description": "Users: hint after the primary role note: additional grants apply only to their named cluster and namespace"
-  },
-  "web.routes.users.all_namespaces": {
-    "defaultMessage": "all namespaces",
-    "description": "Users: grant namespace shown when the grant covers every namespace"
-  },
-  "web.routes.users.all_namespaces_button": {
-    "defaultMessage": "All namespaces",
-    "description": "Users: button that fills the namespace field with all namespaces; keep it short"
-  },
-  "web.routes.users.all_namespaces_requires_workload": {
-    "defaultMessage": "All namespaces requires a role containing only workload cluster permissions. Central administration permissions are not allowed.",
-    "description": "Users: grant error when all namespaces is entered for a role with central administration permissions"
-  },
   "web.routes.users.all_permissions": {
     "defaultMessage": "all permissions",
     "description": "Users: role card summary when the role grants every permission"
@@ -14802,18 +15070,6 @@
   "web.routes.users.cannot_delete": {
     "defaultMessage": "Cannot delete",
     "description": "Users: label of the delete button when the signed-in user is the account"
-  },
-  "web.routes.users.cluster_namespace_grants": {
-    "defaultMessage": "Cluster & namespace grants",
-    "description": "Users: small heading of the cluster and namespace grants section for a user"
-  },
-  "web.routes.users.cluster_option": {
-    "defaultMessage": "{displayName} ({name})",
-    "description": "Users: cluster picker option; {displayName} is the cluster's display name, {name} its id"
-  },
-  "web.routes.users.couldn_t_load_installation_capabilities": {
-    "defaultMessage": "Couldn't load installation capabilities.",
-    "description": "Users: error text in the namespace grants area when installation details fail to load"
   },
   "web.routes.users.create_user": {
     "defaultMessage": "Create user",
@@ -14855,57 +15111,21 @@
     "defaultMessage": "Failed to load users.",
     "description": "Users: error title shown when the user list cannot be loaded"
   },
-  "web.routes.users.for_remote_node_inventory_create_a_role": {
-    "defaultMessage": "For remote node inventory, create a role in the Roles tab with “View nodes, version, and storage”, then grant it to all namespaces on that cluster.",
-    "description": "Users: hint under the grant form on remote node inventory: create a role with View nodes, version, and storage, then grant it to all namespaces on that cluster"
-  },
   "web.routes.users.grant_cluster": {
     "defaultMessage": "Grant cluster",
     "description": "Users: accessible name of the cluster dropdown for adding a grant"
-  },
-  "web.routes.users.grant_namespace": {
-    "defaultMessage": "Grant namespace",
-    "description": "Users: accessible name of the namespace field for a new grant"
-  },
-  "web.routes.users.grant_panel": {
-    "defaultMessage": "panel",
-    "description": "Users: grant cluster shown for a standalone panel grant"
-  },
-  "web.routes.users.grant_role": {
-    "defaultMessage": "Grant role",
-    "description": "Users: accessible name of the role dropdown for a new grant"
   },
   "web.routes.users.identity_providers": {
     "defaultMessage": "Identity providers",
     "description": "Users: name of the Identity providers tab; keep it short"
   },
-  "web.routes.users.in": {
-    "defaultMessage": "in",
-    "description": "Users: small connecting word in a grant row, between the role and the namespace"
-  },
   "web.routes.users.invite_user": {
     "defaultMessage": "Invite user",
     "description": "Users: button that opens the invite-user dialog; keep it short"
   },
-  "web.routes.users.loading_installation": {
-    "defaultMessage": "Loading installation…",
-    "description": "Users: loading text in the namespace grants area while installation details are fetched"
-  },
-  "web.routes.users.local_cluster": {
-    "defaultMessage": "Local cluster",
-    "description": "Users: option in the grant cluster dropdown for the local cluster; keep it short"
-  },
-  "web.routes.users.local_primary_role_managed_above": {
-    "defaultMessage": "The local primary role is managed above. Choose a namespace for an additional local grant.",
-    "description": "Users: grant error when all namespaces is entered for the local cluster"
-  },
   "web.routes.users.manage_access_to_the_gameplane_control": {
     "defaultMessage": "Manage access to the Gameplane control plane.",
     "description": "Users: description under the title saying the page manages access to the Gameplane control plane"
-  },
-  "web.routes.users.managed_outside_this_editor": {
-    "defaultMessage": "Managed outside this editor",
-    "description": "Users: grant row label for a binding this editor cannot change"
   },
   "web.routes.users.mcp_tokens": {
     "defaultMessage": "MCP tokens",
@@ -14947,10 +15167,6 @@
     "defaultMessage": "Revoked",
     "description": "Users: MCP tokens dialog, badge on a revoked token; keep it short"
   },
-  "web.routes.users.namespace": {
-    "defaultMessage": "namespace",
-    "description": "Users: grey placeholder of the namespace field in the grants form, showing the expected entry"
-  },
   "web.routes.users.new_role": {
     "defaultMessage": "New role",
     "description": "Users: button that opens the dialog to create a new role; keep it short"
@@ -14963,25 +15179,9 @@
     "defaultMessage": "OIDC identity providers configured in Helm values appear here. UI configuration is tracked for v1.1.",
     "description": "Users: note on the identity providers tab: OIDC providers from Helm values appear here and UI setup is planned for v1.1 (OIDC: technical term, usually left untranslated)"
   },
-  "web.routes.users.on": {
-    "defaultMessage": "on",
-    "description": "Users: small connecting word in a grant row, between the namespace and the cluster"
-  },
   "web.routes.users.permission_count": {
     "defaultMessage": "{count, plural, one {{count} permission} other {{count} permissions}}",
     "description": "Users: role card summary of the number of permissions; {count} is the number of permissions"
-  },
-  "web.routes.users.primary_role_managed_above": {
-    "defaultMessage": "Primary role (managed above)",
-    "description": "Users: grant row label for the primary role, which is edited above"
-  },
-  "web.routes.users.primary_role_manages_local_access": {
-    "defaultMessage": "The primary role above manages local access.",
-    "description": "Users: note under the grants heading on cluster installs"
-  },
-  "web.routes.users.primary_role_manages_panel_access": {
-    "defaultMessage": "The primary role above manages panel access.",
-    "description": "Users: note under the grants heading on standalone installs"
   },
   "web.routes.users.provider": {
     "defaultMessage": "Provider",
@@ -14998,10 +15198,6 @@
   "web.routes.users.provider_pending": {
     "defaultMessage": "Pending",
     "description": "Users: badge for an invited account that has not signed in yet"
-  },
-  "web.routes.users.remove_binding": {
-    "defaultMessage": "Remove {role} in {namespace} on {cluster}",
-    "description": "Users: aria-label of the remove button on a grant; {role} is the role name, {namespace} the namespace, {cluster} the cluster"
   },
   "web.routes.users.request_failed_status": {
     "defaultMessage": "Request failed ({status})",

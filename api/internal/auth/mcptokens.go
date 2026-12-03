@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
@@ -273,7 +274,12 @@ func parseOptionalTime(v sql.NullString) (*time.Time, error) {
 
 // RevokeMCPToken revokes an active token owned by userID.
 func (s *SessionStore) RevokeMCPToken(ctx context.Context, userID, tokenID int64) error {
-	res, err := s.db.DB.ExecContext(ctx,
+	return RevokeMCPTokenWith(ctx, s.db.DB, userID, tokenID)
+}
+
+// RevokeMCPTokenWith changes a credential inside the delegated target check transaction.
+func RevokeMCPTokenWith(ctx context.Context, ex db.Execer, userID, tokenID int64) error {
+	res, err := ex.ExecContext(ctx,
 		`UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
 		time.Now().UTC().Format(time.RFC3339), tokenID, userID)
 	if err != nil {

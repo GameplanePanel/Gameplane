@@ -144,6 +144,11 @@ func (r *GameServerReconciler) reconcileTemplateRevision(ctx context.Context, gs
 	}
 	desired := ""
 	if err == nil {
+		if gs.Annotations[effectiveTemplateAnnotation] == "" {
+			if approved := gs.Annotations["gameplane.local/provisioned-template-uid"]; approved != "" && string(installed.UID) != approved {
+				return nil, false, fmt.Errorf("approved GameTemplate was replaced before provisioning")
+			}
+		}
 		_, desired, err = templateSnapshot(&installed)
 		if err != nil {
 			return nil, false, err

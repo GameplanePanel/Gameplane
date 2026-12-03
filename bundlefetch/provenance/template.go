@@ -35,10 +35,8 @@ func SpecDigest(spec any) (string, error) {
 	if err := d.Decode(&normalized); err != nil {
 		return "", fmt.Errorf("decode canonical template: %w", err)
 	}
-	raw, err = json.Marshal(normalized)
-	if err != nil {
-		return "", fmt.Errorf("encode canonical template: %w", err)
-	}
+	// Decode produced only JSON values and preserved each valid number.
+	raw, _ = json.Marshal(normalized)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
 }

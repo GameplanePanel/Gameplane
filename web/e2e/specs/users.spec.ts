@@ -58,6 +58,8 @@ test.describe("users page", () => {
     await dialog.getByPlaceholder(/^alice$/i).fill("e2e-invitee");
     // Password field: needs ≥12 chars to pass client-side validation.
     await dialog.locator('input[type="password"]').fill("e2e-mock-pw-1234");
+    await dialog.locator("#invite-role").click();
+    await page.getByRole("option",{name:"viewer",exact:true}).click();
 
     const created = page.waitForRequest(
       (req) => req.url().endsWith("/users") && req.method() === "POST",

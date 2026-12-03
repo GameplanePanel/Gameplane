@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
@@ -20,8 +21,8 @@ import (
 //
 // Token management is a session-only surface. A request authenticated by an
 // MCP token is refused here as well as by the guard in auth.MCPTokenGuard.
-func mountMCPTokenRoutes(r chi.Router, sessions *auth.SessionStore) {
-	h := &mcpTokenHandler{sessions: sessions}
+func mountMCPTokenRoutes(r chi.Router, sessions *auth.SessionStore, store *db.Store) {
+	h := &mcpTokenHandler{sessions: sessions, store: store}
 	r.Get("/me/mcp-tokens", h.listSelf)
 	r.Post("/me/mcp-tokens", h.createSelf)
 	r.Delete("/me/mcp-tokens/{id}", h.revokeSelf)
@@ -30,6 +31,7 @@ func mountMCPTokenRoutes(r chi.Router, sessions *auth.SessionStore) {
 }
 
 type mcpTokenHandler struct {
+	store    *db.Store
 	sessions *auth.SessionStore
 }
 
@@ -107,6 +109,10 @@ func (h *mcpTokenHandler) listUser(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	if !panelCan(auth.UserFromContext(req.Context()), "userTokens:read", "users:read") {
+		accountDenied(w, req)
+		return
+	}
 	h.list(w, req, userID)
 }
 
@@ -176,7 +182,32 @@ func (h *mcpTokenHandler) revokeUser(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	h.revoke(w, req, userID, tokenID)
+	tx, err := h.store.BeginUserManagement(req.Context())
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:manage", "userTokens:revoke") || !panelCan(actor, "users:read", "userTokens:read") {
+		accountDenied(w, req)
+		return
+	}
+	if !allowTargetChangeAs(w, req, tx, userID, actor) {
+		return
+	}
+	if err := auth.RevokeMCPTokenWith(req.Context(), tx, userID, tokenID); err != nil {
+		writeMCPTokenErr(w, req, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *mcpTokenHandler) revoke(w http.ResponseWriter, req *http.Request, userID, tokenID int64) {

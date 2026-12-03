@@ -114,7 +114,7 @@ func TestUsersPriv_DeleteResetAndBindingGates(t *testing.T) {
 func TestUsersPriv_FullAdminChangesPrivilegedAccount(t *testing.T) {
 	srv, store, _ := newAdminUsersServer(t)
 	seedRole(t, store, "up-admin-priv", "users:manage")
-	target := seedUser(t, store, "up-admin-target", "viewer", "")
+	target := seedUser(t, store, "up-admin-target", "viewer", "initial-password")
 	pgBind(t, store, target, "up-admin-priv")
 	base := srv.URL + "/users/" + strconv.FormatInt(target, 10)
 
@@ -130,8 +130,7 @@ func TestUsersPriv_FullAdminChangesPrivilegedAccount(t *testing.T) {
 // A password reset ends every session the target had, so a session token
 // that worked before the reset is rejected afterwards.
 func TestUsersPriv_ResetPasswordRevokesOldSession(t *testing.T) {
-	caller := &auth.User{ID: 1, Role: rbac.RoleAdmin}
-	srv, store, _ := newUsersServer(t, caller)
+	srv, store, _ := newAdminUsersServer(t)
 	target := seedUser(t, store, "up-reset-target", "viewer", "originalpassword")
 
 	sessions := auth.NewSessionStore(store)

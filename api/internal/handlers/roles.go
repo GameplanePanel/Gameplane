@@ -39,6 +39,7 @@ func MountRolesWithHelm(r chi.Router, store *db.Store, helmPolicy *auth.Provider
 		// Register the literal path before the {name} param so it isn't
 		// captured as a role named "permissions".
 		r.Get("/permissions", h.catalog)
+		r.Get("/permissions/options", h.selectionOptions)
 		r.Post("/", h.create)
 		r.Patch("/{name}", h.update)
 		r.Delete("/{name}", h.del)
@@ -52,10 +53,11 @@ type roleHandler struct {
 }
 
 type roleDTO struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Builtin     bool     `json:"builtin"`
-	Permissions []string `json:"permissions"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Builtin     bool           `json:"builtin"`
+	Permissions []string       `json:"permissions"`
+	Selections  panelChoiceSet `json:"selections,omitempty"`
 }
 
 func (h *roleHandler) catalog(w http.ResponseWriter, _ *http.Request) {
@@ -119,14 +121,19 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 	}
 	for i := range out {
 		sort.Strings(out[i].Permissions)
+		out[i].Selections, err = readTargetSelections(req.Context(), h.db.DB, out[i].Name)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
 
 type roleCreateReq struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Permissions []string `json:"permissions"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Permissions []string        `json:"permissions"`
+	Selections  *panelChoiceSet `json:"selections,omitempty"`
 }
 
 func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
@@ -152,6 +159,11 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
+	live, err := h.selectionInputs(req.Context(), body.Name, body.Selections, body.Permissions)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -166,7 +178,16 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.roles.role_already_exists", nil))
 		return
 	}
+	choices, err := preparePanelSelections(req.Context(), tx, auth.UserFromContext(req.Context()), body.Name, body.Permissions, body.Selections, live)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	if err := insertPermissions(req, tx, body.Name, body.Permissions); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if err := savePanelSelections(req.Context(), tx, body.Name, choices); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -174,12 +195,13 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	writeJSONCreated(w, roleDTO{Name: body.Name, Description: body.Description, Permissions: dedupSorted(body.Permissions)})
+	writeJSONCreated(w, roleDTO{Name: body.Name, Description: body.Description, Permissions: dedupSorted(body.Permissions), Selections: choices})
 }
 
 type roleUpdateReq struct {
-	Description *string   `json:"description,omitempty"`
-	Permissions *[]string `json:"permissions,omitempty"`
+	Description *string         `json:"description,omitempty"`
+	Permissions *[]string       `json:"permissions,omitempty"`
+	Selections  *panelChoiceSet `json:"selections,omitempty"`
 }
 
 func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
@@ -188,6 +210,19 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
+	}
+	if body.Selections != nil && body.Permissions == nil {
+		workloadError(w, req, errScopeEligibility)
+		return
+	}
+	var options panelOptions
+	var err error
+	if body.Permissions != nil {
+		options, err = h.selectionInputs(req.Context(), name, body.Selections, *body.Permissions)
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
 	}
 	scopes, live, err := h.sharedRoleScopes(req, name)
 	if err != nil {
@@ -211,9 +246,18 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	// The admin role is the cluster's last-resort authority — its wildcard
 	// must stay intact, so it can't be edited. operator/viewer are editable.
-	if builtin && name == rbac.RoleAdmin {
+	if builtin && (name == rbac.RoleAdmin || name == assignedServersOnly) {
 		httperr.WriteMessage(w, req, messages.New("server.roles.admin_not_editable", nil))
 		return
+	}
+	var choices panelChoiceSet
+	if body.Permissions != nil {
+		choices, err = preparePanelSelections(req.Context(), tx, auth.UserFromContext(req.Context()), name, *body.Permissions, body.Selections, options)
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		body.Selections = &choices
 	}
 	if err := sharedEditAllowed(req, tx, name, body, scopes, live); err != nil {
 		workloadError(w, req, err)
@@ -260,6 +304,10 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if err := insertPermissions(req, tx, name, *body.Permissions); err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		if err := savePanelSelections(req.Context(), tx, name, choices); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
@@ -331,7 +379,11 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// sqlite has no FK cascade, so drop the permission rows explicitly.
+	// SQLite may have FK cascades disabled.
+	if err := savePanelSelections(req.Context(), tx, name, nil); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	if _, err := tx.ExecContext(req.Context(), `DELETE FROM role_permissions WHERE role_name = ?`, name); err != nil {
 		httperr.Write(w, req, err)
 		return

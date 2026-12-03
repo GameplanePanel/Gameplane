@@ -29,11 +29,28 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
 				return
 			}
+			if matched, allowed := settingsRoute(u, r); matched {
+				if !allowed {
+					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			if cluster, read, required := sftpManagementRoute(r.Method, r.URL.Path); cluster != "" {
+				dispatchSFTPManagement(w, r, next, rt, u, cluster, read, required)
+				return
+			}
+			if key, registration := registrationRoute(r.Method, r.URL.Path); key != "" {
+				dispatchRegistration(w, r, next, rt, u, key, registration)
+				return
+			}
 			if matched, allowed := InfrastructureRoute(u, r); matched {
 				if !allowed {
 					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
 					return
 				}
+				attributeInfrastructure(r, rt)
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -79,14 +96,22 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 			}
 			view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
 			gates := server.Gates(ctx)
-			if snap.Decide(view, gates).Status != access.Permitted {
+			duty, capture := captureDuty(r, u, name, cl, ns)
+			captureView := capture && (InfrastructureAllowed(u, cl, ns, "captures:server:read", "captures:manage") || InfrastructureAllowed(u, cl, ns, "captures:node:read", "captures:manage"))
+			visible := func(s access.Snapshot, g access.Gates) bool {
+				if captureView {
+					return s.CaptureView(g)
+				}
+				return s.Decide(view, g).Status == access.Permitted
+			}
+			if !visible(snap, gates) {
 				writeHidden(w, r, name)
 				return
 			}
 			ops, dispatch := serverRoute(r, name)
 			permitted := func(s access.Snapshot, srv access.Server, check context.Context) bool {
 				g := srv.Gates(check)
-				if s.Decide(view, g).Status != access.Permitted {
+				if !visible(s, g) {
 					return false
 				}
 				switch dispatch {
@@ -125,13 +150,23 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(htt
 				current, err := load(check, live, id)
 				return err == nil && permitted(current, live, check)
 			}}
-			r = r.WithContext(access.WithBinding(ctx, binding))
-			if d, match := captureDuty(r, u, name, cl, ns); match {
-				if !d.Server && !d.Node {
+			ctx = access.WithBinding(ctx, binding)
+			r = r.WithContext(ctx)
+			if capture {
+				if !duty.Server && !duty.Node {
 					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
 					return
 				}
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), captureKey{}, d)))
+				if r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file" {
+					pinned, ok := bindCaptureDownload(ctx, binding, rt, duty, r.URL.Query().Get("id"))
+					if !ok {
+						writeHidden(w, r, name)
+						return
+					}
+					ctx = access.WithBinding(ctx, pinned)
+				}
+				audit.Attribute(ctx, scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: server.Target.RegistrationUID, NamespaceUID: server.Target.NamespaceUID}, "capture"+strings.TrimPrefix(r.URL.Path, "/servers/"+name+":capture"), name)
+				next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, captureKey{}, duty)))
 				return
 			}
 			// These actions address only the resolved server. Indirect actions,

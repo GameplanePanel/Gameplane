@@ -54,7 +54,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   const resourceClient = useResourceClient(resourceTarget);
   const { Players: PlayersAPI } = resourceClient;
   const qc = useQueryClient();
-  const [pending, setPending] = useState<{ player: string; label: string; action: Action } | null>(null);
+  const [pending, setPending] = useState<{ player: string; label: string;target?:string; action: Action } | null>(null);
   const [reason, setReason] = useState("");
   const [showBanned, setShowBanned] = useState(false);
   const [showWhitelist, setShowWhitelist] = useState(false);
@@ -110,10 +110,10 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
     ]);
   };
 
-  const moderate = useMutation<ModResp, unknown, { action: Action | "unban"; player: string; reason?: string }>({
+  const moderate = useMutation<ModResp, unknown, { action: Action | "unban"; player: string;target?:string; reason?: string }>({
     mutationFn: (vars) =>
       PlayersAPI.moderate(name, vars.action, {
-        name: vars.player,
+        ...(vars.target?{target:vars.target}:{name:vars.player}),
         ...(vars.reason ? { reason: vars.reason } : {}),
       }, ns),
     onSuccess: (resp, vars) => {
@@ -234,9 +234,9 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     isIconOnly
                     variant="ghost"
                     size="sm"
-                    isDisabled={!canControl} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.kick", defaultMessage: "Kick", description: "Players: verb for kicking a player (button label and confirm dialog)" })}
+                    isDisabled={!canControl && !r.targets?.["players.kick"]} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.kick", defaultMessage: "Kick", description: "Players: verb for kicking a player (button label and confirm dialog)" })}
                     onClick={() => {
-                      setPending({ player: r.id, label: r.label, action: "kick" });
+                      setPending({ player: r.id, label: r.label, target:r.targets?.["players.kick"],action: "kick" });
                       setReason("");
                     }}
                   >
@@ -250,9 +250,9 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     isIconOnly
                     variant="ghost"
                     size="sm"
-                    isDisabled={!canControl} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.ban_player_aria", defaultMessage: "Ban {player}", description: "Players: aria-label of the ban button on a player row; {player} is the player name" }, { player: r.label })}
+                    isDisabled={!canControl && !r.targets?.["players.ban"]} aria-label={intl.formatMessage({ id: "web.routes.tabs.players.ban_player_aria", defaultMessage: "Ban {player}", description: "Players: aria-label of the ban button on a player row; {player} is the player name" }, { player: r.label })}
                     onClick={() => {
-                      setPending({ player: r.id, label: r.label, action: "ban" });
+                      setPending({ player: r.id, label: r.label, target:r.targets?.["players.ban"],action: "ban" });
                       setReason("");
                     }}
                   >
@@ -283,7 +283,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
           onConfirm={() =>
             moderate.mutate({
               action: pending.action,
-              player: pending.player,
+              player:pending.player,target:pending.target,
               reason: reason.trim() || undefined,
             })
           }
@@ -417,8 +417,8 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     size="sm"
                     variant="ghost"
                     aria-label={intl.formatMessage({ id: "web.routes.tabs.players.unban_player_aria", defaultMessage: "Unban {player}", description: "Players: aria-label of the unban button on a banned player row; {player} is the player name" }, { player: b.name })}
-                    isDisabled={!canControl || moderate.isPending}
-                    onClick={() => moderate.mutate({ action: "unban", player: b.name })}
+                    isDisabled={(!canControl && !b.targets?.["players.unban"]) || moderate.isPending}
+                    onClick={() => moderate.mutate({ action: "unban", player: b.name,target:b.targets?.["players.unban"] })}
                   >
                     <span title={intl.formatMessage({ id: "web.routes.tabs.players.unban", defaultMessage: "Unban", description: "Players tab: row button that lifts a ban on one player; the text is also its accessible label with the player name; keep it short" })}>
                       <Undo2 className="h-4 w-4" />

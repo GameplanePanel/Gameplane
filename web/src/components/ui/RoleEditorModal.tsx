@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation,useQuery } from "@tanstack/react-query";
+import {api} from "@/lib/api";
 import {
   Modal,
   ModalBackdrop,
@@ -19,6 +20,9 @@ import type { Role, PermissionGroup } from "@/types";
 import { Roles } from "@/lib/endpoints";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { useOptionalIntl } from "@/lib/i18n/format";
+
+const selectedTargetKeys = new Set(["servers:security","templates:use","destinations:use","cluster:registrations:read","cluster:remove","cluster:configureGateway","cluster:joinNode","cluster:issueKubeconfig","cluster:replaceKubeconfig"]);
+type TargetOptions = Record<string,{id:string;name:string;namespace?:string}[]>;
 
 export interface RoleEditorModalProps {
   open: boolean;
@@ -43,12 +47,15 @@ export function RoleEditorModal({
     () => new Set(role?.permissions ?? []),
   );
 
+  const [choices,setChoices]=useState<Record<string,string[]>>(role?.selections??{});
+  const targeted=Array.from(selectedPerms).filter(k=>selectedTargetKeys.has(k));
+  const options=useQuery({queryKey:["roles","target-options"],queryFn:()=>api<TargetOptions>("/roles/permissions/options",{cluster:"local"}),enabled:open&&targeted.length>0});
   const save = useMutation({
     mutationFn: () => {
       const permissions = Array.from(selectedPerms);
-      return role
-        ? Roles.update(role.name, { description, permissions })
-        : Roles.create({ name, description, permissions });
+      const selected = Object.fromEntries(Object.entries(choices).filter(([k])=>selectedPerms.has(k)));
+      const body={description,permissions,...(Object.keys(selected).length?{selections:selected}:{})};
+      return role ? Roles.update(role.name,body) : Roles.create({name,...body});
     },
     onSuccess: () => {
       onOpenChange(false);
@@ -57,7 +64,8 @@ export function RoleEditorModal({
   });
 
   const nameValid = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(name);
-  const submitDisabled = (creating && !nameValid) || save.isPending;
+  const legacySecurity=role?.permissions.includes("servers:security")&&!role.selections?.["servers:security"]?.length;
+  const submitDisabled = (creating && !nameValid) || save.isPending || targeted.some(k=>!choices[k]?.length&&!(k==="servers:security"&&legacySecurity));
 
   const togglePermission = (perm: string) => {
     setSelectedPerms((prev) => {
@@ -138,6 +146,13 @@ export function RoleEditorModal({
                 </div>
               ))}
             </div>
+            {options.error&&<p role="alert">{options.error.message}</p>}
+            {targeted.map(k=><fieldset key={k} className="space-y-1"><legend className="font-mono text-xs">{k}</legend>
+              {legacySecurity&&k==="servers:security"&&!choices[k]?.length&&<p className="text-xs text-muted">{intl.formatMessage({id:"web.access.legacy_security_fields",defaultMessage:"Existing grant covers all security fields.",description:"A historical broad security permission retained by this role"})}</p>}
+              {Array.from(new Set([...(choices[k]??[]),...(options.data?.[k]??[]).map(v=>v.id)])).map(uid=>{
+                const item=options.data?.[k]?.find(v=>v.id===uid);
+                return <label key={uid} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={(choices[k]??[]).includes(uid)} onChange={ev=>setChoices({...choices,[k]:ev.target.checked?[...(choices[k]??[]),uid]:(choices[k]??[]).filter(v=>v!==uid)})}/>{[item?.namespace,item?.name,uid].filter(Boolean).join(" / ")}</label>;
+              })}</fieldset>)}
           </ModalBody>
 
           <ModalFooter className="flex items-center justify-end gap-2">

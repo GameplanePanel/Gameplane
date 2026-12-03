@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"database/sql"
 	"net/http"
 	"strconv"
 )
@@ -28,7 +29,11 @@ func (h *userHandler) scopeAudit(w http.ResponseWriter, req *http.Request) {
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
 	// Count and page in the same snapshot. A whole registration includes all
 	// attributable historical namespaces in it. Exact grants match only one UID.
-	tx, err := h.db.DB.BeginTx(req.Context(), nil)
+	opts := &sql.TxOptions{ReadOnly: true}
+	if h.db.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := h.db.DB.BeginTx(req.Context(), opts)
 	if err != nil {
 		workloadError(w, req, err)
 		return

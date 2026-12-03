@@ -73,7 +73,11 @@ func TestPublishDeclarationsAndIndependentSources(t *testing.T) {
 			t.Fatalf("preview %+v want %v", d, want)
 		}
 		save(next)
-		actual := f.snap(target).Decide(r, gates)
+		loaded, err := Load(ctx, f.replica, alex, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actual := loaded.Decide(r, gates)
 		if !reflect.DeepEqual(actual, d) {
 			t.Fatalf("preview and dispatch disagree: %+v vs %+v", d, actual)
 		}

@@ -131,6 +131,7 @@ func TestRegistrySecret_RefusesForeignAndDeletesManagedOnly(t *testing.T) {
 func TestRegistrySecret_NeverLeaksIntoConfig(t *testing.T) {
 	store := newTestStore(t)
 	configRouter := chi.NewRouter()
+	configRouter.Use(settingsAdminFixture)
 	MountConfig(configRouter, store, nil, false, "", nil)
 
 	body := bytes.NewReader([]byte(`{"registries":[{"provider":"curseforge","configRef":"gameplane-modreg-curseforge"}]}`))

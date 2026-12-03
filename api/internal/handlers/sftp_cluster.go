@@ -233,13 +233,12 @@ func (h *sftpClusterHandler) cluster(w http.ResponseWriter, req *http.Request, d
 		return "", false
 	}
 	name := chi.URLParam(req, "name")
-	caller := auth.UserFromContext(req.Context())
 	for _, key := range duties {
-		if !rbac.SFTPClusterDuty(caller, name, key) {
+		if !rbac.SFTPRequestDuty(req.Context(), name, key) {
 			return "", accountDenied(w, req)
 		}
 	}
-	if len(duties) == 0 && !rbac.SFTPClusterDuty(caller, name, "sftp:endpoint:read") && !rbac.SFTPClusterDuty(caller, name, "sftp:tokens:read") {
+	if len(duties) == 0 && !rbac.SFTPRequestDuty(req.Context(), name, "sftp:endpoint:read") && !rbac.SFTPRequestDuty(req.Context(), name, "sftp:tokens:read") {
 		return "", accountDenied(w, req)
 	}
 	known, err := h.d.exists(req.Context(), name)
@@ -279,7 +278,7 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 	}
 	ctx := req.Context()
 	view := sftpClusterView{Cluster: name, Local: name == h.d.defaultCluster, Tokens: []auth.SFTPServiceToken{}}
-	if rbac.SFTPClusterDuty(auth.UserFromContext(ctx), name, "sftp:endpoint:read") {
+	if rbac.SFTPRequestDuty(ctx, name, "sftp:endpoint:read") {
 		address, fp, err := h.endpoint(ctx, name)
 		if err != nil {
 			httperr.Write(w, req, err)
@@ -292,7 +291,7 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 			view.HostKeyFingerprint = &fp
 		}
 	}
-	if rbac.SFTPClusterDuty(auth.UserFromContext(ctx), name, "sftp:tokens:read") {
+	if rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:read") {
 		tokens, err := h.d.sessions.ListSFTPServiceTokens(ctx, name)
 		if err != nil {
 			httperr.Write(w, req, err)

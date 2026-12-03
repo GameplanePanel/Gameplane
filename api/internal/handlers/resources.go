@@ -280,16 +280,6 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		if rejectRetiredAnnotations(w, obj) {
 			return
 		}
-		if gvr.Resource == "gameservers" {
-			ns, ok := resolveNS(w, req)
-			if !ok {
-				return
-			}
-			if err := permitProvision(req, k, ns, obj); err != nil {
-				workloadError(w, req, err)
-				return
-			}
-		}
 		// A client-set ownerReference can make the Kubernetes garbage collector
 		// delete the object, and client finalizers can block deletion. Neither
 		// is ever taken from the client.
@@ -302,6 +292,14 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			protectServerAnnotations(obj, nil)
+			ns, ok := resolveNS(w, req)
+			if !ok {
+				return
+			}
+			if err := permitProvision(req, k, ns, obj); err != nil {
+				workloadError(w, req, err)
+				return
+			}
 			stampOwner(obj, req)
 			stripRedactedConfig(obj)
 		}

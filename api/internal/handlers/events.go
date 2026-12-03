@@ -80,7 +80,8 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		var wg sync.WaitGroup
 		for path, gvr := range kube.GVRs {
 			path, gvr := path, gvr
-			if !((path == "servers" || access.RecoveryKind(path) != "") && access.RuntimeFrom(ctx) != nil && caller != nil) && !canReadKind(caller, path, clusterID, ns) {
+			projected := (path == "servers" || access.RecoveryKind(path) != "") && access.RuntimeFrom(ctx) != nil && caller != nil
+			if !projected && !canReadKind(caller, path, clusterID, ns) {
 				continue
 			}
 			ri := k.Dynamic.Resource(gvr)

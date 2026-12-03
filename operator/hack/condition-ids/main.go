@@ -214,6 +214,7 @@ var rows = []row{
 	{types: []string{"Consistency"}, reason: "RawCopy", english: "The primary volume was copied without confirmed application quiesce.", description: "Backup achieved consistency: RawCopy."},
 
 	// BackupSchedule
+	{types: []string{"ScheduleValid"}, reason: "TargetReplaced", english: "The server authorized for this schedule is no longer present.", description: "A schedule cannot target another server created under the same name."},
 	{types: []string{"ScheduleValid"}, reason: "CronParseError", english: "The schedule is not a valid cron expression.", description: "ScheduleValid condition for an unparseable schedule."},
 	{types: []string{"ScheduleValid"}, reason: "CronValid", english: "The schedule is a valid cron expression.", description: "ScheduleValid condition for a good schedule."},
 	{types: []string{"RetentionTrimmed"}, reason: "TrimFailed", english: "Applying the retention policy failed.", description: "RetentionTrimmed condition when old backups could not be removed."},
@@ -233,6 +234,7 @@ var rows = []row{
 	{types: []string{"Ready"}, reason: "Applied", english: "The module template was applied.", description: "Ready condition on a Module after its GameTemplate was written."},
 	{types: []string{"Ready"}, reason: "InUse", english: "The module cannot be removed while game servers use its template.", description: "Ready condition when deletion is blocked."},
 	{types: []string{"Ready", "Pulling"}, reason: "SourceNotFound", english: "The module source was not found.", description: "Module condition when the named ModuleSource does not exist."},
+	{types: []string{"Ready", "Pulling"}, reason: "SourceIdentityChanged", english: "The approved module source was replaced.", description: "Module installation stops when the source registration UID changes."},
 	{types: []string{"Ready", "Pulling"}, reason: "WaitingForCatalog", english: "Waiting for the module source to index this module.", description: "Module condition while the source has no catalog entry yet."},
 	{types: []string{"Ready", "Pulling"}, reason: "NoVersionAvailable", english: "The module source has no available versions.", description: "Module condition when no version can be chosen."},
 	{types: []string{"Ready", "Pulling"}, reason: "VersionUnavailable", english: "The requested version is not in the catalog.", description: "Module condition when the pinned version is missing."},

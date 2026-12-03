@@ -108,7 +108,27 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 // CanTransfer checks capability-independent authority, including views and
 // intersecting Blocks. A narrow path grant cannot forward a larger subtree.
 func (s Snapshot) CanTransfer(grants []sa.Grant) bool {
-	checks, err := withViews(grants)
+	qualified := slices.Clone(grants)
+	for i, g := range qualified {
+		ref := g.TemplatePermission
+		if ref == nil {
+			continue
+		}
+		p, ok := s.approved[ref.ID]
+		if !ok || ref.Template != s.Target.Template || ref.Definition != p.definition || g.Action != p.grant.Action {
+			return false
+		}
+		if len(g.Selectors) == 0 {
+			qualified[i].Selectors = p.grant.Selectors
+		} else {
+			for _, sel := range g.Selectors {
+				if !p.grant.Covers(sel) {
+					return false
+				}
+			}
+		}
+	}
+	checks, err := withViews(qualified)
 	if err != nil || !s.enabled {
 		return false
 	}

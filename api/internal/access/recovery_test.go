@@ -1,10 +1,10 @@
 package access
 
 import (
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"slices"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )

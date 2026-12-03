@@ -281,7 +281,7 @@ func (h *sftpSelfHandler) revokePassword(w http.ResponseWriter, req *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// sftpAdminHandler serves the admin routes on another user's SFTP credentials. Every route needs users:manage.
+// sftpAdminHandler checks metadata visibility and each credential revocation independently.
 type sftpAdminHandler struct {
 	sessions *auth.SessionStore
 	store    *db.Store

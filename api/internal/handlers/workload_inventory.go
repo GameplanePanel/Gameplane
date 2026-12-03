@@ -73,10 +73,12 @@ func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id s
 			continue
 		}
 		allowed, err := actor.canConvey(ctx, tx, id, workloadRole{Permissions: []string{p.Key}})
-		if !allowed && err==nil && p.Key=="servers:security" {
-			for _,field:=range p.Selection.Fields{
-				allowed,err=actor.canConvey(ctx,tx,id,workloadRole{Permissions:[]string{p.Key},Selections:map[string][]string{p.Key:{field}}})
-				if err!=nil || allowed {break}
+		if !allowed && err == nil && p.Key == "servers:security" {
+			for _, field := range p.Selection.Fields {
+				allowed, err = actor.canConvey(ctx, tx, id, workloadRole{Permissions: []string{p.Key}, Selections: map[string][]string{p.Key: {field}}})
+				if err != nil || allowed {
+					break
+				}
 			}
 		}
 		if err != nil {

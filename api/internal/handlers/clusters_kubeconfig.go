@@ -13,6 +13,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -46,7 +47,7 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 		httperr.Write(w, req, err)
 		return
 	}
-	if registration.GetDeletionTimestamp() != nil {
+	if registration.GetDeletionTimestamp() != nil || !rbac.RegistrationMatches(req.Context(), name, string(registration.GetUID())) {
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name))
 		return
 	}

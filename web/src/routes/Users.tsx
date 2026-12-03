@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Blocks } from "@/components/access/Blocks";
+import {useInstallation} from "@/lib/useInstallation";
 import { TemplateReview } from "@/components/access/TemplateReview";
 import { ScopeAccess } from "@/components/access/ScopeAccess";
 import { ServerMembers } from "@/components/access/ServerMembers";
@@ -784,7 +785,7 @@ function RolesTab() {
             </div>
             {canManage && (
               <div className="flex gap-2 pt-1">
-                {r.name !== "admin" && (
+                {r.name !== "admin" && r.name !== ASSIGNED_SERVERS_ONLY && (
                   <Button variant="ghost" className="h-7 px-2 text-xs" onPress={() => setEditing(r)}>
                     <Pencil className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.routes.users.edit", defaultMessage: "Edit", description: "Users: button that opens the edit dialog for a role other than admin; keep it short" })}</Button>
                 )}
@@ -888,13 +889,14 @@ function DeleteRoleDialog({
 
 function PersonScopes({userId}:{userId:number}) {
   const intl=useOptionalIntl();
+  const installation=useInstallation();
   const [cluster,setCluster]=useState("");
   const clusters=useQuery({queryKey:["clusters"],queryFn:()=>Clusters.list()});
   return <section className="space-y-2">
     <label className="block text-sm">{intl.formatMessage({id:"web.routes.users.grant_cluster",defaultMessage:"Grant cluster",description:"Users: accessible name of the cluster dropdown for adding a grant"})}
       <select className="block w-full rounded border border-border bg-surface p-2" value={cluster} onChange={e=>setCluster(e.target.value)}>
         <option value="">{intl.formatMessage({id:"web.routes.users.select_a_workload_cluster",defaultMessage:"Select a workload cluster",description:"Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster"})}</option>
-        {[...new Set(["local",...(clusters.data?.items??[]).map(c=>c.metadata.name)])].map(id=><option key={id}>{id}</option>)}
+        {(clusters.data?.items??[]).filter(c=>c.name!=="local" || installation.data?.localCluster===true).map(c=><option key={c.name} value={c.name}>{c.displayName && c.displayName!==c.name ? c.displayName+" ("+c.name+")" : c.name}</option>)}
       </select>
     </label>
     {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId}/>}

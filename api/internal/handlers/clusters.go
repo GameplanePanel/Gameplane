@@ -22,10 +22,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // MountClusters registers only local discovery when no remote client is supplied.
@@ -109,16 +111,23 @@ type clustersHandler struct {
 
 // clusterRegistryView is the public projection of a remote cluster. Never includes kubeconfig data.
 type clusterRegistryView struct {
-	CanViewInventory bool   `json:"canViewInventory"`
-	Name             string `json:"name"`
-	DisplayName      string `json:"displayName"`
-	Phase            string `json:"phase"`
-	Message          string `json:"message,omitempty"`
-	ServerVersion    string `json:"serverVersion,omitempty"`
-	LastCheckTime    string `json:"lastCheckTime,omitempty"`
+	RegistrationUID  string                `json:"registrationUID,omitempty"`
+	Credentials      *registrationPresence `json:"credentials,omitempty"`
+	CanViewInventory bool                  `json:"canViewInventory"`
+	Name             string                `json:"name"`
+	DisplayName      string                `json:"displayName"`
+	Phase            string                `json:"phase"`
+	Message          string                `json:"message,omitempty"`
+	ServerVersion    string                `json:"serverVersion,omitempty"`
+	LastCheckTime    string                `json:"lastCheckTime,omitempty"`
 	// ControlPlaneNamespace is the operator control-plane namespace of the
 	// remote install, where its security settings ConfigMap lives (spec 030, OD-10 A).
 	ControlPlaneNamespace string `json:"controlPlaneNamespace,omitempty"`
+}
+
+type registrationPresence struct {
+	Kubeconfig bool `json:"kubeconfig"`
+	Gateway    bool `json:"gateway"`
 }
 
 type clusterCreateReq struct {
@@ -144,9 +153,24 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	out := clustersListResp{Items: make([]clusterRegistryView, 0)}
 	local := h.reg.DefaultID()
-	if h.reg.Default() != nil && visibleServerCluster(req.Context(), h.reg, u, local) {
-		out.Items = append(out.Items, clusterRegistryView{Name: local, Phase: "Healthy",
-			CanViewInventory: u.Can("cluster:read", true, local, "")})
+	var policy rbac.RegistrationPolicy
+	rt := access.RuntimeFrom(req.Context())
+	if rt != nil {
+		var err error
+		policy, err = rbac.ReadRegistrationPolicy(req.Context(), rt.Store.DB, u.ID)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+	}
+	localView := clusterRegistryView{Name: local, Phase: "Healthy", CanViewInventory: u.Can("cluster:read", true, local, "")}
+	if rt != nil {
+		if identity, err := h.reg.ResolveWorkloadScope(req.Context(), local, "*"); err == nil && policy.Allows("cluster:registrations:read", identity.RegistrationUID) {
+			localView.RegistrationUID = identity.RegistrationUID
+		}
+	}
+	if h.reg.Default() != nil && (localView.RegistrationUID != "" || visibleServerCluster(req.Context(), h.reg, u, local)) {
+		out.Items = append(out.Items, localView)
 	}
 	if h.k == nil {
 		writeJSON(w, out)
@@ -171,16 +195,30 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	})
 	for _, registration := range registrations.Items {
 		id := registration.GetName()
-		if id == local || registration.GetDeletionTimestamp() != nil || !visibleServerCluster(req.Context(), h.reg, u, id) {
+		registryRead := registration.GetUID() != "" && policy.Allows("cluster:registrations:read", string(registration.GetUID()))
+		if id == local || registration.GetDeletionTimestamp() != nil || (!registryRead && !visibleServerCluster(req.Context(), h.reg, u, id)) {
 			continue
 		}
 		item := clusterRegistryView{Name: id, CanViewInventory: u.Can("cluster:read", true, id, "")}
 		item.DisplayName, _, _ = unstructured.NestedString(registration.Object, "spec", "displayName")
+		if registryRead {
+			item.RegistrationUID = string(registration.GetUID())
+			ref, _, _ := unstructured.NestedString(registration.Object, "spec", "kubeconfigSecret", "name")
+			item.Credentials = &registrationPresence{Kubeconfig: ref != "", Gateway: gatewayCredentialName(&registration) != ""}
+		}
+		if rt != nil && !item.CanViewInventory && !registryRead {
+			// Navigation for an assigned server reveals the cluster label alone.
+			out.Items = append(out.Items, item)
+			continue
+		}
 		item.ControlPlaneNamespace, _, _ = unstructured.NestedString(registration.Object, "spec", "controlPlaneNamespace")
 		if item.ControlPlaneNamespace == "" {
 			item.ControlPlaneNamespace = defaultClusterControlPlaneNamespace
 		}
 		item.Phase, _, _ = unstructured.NestedString(registration.Object, "status", "phase")
+		if rt != nil && !item.CanViewInventory {
+			item.ControlPlaneNamespace = ""
+		}
 		if item.CanViewInventory {
 			item.Message, _, _ = unstructured.NestedString(registration.Object, "status", "message")
 			item.ServerVersion, _, _ = unstructured.NestedString(registration.Object, "status", "serverVersion")
@@ -188,7 +226,9 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 		}
 		if client, ok := h.reg.Get(id); !ok || client == nil || client.Typed == nil {
 			item.Phase = "Unhealthy"
-			item.Message = "Cluster connection is unavailable"
+			if item.CanViewInventory {
+				item.Message = "Cluster connection is unavailable"
+			}
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -350,6 +390,10 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if !rbac.RegistrationMatches(req.Context(), name, string(u.GetUID())) {
+		http.NotFound(w, req)
+		return
+	}
 	// Pin deletion to the registration we read. A health update may advance
 	// resourceVersion; a new registration with this name must survive.
 	originalUID := u.GetUID()
