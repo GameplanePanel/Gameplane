@@ -288,9 +288,9 @@ func blockMatches(b block, r Request) bool {
 	}
 	for _, sel := range b.selectors {
 		want := r.Selector
-		if b.stale && sel.Template != "" {
-			// A changed template/definition cannot lift a stale hold on a
-			// same-named field, command or path before explicit review.
+		if sel.Template != "" && (sel.Template == want.Template || b.stale) {
+			// A new definition cannot lift a Block on the same template and
+			// selection. A stale target retains the hold across templates too.
 			want.Template, want.Definition = sel.Template, sel.Definition
 		}
 		if (sa.Grant{Action: b.action, Selectors: []sa.Selector{sel}}).Covers(want) {

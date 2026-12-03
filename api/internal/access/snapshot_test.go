@@ -216,3 +216,43 @@ func TestScopedViewAndEffectChecks(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTemplateBlockSurvivesDefinitionChange(t *testing.T) {
+	const action = "settings.game.view"
+	old := sa.Selector{Field: "players", Template: "arena", Definition: "v1"}
+	grant := sa.Grant{Action: action, Selectors: []sa.Selector{old}}
+	s := Snapshot{Target: target("server"), UserID: alex, enabled: true, PrimaryAdmin: true,
+		allows: []assignment{{source: Source{Kind: "membership"}, grants: []sa.Grant{grant}}},
+		blocks: []block{{id: "hold", action: action, selectors: grant.Selectors}},
+	}
+	for _, tc := range []struct {
+		name, template, field, definition, blockKind string
+		stale, granted                               bool
+	}{
+		{"original", "arena", "players", "v1", "block", false, true},
+		{"updated", "arena", "players", "v2", "block", false, false},
+		{"adjacent field", "arena", "title", "v2", "", false, false},
+		{"other template", "other", "players", "v2", "", false, false},
+		{"replacement", "other", "players", "v2", "stale-block", true, false},
+		{"replacement adjacent field", "other", "title", "v2", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.Target.Template = tc.template
+			s.blocks[0].stale = tc.stale
+			r := Request{Action: action, Operation: Projection(action), Selector: sa.Selector{
+				Field: tc.field, Template: tc.template, Definition: tc.definition,
+			}}
+			d := s.Decide(r, supported())
+			if tc.blockKind == "" {
+				if d.Status != Permitted || len(d.Blocks) != 0 {
+					t.Fatal(d)
+				}
+			} else if d.Status != Denied || len(d.Blocks) != 1 || d.Blocks[0].Kind != tc.blockKind {
+				t.Fatal(d)
+			}
+			if got := slices.Contains(d.Grants, Source{Kind: "membership"}); got != tc.granted {
+				t.Fatalf("membership grant present = %t, want %t", got, tc.granted)
+			}
+		})
+	}
+}
