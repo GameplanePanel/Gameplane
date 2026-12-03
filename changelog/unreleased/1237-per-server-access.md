@@ -1,3 +1,3 @@
-# Breaking change to server access and manual invitations
+# Breaking: per-server access and manual invitations replace beta access
 
 The per-server access release requires a maintenance window. Activation removes beta collaborator and supplemental scope grants, including on offline registrations. Owners and primary panel roles survive. The built-in primary administrator covers current and future clusters. An ordinary server operation requires the corresponding target view. Manual account invitations require an explicit primary role, and the collaborator endpoint returns HTTP 410 to authorized callers. Review each replacement assignment against the live target UID. [Operator upgrade procedure](../../docs/upgrades/per-server-access.md) · [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)
