@@ -17,13 +17,23 @@ marketplace with 33 official themes, backup archives you can download and
 restore from, DNS records for game servers through a new optional DNS layer,
 safety backups before every restore, backup destinations that sign in to
 SFTP, S3, B2 and Azure, and the fixes from three security reviews and a full
-code audit. Read the upgrade notes below first: fifteen of them are breaking,
+code audit. Read the upgrade notes below first: sixteen of them are breaking,
 and several need a step before `helm upgrade`, most importantly https for
-every credential-carrying URL, grants on external RCON Secrets, and the
-registry allow-list if you set one.
+every credential-carrying URL, grants on external RCON Secrets, the registry
+allow-list if you set one, and the new signing key if you pinned the old one.
 
 ### Upgrade Notes
 
+- **Breaking: new signing key:** images, charts, official module bundles and
+  official themes from v0.6.0 on are signed with a new cosign key,
+  [`signing/cosign.pub`](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/signing/cosign.pub).
+  The chart carries it in `defaultModuleSource.oci.verify.cosignPublicKey` and
+  `themes.officialSource.verify.cosignPublicKey`, so nothing changes unless you
+  set either value yourself: then replace it with the new key. Until a cluster
+  runs the v0.6.0 chart it keeps the old key and cannot install module versions
+  first published with v0.6.0. Verify v0.5.0 and older with
+  `signing/2026-12-03-cosign-legacy.pub`; the old key signed the new one
+  ([key rotation](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/key-rotation.md)).
 - **Breaking: module and component repositories now use master:** The
   GameplanePanel module, website and component repositories renamed their
   default branch from `main` to `master`. If a git `ModuleSource` tracks
