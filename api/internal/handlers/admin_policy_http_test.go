@@ -219,22 +219,15 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	// The same reader has one direct assignment and one inherited assignment.
 	// Retirement keeps the current role effective on both servers.
 	seedRole(t, store, "retire-coverage")
-	for _, statement := range []string{
-		"INSERT INTO workload_role_scopes(role_name,cluster,namespace,registration_uid,namespace_uid) VALUES ('retire-coverage','local',?,'cluster','ns')",
-		"INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES ('retire-coverage','match-observer')",
-		"INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?,'retire-coverage','local',?,'workload','cluster','ns')",
-	} {
-		var args []any
-		switch strings.Count(statement, "?") {
-		case 1:
-			args = []any{ns}
-		case 2:
-			args = []any{reader.id, ns}
-		}
+	execCoverage := func(statement string, args ...any) {
+		t.Helper()
 		if _, err := store.DB.ExecContext(ctx, statement, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
+	execCoverage("INSERT INTO workload_role_scopes(role_name,cluster,namespace,registration_uid,namespace_uid) VALUES ('retire-coverage','local',?,'cluster','ns')", ns)
+	execCoverage("INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES ('retire-coverage','match-observer')")
+	execCoverage("INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?,'retire-coverage','local',?,'workload','cluster','ns')", reader.id, ns)
 	retire := map[string]any{"operation": "retire"}
 	var coverage struct{ Impact roleImpact }
 	raw := preview(role, retire)
@@ -255,9 +248,8 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	}
 	call(first, admin, "PUT", role, retire, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
-	if _, err := store.DB.ExecContext(ctx, "DELETE FROM roles WHERE name='retire-coverage'"); err != nil {
-		t.Fatal(err)
-	}
+	execCoverage("DELETE FROM user_role_bindings WHERE role_name='retire-coverage'")
+	execCoverage("DELETE FROM roles WHERE name='retire-coverage'")
 	call(first, admin, "POST", role+"/preview", map[string]string{"operation": "delete"}, 409)
 	call(first, admin, "POST", "/servers/staging/access/members/preview", invite, 400)
 	remove := map[string]any{"operation": "remove", "userId": reader.id}

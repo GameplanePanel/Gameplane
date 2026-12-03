@@ -74,7 +74,11 @@ for the Kubernetes roles.
 
 Open the cluster's **Access** tab to review or create a workload role for a registration or namespace. Select the infrastructure permissions the person needs. Leave server-role inheritance empty for infrastructure-only access, or select the server roles that should apply to current and future matching servers. A published template-only role applies only to servers that match its approved identity.
 
-Preview the assignment before confirming it. Review its affected servers, independent sources, Blocks and future coverage. An unavailable inventory is shown as partial. The same assignment appears in the person's access view alongside their primary panel role and direct server memberships. Removing a scope grant preserves independent grants on the same server.
+Preview the assignment before confirming it. The preview counts distinct matching servers, breaks them down by inherited role and verified game template, and shows which servers gain or lose visibility for an assignee. A server that matches two roles contributes once to the distinct total. Review each server's visibility sources and Blocks. Game-neutral roles cover future servers throughout the scope. Published game roles apply when the effective template matches.
+
+A verified empty scope shows zero. When the reviewer can see only part of the inventory, the panel reports verified lower bounds and marks unverified counts as unknown. An unreachable namespace identity prevents confirmation. A review lasts up to 15 minutes. Newly created servers follow the reviewed inheritance rule. A changed policy, a replacement identity or changed effects on a reviewed server require a fresh preview.
+
+The same assignment appears in the person's access view alongside their primary panel role and direct server memberships. Granting or removing it updates the person's current session on its next request. Removing a scope grant preserves independent grants on the same server.
 
 The built-in primary panel administrator can reach new registrations immediately. A remote credential change or same-named namespace replacement requires comparing the actual identity with the stored grant. Use the explicit rebind preview to attach a role to a replacement. [Server permissions](security.md#per-server-access)
 

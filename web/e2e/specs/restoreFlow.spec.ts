@@ -27,6 +27,7 @@ test.describe("restore from backup", () => {
   );
 
   test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem("gameplane-e2e-dataset", "restore"));
     await loginIfNeeded(page);
   });
 
@@ -58,6 +59,8 @@ test.describe("restore from backup", () => {
     );
     await dialog.getByRole("button", { name: /^restore$/i }).click();
     const req = await created;
+    expect(req.headers()["x-gameplane-server-uid"]).toBe("server-uid");
+    expect(req.headers()["x-gameplane-backup-uid"]).toBe("backup-uid");
     const requestURL = new URL(req.url());
     expect(requestURL.searchParams.get("cluster") ?? "local").toBe("local");
     expect(requestURL.searchParams.get("namespace")).toBe("gameplane-games");

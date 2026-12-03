@@ -53,6 +53,8 @@ Start reset-aware replicas behind the fence. Check the primary administrator, an
 
 Review the outstanding assignments in the dashboard or through `GET /access/review`. A primary admin can select **Keep access removed**, choose an explicit direct role or custom grant on the verified UID, or assign an infrastructure role with optional inherited server roles on a verified scope. The direct and scope editors accept `reviewId` when replacing a matching pending assignment. Use a separate preview for a replacement UID. Keep offline or uncertain inventories open for investigation. There is no default replacement grant.
 
+When automating a scope-role or binding change, confirm with the same account and the token from that preview within 15 minutes. A verified new server can join under the reviewed inheritance rule. A changed namespace or server identity, a change in the reviewed rights, or an expired token requires a fresh preview. Treat an unknown inventory count as unresolved. The role library reports stored direct assignments separately from the current workloads it could verify.
+
 Open ingress only after verifying the deployment is using the reset-aware API, authorization projections and UID-aware SFTP daemon. Retain an independently protected decision checkpoint and audit trail with each policy backup. Refresh the independent evidence after later assignments, revocations, ownership transfers, Blocks, role edits and template decisions.
 
 Update archive automation to stage uploads and confirm the reviewed Restore separately. Confirmation sends the Restore UID and generation. Operators can delegate staging and overwrite to different accounts. [Archive procedure](../operator-operations.md#backup-archives-download-and-upload)

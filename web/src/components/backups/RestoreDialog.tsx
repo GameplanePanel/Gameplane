@@ -85,7 +85,7 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
   const selectedServer = currentUID && reviewedUID === currentUID ? currentServer : undefined;
   const nameTaken = isVolumeSnapshot && (servers?.items ?? []).some(s => s.metadata.name === target);
   const invalid = !target || !selectedServer || !backup?.metadata.uid || nameTaken;
-  const actionTarget = {...resourceTarget, namespace: resourceTarget.namespace, name: authorityName ?? "", uid: selectedServer?.metadata.uid};
+  const actionTarget = {...resourceTarget, name: authorityName ?? "", uid: selectedServer?.metadata.uid};
   const spec = {backupRef: {name: backup?.metadata.name ?? ""}, serverRef: {name: target}};
   const allowed = useServerActionDecisions(actionTarget, backup?.metadata.uid && target ? {restore: {
     ...httpAction(isVolumeSnapshot ? "restores.createNew" : "restores.applyExisting", "POST /restores"),
@@ -109,7 +109,6 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
       onClose();
     },
   });
-
 
   return (
     <Modal isOpen={open} onOpenChange={(o) => !o && onClose()}>

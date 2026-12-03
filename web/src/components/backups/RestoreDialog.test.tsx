@@ -1,6 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/server";
@@ -70,6 +70,34 @@ describe("RestoreDialog", () => {
     await waitFor(() => expect(restoreBtn).toBeEnabled());
     await userEvent.click(restoreBtn);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("clears an open restore target when its UID changes and requires a new selection", async () => {
+    const user = userEvent.setup();
+    const writes = vi.fn();
+    let uid = "original";
+    server.use(
+      http.get("/servers", () => HttpResponse.json({items: [makeServer({metadata: {name: "alpha", uid}})]})),
+      http.post("/restores", ({request}) => {
+        writes(request.headers.get("X-Gameplane-Server-UID"), request.headers.get("X-Gameplane-Backup-UID"));
+        return HttpResponse.json({});
+      }),
+    );
+    const backup = makeBackup({metadata: {name: "weekly", uid: "archive"}});
+    const {client} = renderWithQuery(<RestoreDialog permissions={["*"]} defaultServer="alpha" backup={backup} onClose={() => {}} />);
+    const restore = await screen.findByRole("button", {name: "Restore"});
+    await waitFor(() => expect(restore).toBeEnabled());
+    uid = "replacement";
+    await act(async () => { await client.invalidateQueries(); });
+    await waitFor(() => expect(restore).toBeDisabled());
+    const picker = screen.getByText("Select a server…");
+    await user.click(restore);
+    expect(writes).not.toHaveBeenCalled();
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", {name: "alpha"}));
+    await waitFor(() => expect(restore).toBeEnabled());
+    await user.click(restore);
+    await waitFor(() => expect(writes).toHaveBeenCalledWith("replacement", "archive"));
   });
 
   it("volume-snapshot backup restores into a new server", async () => {

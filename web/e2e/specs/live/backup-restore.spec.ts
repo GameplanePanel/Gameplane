@@ -247,7 +247,7 @@ test.describe("live: backup and restore a running server", () => {
       .toBe(404);
 
     await expect(confirm).toBeDisabled({timeout: 30_000});
-    await expect(dialog.locator("#target-server")).toHaveText(/Select a server/);
+    await expect(dialog.locator("#target-server")).toHaveText(/Select a server/, {timeout: 30_000});
     await dialog.locator("#target-server").click();
     await expect(page.getByRole("listbox").getByRole("option", {name: destination.name, exact: true})).toHaveCount(0);
 
@@ -257,7 +257,7 @@ test.describe("live: backup and restore a running server", () => {
       data: {apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: {name: restoreName},
         spec: {backupRef: {name: backup!.metadata.name}, serverRef: {name: destination.name}}},
     });
-    expect([403, 404]).toContain(denied.status());
+    expect(denied.status()).toBe(403);
     const context = `kind-${process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e"}`;
     const persisted = execFileSync("kubectl", ["--context", context, "-n", "gameplane-games", "get", "restores.gameplane.local", restoreName, "--ignore-not-found", "-o", "name"], {encoding: "utf8"});
     expect(persisted.trim()).toBe("");
