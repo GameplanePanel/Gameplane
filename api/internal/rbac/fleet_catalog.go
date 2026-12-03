@@ -12,6 +12,7 @@ import (
 // original reach. Scope alone does not establish authority or identity.
 type FleetScope string
 
+// The fleet scope constants identify the narrowest eligible binding.
 const (
 	FleetPanel     FleetScope = "panel"
 	FleetCluster   FleetScope = "cluster"
@@ -23,6 +24,13 @@ const (
 // UID must be verified separately, including for local workload bindings.
 func (s FleetScope) AllowsWorkloadBinding(exactNamespace bool) bool {
 	return s == FleetNamespace || s == FleetCluster && !exactNamespace
+}
+
+// WorkloadPermissionAllowed applies the same catalog scope to assignments,
+// live role expansion and shared definition edits.
+func WorkloadPermissionAllowed(key string, exactNamespace bool) bool {
+	permission, ok := fleetRegistry[key]
+	return ok && permission.Scope.AllowsWorkloadBinding(exactNamespace)
 }
 
 // FleetView names the object to resolve and its permitted read projections.
