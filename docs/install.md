@@ -23,7 +23,7 @@ versions are listed in [version compatibility](compatibility.md).
 
 The chart and its images are published to the GitHub Container Registry (GHCR)
 as OCI artifacts — no `helm repo add` needed. Install a tagged release straight
-from the registry (replace `<version>` with a release, e.g. `0.5.0`):
+from the registry (replace `<version>` with a release, e.g. `0.6.0`):
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -89,8 +89,10 @@ cosign verify --key signing/cosign.pub \
   ghcr.io/gameplanepanel/gameplane/operator:<version>
 ```
 
-Pre-rotation releases (v0.2.0-beta.7 and earlier) used the retired Ed25519 key <!-- doc-versions: historical -->
-and lack transparency log entries — verify those with `signing/2026-07-24-cosign-legacy.pub` and
+Releases v0.2.0-beta.8 through v0.5.0 were signed with the ECDSA key retired in <!-- doc-versions: historical -->
+December 2026: verify those with `signing/2026-12-03-cosign-legacy.pub`. Pre-rotation releases
+(v0.2.0-beta.7 and earlier) used the retired Ed25519 key and lack transparency log entries — <!-- doc-versions: historical -->
+verify those with `signing/2026-07-24-cosign-legacy.pub` and
 `--insecure-ignore-tlog=true`. See [`key-rotation.md`](key-rotation.md) for the
 trust continuity proof. Module bundles are verified the same way; the chart
 carries the key, so bundle verification is just a values flip — see

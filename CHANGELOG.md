@@ -10,6 +10,630 @@ Changes that are not released yet live in
 They are folded into this file when a version is released; see
 [`docs/contributing.md`](docs/contributing.md#changelog-entries).
 
+## [0.6.0] — 2026-12-03
+
+A pre-v1 minor release with every change merged since v0.5.0: a theme
+marketplace with 33 official themes, backup archives you can download and
+restore from, DNS records for game servers through a new optional DNS layer,
+safety backups before every restore, backup destinations that sign in to
+SFTP, S3, B2 and Azure, and the fixes from three security reviews and a full
+code audit. Read the upgrade notes below first: sixteen of them are breaking,
+and several need a step before `helm upgrade`, most importantly https for
+every credential-carrying URL, grants on external RCON Secrets, the registry
+allow-list if you set one, and the new signing key if you pinned the old one.
+
+### Upgrade Notes
+
+- **Breaking: new signing key:** images, charts, official module bundles and
+  official themes from v0.6.0 on are signed with a new cosign key,
+  [`signing/cosign.pub`](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/signing/cosign.pub).
+  The chart carries it in `defaultModuleSource.oci.verify.cosignPublicKey` and
+  `themes.officialSource.verify.cosignPublicKey`, so nothing changes unless you
+  set either value yourself: then replace it with the new key. Until a cluster
+  runs the v0.6.0 chart it keeps the old key and cannot install module versions
+  first published with v0.6.0. Verify v0.5.0 and older with
+  `signing/2026-12-03-cosign-legacy.pub`; the old key signed the new one
+  ([key rotation](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/key-rotation.md)).
+- **Breaking: module and component repositories now use master:** The
+  GameplanePanel module, website and component repositories renamed their
+  default branch from `main` to `master`. If a git `ModuleSource` tracks
+  `https://github.com/GameplanePanel/module.git` with `ref: main`, change it
+  to `ref: master` (or, better, a release tag such as `v0.6.0`); the default
+  chart values already pin a tag and need no change (PR #1120).
+- **Breaking: git module sources default to master:** A git `ModuleSource`
+  with no `spec.git.ref`, or an empty one, now indexes `master` instead of
+  `main`, matching the GameplanePanel repositories' renamed default branch.
+  Sources created with the old CRD default keep `ref: main` stored and are
+  unaffected; a source stored with `ref: ""` now resolves to `master`, so set
+  `ref: main` on it if its repository still uses `main`. For the chart's
+  default source, the shipped values pin `defaultModuleSource.git.ref` to a
+  release tag; if you cleared it, the chart now renders `master`, so set
+  `defaultModuleSource.git.ref: main` in your Helm values instead of editing
+  the resource (PR #1121).
+- **Breaking: Grant access to external RCON Secret keys:** Before upgrading
+  servers that use `rcon.passwordSecretRef`, annotate each external Secret
+  with the GameServer UID and the permitted key. The operator checks this
+  grant before creating or updating the workload, including servers running
+  pinned template revisions. [Migration
+  instructions](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/module-authoring.md#authorize-an-external-rcon-secret)
+  (PR #1157).
+- **Breaking: Game-managed RCON password files require Linux 5.6 or newer:**
+  The agent resolves game-managed RCON password files on the game data volume
+  at each connection. These files require Linux 5.6 or newer and must be
+  regular files of at most 1 MiB. Separately mounted Kubernetes Secrets
+  continue to rotate on reconnect (PR #1156).
+- **Breaking: limited cold starts require a game readiness signal:** If you
+  use a positive `operator.wakeStartLimit`, configure a game readiness probe
+  or a declared A2S/RCON player query for each sleeping game, and update
+  pinned agents that report those queries. The game now keeps its slot while
+  its world loads. A game that cannot schedule can give its slot to another
+  wake and retry later. The default limit of zero continues to allow unlimited
+  wakes. [Wake configuration and
+  qualification](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/wake-qualification.md)
+  (PR #1163).
+- **Breaking: rollout canaries require installed game-build evidence:**
+  All-data backups now record the observed game image and the installed build
+  when available. Restore stops before writing on a known mismatch. Backups
+  made before this version still restore, with runtime compatibility reported
+  as `Unknown` when the backup has no runtime record. Take a fresh stopped
+  backup and rehearse with a module that exposes its installed build before
+  certifying rollback or promoting a fleet with the updated canary. [Recovery
+  instructions](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/operator-operations.md)
+  (PR #1166).
+- **Breaking: official module and theme signatures are verified by default:**
+  The official module catalog and the official theme catalog now refuse any
+  bundle that is not signed with the project key
+  (`defaultModuleSource.oci.verify.enabled` and
+  `themes.officialSource.verify.enabled` default to `true`). Nothing to do if
+  you pull from the official registry. If `defaultModuleSource.oci.url` points
+  at a mirror that was copied without its signatures, copy the signatures too
+  or set `verify.enabled: false` before upgrading. Release and edge images now
+  carry an SBOM and a build provenance statement, each release attaches
+  `image-digests.yaml`, and the new `image.digests` chart value pins images by
+  digest. A hardened hosting profile is in
+  `charts/gameplane/examples/hardened-hosting-values.yaml`; see [Hardened
+  hosting
+  profile](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/security.md#hardened-hosting-profile)
+  (PR #1184).
+- **Breaking: audit fixes for trusted proxies, upload free space, restore
+  checks, schema guard:** `--trusted-proxies` and the `api.trustedProxies`
+  chart value were ignored; they now apply, so an install that sets a custom
+  list starts using it after the upgrade. A custom list replaces the built-in
+  defaults: before upgrading, check that it contains every ingress or proxy
+  range the API must trust. Chunked uploads (every SFTP write) are refused
+  when the game volume has less than 64 MiB free, and a restore is refused
+  before the volume is cleared when the archive cannot fit or a link would
+  point outside it. The API no longer starts on a database migrated by a newer
+  version unless `GAMEPLANE_ALLOW_NEWER_SCHEMA=true` is set for an emergency
+  rollback, and a Secret named `<server>-agent-tls` that Gameplane did not
+  create now blocks that server until it is deleted or renamed. See
+  [security](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/security.md)
+  and
+  [compatibility](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/compatibility.md)
+  (PR #1193).
+- **Breaking: stricter checks on remote kubeconfigs, imported themes and
+  module tooling:** Remote cluster kubeconfigs that set `proxy-url`, or point
+  at a cloud metadata or link-local address, are now refused in every install,
+  and remote-cluster connections ignore `HTTPS_PROXY`/`HTTP_PROXY` and refuse
+  those addresses when they dial; private addresses and
+  `insecure-skip-tls-verify` still work in the Helm install. Before upgrading,
+  remove `proxy-url` from registered kubeconfigs and make each remote API
+  server reachable directly from the API and operator pods, or that cluster
+  shows as Unhealthy (`BadKubeconfig`) until you do ([security
+  model](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/security.md)).
+  Custom CSS the sanitizer refuses is no longer previewed before the server
+  rejects it. `gp-module validate` refuses symbolic links and requires an
+  https `homepage`, and `gp-module package --registry` refuses a module name
+  or tag that is not a valid OCI reference part. Translations nested more than
+  32 levels deep are rejected. Restoring an uploaded backup archive onto an
+  ext4 volume no longer fails on its `lost+found` folder (PR #1199).
+- **Breaking: an existing data claim is no longer adopted silently:** A
+  GameServer never takes over an existing `<server>-data`
+  PersistentVolumeClaim it does not already control. Before, recreating a
+  server next to an orphaned claim (after `kubectl delete --cascade=orphan`,
+  or with a claim made by hand) adopted that claim and then deleted it, and
+  its data, with the server. Now the server stays `Pending` with `Ready=False`
+  (reason `DataClaimNotOwned`) and the claim is left alone. To reuse the data,
+  annotate the claim `gameplane.local/reattach-to=<server name>`; to start
+  empty, delete or rename it. Claims a server already owns are unaffected. See
+  [Re-attach retained
+  data](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/operator-operations.md#re-attach-retained-data)
+  (PR #1208).
+- **Breaking: operator.allowedImageRegistries now also covers template
+  images:** When `operator.allowedImageRegistries` is set, the operator now
+  refuses a server whose GameTemplate image, selected version image or
+  template agent image is outside the list, not only a `spec.image` override.
+  A user with the operator role can write GameTemplates, so before this a
+  template could run an image from any registry. If you set the list, add the
+  registries your modules pull from (for example `ghcr.io/gameplanepanel`,
+  `docker.io/itzg`) before upgrading, or those servers stay refused with a
+  workload policy condition. An empty list (the default) changes nothing. See
+  [Hardened
+  multi-tenant](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/hardened-multi-tenant.md)
+  (PR #1209).
+- **Breaking: Restores take a safety backup first and survive their backup
+  being deleted:** Before a restore overwrites a server's data, Gameplane now
+  takes a restic snapshot of what is there (tag `gameplane-pre-restore`) and
+  starts the restore only once it succeeded; its ID is in the Restore's new
+  `status.preRestoreSnapshot`, and a later failure message names it. Restic
+  restores store it in the backup's repository; uploaded-archive restores
+  store it in the server's own backup repository, else in the namespace's
+  backup destination, and with neither run as before. Restores take longer. A
+  restore from a repository whose credentials cannot write now stops before
+  changing anything; grant write access or set
+  `backups.preRestoreRecoveryPoint.enabled: false`. Each recovery point is
+  removed after `backups.preRestoreRecoveryPoint.keepDays` (default 7; 0 keeps
+  them). Set `backups.preRestoreRecoveryPoint.enabled: false` to restore
+  without one. A restic restore also keeps a copy of what it needs from its
+  backup, so deleting that backup while the restore runs no longer cancels it.
+  Restores already running at upgrade keep the old behaviour. See [Restore one
+  server](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/disaster-recovery.md#restore-one-server)
+  (PR #1212).
+- **Breaking: OIDC issuers, notification sinks, remote kubeconfig servers and
+  the S3 audit endpoint must use https:** OIDC issuers, notification sink URLs
+  (Discord, Slack, webhook, ntfy), remote cluster kubeconfig servers and the
+  S3 audit endpoint must now be `https://`; plain `http://` is refused with no
+  opt-in, and so are the authorization and token endpoints an issuer's
+  discovery document names. The `api.audit.s3.insecure` chart value is
+  removed; a leftover `--audit-s3-insecure` keeps the S3 audit sink off with
+  an error. Before upgrading, move these endpoints to https: `helm upgrade`
+  fails while `api.oidc.issuer` is `http://` or `api.audit.s3.insecure` is
+  `true`, and saved values are refused when used, never rewritten (an
+  `http://` dashboard provider cannot sign in and the authentication settings
+  cannot be saved until it is fixed, an `http://` sink fails every delivery, a
+  cluster with an `http://` server turns Unhealthy with `BadKubeconfig`). For
+  a receiver with a private CA, set the new `api.trustedCA.configMapName`. See
+  [URLs that carry
+  credentials](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/security.md#urls-that-carry-credentials)
+  (PR #1223).
+- **Breaking: a custom audit webhook and a custom telemetry endpoint must use
+  https:** `api.audit.webhook.url` and `api.telemetry.endpoint` must now be
+  `https://`; plain `http://` is refused with no opt-in, and so is a redirect
+  to http. Before upgrading, move these receivers to https: `helm upgrade`
+  fails while either value is `http://`. Outside Helm, a
+  `--audit-webhook-url=http://…` keeps the audit webhook off with an error
+  (events still go to the database), and a `--telemetry-endpoint=http://…`
+  stops the API at startup. The bundled audit syslog bridge and bundled
+  telemetry receiver are unaffected. For a receiver with a private CA, set
+  `api.trustedCA.configMapName`. See [URLs that carry
+  credentials](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/security.md#urls-that-carry-credentials)
+  (PR #1229).
+- **Breaking: security and bug fixes from the November code audit:** The API
+  no longer lets a user with servers:write delete another person's server
+  through a forged ownerReference, keys login throttling on the IPv6 /64 and
+  answers 503 instead of stalling when too many sign-ins queue, refuses
+  readiness probes that arrive through a proxy, stops writing audit rows for
+  unknown routes, and no longer turns off every sign-in method when an SSO
+  role mapping is reset before any auth settings were saved. The operator no
+  longer adopts a `<server>-rcon` Secret it did not create (delete or rename
+  such a Secret so a new password is generated), uses the RCON or admin
+  password a user typed into the server settings (Farming Simulator 25, Left 4
+  Dead 2, Squad, The Isle) instead of silently replacing it, backs up servers
+  with long names, caps module layer sizes and checks signatures through the
+  SSRF guard. Dashboard file uploads now follow `files.maxUploadSize`, leaving
+  the Files tab saves pending edits, archive restores refuse corrupted or
+  crafted tar.gz files, SFTP no longer empties an existing file that a client
+  opens without write or truncate flags, Minecraft transfer joins wake
+  sleeping servers, and the FiveM, Farming Simulator 25 and Euro Truck
+  Simulator 2 images install and start their server (PR #1126).
+- **Dashboard and SFTP file access in additional game namespaces:** The chart
+  now passes `nativeRBAC.additionalAPIGameNamespaces` to the API as its
+  namespace allow-list, and installs the control-plane access NetworkPolicies
+  (`allow-api-to-agent`, `allow-api-to-files`, `allow-api-to-archive-workers`,
+  plus the capture and Prometheus rules when enabled) in every namespace of
+  `operator.gameNamespaces`. Before, a server in an additional namespace could
+  be opened over SFTP but its files could not be listed, and the dashboard
+  refused the namespace. If you already created policies with those names in
+  an additional namespace, delete them or let Helm adopt them before
+  upgrading. See
+  [Installing](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/install.md)
+  and [Native Kubernetes
+  permissions](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/native-rbac.md)
+  (PR #1172).
+- **Upload restore works on remote clusters:** Restoring an uploaded backup
+  archive to a server on a remote (gateway) cluster always failed with
+  "restore lookup unavailable", because the gateway was not allowed to read
+  Restore objects. The gateway Role now has read access to Restores. Upgrade
+  the chart on each remote cluster to get the fix. See [gateway
+  install](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/gateway-install.md)
+  (PR #1205).
+- **SFTP, S3, B2 and Azure backup destinations can sign in:** Backup
+  destinations now take what restic needs to reach the repository. An `sftp:`
+  destination takes an SSH private key (without a passphrase) and the server's
+  `known_hosts` lines; Gameplane only connects to a host key listed there.
+  `s3:`, `b2:` and `azure:` destinations take their access keys, which the
+  backup, restore and download jobs now receive; before, these jobs only got
+  the repository address and password, so SFTP never worked and S3, B2 and
+  Azure only worked where the cluster granted access by itself. Save existing
+  destinations again in the dashboard with their keys (PR #1239).
+- **Offline Helm renders include the wake-only admission policy:** Applying
+  manifests from `helm template` now installs the policy and binding that
+  restrict a wake proxy to requesting a wake for its game server. Re-render
+  and apply the chart to update an existing offline-rendered installation.
+  [Argo CD delivery
+  guide](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/argocd.md)
+  (PR #1155).
+- **Game servers keep serving while their wake listener starts:** An idle game
+  behind a ClusterIP, NodePort or LoadBalancer stays reachable while the wake
+  sentinel starts and the Service updates its endpoints. A player joining
+  during that handoff cancels sleep. The server's idle status explains a
+  delayed handoff. If you pin a custom sentinel image, update it with the
+  operator so it includes the new `/sentinel-ready` probe (PR #1162).
+- **Source-chart installs default to rolling edge images:** With `image.tag`
+  empty, the checkout chart selects `:edge` and pulls those images on each
+  container start. This default tracks current `master`. For a release
+  checkout, set `image.tag` to that release tag. For an older commit, pin
+  images built from that commit. Published OCI charts select their matching
+  release images automatically. [Source checkout
+  instructions](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/install.md#install-from-a-source-checkout)
+  (PR #1165).
+
+- **Official themes need the themes release:** the chart lists 33 official
+  themes under `themes.officialSource.themes`, published from
+  [GameplanePanel/themes](https://github.com/GameplanePanel/themes) at
+  `ghcr.io/gameplanepanel/gameplane-themes`. Air-gapped installs that do not
+  mirror that registry set `themes.officialSource.enabled: false`
+  (PRs #1135, #1148).
+- **Database migration:** the API adds the theme marketplace tables
+  (migration 028) on startup. Back up the panel database first, as for every
+  upgrade.
+
+### Added
+
+- **Theme marketplace API and the themes:manage permission:** The API can now
+  index theme sources (OCI registry, git, HTTP archive or local folder), list
+  their themes, and let each user install, update and remove themes for
+  themselves. Theme sources are managed by admins and by roles granted the new
+  `themes:manage` permission. The official theme source is configured under
+  the new Helm value `themes.officialSource` (`enabled`, `url`, `themes`,
+  `verify.enabled`, `verify.cosignPublicKey`), is verified with the same
+  cosign key as modules, and is reconciled from the chart on every start. A
+  private source names a Secret the admin creates in the credentials namespace
+  (`credentialSecret`), the same way module sources name theirs; the panel
+  only reads it. Theme sources reach private network addresses under the same
+  rule as module sources. Set `themes.officialSource.enabled: false` on
+  air-gapped installs that do not mirror it (PR #1135).
+- **gp-module theme commands for theme authors:** `gp-module theme` can now
+  scaffold, convert, validate, preview and package theme bundles for the theme
+  marketplace. See the theme author guide in `docs/themes.md` (PR #1136).
+- **Theme marketplace in the dashboard:** Users can browse the theme catalog,
+  preview a theme across the dashboard before installing it, and install,
+  update, select and remove themes from their own settings. Admins and roles
+  with `themes:manage` get a Theme sources page to add, edit, refresh, enable
+  and remove sources. A private source names a pull secret (OCI) or
+  credentials secret (git, HTTP) that the admin creates, the same way as
+  module sources (PR #1141).
+- **33 official themes in the theme catalog:** The official theme source now
+  lists 33 themes from
+  [GameplanePanel/themes](https://github.com/GameplanePanel/themes): color
+  palettes such as Nord, Dracula, Catppuccin, Gruvbox and Solarized, plus
+  layout, shape, type and motion themes. They show up in the Theme catalog
+  (Settings → Theme) after the upgrade; nothing to configure. Installs that
+  set `themes.officialSource.themes` themselves keep their own list (PR
+  #1148).
+- **Download backups as archives and restore from an uploaded archive:** A
+  finished restic backup can now be downloaded as a `.tar.gz` or `.zip` file
+  (`backups:read`), and a server can be restored from an uploaded archive,
+  either one Gameplane made or a plain copy of a server's data folder
+  (`backups:restore`). Uploads are unpacked and checked on a temporary staging
+  volume, and nothing on the server changes until you confirm. The chart
+  installs the new `BackupExport` CRD on upgrade and adds the Helm values
+  `backups.maxUploadSize` (default `20Gi`),
+  `backups.uploadStagingStorageClass` (default: the cluster's default storage
+  class), `backups.maxConcurrentExports` (default 3) and `backups.exportTTL`
+  (default 1h). See "Backup archives: download and upload" in
+  `docs/operator-operations.md` (PRs #1117, #1122).
+- **Uploaded archives keep their top folder unless you choose otherwise:**
+  When every file of an uploaded plain archive sits in one folder (a zipped
+  `world` folder, for example), Gameplane no longer drops that folder
+  silently. The review step names the folder and asks whether to keep it on
+  the data volume or to use only its contents; you must pick one before
+  confirming. API clients send `dropTopFolder` to `POST
+  /restores/{name}:confirm` for such an archive. The `Restore` CRD gains two
+  optional fields; nothing to do when upgrading (PR #1187).
+- **Download a backup from its details drawer:** The backup details drawer now
+  has a Download button for finished restic backups, so you no longer have to
+  close the drawer to reach the Download button in the backup's row. For
+  volume-snapshot backups the drawer explains that they stay inside the
+  storage system and cannot be downloaded (PR #1236).
+- **DNS record CRDs and per-server record sets (spec 046, first part):** Adds
+  the `DNSZone` and `DNSRecordSet` CRDs, the GameServer fields
+  `spec.networking.dns` (`publish`, `publicMappings`) and `status.dns`, the
+  `DNSPublished` condition, and `spec.srv` on GameTemplate. With the new
+  operator flag `--dns-enabled` (off by default) the operator writes a
+  `DNSRecordSet` for each game server that has a hostname, has publication on,
+  and has at least one record whose public address is known: its address
+  record and its template's SRV records. A record whose address or public port
+  is not known is left out, and the server's `status.dns.reason` says why.
+  Nothing publishes these records until the DNS hub ships, so existing
+  installs see no change; the ExternalDNS hostname hint stays as it is (PR
+  #1171).
+- **DNS zones and records in the API:** Admins can connect DNS zones and
+  manage their records through new `/dns` routes of the API: add a zone for
+  Cloudflare, OVH, Hetzner, an RFC 2136 server or a zone hosted by Gameplane,
+  add or edit records by hand, and import a zone file once. The routes do
+  nothing until DNS is turned on in the Helm chart (PR #1191).
+- **DNS zones in the dashboard:** Admins get a "DNS zones" section in Admin
+  settings to connect zones (Cloudflare, OVH, Hetzner, RFC 2136 or a zone
+  hosted by Gameplane), check them, edit hosted records and import a zone
+  file. Each server's Networking settings show the DNS records published for
+  it and a "Publish to DNS" switch. The screens stay empty until DNS is turned
+  on in the Helm chart (PR #1194).
+- **DNS hub and record managers in the chart:** The chart can now install the
+  DNS layer that publishes server hostnames: set `dns.enabled=true` and enable
+  at least one manager under `dns.managers` (`cloudflare`, `ovh`, `hetzner`,
+  `rfc2136` or the hosted `zone` manager). It is off by default. Each
+  provider's credentials are kept in a namespace of their own that the chart
+  creates (the control-plane namespace plus `-dns-<provider>`), and TSIG keys
+  of hosted zones in the control-plane namespace plus `-dns`; each manager can
+  read Secrets in its own namespace only. Two new images, `dns-hub` and
+  `dns-manager`, are published with each release. See
+  [Install](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/install.md)
+  (PR #1196).
+- **DNS records for dual-stack servers:** A game server whose load balancer or
+  node has both an IPv4 and an IPv6 address now gets both an A and an AAAA
+  record for its hostname. Before, only the first address was published (PR
+  #1202).
+- **gp-module checks SRV entries in templates:** `gp-module validate` now
+  checks the `spec.srv` entries of a module template (service label, protocol
+  and port name), so a wrong SRV entry is caught before the module is
+  published. See [DNS SRV
+  records](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/module-authoring.md)
+  (PR #1192).
+- **Minecraft modules declare their SRV record:** The minecraft-java (2.14.0)
+  and minecraft-proxy (1.1.0) modules now declare the `_minecraft._tcp` SRV
+  record for their game port. With DNS publishing enabled and a DNS hostname
+  on the server, players join with the bare hostname, whatever port the server
+  is published on. Without DNS publishing nothing changes (PR #1195).
+- **Backups show how much data they hold:** Backups now record the size of the
+  data they hold in a new `status.dataSize` field: the bytes Restic processed,
+  or for CSI snapshots the disk use the agent reported when the snapshot
+  completed. The dashboard shows that size, with the space a backup added as a
+  second line, and the Backups tab card is now "Total data size". Restic
+  backups taken before the upgrade keep their recorded size as their data
+  size. Volume snapshots taken before the upgrade have no data size: they show
+  "volume size" and are left out of the total, which says how many backups it
+  covers (PR #1119).
+- **Browse modpacks for every loader:** The Modpacks tab now has an "All
+  loaders" switch. Turned on, it lists packs for every loader and Minecraft
+  version, not only the ones that match the server's current version, so a
+  Fabric server can find NeoForge packs such as FTB Evolution 2. The version
+  picker then shows which server version each pack version runs on. Installing
+  a version for another loader or Minecraft version also switches the server
+  to that version, and the confirmation says so (PR #1114).
+- **Safer DNS zone changes and an audit retention option for strict
+  compliance:** A DNS zone update whose new credentials cannot be saved no
+  longer leaves its other changes applied: the zone is put back, or the error
+  names the fields that were saved. A failed multi-cluster zone create removes
+  only the objects it created and records anything it could not remove in the
+  audit log. The new `api.audit.retentionKeepUndelivered` setting (off by
+  default) stops audit retention from deleting events the audit webhook has
+  not delivered yet; see [the audit log
+  docs](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/install.md#audit-log)
+  (PR #1226).
+- **Audit log shows the reason and SFTP source:** The audit log page now shows
+  each row's reason under the action, such as a security override's before and
+  after values and its risky marker, with the full text in a tooltip. Changes
+  made through the SFTP endpoint carry an SFTP chip (PR #1230).
+
+- **Module updates:** minecraft-java 2.14.0 (FTB install marker, SRV
+  record), minecraft-proxy 1.1.0 (SRV record), FiveM, Farming Simulator 25
+  and Euro Truck Simulator 2 templates that start their server, and French
+  translations for minecraft-java, terraria and valheim from Weblate. An
+  installed module keeps its current version until you upgrade it.
+
+### Changed
+
+- **Clearer Servers, Logs and Resources screens:** The Servers summary cards
+  each have their own colour and show warnings as an amber badge, row actions
+  are easier to see, and every status pill now has a coloured dot. Buttons,
+  inputs and tabs use 12 px corners, and tab lists no longer wrap. The Logs
+  toolbar has two rows with coloured log levels and counts. Resource sliders
+  fill up to the handle, and storage size is entered as a number and a unit
+  (PR #1119).
+- **Share link details and module catalog filters:** Public share cards show
+  the panel’s instance name and the server description beneath the centered
+  server name. The connection address prefers a published game hostname when
+  one is available. In Modules, the source and workload cluster selectors are
+  under Filters beside search, and categories wrap to fit the page. Cluster
+  cards now offer View Details, View Nodes and View Servers in that order (PR
+  #1147).
+- **Backup details panel fills the window height:** The backup details side
+  panel was fixed at 760px high. It now uses the full window height, so its
+  content no longer scrolls when there is room, and the Delete and Restore
+  buttons stay visible on short windows (PR #1152).
+- **Audit webhook keeps every event; warning while autosave may be off:** The
+  audit webhook now delivers events in order from the audit table and retries
+  until the receiver accepts them, so a receiver outage or an API restart
+  delays events instead of losing them. Each event carries its row `id` and
+  `hash` (also sent as the `Idempotency-Key` header) so receivers can drop the
+  repeat that can follow a restart. Events that `api.audit.retentionDays`
+  removes before delivery are counted as `dropped`. `helm install` and `helm
+  upgrade` now say when the cluster runs the compatibility network profile
+  (strict networking or tenant isolation off) and point to the hardened
+  hosting profile. The server page now shows a warning while a removed backup
+  may have left autosave off, until the operator confirms saving is back.
+  [Install
+  guide](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/install.md)
+  (PR #1200).
+- **Give nonfreezing Restic backups the remaining Job time:** Large live
+  backups can continue past the freeze timeout when the game only flushes its
+  saves or explicitly reports that it cannot pause them. A paused game still
+  has the shorter freeze limit, and a worker retry keeps the original deadline
+  (PR #1160).
+- **Restore and wipe bound volumes on tainted game workers:** Restic restore
+  and wipe Jobs can now run on the configured game pool when a local volume is
+  already bound there. To recover a volume on a differently tainted former
+  pool, add its exact taint key and value to
+  `operator.gameWorkloadPolicy.recoveryPools`. [Recovery
+  placement](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/production-placement.md#recovering-volumes-on-a-former-game-worker-pool)
+  (PR #1164).
+- **Smaller attack surface in the split components and module validator:** The
+  tunnel, capture-sidecar, sftp and MCP server images drop dead code, and the
+  tunnel images no longer declare an unused `25565` port. The capture sidecar
+  no longer accepts the `-listen`, `-tls-*`, `-capture-dir` and
+  `-capture-volume-budget-bytes` flags, which the operator never passed; it
+  keeps reading the same environment variables and defaults. The module
+  repository's `validate.py` drops its unused `--json`, `--strict` and
+  `--skip-offline` flags. Nothing changes for installs managed by the chart
+  (PR #1143).
+
+### Fixed
+
+- **FiveM, Farming Simulator 25 and Euro Truck Simulator 2 servers start
+  again:** The FiveM, Farming Simulator 25 and Euro Truck Simulator 2 modules
+  now use images that install or find the game instead of idling or
+  crash-looping. FiveM downloads a pinned, checksum-verified FXServer build on
+  first start. Euro Truck Simulator 2 installs the dedicated server with
+  SteamCMD into its volume, now mounted at `/data` and run as UID 10000; its
+  logon token uses App ID 227300. Farming Simulator 25 needs your licensed
+  server files uploaded into the volume with the Files tab or SFTP before the
+  first start (PR #1145).
+- **Fixed the version list of FTB and CurseForge modpacks:** Choosing a
+  version for an FTB or CurseForge modpack in the Modpacks tab failed with a
+  502 error, because the dashboard asked for the versions by the pack's slug
+  and both registries only list versions by numeric id. The dashboard now
+  sends the FTB pack id, and the API resolves a CurseForge slug to its id
+  first (PR #1153).
+- **FTB modpacks install again when the mods folder is empty:** An FTB pack
+  could start with an empty mods folder and crash on missing mods after the
+  pack was removed and installed again at the same version, or after the
+  server version was changed. Templates can now list the image's install
+  marker files (`modpacks.installMarkers`); Gameplane deletes them before a
+  start when the mods folder is empty, so the pack is installed again. The fix
+  needs the minecraft-java module 2.13.1, and FTB servers restart once when
+  that module version arrives. See [Mod
+  registry](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/module-authoring.md)
+  (PR #1154).
+- **minecraft-java 2.13.1 declares the FTB install marker:** the bundled
+  minecraft-java module lists `.ftb-installed` under
+  `modpacks.installMarkers` for FTB packs, so together with the operator
+  change above an FTB pack whose mods folder is empty is installed again on
+  the next start. FTB servers restart once when the new module version
+  reaches them (PR #1169).
+- **Modpack fixes: Modrinth loader filter, changes on a hung server:** The
+  version picker of a Modrinth modpack listed every version of the pack on the
+  server's Minecraft version, whatever its loader, so a Forge server was
+  offered Fabric-only versions that could not start. The list now holds only
+  the versions for the server's own loader. Turn on "All loaders" to see the
+  others with the server version each one needs. A modpack install, version
+  change or Remove no longer stays on "Applying" when the server's current pod
+  hangs without becoming ready: the operator now replaces that pod so the
+  change goes through, where before you had to stop and start the server (PR
+  #1173).
+- **Refused security overrides show as pending in restricted mode:** With
+  `podSecurity.enforceRestricted: true`, saving a security override that
+  restricted mode refuses on a running server (for example "use image default"
+  for the run-as user) marked the server failed but left its security status
+  stale. The status now shows the saved value as waiting for the next restart,
+  next to the values the server still runs with. Nothing to do on upgrade (PR
+  #1174).
+- **Backups no longer fail on files only the game's user may read:** Backup
+  and restore jobs now run as the game server's own user and group, so a file
+  that only its owner may read (Minecraft writes `level.dat` that way) no
+  longer fails the backup with "permission denied", and restored files belong
+  to the game's user again. Servers that run as root or with the image's
+  default user keep the standard job user 65532. The download window also
+  closes as soon as you press Download and a note above the backups table says
+  the browser has the download, in place of a fixed 30 second wait. Nothing to
+  do when upgrading (PR #1170).
+- **Backup uploads and downloads no longer hang when the worker is not
+  reachable yet:** Uploading a backup archive to restore from, or downloading
+  one, could hang for about two minutes and then fail when the first
+  connection to the freshly started worker was dropped. The API now gives up
+  on a dropped connection after 5 seconds and retries it for up to 15 seconds.
+  Nothing to configure (PR #1151).
+- **Failed backup archive exports now say what restic reported:** When a
+  backup archive download failed while the archive was being built, the
+  export's status message only gave the symptom, such as "invalid tar header".
+  It now also carries restic's exit error and the end of its error output, so
+  the cause is visible on the BackupExport. The text sent to the person
+  downloading is unchanged. Nothing to configure (PR #1167).
+- **Capture downloads no longer fail when one connection attempt is dropped:**
+  Downloading a network capture could fail with "capture sidecar is
+  unreachable" (504) when the first connection to the capture sidecar was
+  dropped. The API now retries the connection for up to 15 seconds before
+  giving up. Nothing to configure (PR #1168).
+- **Recover autosave before releasing a backup's lifecycle owner:** The
+  operator checks the original game process when a backup still owes an
+  autosave resume, even if the backup carries an old completion marker. The
+  panel and Kubernetes admission protect the operator's lifecycle annotations
+  on backups and restores (PR #1158).
+- **CSI restores check the target data volume:** A CSI restore requires a free
+  target PVC name and records the bound claim and source snapshot before
+  reporting success. If a claim already exists, the Restore identifies it so
+  you can choose another server name. [Operator
+  guide](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/operator-operations.md)
+  (PR #1159).
+- **Resume autosave after a live backup is deleted:** If a backup disappears
+  while autosave is paused, the operator now retries save-on when the agent
+  reconnects. The GameServer reports unresolved recovery in its
+  `RecoveryIntervention` condition and preserves the server's current power
+  settings. [Operator
+  operations](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/operator-operations.md#shared-operation-ownership)
+  (PR #1161).
+- **Game version in backup downloads, and servers named like a Service start
+  again:** A downloaded backup of a server's main volume now names the
+  template revision and game version it was taken from, so an upload can show
+  the version and warn about an older one. Game pods no longer receive
+  Kubernetes service link variables: a server named `mc` received
+  `MC_PORT=tcp://…`, which the Minecraft image read as its own setting, and
+  never started. Running servers pick this up the next time they are stopped
+  and started (PR #1222).
+- **SFTP uploads from the OpenSSH `sftp` command no longer fail on fast
+  links:** A plain `put` with the OpenSSH `sftp` command could stop with
+  "write remote: Failure" on a fast connection, because the SFTP endpoint gave
+  up when more than 16 parts of the file arrived out of order. It now accepts
+  the 64 parts OpenSSH sends at once. The docs also explain that Ctrl-C during
+  an OpenSSH upload keeps the part already sent, while a dropped connection
+  keeps nothing ([SFTP
+  access](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/sftp.md))
+  (PR #1224).
+- **DNS zones page shows "not enabled" instead of "forbidden":** On a cluster
+  where the DNS layer is off (`dns.enabled=false`, the default), the DNS zones
+  page said "Could not load the zones of <cluster>: forbidden" even for an
+  admin. It now treats that cluster as having no DNS layer, like a cluster
+  without the DNS resources (PR #1235).
+- **Canary rollouts no longer halt on routine status updates:** The
+  `hack/rollout/canary.py` runner guarded its GameServer patches on the
+  resource version, so a status update from the operator between reading and
+  patching a server halted the rollout with "the server rejected our request".
+  Patches now check the server's identity and spec generation instead, which
+  still stops on a real concurrent change (PR #1204).
+
+### Security
+
+- **Open streams close when access is revoked on SQLite, and stalled request
+  bodies time out:** On installs that use SQLite (the default), a console,
+  log, live event or file stream that was already open kept working after
+  logout, session expiry, a password reset or the removal of a role or server
+  grant. Every open stream is now re-checked every 5 seconds, as PostgreSQL
+  installs already did, and is closed when its session or permission is gone.
+  The API also closes a connection whose request body stalls for 60 seconds
+  (large uploads may take as long as they need while data keeps arriving) and
+  keep-alive connections idle for 2 minutes. See
+  [Security](https://github.com/GameplanePanel/Gameplane/blob/v0.6.0/docs/security.md)
+  (PR #1185).
+- **Bounded rate limiter, safer agent certificates, restore and upload space
+  checks:** The API keeps at most 100,000 in-memory rate-limiter buckets per
+  budget and evicts the least recently used one at the cap; `/metrics` adds
+  `gameplane_api_ratelimit_buckets` and
+  `gameplane_api_ratelimit_bucket_evictions_total`. The operator reissues an
+  agent TLS Secret whose key does not match its certificate or whose `ca.crt`
+  is not the current CA. An uploaded-archive restore now checks every volume,
+  against the space actually usable, before it replaces any of them. Every
+  file upload, including dashboard uploads of a known size, now checks for a
+  64 MiB free-space margin on the server's volume and is refused on a nearly
+  full one; the margin is a best-effort safeguard, since the game and other
+  writers can still use the space (PR #1211).
+- **Web image ships patched OpenSSL:** The dashboard (web) image now upgrades
+  `libcrypto3` and `libssl3` past 3.5.9-r0, fixing CVE-2026-124709 (a denial
+  of service in QUIC stream handling) that its nginx Alpine base image still
+  carries (PR #1217).
+- **Web image ships patched BusyBox:** The dashboard (web) image now requires
+  `busybox`, `busybox-binsh` and `ssl_client` 1.37.0-r32 or later, fixing
+  CVE-2026-140044 that its nginx Alpine base image still carries (PR #1232).
+
 ## [0.5.0] — 2026-11-25
 
 A pre-v1 minor release with every change merged since v0.4.3: SFTP access to
@@ -2024,6 +2648,7 @@ testing. Not yet recommended for unattended production workloads — see
   runner (retry + longer readiness window), eliminating a cascade of flaky
   API e2e failures.
 
+[0.6.0]: https://github.com/GameplanePanel/gameplane/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/GameplanePanel/gameplane/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/GameplanePanel/gameplane/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/GameplanePanel/gameplane/compare/v0.4.1...v0.4.2
