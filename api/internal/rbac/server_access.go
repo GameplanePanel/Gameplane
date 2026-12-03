@@ -1,0 +1,177 @@
+package rbac
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+)
+
+// MiddlewareWithServerAccess uses the live UID policy for server dispatch.
+// Handlers for projected collections authorize each returned UID.
+func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		fleet := MiddlewareWithFiles(rt.Registry, files)(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := access.WithRuntime(r.Context(), rt)
+			r = r.WithContext(ctx)
+			u := auth.UserFromContext(ctx)
+			if u == nil {
+				httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
+				return
+			}
+			if r.Method == "GET" && (r.URL.Path == "/servers" || r.URL.Path == "/servers/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			name, _, _, named := parseServerPath(r.URL.Path)
+			if !named {
+				fleet.ServeHTTP(w, r)
+				return
+			}
+			ns, err := scope.Resolve(r)
+			if err != nil {
+				httperr.Write(w, r, err)
+				return
+			}
+			cl := scope.RequestedCluster(r)
+			server, err := rt.Resolve(ctx, cl, ns, name)
+			if err != nil {
+				writeHidden(w, r, name)
+				return
+			}
+			load := func(ctx context.Context, s access.Server, id int64) (access.Snapshot, error) {
+				return access.Load(ctx, rt.Store, id, s.Target)
+			}
+			snap, err := load(ctx, server, u.ID)
+			if err != nil {
+				httperr.WriteMessage(w, r, messages.New("server.generic.503", nil))
+				return
+			}
+			view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
+			gates := server.Gates(ctx)
+			if snap.Decide(view, gates).Status != access.Permitted {
+				writeHidden(w, r, name)
+				return
+			}
+			ops, dispatch := serverRoute(r, name)
+			permitted := func(s access.Snapshot, srv access.Server, check context.Context) bool {
+				g := srv.Gates(check)
+				if s.Decide(view, g).Status != access.Permitted {
+					return false
+				}
+				switch dispatch {
+				case "owner", "retired":
+					if !s.OwnerAuthority(g) {
+						return false
+					}
+				case "full-write":
+					if !s.HasFleet("servers:write") {
+						return false
+					}
+				case "deny":
+					return false
+				}
+				for _, op := range ops {
+					if s.Decide(op, g).Status != access.Permitted {
+						return false
+					}
+				}
+				return true
+			}
+			if !permitted(snap, server, ctx) {
+				httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+				return
+			}
+			if dispatch == "retired" {
+				w.Header().Set("Link", "</servers/"+name+"/access/members>; rel=\"successor-version\"")
+				http.Error(w, "Collaborator assignments have been retired. Use this server's access members endpoint.", http.StatusGone)
+				return
+			}
+			binding := access.Binding{Server: server, Snapshot: snap, Revalidate: func(check context.Context, id int64) bool {
+				live, err := rt.Resolve(check, cl, ns, name)
+				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
+					return false
+				}
+				current, err := load(check, live, id)
+				return err == nil && permitted(current, live, check)
+			}}
+			r = r.WithContext(access.WithBinding(ctx, binding))
+			if dispatch == "fleet" {
+				fleet.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func writeHidden(w http.ResponseWriter, r *http.Request, name string) {
+	httperr.Write(w, r, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
+}
+
+// serverRoute returns checks that can be made before reading the request
+// body. Typed handlers check every selected field/action before dispatch.
+func serverRoute(r *http.Request, name string) ([]access.Request, string) {
+	path := r.URL.Path
+	ws := strings.HasPrefix(path, "/ws/")
+	path = strings.TrimPrefix(path, "/ws")
+	tail := strings.TrimPrefix(path, "/servers/"+name)
+	method := r.Method
+	if tail == "" {
+		switch method {
+		case "GET", "HEAD":
+			return nil, "dispatch"
+		case "DELETE":
+			return nil, "owner"
+		case "PUT":
+			return nil, "full-write"
+		}
+	}
+	if method == "POST" && (tail == ":wipe-data" || tail == ":transfer") {
+		return nil, "owner"
+	}
+	if method == "PUT" && tail == ":collaborators" {
+		return nil, "retired"
+	}
+	if method == "POST" && (tail == ":start" || tail == ":stop" || tail == ":restart" || tail == ":wake") {
+		return []access.Request{{Action: "power." + tail[1:], Operation: sa.Operation{Transport: "HTTP", Name: "POST /servers/{name}" + tail}}}, "dispatch"
+	}
+	if tail == "/access/members" || strings.HasPrefix(tail, "/access/members/") {
+		return []access.Request{{Action: "members.view", Operation: access.Projection("members.view")}}, "typed"
+	}
+	if tail == "/access" || strings.HasPrefix(tail, "/access/") || strings.HasPrefix(tail, "/settings/") {
+		return nil, "typed"
+	}
+	op := sa.Operation{Transport: "HTTP", Name: method + " /servers/{name}" + tail}
+	if ws {
+		op = sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}" + tail}
+	}
+	switch {
+	case ws && (tail == "/console" || tail == "/console-pty"):
+		return []access.Request{{Action: "console.send", Operation: op}}, "dispatch"
+	case ws && (tail == "/logs" || tail == "/logs/pod"):
+		return []access.Request{{Action: "logs.live", Operation: op}}, "dispatch"
+	case method == "GET" && tail == "/logs/download":
+		return []access.Request{{Action: "logs.download", Operation: op}}, "dispatch"
+	case method == "GET" && (tail == "/logs/history" || tail == "/logs/pod/history" || tail == "/logs/pod/tail"):
+		return []access.Request{{Action: "logs.history", Operation: op}}, "dispatch"
+	case method == "GET" && tail == "/events":
+		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
+	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/") || tail == ":clone":
+		return nil, "fleet"
+	case strings.HasPrefix(tail, "/files/"):
+		return nil, "fleet"
+	case method == "GET" && tail == "/capabilities":
+		return nil, "fleet"
+	}
+	return nil, "deny"
+}

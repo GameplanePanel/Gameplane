@@ -183,6 +183,7 @@ func (t *gatewayAgentTransport) Do(ctx context.Context, operation agentRequest) 
 	}
 	operation.applyContentLength(req)
 	copyProxyHeaders(req.Header, operation.header)
+	operation.applyFilePolicy(req.Header)
 	client := t.http
 	if gatewayprotocol.LongRunningOperation(operation.method, operation.path) {
 		if transport, ok := client.Transport.(*http.Transport); ok {

@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -196,6 +197,13 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 				gateStaleAgent(&list.Items[i])
 				cfgRules.redact(req.Context(), &list.Items[i])
 			}
+			if rt := access.RuntimeFrom(req.Context()); rt != nil {
+				ns, ok := resolveNS(w, req)
+				if !ok {
+					return
+				}
+				projectServers(req.Context(), rt, scope.RequestedCluster(req), ns, list)
+			}
 		}
 		writeOrErr(w, req, list, err)
 	}
@@ -231,6 +239,9 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 		if err == nil && obj != nil && gvr.Resource == "gameservers" {
 			gateStaleAgent(obj)
 			newConfigRuleCache(k).redact(req.Context(), obj)
+			if binding, bound := access.ServerFrom(req.Context()); bound {
+				obj = projectServer(req.Context(), binding, obj)
+			}
 		}
 		writeOrErr(w, req, obj, err)
 	}
@@ -366,6 +377,14 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			// arrive as the redaction marker: keep the stored value for those.
 			cfgRules = newConfigRuleCache(k)
 			writeRules := restoreRedactedConfig(req.Context(), cfgRules, obj, live)
+			if bound, active := access.ServerFrom(req.Context()); active {
+				if live == nil || string(live.GetUID()) != bound.Server.Target.UID ||
+					!checkServerFieldDiff(req, bound, obj, live) {
+					http.Error(w, "server update is unavailable", http.StatusForbidden)
+					return
+				}
+				obj.SetUID(live.GetUID())
+			}
 			cl := scope.RequestedCluster(req)
 			if err := validateAndProtectGameServer(req.Context(), k, cl, ns, name, obj, live); err != nil {
 				writeSecurityRefusal(req, auditor, name, err)
@@ -423,6 +442,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				pruneTunnelProviderOnSpecChange(req.Context(), k, ns, name, live, updated)
 				updated = updated.DeepCopy()
 				cfgRules.redact(req.Context(), updated)
+				if b, ok := access.ServerFrom(req.Context()); ok {
+					updated = projectServer(req.Context(), b, updated)
+				}
 			}
 		}
 		writeOrErr(w, req, updated, err)
@@ -671,7 +693,7 @@ func validateAndProtectGameServer(
 	isAdmin := false
 	canManageCaptures := false
 	if u != nil {
-		isAdmin = u.Role == "admin" || u.Can("*", false, cl, ns)
+		isAdmin = u.Can("*", true, cl, ns)
 		canManageCaptures = isAdmin || u.Can("captures:manage", true, cl, ns)
 	}
 

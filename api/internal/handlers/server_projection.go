@@ -1,0 +1,127 @@
+package handlers
+
+import (
+	"context"
+	"strings"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// evaluateServer resolves the same live policy used by targeted middleware
+// before projecting a collection item. The original Kubernetes object never
+// becomes the response to an unauthorized or unavailable lookup.
+func evaluateServer(ctx context.Context, rt *access.Runtime, actor int64, cl, ns string, obj *unstructured.Unstructured) (access.Binding, bool) {
+	s, err := rt.Inspect(ctx, cl, ns, obj)
+	if err != nil {
+		return access.Binding{}, false
+	}
+	snap, err := access.Load(ctx, rt.Store, actor, s.Target)
+	if err != nil {
+		return access.Binding{}, false
+	}
+	b := access.Binding{Server: s, Snapshot: snap}
+	return b, snap.Decide(access.Request{Action: "server.view", Operation: access.Projection("server.view")}, s.Gates(ctx)).Status == access.Permitted
+}
+
+func projectServers(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList) {
+	items := make([]unstructured.Unstructured, 0, len(list.Items))
+	u := auth.UserFromContext(ctx)
+	if u != nil {
+		for i := range list.Items {
+			b, ok := evaluateServer(ctx, rt, u.ID, cl, ns, &list.Items[i])
+			if ok {
+				items = append(items, *projectServer(ctx, b, &list.Items[i]))
+			}
+		}
+	}
+	list.Items = items
+	// Kubernetes pagination metadata counts entries from its broader collection.
+	list.SetRemainingItemCount(nil)
+	list.SetContinue("")
+}
+
+func projectServer(ctx context.Context, b access.Binding, original *unstructured.Unstructured) *unstructured.Unstructured {
+	if b.Snapshot.FullBaselineRead() {
+		obj := original.DeepCopy()
+		annotations := obj.GetAnnotations()
+		delete(annotations, collaboratorsAnnotation)
+		delete(annotations, collaboratorNamesAnnotation)
+		obj.SetAnnotations(annotations)
+		return obj
+	}
+	// Generic labels, annotations, status messages and nested kube references
+	// can contain secrets, player names, paths or siblings. Start with the
+	// three basic status fields and add only explicitly readable selectors.
+	obj := &unstructured.Unstructured{Object: map[string]any{}}
+	obj.SetAPIVersion(original.GetAPIVersion())
+	obj.SetKind(original.GetKind())
+	obj.SetName(original.GetName())
+	obj.SetNamespace(original.GetNamespace())
+	obj.SetUID(original.GetUID())
+	obj.SetResourceVersion(original.GetResourceVersion())
+	for _, p := range [][]string{{"status", "phase"}, {"spec", "templateRef", "name"}} {
+		copyProjection(obj, original, p)
+	}
+	for _, section := range []string{"general", "version", "resources", "networking", "security", "lifecycle", "placement"} {
+		action := "settings." + section + ".view"
+		for _, id := range sa.StaticFields(action) {
+			r := b.Server.Request(action, sa.Selector{Field: id}, access.Projection(action))
+			if b.Snapshot.Decide(r, b.Server.Gates(ctx)).Status != access.Permitted {
+				continue
+			}
+			if path := fieldPath(section, id); len(path) > 0 {
+				copyProjection(obj, original, path)
+			}
+		}
+	}
+	return obj
+}
+
+func copyProjection(dst, src *unstructured.Unstructured, path []string) {
+	value, found, err := unstructured.NestedFieldCopy(src.Object, path...)
+	if found && err == nil {
+		_ = unstructured.SetNestedField(dst.Object, value, path...)
+	}
+}
+
+func effectiveFleetAccess(ctx context.Context, b access.Binding) fleetServerAccess {
+	g := b.Server.Gates(ctx)
+	can := func(id string) bool {
+		return b.Snapshot.Decide(access.Request{Action: id, Operation: access.Projection(id)}, g).Status == access.Permitted
+	}
+	return fleetServerAccess{
+		CanWrite: b.Snapshot.HasFleet("servers:write"), CanControl: can("power.start") || can("power.stop") || can("power.restart"),
+		CanConsole: can("console.send"), CanDelete: b.Snapshot.OwnerAuthority(g), IsOwner: b.Server.Target.OwnerID == b.Snapshot.UserID,
+	}
+}
+
+func fieldPath(section, id string) []string {
+	switch section {
+	case "general":
+		if id == "description" {
+			return []string{"metadata", "annotations", "gameplane.local/description"}
+		}
+	case "version":
+		if id == "version" {
+			return []string{"spec", "version"}
+		}
+	case "security":
+		return []string{"spec", "security", id}
+	case "resources":
+		if strings.HasPrefix(id, "storage.") {
+			return append([]string{"spec"}, strings.Split(id, ".")...)
+		}
+		return append([]string{"spec", "resources"}, strings.Split(id, ".")...)
+	case "placement", "lifecycle":
+		return append([]string{"spec"}, strings.Split(id, ".")...)
+	case "networking":
+		if id == "tunnel.credentials" {
+			return nil
+		} // presence uses the redacted credential endpoint
+		return append([]string{"spec", "networking"}, strings.Split(id, ".")...)
+	}
+	return nil
+}

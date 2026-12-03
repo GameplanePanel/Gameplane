@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
@@ -65,8 +68,53 @@ func podEventsHandler(reg *kube.Registry) http.HandlerFunc {
 			httperr.Write(w, req, err)
 			return
 		}
+		if b, bound := access.ServerFrom(req.Context()); bound {
+			items := currentWorkloadEvents(req.Context(), k, b, list.Items)
+			events := collectServerEvents(items, name)
+			if !b.Snapshot.FullBaselineRead() {
+				for i := range events {
+					ev := &events[i]
+					ev.Message, ev.Source = "", ""
+					if !slices.Contains([]string{"Scheduled", "Pulling", "Pulled", "Created", "Started", "Killing", "BackOff", "Unhealthy", "FailedScheduling", "FailedMount", "Failed"}, ev.Reason) {
+						ev.Reason = "WorkloadEvent"
+					}
+					if ev.Type != "Warning" {
+						ev.Type = "Normal"
+					}
+				}
+			}
+			writeJSON(w, events)
+			return
+		}
 		writeJSON(w, collectServerEvents(list.Items, name))
 	}
+}
+
+func currentWorkloadEvents(ctx context.Context, k *kube.Client, b access.Binding, events []corev1.Event) []corev1.Event {
+	t := b.Server.Target
+	uids := map[string]string{"GameServer": t.UID}
+	sts, err := k.Typed.AppsV1().StatefulSets(t.Namespace).Get(ctx, t.Name, metav1.GetOptions{})
+	if err == nil && sts.UID != "" {
+		owner := metav1.GetControllerOf(sts)
+		if owner != nil && owner.Kind == "GameServer" && string(owner.UID) == t.UID {
+			uids["StatefulSet"] = string(sts.UID)
+			pod, err := k.Typed.CoreV1().Pods(t.Namespace).Get(ctx, t.Name+"-0", metav1.GetOptions{})
+			if err == nil && pod.UID != "" {
+				owner = metav1.GetControllerOf(pod)
+				if owner != nil && owner.Kind == "StatefulSet" && owner.UID == sts.UID {
+					uids["Pod"] = string(pod.UID)
+				}
+			}
+		}
+	}
+	out := make([]corev1.Event, 0)
+	for _, ev := range events {
+		ref := ev.InvolvedObject
+		if ref.UID != "" && uids[ref.Kind] == string(ref.UID) && ref.Namespace == t.Namespace {
+			out = append(out, ev)
+		}
+	}
+	return out
 }
 
 // collectServerEvents keeps only the events about the named server's

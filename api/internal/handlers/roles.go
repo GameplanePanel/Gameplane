@@ -29,8 +29,11 @@ func MountRoles(r chi.Router, store *db.Store) {
 // MountRolesWithHelm is MountRoles for an install with a Helm-configured OIDC
 // provider: helmPolicy is the policy loaded at startup, so deleting a role the
 // Helm rules or fallback name is refused (spec 034). nil means no Helm provider.
-func MountRolesWithHelm(r chi.Router, store *db.Store, helmPolicy *auth.ProviderPolicy) {
+func MountRolesWithHelm(r chi.Router, store *db.Store, helmPolicy *auth.ProviderPolicy, workloads ...scope.ClusterLister) {
 	h := &roleHandler{db: store, helmPolicy: helmPolicy}
+	if len(workloads) > 0 {
+		h.clusters = workloads[0]
+	}
 	r.Route("/roles", func(r chi.Router) {
 		r.Get("/", h.list)
 		// Register the literal path before the {name} param so it isn't
@@ -45,6 +48,7 @@ func MountRolesWithHelm(r chi.Router, store *db.Store, helmPolicy *auth.Provider
 type roleHandler struct {
 	db         *db.Store
 	helmPolicy *auth.ProviderPolicy
+	clusters   scope.ClusterLister
 }
 
 type roleDTO struct {
@@ -70,7 +74,8 @@ func (h *roleHandler) list(w http.ResponseWriter, req *http.Request) {
 // loadRoles returns every role with its permission set, in name order.
 func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 	rows, err := h.db.DB.QueryContext(req.Context(),
-		`SELECT name, description, builtin FROM roles ORDER BY name`)
+		`SELECT name, description, builtin FROM roles r WHERE NOT EXISTS (
+			SELECT 1 FROM workload_role_scopes s WHERE s.role_name=r.name) ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +189,11 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
+	scopes, live, err := h.sharedRoleScopes(req, name)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -205,6 +215,10 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.roles.admin_not_editable", nil))
 		return
 	}
+	if err := sharedEditAllowed(req, tx, name, body, scopes, live); err != nil {
+		workloadError(w, req, err)
+		return
+	}
 
 	if body.Permissions != nil {
 		if msg, ok := validatePermissions(*body.Permissions); !ok {
@@ -219,19 +233,6 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 			}
 			if adds {
 				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-				return
-			}
-		}
-		if !remoteWidePermissionsAllowed(*body.Permissions) {
-			var remoteBindings int
-			if err := tx.QueryRowContext(req.Context(),
-				`SELECT COUNT(*) FROM user_role_bindings WHERE role_name = ? AND namespace = '*' AND cluster <> ?`,
-				name, scope.DefaultCluster).Scan(&remoteBindings); err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
-			if remoteBindings > 0 {
-				httperr.WriteMessage(w, req, messages.New("server.roles.remote_bindings_block_control_plane", nil))
 				return
 			}
 		}
@@ -321,7 +322,7 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 	}
 	var inUse int
 	if err := tx.QueryRowContext(req.Context(),
-		`SELECT COUNT(*) FROM user_role_bindings WHERE role_name = ?`, name).Scan(&inUse); err != nil {
+		`SELECT COUNT(*) FROM user_role_bindings WHERE role_name = ? AND binding_kind IN ('primary','workload')`, name).Scan(&inUse); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -348,7 +349,8 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 
 func roleBuiltin(req *http.Request, q db.Reader, name string) (builtin, found bool, err error) {
 	var b int
-	err = q.QueryRowContext(req.Context(), `SELECT builtin FROM roles WHERE name = ?`, name).Scan(&b)
+	err = q.QueryRowContext(req.Context(), `SELECT builtin FROM roles r WHERE name = ? AND NOT EXISTS
+		(SELECT 1 FROM workload_role_scopes s WHERE s.role_name=r.name)`, name).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}

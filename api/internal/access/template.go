@@ -1,0 +1,168 @@
+package access
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+// Suspension records that this UID observed a change to approved semantics.
+// A new approval epoch is required to lift it, even after a package rollback.
+type Suspension struct {
+	Permission string
+	Epoch      int64
+}
+
+// PersistSuspensions is idempotent. A background rollout verifier may call
+// this under its transaction; Load does so for any discrepancy it observes.
+func (s Snapshot) PersistSuspensions(ctx context.Context, ex db.Execer) error {
+	t := s.Target
+	for _, susp := range s.Mismatches {
+		_, err := ex.ExecContext(ctx, `INSERT INTO access_template_suspensions
+			(registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch)
+			VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`, t.RegistrationUID, t.NamespaceUID, t.UID, t.Template, susp.Permission, susp.Epoch)
+		if err != nil {
+			return fmt.Errorf("suspend changed template permission: %w", err)
+		}
+	}
+	return nil
+}
+
+type approved struct {
+	grant      sa.Grant
+	definition string
+}
+
+type contribution struct {
+	role, permission, source string
+}
+
+func (s *Snapshot) readTemplate(ctx context.Context, q db.Reader) error {
+	if s.Target.Template == "" || s.Target.Definitions == nil {
+		s.applyTemplate(nil, nil)
+		return nil
+	}
+	permissions, err := s.approvedPermissions(ctx, q)
+	if err != nil {
+		return err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT base_id,permission_id,source FROM access_template_contributions WHERE template_identity=?
+		UNION ALL SELECT role_id,permission_id,'template-role' FROM access_template_role_permissions WHERE template_identity=?
+		ORDER BY 1,2,3`, s.Target.Template, s.Target.Template)
+	if err != nil {
+		return fmt.Errorf("read template contributions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var links []contribution
+	for rows.Next() {
+		var link contribution
+		if err := rows.Scan(&link.role, &link.permission, &link.source); err != nil {
+			return fmt.Errorf("scan template contribution: %w", err)
+		}
+		if s.roles[link.role] {
+			links = append(links, link)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate template contributions: %w", err)
+	}
+	s.applyTemplate(permissions, links)
+	return nil
+}
+
+func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[string]approved, error) {
+	t := s.Target
+	rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.definition,p.grant_json,p.approval_epoch
+		FROM access_template_permissions p WHERE p.template_identity=?
+		AND NOT EXISTS (SELECT 1 FROM access_template_suspensions x WHERE x.registration_uid=? AND x.namespace_uid=?
+			AND x.server_uid=? AND x.template_identity=p.template_identity AND x.permission_id=p.permission_id AND x.approval_epoch=p.approval_epoch)
+		ORDER BY p.permission_id`, t.Template, t.RegistrationUID, t.NamespaceUID, t.UID)
+	if err != nil {
+		return nil, fmt.Errorf("read approved permissions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	current := map[string]approved{}
+	for rows.Next() {
+		var id, raw string
+		var p approved
+		var epoch int64
+		if err := rows.Scan(&id, &p.definition, &raw, &epoch); err != nil {
+			return nil, fmt.Errorf("scan permission approval: %w", err)
+		}
+		if p.definition == "" || t.Definitions[id] != p.definition {
+			s.Mismatches = append(s.Mismatches, Suspension{Permission: id, Epoch: epoch})
+			continue
+		}
+		if err := json.Unmarshal([]byte(raw), &p.grant); err != nil {
+			return nil, fmt.Errorf("decode approved permission: %w", err)
+		}
+		if err := sa.ValidateGrant(p.grant); err != nil {
+			return nil, fmt.Errorf("invalid approved permission: %w", err)
+		}
+		if p.grant.TemplatePermission != nil {
+			return nil, fmt.Errorf("nested permission reference in approval %s", id)
+		}
+		p.grant.TemplatePermission = &sa.PermissionReference{Template: t.Template, ID: id, Definition: p.definition}
+		current[id] = p
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate approved permissions: %w", err)
+	}
+	return current, nil
+}
+
+func (s *Snapshot) applyTemplate(current map[string]approved, links []contribution) {
+	initial := s.allows
+	s.allows = nil
+	for _, a := range initial {
+		grants := make([]sa.Grant, 0, len(a.grants))
+		for _, g := range a.grants {
+			ref := g.TemplatePermission
+			if ref == nil {
+				grants = append(grants, g)
+				continue
+			}
+			approved, ok := current[ref.ID]
+			if !ok || ref.Template != s.Target.Template || ref.Definition != approved.definition || g.Action != approved.grant.Action {
+				continue
+			}
+			if len(g.Selectors) == 0 {
+				g.Selectors = approved.grant.Selectors
+			} else {
+				selected := make([]sa.Selector, 0, len(g.Selectors))
+				for _, sel := range g.Selectors {
+					if approved.grant.Covers(sel) {
+						selected = append(selected, sel)
+					}
+				}
+				g.Selectors = selected
+			}
+			grants = append(grants, g)
+		}
+		a.grants = grants
+		s.allows = append(s.allows, a)
+		for _, link := range links {
+			if a.source.Role != link.role {
+				continue
+			}
+			if link.source == "template-role" {
+				if !s.Target.TemplateRoles[link.role] {
+					continue
+				}
+			} else if !sa.IsBaseRole(link.role) {
+				continue
+			}
+			p, ok := current[link.permission]
+			if !ok {
+				continue
+			}
+			source := a.source
+			source.Kind = link.source
+			source.ID = s.Target.Template + "/" + link.permission
+			s.allows = append(s.allows, assignment{source: source, grants: []sa.Grant{p.grant}})
+		}
+	}
+}

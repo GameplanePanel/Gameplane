@@ -132,7 +132,22 @@ func TestFleetCompatibilityDispatch(t *testing.T) {
 	h := sessions.MCPTokenGuard(sessions.SFTPSessionGuard(MiddlewareWithFiles(fetch, NewFileAccess(fetch, fetch))(sentinel)))
 	viewer := userForRole(t, store, RoleViewer)
 	operator := userForRole(t, store, RoleOperator)
-	admin := userForRole(t, store, RoleAdmin)
+	result, err := store.DB.ExecContext(t.Context(), `INSERT INTO users(username, role) VALUES (?, ?)`, "compat-admin", RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminID, err := result.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(t.Context(), nil, adminID, scope.DefaultCluster, RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	adminPerms, err := sessions.LoadPerms(t.Context(), adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := &auth.User{ID: adminID, Role: RoleAdmin, Perms: adminPerms}
 	for _, row := range loadCompatRoutes(t) {
 		t.Run(row.key+"/"+row.method+row.path, func(t *testing.T) {
 			// User 9 has no independent owner or collaborator grant on srv.

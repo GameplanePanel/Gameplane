@@ -21,28 +21,24 @@ import (
 func remoteBindingFixture(t *testing.T) (http.Handler, *db.Store, *auth.SessionStore, int64) {
 	t.Helper()
 	store := newTestStore(t)
-	sessions := auth.NewSessionStore(store)
 	id := seedUser(t, store, "remote-reader", "viewer", "")
 	if err := store.SetClusterRoleBinding(t.Context(), nil, id, "local", "viewer"); err != nil {
 		t.Fatal(err)
 	}
-	reg := clusterTestRegistry(fakeKubeClient())
-	reg.Set("remote", fakeKubeClient())
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			caller := inventoryUser("local", "*", "*")
-			caller.ID, caller.Role = 999, "admin"
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), caller)))
-		})
-	})
-	r.Use(rbac.Middleware(reg))
-	MountUsers(r, store, sessions, reg)
-	MountRoles(r, store)
+	r, sessions := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
 	return r, store, sessions, id
 }
 
 func remoteBindingRequest(t *testing.T, r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	path, body = withBindingPreview(method, path, body, func(p string, b any) (int, []byte) {
+		reply := rawBindingRequest(t, r, http.MethodPost, p, b)
+		return reply.Code, reply.Body.Bytes()
+	})
+	return rawBindingRequest(t, r, method, path, body)
+}
+
+func rawBindingRequest(t *testing.T, r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -148,8 +144,6 @@ func TestRemoteBindings_RejectGlobalRolesAndNonRemoteTargets(t *testing.T) {
 		{RoleName: "global-roles", Namespace: "*", Cluster: "remote"},
 		{RoleName: "global-config", Namespace: "*", Cluster: "remote"},
 		{RoleName: "global-cluster", Namespace: "*", Cluster: "remote"},
-		{RoleName: "cluster-reader", Namespace: "*", Cluster: "local"},
-		{RoleName: "cluster-reader", Namespace: "*", Cluster: ""},
 		{RoleName: "cluster-reader", Namespace: "*", Cluster: "*"},
 		{RoleName: "cluster-reader", Namespace: "*", Cluster: "missing"},
 	} {
@@ -161,12 +155,12 @@ func TestRemoteBindings_RejectGlobalRolesAndNonRemoteTargets(t *testing.T) {
 	if loadedBindingUser(t, sessions, id).Can("cluster:read", true, "remote", "") {
 		t.Fatal("rejected grant persisted")
 	}
-	// Unsafe legacy remote-wide bindings were not removable before this change.
+	// A historical row cannot be targeted by the new workload revoke API.
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, 'admin', 'remote', '*')`, id); err != nil {
 		t.Fatal(err)
 	}
 	rr := remoteBindingRequest(t, r, http.MethodDelete, path+"/admin/*?cluster=remote", nil)
-	if rr.Code != http.StatusBadRequest {
+	if rr.Code != http.StatusNotFound {
 		t.Fatalf("legacy global removal status=%d", rr.Code)
 	}
 }
@@ -303,10 +297,10 @@ func TestRemoteBindings_ConcurrentRoleChangesCannotEscalate(t *testing.T) {
 					if action == "delete-recreate" {
 						want = http.StatusConflict
 					}
-					if change.Code != want {
+					if change.Code != want && !(action == "widen" && change.Code == http.StatusForbidden) {
 						t.Fatalf("grant succeeded alongside unsafe change: grant=%d change=%d", grant.Code, change.Code)
 					}
-				} else if grant.Code != http.StatusBadRequest {
+				} else if grant.Code != http.StatusBadRequest && grant.Code != http.StatusConflict && grant.Code != http.StatusNotFound {
 					t.Fatalf("grant failed unexpectedly: status=%d body=%s", grant.Code, grant.Body)
 				}
 				if action == "delete-recreate" && change.Code == http.StatusNoContent {

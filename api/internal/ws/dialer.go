@@ -27,6 +27,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Mount attaches the WS/file proxy routes under /ws and /servers/:name/files.
@@ -369,8 +370,23 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		// session material and the agent doesn't need them (mTLS is what
 		// it authenticates on). Leaking them to agent logs or a
 		// compromised sidecar would hand over live session tokens.
+		var filePolicy string
+		upstreamPath := agentPath
+		if policy, ok := rbac.BoundFilePolicy(req.Context()); ok && strings.HasPrefix(agentPath, "/files/") {
+			if target.uid == "" || target.uid != policy.UID {
+				http.Error(w, "server identity changed", http.StatusConflict)
+				return
+			}
+			filePolicy, err = policy.Encode()
+			if err != nil {
+				http.Error(w, "file policy unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			upstreamPath = "/scoped" + agentPath
+		}
 		resp, err := p.transport.Do(req.Context(), agentRequest{
-			target: target, method: req.Method, path: agentPath,
+			filePolicy: filePolicy,
+			target:     target, method: req.Method, path: upstreamPath,
 			rawQuery: rawQuery, header: req.Header,
 			body:          http.MaxBytesReader(w, req.Body, maxBody),
 			contentLength: req.ContentLength,
@@ -392,6 +408,12 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		}
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func (operation agentRequest) applyFilePolicy(header http.Header) {
+	if operation.filePolicy != "" {
+		header.Set(sa.FilePolicyHeader, operation.filePolicy)
 	}
 }
 

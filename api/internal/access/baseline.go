@@ -1,0 +1,140 @@
+package access
+
+import (
+	"strings"
+
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+// The baseline is independent of the action registry. Adding a route, action
+// or response field to the catalog never extends a surviving broad grant.
+var historical = historicalOperations()
+
+type routeAction struct {
+	operation sa.Operation
+	action    string
+}
+
+func historicalOperations() map[routeAction]string {
+	routes := map[routeAction]string{}
+	record := func(key, transport, actions string, paths ...string) {
+		for _, action := range strings.Fields(actions) {
+			for _, p := range paths {
+				routes[routeAction{sa.Operation{Transport: transport, Name: p}, action}] = key
+			}
+		}
+	}
+	const read = "servers:read"
+	const write = "servers:write"
+	const get = "GET /servers/{name}"
+	const put = "PUT /servers/{name}"
+	const post = "POST /servers/{name}"
+	const del = "DELETE /servers/{name}"
+	record(read, "HTTP", "server.view", "GET /servers", get, "GET /fleet/servers", get+"/access", get+"/capabilities")
+	record(read, "MCP", "server.view", "server discovery", "server detail")
+	record(read, "SSE", "server.view events.view", "GET /events")
+	record(read, "HTTP", "events.view", get+"/events")
+	record(read, "HTTP", "metrics.view", get+"/status")
+	record(read, "WebSocket", "logs.live", "/ws/servers/{name}/logs", "/ws/servers/{name}/logs/pod")
+	record("servers:console", "WebSocket", "console.send", "/ws/servers/{name}/console", "/ws/servers/{name}/console-pty")
+	record(read, "HTTP", "logs.history", get+"/logs/history", get+"/logs/pod/history", get+"/logs/pod/tail")
+	record(read, "MCP", "logs.history", "pod log tail")
+	record(read, "HTTP", "logs.download", get+"/logs/download")
+	record(read, "HTTP", "players.count", get, get+"/players")
+	record(read, "HTTP", "players.roster players.identityDetails", get+"/players")
+	record(read, "HTTP", "players.bans players.banDetails players.identityDetails", get+"/players/banned")
+	record(read, "HTTP", "players.operators players.identityDetails", get+"/players/operators")
+	record(read, "HTTP", "allowlist.view", get+"/players/whitelist")
+	record(write, "HTTP", "allowlist.add", post+"/players/whitelist/add")
+	record(write, "HTTP", "allowlist.remove", post+"/players/whitelist/remove")
+	for _, v := range []string{"start", "stop", "restart", "wake"} {
+		record(write, "HTTP", "power."+v, post+":"+v)
+	}
+	record(write, "HTTP", "power.start power.stop", put)
+	for _, v := range []string{"kick", "ban", "unban"} {
+		record(write, "HTTP", "players."+v, post+"/players/"+v, post+"/actions/run")
+	}
+	record(write, "HTTP", "actions.run", post+"/actions/run")
+	for _, v := range []string{"list", "stat", "read", "download"} {
+		record(read, "HTTP", "files."+v, get+"/files/"+v)
+	}
+	for _, v := range []string{"write", "create", "upload", "mkdir", "rename"} {
+		record(write, "HTTP", "files."+v, post+"/files/"+v)
+	}
+	record(write, "HTTP", "files.create", post+"/files/write")
+	record(write, "HTTP", "files.write files.upload files.create", put+"/files/stream")
+	record(write, "HTTP", "files.delete", del+"/files/delete")
+	record(write, "HTTP", "files.archiveCreate", post+"/files/archive")
+	record(read, "HTTP", "files.archiveDownload", get+"/files/archive")
+	record(read, "SFTP", "sftp.connect", "target login", "server discovery", "file operations")
+	record(read, "SFTP", "files.list", "directory listing")
+	record(read, "SFTP", "files.stat", "stat")
+	record(read, "SFTP", "files.read files.download", "open for read")
+	record(write, "SFTP", "files.write files.upload files.create", "open for write", "resume")
+	record(write, "SFTP", "files.rename", "rename")
+	record(write, "SFTP", "files.mkdir", "mkdir")
+	record(write, "SFTP", "files.delete", "remove")
+	record(read, "HTTP", "content.view", get+"/mods", get+"/modpack", get+"/mods/ids")
+	record(read, "HTTP", "content.browse", get+"/mods/updates", get+"/mods/registry/providers", get+"/mods/registry/search", get+"/mods/registry/projects/{project}/versions", get+"/mods/registry/projects/{project}/modpack")
+	record(write, "HTTP", "content.install content.update content.installUrl", post+"/mods/install")
+	record(write, "HTTP", "content.install content.update content.remove", put+"/mods/ids", put)
+	record(write, "HTTP", "content.upload", post+"/mods/upload")
+	record(write, "HTTP", "content.remove", del+"/mods")
+	record(write, "HTTP", "content.packInstall content.packReplace", post+"/modpack", put)
+	record(write, "HTTP", "content.packRemove", del+"/modpack", put)
+	for _, section := range strings.Fields("general version game resources networking environment lifecycle placement security") {
+		record(read, "HTTP", "settings."+section+".view", get)
+		record(read, "SSE", "settings."+section+".view", "GET /events")
+		record(write, "HTTP", "settings."+section+".edit", put)
+	}
+	record(read, "HTTP", "settings.networking.view", get+":tunnel-credentials")
+	record(write, "HTTP", "tunnelCredentials.replace", put+":tunnel-credentials", put)
+	record(write, "HTTP", "tunnelCredentials.remove", del+":tunnel-credentials", put)
+	record(write, "HTTP", "network.mappings.add network.mappings.edit network.mappings.remove", put)
+	for _, k := range strings.Fields("backups restores schedules") {
+		key := "backups:read"
+		if k == "schedules" {
+			key = "schedules:read"
+		}
+		record(key, "HTTP", k+".view", "GET /"+k, "GET /"+k+"/{name}", "GET /fleet/"+k)
+		record(key, "SSE", k+".view", "GET /events")
+	}
+	record("backups:read", "HTTP", "backups.download", "GET /backups/{name}:download")
+	record("backups:write", "HTTP", "backups.create", "POST /backups")
+	record("backups:write", "HTTP", "backups.delete", "DELETE /backups/{name}")
+	record("backups:restore", "HTTP", "restores.upload", "POST /restores:upload")
+	record("backups:restore", "HTTP", "restores.applyExisting", "POST /restores/{name}:confirm", "POST /restores", "PUT /restores/{name}")
+	record("backups:restore", "HTTP", "restores.createNew", "POST /restores")
+	record("schedules:write", "HTTP", "schedules.create", "POST /schedules")
+	record("schedules:write", "HTTP", "schedules.edit schedules.pause schedules.resume schedules.retention schedules.retarget", "PUT /schedules/{name}")
+	record("schedules:write", "HTTP", "schedules.delete", "DELETE /schedules/{name}")
+	return routes
+}
+
+func baselineKey(r Request) string {
+	if r.Operation.Name == "GET /servers/{name}:tunnel-credentials" && r.Selector.Field != "tunnel.credentials" {
+		return ""
+	}
+	return historical[routeAction{r.Operation, r.Action}]
+}
+
+// Projection returns the per-resource access path for a prerequisite. The
+// credential callback checks the prerequisite permission at this target,
+// not whether this virtual view dispatched another HTTP request.
+func Projection(action string) sa.Operation {
+	a, ok := sa.Lookup(action)
+	if !ok || len(a.Operations) == 0 {
+		return sa.Operation{}
+	}
+	switch action {
+	case "server.view":
+		return sa.Operation{Transport: "HTTP", Name: "GET /servers/{name}"}
+	case "backups.view":
+		return sa.Operation{Transport: "HTTP", Name: "GET /backups/{name}"}
+	case "restores.view":
+		return sa.Operation{Transport: "HTTP", Name: "GET /restores/{name}"}
+	case "schedules.view":
+		return sa.Operation{Transport: "HTTP", Name: "GET /schedules/{name}"}
+	}
+	return a.Operations[0]
+}

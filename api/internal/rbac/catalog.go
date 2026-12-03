@@ -61,10 +61,28 @@ var Catalog = []PermGroup{
 	{Resource: "users", Label: "Users", Permissions: []Permission{
 		{Key: "users:read", Label: "View users", Namespaced: false},
 		{Key: "users:manage", Label: "Create, edit, and delete users and their role bindings", Namespaced: false},
+		{Key: "users:profile:read", Label: "View an account's profile and suspension status"},
+		{Key: "users:lookup", Label: "Select an account by exact username"},
+		{Key: "users:invite", Label: "Invite an account without a local password"},
+		{Key: "users:create", Label: "Create an account with an initial password"},
+		{Key: "users:assignRole", Label: "Change an account's primary panel role"},
+		{Key: "users:disable", Label: "Suspend a visible account"},
+		{Key: "users:enable", Label: "Reactivate a visible account"},
 	}},
 	{Resource: "roles", Label: "Roles", Permissions: []Permission{
 		{Key: "roles:read", Label: "View roles and the permission catalog", Namespaced: false},
 		{Key: "roles:manage", Label: "Create, edit, and delete roles", Namespaced: false},
+	}},
+	{Resource: "bindings", Label: "Scope assignments", Permissions: []Permission{
+		{Key: "bindings:read", Label: "View scope assignments", Namespaced: true},
+		{Key: "bindings:assign", Label: "Assign a scoped role", Namespaced: true},
+		{Key: "bindings:revoke", Label: "Revoke a scoped role assignment", Namespaced: true},
+	}},
+	{Resource: "scopeRoles", Label: "Scoped roles", Permissions: []Permission{
+		{Key: "scopeRoles:read", Label: "View scoped role definitions", Namespaced: true},
+		{Key: "scopeRoles:create", Label: "Create a scoped role", Namespaced: true},
+		{Key: "scopeRoles:edit", Label: "Edit a scoped role", Namespaced: true},
+		{Key: "scopeRoles:delete", Label: "Delete an unused scoped role", Namespaced: true},
 	}},
 	{Resource: "audit", Label: "Audit log", Permissions: []Permission{
 		{Key: "audit:read", Label: "View the audit log", Namespaced: false},

@@ -1,0 +1,289 @@
+// Package access resolves ordinary server permissions on one verified target.
+// The same snapshot, selector checks and effect expansion drive both decisions
+// and impact previews. A snapshot is valid for one request/stream revalidation.
+package access
+
+import (
+	"slices"
+	"strconv"
+
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+// Target is resolved by the server from the live registration, namespace and
+// GameServer. Template and TemplateRoles are verified against effective module
+// semantics. Names locate stale Blocks for review, never positive assignments.
+type Target struct {
+	Cluster, RegistrationUID, Namespace, NamespaceUID, Name, UID, Template string
+	OwnerID                                                                int64
+	TemplateRoles                                                          map[string]bool
+	// Definitions maps stable local permission IDs to the semantics verified
+	// on this server's effective snapshot. A missing entry grants nothing.
+	Definitions map[string]string
+}
+
+func (t Target) verified() bool {
+	return t.Cluster != "" && t.RegistrationUID != "" && t.Namespace != "" && t.NamespaceUID != "" && t.Name != "" && t.UID != ""
+}
+
+// Request uses the catalog operation of the actual transport, including its
+// canonical route pattern. Selector qualifiers come from the effective target.
+type Request struct {
+	Action    string       `json:"action"`
+	Selector  sa.Selector  `json:"selector,omitzero"`
+	Operation sa.Operation `json:"operation"`
+}
+
+// Gates come from the authenticated credential and the specific adapter.
+// Resolve checks capability, redaction, confinement and protected conditions,
+// and returns every additional same-UID action/selector the operation entails.
+// Different-UID effects must be authorized against those targets in the same
+// policy snapshot. Returning false leaves the action unavailable.
+type Gates struct {
+	Credential func(Request) bool
+	Resolve    func(Request, sa.Action) ([]Request, bool)
+}
+
+// Source identifies a single reason for a grant or Block. Only authorized
+// administrative projections may disclose these IDs or blocked target details.
+type Source struct {
+	Kind  string `json:"kind"`
+	ID    string `json:"id"`
+	Role  string `json:"role,omitempty"`
+	Scope string `json:"scope,omitempty"`
+}
+
+type assignment struct {
+	source Source
+	grants []sa.Grant
+}
+type block struct {
+	id, role, action string
+	selectors        []sa.Selector
+	stale            bool
+}
+type fleetGrant struct {
+	source Source
+	key    string
+}
+
+// Snapshot contains only grants that match this caller and target.
+type Snapshot struct {
+	Target       Target
+	UserID       int64
+	PrimaryAdmin bool
+	enabled      bool
+	allows       []assignment
+	roles        map[string]bool
+	fleet        []fleetGrant
+	blocks       []block
+	Mismatches   []Suspension
+}
+
+// The status vocabulary is identical for enforcement and preview.
+const (
+	Permitted   = "permitted"
+	Denied      = "denied"
+	Unavailable = "unavailable"
+)
+
+// Decision preserves independently supplying grants and the full prerequisite
+// tree. A handler should expose only its caller-visible projection.
+type Decision struct {
+	Request Request    `json:"request"`
+	Status  string     `json:"status"`
+	Grants  []Source   `json:"grants,omitempty"`
+	Blocks  []Source   `json:"blocks,omitempty"`
+	Missing []string   `json:"missing,omitempty"`
+	Needed  []Decision `json:"needed,omitempty"`
+}
+
+// Decide evaluates one request. Unknown actions, missing guards and dependency
+// cycles fail closed. No decision survives this immutable snapshot.
+func (s Snapshot) Decide(req Request, gates Gates) Decision {
+	return s.decide(req, gates, map[Request]bool{})
+}
+
+func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) Decision {
+	d := Decision{Request: req, Status: Denied}
+	if !s.enabled || s.UserID <= 0 || !s.Target.verified() || gates.Credential == nil || !gates.Credential(req) {
+		return d
+	}
+	a, ok := sa.Lookup(req.Action)
+	if !ok || visiting[req] || !slices.Contains(a.Operations, req.Operation) || !requestSelector(a, req.Selector, s.Target.Template) {
+		d.Status = Unavailable
+		return d
+	}
+	visiting[req] = true
+	defer delete(visiting, req)
+	d.Grants = s.sources(req)
+	d.Blocks = s.blockSources(req)
+	if len(d.Blocks) > 0 {
+		return d
+	}
+	var needs []Request
+	if a.Check != "" {
+		if gates.Resolve == nil {
+			d.Status = Unavailable
+			return d
+		}
+		needs, ok = gates.Resolve(req, a)
+		if !ok {
+			d.Status = Unavailable
+			return d
+		}
+	}
+	for _, id := range a.Required {
+		prereq, _ := sa.Lookup(id)
+		dep := Request{Action: id, Operation: Projection(id)}
+		if prereq.SelectorKind != sa.NoSelector {
+			dep.Selector = req.Selector
+			if a.ViewField != "" {
+				dep.Selector = sa.Selector{Field: a.ViewField}
+			}
+		}
+		needs = append(needs, dep)
+	}
+	for _, need := range needs {
+		decision := s.decide(need, gates, visiting)
+		d.Needed = append(d.Needed, decision)
+		if decision.Status != Permitted && !slices.Contains(d.Missing, need.Action) {
+			d.Missing = append(d.Missing, need.Action)
+		}
+	}
+	if len(d.Grants) > 0 && len(d.Missing) == 0 {
+		d.Status = Permitted
+	}
+	return d
+}
+
+func requestSelector(a sa.Action, s sa.Selector, template string) bool {
+	if s.Template != "" && s.Template != template {
+		return false
+	}
+	if a.SelectorKind == sa.NoSelector {
+		return s == (sa.Selector{})
+	}
+	// This checks syntax and qualification only; an unselected field cannot
+	// authorize itself. A path request always denotes an individual entry.
+	if a.SelectorKind == sa.PathSelector && s.Mode != "exact" {
+		return false
+	}
+	grantSelector := s
+	if a.SelectorKind == sa.PathSelector && s.Path == "." {
+		grantSelector.Mode = "subtree"
+	}
+	return (sa.Grant{Action: a.ID, Selectors: []sa.Selector{grantSelector}}).Covers(s)
+}
+
+func (s Snapshot) sources(r Request) []Source {
+	var out []Source
+	if s.PrimaryAdmin {
+		out = append(out, Source{Kind: "primary-admin", ID: "admin"})
+	}
+	for _, a := range s.allows {
+		for _, g := range a.grants {
+			if g.Action == r.Action && s.covers(g, r.Selector) {
+				out = append(out, a.source)
+				break
+			}
+		}
+	}
+	key := baselineKey(r)
+	for _, f := range s.fleet {
+		if f.key == key && key != "" {
+			out = append(out, f.source)
+		}
+		if f.key == "servers:inventory" && r.Action == "server.view" &&
+			(r.Operation.Name == "GET /fleet/servers" || r.Operation.Name == "GET /servers" || r.Operation.Name == "GET /servers/{name}") {
+			out = append(out, f.source)
+		}
+	}
+	if s.Target.OwnerID == s.UserID && ((ownerKey(key) && r.Operation.Name != "PUT /servers/{name}") || ownerMembership(r.Action)) {
+		out = append(out, Source{Kind: "owner", ID: strconv.FormatInt(s.UserID, 10), Scope: s.Target.UID})
+	}
+	return out
+}
+
+func (s Snapshot) covers(g sa.Grant, want sa.Selector) bool {
+	ref := g.TemplatePermission
+	if ref == nil || len(g.Selectors) == 0 {
+		return g.Covers(want)
+	}
+	if ref.Template != s.Target.Template || ref.Definition != s.Target.Definitions[ref.ID] {
+		return false
+	}
+	// The approval row and effective definition verified this particular
+	// mapping. Different local IDs may map to the same canonical selector.
+	for _, sel := range g.Selectors {
+		mapped := want
+		mapped.Template, mapped.Definition = sel.Template, sel.Definition
+		if (sa.Grant{Action: g.Action, Selectors: []sa.Selector{sel}}).Covers(mapped) {
+			return true
+		}
+	}
+	return false
+}
+
+func ownerKey(key string) bool {
+	return key == "servers:read" || key == "servers:write" || key == "servers:console"
+}
+
+func ownerMembership(id string) bool {
+	switch id {
+	case "members.view", "members.invite", "members.edit", "members.remove":
+		return true
+	}
+	return false
+}
+
+func (s Snapshot) blockSources(r Request) []Source {
+	var out []Source
+	for _, b := range s.blocks {
+		if b.action != r.Action || (b.role != "" && !s.roles[b.role]) {
+			continue
+		}
+		if !blockMatches(b, r) {
+			continue
+		}
+		kind := "block"
+		if b.stale {
+			kind = "stale-block"
+		}
+		out = append(out, Source{Kind: kind, ID: b.id, Role: b.role})
+	}
+	return out
+}
+
+func blockMatches(b block, r Request) bool {
+	if len(b.selectors) == 0 {
+		return true
+	}
+	for _, sel := range b.selectors {
+		want := r.Selector
+		if b.stale && sel.Template != "" {
+			// A changed template/definition cannot lift a stale hold on a
+			// same-named field, command or path before explicit review.
+			want.Template, want.Definition = sel.Template, sel.Definition
+		}
+		if (sa.Grant{Action: b.action, Selectors: []sa.Selector{sel}}).Covers(want) {
+			return true
+		}
+	}
+	return false
+}
+
+// Change retains before/after sources even when the effective outcome survives.
+type Change struct {
+	Before Decision `json:"before"`
+	After  Decision `json:"after"`
+}
+
+// Preview applies exactly the same decisions as dispatch.
+func Preview(before, after Snapshot, requests []Request, g Gates) []Change {
+	out := make([]Change, 0, len(requests))
+	for _, r := range requests {
+		out = append(out, Change{Before: before.Decide(r, g), After: after.Decide(r, g)})
+	}
+	return out
+}

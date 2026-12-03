@@ -256,42 +256,45 @@ func TestUsers_Bindings_Branches(t *testing.T) {
 	t.Cleanup(func() { scope.AllowedNamespaces = saved })
 	scope.AllowedNamespaces = []string{scope.DefaultNamespace, "team-a"}
 
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newBindingTestServer(t)
 	id := seedUser(t, store, "bindme", "viewer", "longenoughpw1")
+	if err := store.SetClusterRoleBinding(t.Context(), nil, id, scope.DefaultCluster, "viewer"); err != nil {
+		t.Fatal(err)
+	}
 	sid := strconv.FormatInt(id, 10)
 
 	t.Run("list bad id", func(t *testing.T) {
-		status, _ := doReq(t, "GET", srv.URL+"/users/nan/bindings", nil)
+		status, _ := doBindingReq(t, "GET", srv.URL+"/users/nan/bindings", nil)
 		if status != http.StatusBadRequest {
 			t.Fatalf("status=%d want 400", status)
 		}
 	})
 	t.Run("add bad id", func(t *testing.T) {
-		status, _ := doReq(t, "POST", srv.URL+"/users/nan/bindings", map[string]any{"roleName": "operator", "namespace": "team-a"})
+		status, _ := doBindingReq(t, "POST", srv.URL+"/users/nan/bindings", map[string]any{"roleName": "operator", "namespace": "team-a"})
 		if status != http.StatusBadRequest {
 			t.Fatalf("status=%d want 400", status)
 		}
 	})
 	t.Run("add bad json", func(t *testing.T) {
-		status, _ := doReq(t, "POST", srv.URL+"/users/"+sid+"/bindings", []int{1})
+		status, _ := doBindingReq(t, "POST", srv.URL+"/users/"+sid+"/bindings", []int{1})
 		if status != http.StatusBadRequest {
 			t.Fatalf("status=%d want 400", status)
 		}
 	})
 	t.Run("add to a missing user is 404", func(t *testing.T) {
-		status, _ := doReq(t, "POST", srv.URL+"/users/9988/bindings", map[string]any{"roleName": "operator", "namespace": "team-a"})
+		status, _ := doBindingReq(t, "POST", srv.URL+"/users/9988/bindings", map[string]any{"roleName": "operator", "namespace": "team-a"})
 		if status != http.StatusNotFound {
 			t.Fatalf("status=%d want 404", status)
 		}
 	})
 	t.Run("delete bad id", func(t *testing.T) {
-		status, _ := doReq(t, "DELETE", srv.URL+"/users/nan/bindings/operator/team-a", nil)
+		status, _ := doBindingReq(t, "DELETE", srv.URL+"/users/nan/bindings/operator/team-a", nil)
 		if status != http.StatusBadRequest {
 			t.Fatalf("status=%d want 400", status)
 		}
 	})
-	t.Run("delete cluster-wide namespace is rejected", func(t *testing.T) {
-		status, _ := doReq(t, "DELETE", srv.URL+"/users/"+sid+"/bindings/operator/*", nil)
+	t.Run("delete logical primary binding is rejected", func(t *testing.T) {
+		status, _ := doBindingReq(t, "DELETE", srv.URL+"/users/"+sid+"/bindings/viewer/*", nil)
 		if status != http.StatusBadRequest {
 			t.Fatalf("status=%d want 400", status)
 		}

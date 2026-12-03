@@ -1,0 +1,121 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+)
+
+// The primary and workload rows may use the same user, role and local/*
+// simultaneously. Both OIDC-like primary synchronization and revocation
+// must address just the intended row.
+func TestWorkloadBindingCoexistsWithLogicalPrimary(t *testing.T) {
+	store := newTestStore(t)
+	seedRole(t, store, "placement-reader", "servers:read")
+	person := seedUser(t, store, "casey", "placement-reader", "")
+	if err := store.SetClusterRoleBinding(t.Context(), nil, person, "local", "placement-reader"); err != nil {
+		t.Fatal(err)
+	}
+	router, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
+	path := "/users/" + strconv.FormatInt(person, 10) + "/bindings"
+	req := addBindingReq{RoleName: "placement-reader", Namespace: "*", Cluster: "local"}
+	if rr := remoteBindingRequest(t, router, http.MethodPost, path, req); rr.Code != 201 {
+		t.Fatalf("workload assignment: %d %s", rr.Code, rr.Body)
+	}
+	if err := store.SetClusterRoleBinding(t.Context(), nil, person, "local", "placement-reader"); err != nil {
+		t.Fatal(err)
+	}
+	count := func(want int) {
+		t.Helper()
+		var got int
+		if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM user_role_bindings WHERE user_id=? AND role_name='placement-reader' AND cluster='local' AND namespace='*'", person).Scan(&got); err != nil || got != want {
+			t.Fatalf("rows=%d want %d: %v", got, want, err)
+		}
+	}
+	count(2)
+	if rr := remoteBindingRequest(t, router, http.MethodDelete, path+"/placement-reader/*?cluster=local", nil); rr.Code != 204 {
+		t.Fatalf("workload removal: %d %s", rr.Code, rr.Body)
+	}
+	count(1)
+	if rr := remoteBindingRequest(t, router, http.MethodDelete, path+"/placement-reader/*?cluster=local", nil); rr.Code != 400 {
+		t.Fatalf("primary removal: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func commitScopeRole(t *testing.T, r http.Handler, verb, name, query string, body map[string]any) scopeRoleChange {
+	t.Helper()
+	body["name"] = name
+	body["operation"] = verb
+	rr := rawBindingRequest(t, r, http.MethodPost, "/scope-roles/preview"+query, body)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("preview %s %s: HTTP %d %s", verb, name, rr.Code, rr.Body)
+	}
+	var preview scopeRoleChange
+	if err := json.Unmarshal(rr.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	body["preview"] = preview.Preview
+	method, path := http.MethodPost, "/scope-roles"
+	if verb == "edit" {
+		method, path = http.MethodPut, "/scope-roles/"+name
+	}
+	rr = rawBindingRequest(t, r, method, path+query, body)
+	if rr.Code != 200 && rr.Code != 201 {
+		t.Fatalf("commit %s %s: HTTP %d %s", verb, name, rr.Code, rr.Body)
+	}
+	return preview
+}
+
+func TestScopedRoleInheritanceAndStalePreview(t *testing.T) {
+	store := newTestStore(t)
+	reg := bindingTestRegistry()
+	r, sessions := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	query := "?cluster=remote&namespace=" + scope.DefaultNamespace
+	person := seedUser(t, store, "alex", "", "")
+	path := "/users/" + strconv.FormatInt(person, 10) + "/bindings"
+	role := "staging-maintainer"
+	commitScopeRole(t, r, "create", role, query, map[string]any{"permissions": []string{"servers:create"}, "serverRoleIds": []string{"power-user"}})
+	if ok, err := (db.Roles{Reader: store.DB}).PanelRoleExists(t.Context(), role); err != nil || ok {
+		t.Fatalf("scoped role eligible as primary: %v %v", ok, err)
+	}
+	body := addBindingReq{RoleName: role, Namespace: scope.DefaultNamespace, Cluster: "remote"}
+	rr := rawBindingRequest(t, r, http.MethodPost, path+"/preview", body)
+	var preview bindingChange
+	if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &preview) != nil || preview.Preview == "" {
+		t.Fatalf("prepare assignment: HTTP %d %s", rr.Code, rr.Body)
+	}
+	commitScopeRole(t, r, "edit", role, query, map[string]any{"serverRoleIds": []string{"viewer"}})
+	body.Preview = preview.Preview
+	if rr := rawBindingRequest(t, r, http.MethodPost, path, body); rr.Code != http.StatusConflict {
+		t.Fatalf("stale preview: %d %s", rr.Code, rr.Body)
+	}
+	if rr := remoteBindingRequest(t, r, http.MethodPost, path, body); rr.Code != 201 {
+		t.Fatalf("assign: %d %s", rr.Code, rr.Body)
+	}
+	edited := commitScopeRole(t, r, "edit", role, query, map[string]any{"serverRoleIds": []string{}})
+	if edited.Assignments != 1 || len(edited.Before.ServerRoles) != 1 || len(edited.After.ServerRoles) != 0 {
+		t.Fatalf("inheritance removal: %+v", edited)
+	}
+	user := loadedBindingUser(t, sessions, person)
+	if !user.Can("servers:create", true, "remote", scope.DefaultNamespace) || user.Can("servers:read", true, "remote", scope.DefaultNamespace) {
+		t.Fatal("infrastructure-only grant should permit creation without inventory")
+	}
+	remote, _ := reg.Get("remote")
+	ns := remote.Typed.CoreV1().Namespaces()
+	if err := ns.Delete(t.Context(), scope.DefaultNamespace, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ns.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: scope.DefaultNamespace, UID: "replacement"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if loadedBindingUser(t, sessions, person).Can("servers:create", true, "remote", scope.DefaultNamespace) {
+		t.Fatal("same-name namespace replacement inherited exact binding")
+	}
+}

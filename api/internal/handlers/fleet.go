@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	serverpolicy "github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -425,12 +426,22 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 			var access *fleetServerAccess
 			if kind == "servers" {
 				permissions := serverFleetAccess(u, s.cluster.id, s.namespace, &obj)
-				if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
+				if rt := serverpolicy.RuntimeFrom(ctx); rt != nil {
+					b, visible := evaluateServer(ctx, rt, u.ID, s.cluster.id, s.namespace, &obj)
+					if !visible {
+						continue
+					}
+					permissions = effectiveFleetAccess(ctx, b)
+					gateStaleAgent(&obj)
+					cfgRules.redact(ctx, &obj)
+					obj = *projectServer(ctx, b, &obj)
+				} else if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
 					continue
+				} else {
+					gateStaleAgent(&obj)
+					cfgRules.redact(ctx, &obj)
 				}
 				access = &permissions
-				gateStaleAgent(&obj)
-				cfgRules.redact(ctx, &obj)
 			}
 			out.items = append(out.items, fleetResource{Target: fleetTarget{
 				Cluster: s.cluster.id, Namespace: s.namespace, Name: obj.GetName(), UID: string(obj.GetUID()),
@@ -627,6 +638,14 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	}
 	cl := scope.RequestedCluster(req)
 	name := chi.URLParam(req, "name")
+	if b, bound := serverpolicy.ServerFrom(req.Context()); bound {
+		writeJSON(w, struct {
+			fleetServerAccess
+			Target      fleetTarget `json:"target"`
+			Permissions []string    `json:"permissions"`
+		}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(u, cl, ns)})
+		return
+	}
 	obj, err := k.GetServer(req.Context(), ns, name)
 	if err != nil {
 		httperr.Write(w, req, err)

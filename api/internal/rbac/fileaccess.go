@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -52,6 +53,7 @@ type ServerRef struct {
 	Cluster   string
 	Namespace string
 	Name      string
+	CanUpload bool
 }
 
 // FileAccess decides which servers a user may see and which file operations they may perform.
@@ -82,8 +84,9 @@ const (
 // FileChecker is the current FileAccess implementation: the namespace permission first, then the
 // owner/collaborator grant on the exact server.
 type FileChecker struct {
-	fetch ServerFetcher
-	list  ServerLister
+	fetch   ServerFetcher
+	list    ServerLister
+	Runtime *access.Runtime
 }
 
 // NewFileAccess returns the FileAccess used by the API. fetch resolves servers for the owner and
@@ -116,6 +119,15 @@ func (c *FileChecker) Allow(ctx context.Context, user *auth.User, action FileAct
 // (bindServerGrant), which the proxy and the stream revalidation need. When the grant comes from
 // the namespace permission, the returned context is the input context.
 func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action FileAction, target FileTarget) (context.Context, error) {
+	if policy, ok := BoundFilePolicy(ctx); ok {
+		if !filePathsAllowed(policy, action, target.Paths) {
+			return ctx, ErrFileAccessDenied
+		}
+		return ctx, nil
+	}
+	if c.Runtime != nil || access.RuntimeFrom(ctx) != nil {
+		return ctx, ErrFileAccessDenied
+	}
 	if user == nil {
 		return ctx, ErrFileAccessDenied
 	}
@@ -158,6 +170,9 @@ func (c *FileChecker) allowOne(ctx context.Context, user *auth.User, perm string
 // FilterEntries returns names unchanged (directory listings are not filtered per entry today). It
 // still fails when the user may not list the target.
 func (c *FileChecker) FilterEntries(ctx context.Context, user *auth.User, target FileTarget, names []string) ([]string, error) {
+	if policy, ok := BoundFilePolicy(ctx); ok {
+		return visibleFileNames(policy, target.Paths, names), nil
+	}
 	if err := c.Allow(ctx, user, FileList, target); err != nil {
 		return nil, err
 	}
@@ -185,6 +200,22 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 		for i := range items {
 			obj := &items[i]
 			if obj.GetDeletionTimestamp() != nil {
+				continue
+			}
+			if c.Runtime != nil {
+				srv, err := c.Runtime.Inspect(ctx, cluster, ns, obj)
+				if err != nil {
+					continue
+				}
+				snap, err := access.Load(ctx, c.Runtime.Store, user.ID, srv.Target)
+				if err != nil {
+					return nil, err
+				}
+				policy, ok := snap.FilePolicy(ctx, srv, true)
+				if !ok || !policy.Reachable("files.list", ".") {
+					continue
+				}
+				out = append(out, ServerRef{Cluster: cluster, Namespace: ns, Name: obj.GetName(), CanUpload: policy.Reachable("files.upload", ".") && (policy.Reachable("files.create", ".") || policy.Reachable("files.write", "."))})
 				continue
 			}
 			if !readAll && ownershipRole(obj, user.ID) == roleNone {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -47,6 +48,9 @@ func bindServerGrant(ctx context.Context, fetch ServerFetcher, cluster, ns, name
 // A namespace-wide SQL permission needs no additional Kubernetes lookup.
 func StreamGrantValidator(fetch ServerFetcher) func(context.Context, int64) bool {
 	return func(ctx context.Context, userID int64) bool {
+		if binding, ok := access.ServerFrom(ctx); ok {
+			return binding.Revalidate != nil && binding.Revalidate(ctx, userID)
+		}
 		grant, bound := ctx.Value(serverIdentityKey{}).(serverGrant)
 		if !bound {
 			return true
@@ -67,6 +71,10 @@ var ErrServerIdentityChanged = errors.New("authorized server identity changed")
 // Namespace-wide permissions remain unbound unless an owner-only operation also
 // requires ownership of the individual server.
 func BoundServerIdentity(ctx context.Context) (ServerIdentity, bool) {
+	if binding, ok := access.ServerFrom(ctx); ok {
+		t := binding.Server.Target
+		return ServerIdentity{Cluster: t.Cluster, Namespace: t.Namespace, Name: t.Name, UID: t.UID}, true
+	}
 	grant, ok := ctx.Value(serverIdentityKey{}).(serverGrant)
 	return grant.ServerIdentity, ok
 }

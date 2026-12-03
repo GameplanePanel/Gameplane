@@ -188,11 +188,6 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 	epoch = dbEpoch
 
 	if target != nil {
-		ref := rbac.FileTarget{Cluster: caller.Cluster, Namespace: target.Namespace, Server: target.Server}
-		if err := h.files.Allow(ctx, user, rbac.FileList, ref); err != nil {
-			refuse("no-access")
-			return
-		}
 		// A namespace-level servers:read passes Allow for any name, so the server must exist too.
 		exists, err := h.targetServerExists(ctx, user, caller.Cluster, target.Namespace, target.Server)
 		if err != nil || !exists {
@@ -365,7 +360,10 @@ func (h *sftpServersHandler) list(w http.ResponseWriter, req *http.Request) {
 	items := make([]sftpServerItem, 0, len(refs))
 	for _, ref := range refs {
 		target := rbac.FileTarget{Cluster: ref.Cluster, Namespace: ref.Namespace, Server: ref.Name}
-		write := h.files.Allow(ctx, user, rbac.FileCreate, target) == nil
+		write := ref.CanUpload
+		if h.files.Runtime == nil {
+			write = h.files.Allow(ctx, user, rbac.FileCreate, target) == nil
+		}
 		items = append(items, sftpServerItem{Namespace: ref.Namespace, Server: ref.Name, Write: write})
 	}
 	writeJSON(w, map[string]any{"items": items})

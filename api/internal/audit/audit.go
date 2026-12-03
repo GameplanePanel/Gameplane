@@ -453,6 +453,18 @@ func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
 	})
 }
 
+// AppendChangeTx records a policy change inside its open management transaction.
+// A failed append rolls back the authorization change along with the audit.
+func (a *Auditor) AppendChangeTx(ctx context.Context, tx *sql.Tx, e Event) error {
+	if a.db.Driver == "postgres" {
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE audit_events IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return fmt.Errorf("lock audit chain: %w", err)
+		}
+	}
+	e.TS = time.Now().UTC().Format(time.RFC3339Nano)
+	return a.appendEvent(ctx, tx, e)
+}
+
 // nullIfEmpty binds an empty string as SQL NULL, so dashboard rows keep source NULL.
 func nullIfEmpty(s string) any {
 	if s == "" {

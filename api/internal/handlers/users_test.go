@@ -222,32 +222,32 @@ func TestUsers_RoleBindings(t *testing.T) {
 	t.Cleanup(func() { scope.AllowedNamespaces = saved })
 	scope.AllowedNamespaces = []string{scope.DefaultNamespace, "team-a"}
 
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newBindingTestServer(t)
 	id := seedUser(t, store, "ned", "viewer", "longenoughpw1")
 	base := srv.URL + "/users/" + strconv.FormatInt(id, 10) + "/bindings"
 
-	// Cluster-wide ("*") is reserved for the primary role.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "*"}); status != 400 {
+	// A role containing panel permissions is invalid on the whole local workload.
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "*"}); status != 400 {
 		t.Fatalf("'*' namespace want 400 got %d", status)
 	}
 	// Unknown namespace rejected.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "nope"}); status != 400 {
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "workload-reader", "namespace": "nope"}); status != 400 {
 		t.Fatalf("unknown ns want 400 got %d", status)
 	}
 	// Unknown role rejected.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "ghost", "namespace": "team-a"}); status != 400 {
-		t.Fatalf("unknown role want 400 got %d", status)
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "ghost", "namespace": "team-a"}); status != 404 {
+		t.Fatalf("unknown role want 404 got %d", status)
 	}
 	// Valid grant.
-	if status, body := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "team-a"}); status != 201 {
+	if status, body := doBindingReq(t, "POST", base, map[string]any{"roleName": "workload-reader", "namespace": "team-a"}); status != 201 {
 		t.Fatalf("add binding want 201 got %d body=%s", status, body)
 	}
 	// Duplicate rejected.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "team-a"}); status != 409 {
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "workload-reader", "namespace": "team-a"}); status != 409 {
 		t.Fatalf("duplicate binding want 409 got %d", status)
 	}
 	// List shows it.
-	status, body := doReq(t, "GET", base, nil)
+	status, body := doBindingReq(t, "GET", base, nil)
 	if status != 200 {
 		t.Fatalf("list want 200 got %d", status)
 	}
@@ -255,14 +255,14 @@ func TestUsers_RoleBindings(t *testing.T) {
 	if err := json.Unmarshal(body, &bindings); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(bindings) != 1 || bindings[0].RoleName != "operator" || bindings[0].Namespace != "team-a" {
+	if len(bindings) != 1 || bindings[0].RoleName != "workload-reader" || bindings[0].Namespace != "team-a" {
 		t.Fatalf("unexpected bindings: %+v", bindings)
 	}
 	// Delete it.
-	if status, _ := doReq(t, "DELETE", base+"/operator/team-a", nil); status != 204 {
+	if status, _ := doBindingReq(t, "DELETE", base+"/workload-reader/team-a", nil); status != 204 {
 		t.Fatalf("delete binding want 204 got %d", status)
 	}
-	if status, _ := doReq(t, "DELETE", base+"/operator/team-a", nil); status != 404 {
+	if status, _ := doBindingReq(t, "DELETE", base+"/workload-reader/team-a", nil); status != 404 {
 		t.Fatalf("delete missing binding want 404 got %d", status)
 	}
 }
@@ -437,11 +437,11 @@ func TestUsers_ResetPasswordHashesAndInvalidatesSessions(t *testing.T) {
 
 func TestAddBinding_RejectWildcardCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, newTestStore(t), "alice", "viewer", "pw")
-	status, _ := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
+	status, _ := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			"cluster":   "*",
 		})
@@ -452,11 +452,11 @@ func TestAddBinding_RejectWildcardCluster(t *testing.T) {
 
 func TestAddBinding_RejectUnknownCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, newTestStore(t), "alice", "viewer", "pw")
-	status, _ := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
+	status, _ := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			"cluster":   "unknown-cluster",
 		})
@@ -467,11 +467,11 @@ func TestAddBinding_RejectUnknownCluster(t *testing.T) {
 
 func TestAddBinding_DefaultsAndReturnsCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newBindingTestServer(t)
 	alice := seedUser(t, store, "alice", "viewer", "pw")
-	status, body := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	status, body := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			// Omit cluster; should default to "local"
 		})
@@ -490,18 +490,18 @@ func TestAddBinding_DefaultsAndReturnsCluster(t *testing.T) {
 	err := store.DB.QueryRowContext(t.Context(),
 		`SELECT role_name FROM user_role_bindings WHERE user_id = ? AND cluster = ? AND namespace = ?`,
 		alice, scope.DefaultCluster, "team-a").Scan(&role)
-	if err != nil || role != "operator" {
+	if err != nil || role != "workload-reader" {
 		t.Fatalf("persisted binding: role=%q err=%v", role, err)
 	}
 }
 
 func TestAddBinding_ExplicitCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newBindingTestServer(t)
 	alice := seedUser(t, store, "alice", "viewer", "pw")
-	status, body := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	status, body := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			"cluster":   "local",
 		})
@@ -519,15 +519,15 @@ func TestAddBinding_ExplicitCluster(t *testing.T) {
 
 func TestListBindings_IncludesCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, store, "alice", "operator", "pw")
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
 	// Insert an explicit binding with cluster.
 	if _, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, ?)`,
-		alice, "viewer", "local", "team-a"); err != nil {
+		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind, registration_uid, namespace_uid) VALUES (?, ?, ?, ?, 'workload', 'local-generation', 'uid-team-a')`,
+		alice, "workload-reader", "local", "team-a"); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}
-	status, body := doReq(t, "GET", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings", nil)
+	status, body := doBindingReq(t, "GET", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings", nil)
 	if status != 200 {
 		t.Fatalf("want 200, got %d", status)
 	}
@@ -537,7 +537,7 @@ func TestListBindings_IncludesCluster(t *testing.T) {
 	}
 	found := false
 	for _, b := range bindings {
-		if b.Cluster == "local" && b.Namespace == "team-a" && b.RoleName == "viewer" {
+		if b.Cluster == "local" && b.Namespace == "team-a" && b.RoleName == "workload-reader" {
 			found = true
 			break
 		}
@@ -549,10 +549,10 @@ func TestListBindings_IncludesCluster(t *testing.T) {
 
 func TestDeleteBinding_RejectWildcardCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, newTestStore(t), "alice", "viewer", "pw")
-	status, _ := doReq(t, "DELETE",
-		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/operator/team-a?cluster=*", nil)
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
+	status, _ := doBindingReq(t, "DELETE",
+		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/workload-reader/team-a?cluster=*", nil)
 	if status != 400 {
 		t.Fatalf("want 400 for wildcard cluster, got %d", status)
 	}
@@ -560,17 +560,17 @@ func TestDeleteBinding_RejectWildcardCluster(t *testing.T) {
 
 func TestDeleteBinding_DefaultsAndDeletesCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, store, "alice", "operator", "pw")
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
 	// Insert a binding with cluster.
 	if _, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, ?)`,
-		alice, "viewer", "local", "team-a"); err != nil {
+		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind, registration_uid, namespace_uid) VALUES (?, ?, ?, ?, 'workload', 'local-generation', 'uid-team-a')`,
+		alice, "workload-reader", "local", "team-a"); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}
 	// Delete without specifying cluster (should default to "local").
-	status, _ := doReq(t, "DELETE",
-		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/viewer/team-a", nil)
+	status, _ := doBindingReq(t, "DELETE",
+		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/workload-reader/team-a", nil)
 	if status != 204 {
 		t.Fatalf("want 204, got %d", status)
 	}

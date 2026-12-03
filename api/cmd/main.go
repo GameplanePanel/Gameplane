@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -220,6 +221,7 @@ func main() {
 	}
 
 	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
 	localAuth := auth.NewLocal(store)
 	// The Helm-flag OIDC provider (if any) is built once at startup; the
 	// registry lists it as the read-only "helm" provider next to the
@@ -252,6 +254,9 @@ func main() {
 		logger.Error("oidc disabled", "err", err)
 	}
 	credentialsNS, moduleConfigMapNS := cfg.managementNamespaces()
+	if oidcAuth != nil {
+		store.HelmOIDCIssuer = cfg.oidcIssuer
+	}
 	// The security settings ConfigMap of the home cluster lives here (the
 	// operator's control-plane namespace). Remote clusters use their own.
 	reg.SetControlPlaneNamespace(moduleConfigMapNS)
@@ -469,13 +474,16 @@ func main() {
 		// pegging the DB or k8s API. Reads go through unlimited (the main
 		// bottleneck there is the dashboard's own polling).
 		p.Use(mutationRateLimit)
-		p.Use(rbac.MiddlewareWithFiles(reg, fileAccess))
+		serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: cfg.namespace}
+		fileAccess.Runtime = serverRuntime
+		p.Use(rbac.MiddlewareWithServerAccess(serverRuntime, fileAccess))
 		// Every long stream (WebSocket, SSE, file and log transfers) is re-checked on SQLite and
 		// PostgreSQL alike, so logout, expiry, a password reset or a removed permission or server
 		// grant closes a console, log or file stream that is already open.
 		p.Use(revalidateStreams(sessions, reg, streamRecheckInterval))
 
 		handlers.MountResources(p, reg, store, auditor)
+		handlers.MountServerSettings(p, reg, auditor)
 		handlers.MountFleet(p, reg, store)
 		handlers.MountNamespaces(p, reg)
 		handlers.MountPodEvents(p, reg)
@@ -487,7 +495,9 @@ func main() {
 		handlers.MountThemes(p, store, themeSvc)
 		handlers.MountInstalledThemes(p, store, themeSvc)
 		handlers.MountSFTPServers(p, fileAccess)
-		handlers.MountRolesWithHelm(p, store, helmPolicy)
+		handlers.MountRolesWithHelm(p, store, helmPolicy, reg)
+		handlers.MountServerRoles(p, store, auditor)
+		handlers.MountServerMembers(p, store, auditor)
 		handlers.MountAudit(p, auditor)
 		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)
@@ -1172,7 +1182,9 @@ func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 
 // streamRecheckInterval is how long an open stream can outlive the session,
 // permissions or server grant it was opened with.
-const streamRecheckInterval = 5 * time.Second
+// A tick and its bounded SQL/Kubernetes revalidation together fit the
+// five-second revocation deadline, including slow or failed reads.
+const streamRecheckInterval = 2500 * time.Millisecond
 
 // revalidateStreams re-checks every streaming request (isStreamingRequest) each
 // interval, on every database driver: the session or SFTP session it was opened

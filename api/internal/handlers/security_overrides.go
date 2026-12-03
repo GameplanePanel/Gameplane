@@ -23,7 +23,7 @@ func canSetSecurityOverrides(ctx context.Context, cl, ns string) bool {
 	if u == nil {
 		return false
 	}
-	return u.Role == "admin" || u.Can("*", false, cl, ns) || u.Can("servers:security", true, cl, ns)
+	return u.Can("servers:security", true, cl, ns)
 }
 
 // securityOverrideValue returns spec.security of obj. A JSON null counts as absent.

@@ -20,6 +20,7 @@ package rbac
 
 import (
 	"context"
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"net/http"
 	"strconv"
 	"strings"
@@ -91,6 +92,10 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 			u := auth.UserFromContext(req.Context())
 			if u == nil {
 				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+				return
+			}
+			if workloadRouteCandidate(u, req.Method, req.URL.Path) || sftpDutyRoute(u, req.Method, req.URL.Path) {
+				next.ServeHTTP(w, req)
 				return
 			}
 			if action, server, isFile := FileActionForRoute(req.Method, req.URL.Path); isFile {
@@ -212,7 +217,12 @@ func serveFileRoute(w http.ResponseWriter, req *http.Request, next http.Handler,
 			return
 		}
 	}
-	ctx, err := files.AllowBound(req.Context(), u, action, FileTarget{Cluster: cl, Namespace: ns, Server: server})
+	ctx := req.Context()
+	if b, ok := access.ServerFrom(ctx); ok {
+		ctx, err = bindFileRequest(req, b, action)
+	} else {
+		ctx, err = files.AllowBound(ctx, u, action, FileTarget{Cluster: cl, Namespace: ns, Server: server})
+	}
 	if err != nil {
 		if _, isToken := auth.MCPTokenFromContext(req.Context()); isToken && !u.CanDiscoverCluster(cl) {
 			httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))
@@ -245,6 +255,10 @@ type rule struct {
 }
 
 var rules = []rule{
+	// Each handler checks the protected primary identity in the current SQL snapshot.
+	{method: "GET", segment: "access", prefix: "/access/roles", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/roles/", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/roles/", perm: "*"},
 	// Fleet handlers filter every scope and object themselves, including
 	// owner/collaborator-only servers. No collection-wide grant is inferred.
 	{method: "GET", segment: "fleet", suffix: "/fleet/servers", perm: ""},
@@ -289,6 +303,9 @@ var rules = []rule{
 	{method: "GET", segment: "users", suffix: "/sftp", perm: "users:manage"},
 	{method: "DELETE", segment: "users", contains: "/sftp/keys/", perm: "users:manage"},
 	{method: "DELETE", segment: "users", suffix: "/sftp/password", perm: "users:manage"},
+	{method: "GET", segment: "users", suffix: "/profile", perm: "users:profile:read"},
+	{method: "POST", segment: "users", suffix: "/disable", perm: "users:disable"},
+	{method: "POST", segment: "users", suffix: "/enable", perm: "users:enable"},
 	{method: "GET", segment: "users", perm: "users:read"},
 	{segment: "users", perm: "users:manage"},
 
@@ -578,6 +595,18 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 	}
 	if r.perm == "" {
 		return true
+	}
+	p := strings.TrimSuffix(path, "/")
+	if p == "/users" && method == http.MethodPost {
+		// The create handler distinguishes a pending invitation from an
+		// account with a local credential and rechecks after locking.
+		return u.Can("users:manage", false, "", "") || u.Can("users:create", false, "", "") || u.Can("users:invite", false, "", "")
+	}
+	if method == http.MethodGet && (p == "/users/lookup" || r.perm == "users:profile:read") {
+		return u.Can("users:read", false, "", "") || p == "/users/lookup" && u.Can("users:lookup", false, "", "") || r.perm == "users:profile:read" && u.Can(r.perm, false, "", "")
+	}
+	if method == http.MethodPatch && strings.HasPrefix(p, "/users/") && !strings.Contains(strings.TrimPrefix(p, "/users/"), "/") {
+		return u.Can("users:manage", false, "", "") || u.Can("users:assignRole", false, "", "")
 	}
 	if clusterInventoryRead(method, path) {
 		// Empty namespace allows only cluster-wide grants on this cluster

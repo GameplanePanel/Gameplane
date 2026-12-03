@@ -1,0 +1,114 @@
+package handlers
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
+)
+
+const assignedServersOnly = "@assigned-servers-only"
+
+func panelCan(actor *auth.User, keys ...string) bool {
+	for _, key := range keys {
+		if actor.Can(key, false, "", "") {
+			return true
+		}
+	}
+	return false
+}
+
+func accountDenied(w http.ResponseWriter, req *http.Request) bool {
+	httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+	return false
+}
+
+// Reload privileges after acquiring the same writer lock used to change primary
+// roles. A role reassignment racing an invitation must not lend a stale grant.
+func primaryRequest(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*http.Request, bool) {
+	user := auth.UserFromContext(req.Context())
+	if user == nil {
+		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+		return req, false
+	}
+	perms, err := auth.LoadPrimaryPerms(req.Context(), tx, user.ID)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return req, false
+	}
+	actor := *user
+	actor.Perms = perms
+	return req.WithContext(auth.WithUser(req.Context(), &actor)), true
+}
+
+func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reader, role string) bool {
+	actor := auth.UserFromContext(req.Context())
+	if actor.IsPrimaryAdmin() {
+		return true
+	}
+	grants, err := roleColumn(req.Context(), q, "SELECT permission FROM role_permissions WHERE role_name=? ORDER BY permission", role)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	for _, grant := range grants {
+		if isPrivilegedPermission(grant) || !panelCan(actor, grant) {
+			return accountDenied(w, req)
+		}
+	}
+	return true
+}
+
+// Accept exactly one explicit primary choice. JSON decoders normally collapse
+// repeated object keys to their last value, which can hide conflicting choices.
+func decodeManualAccount(body io.Reader, account *createUserReq) bool {
+	dec := json.NewDecoder(body)
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return false
+	}
+	fields := map[string]*string{
+		"username": &account.Username, "displayName": &account.DisplayName,
+		"email": &account.Email, "password": &account.Password, "role": &account.Role,
+	}
+	for dec.More() {
+		token, err := dec.Token()
+		name, ok := token.(string)
+		dst := fields[name]
+		if err != nil || !ok || dst == nil || dec.Decode(dst) != nil {
+			return false
+		}
+		delete(fields, name)
+	}
+	end, err := dec.Token()
+	return err == nil && end == json.Delim('}') && dec.Decode(new(any)) == io.EOF && account.Role != ""
+}
+
+func (h *userHandler) exactAccount(w http.ResponseWriter, req *http.Request) {
+	if !panelCan(auth.UserFromContext(req.Context()), "users:lookup", "users:read") {
+		accountDenied(w, req)
+		return
+	}
+	names := req.URL.Query()["username"]
+	if len(names) != 1 || !identifierRE.MatchString(names[0]) {
+		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
+		return
+	}
+	var id int64
+	err := h.db.DB.QueryRowContext(req.Context(), "SELECT id FROM users WHERE username=?", names[0]).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	writeJSON(w, map[string]any{"id": id, "username": names[0]})
+}

@@ -28,12 +28,17 @@ func pgUser(id int64, perms ...string) *auth.User {
 	}
 }
 
-// pgBind attaches role to userID as a cluster-wide binding on the default cluster.
+func pgPrimaryAdmin() *auth.User {
+	return &auth.User{ID: 1, Role: rbac.RoleAdmin, Perms: map[string]map[string]map[string]struct{}{"*": {"*": {"*": {}}}}}
+}
+
+// pgBind installs a primary role and matching protected binding.
 func pgBind(t *testing.T, store *db.Store, userID int64, role string) {
 	t.Helper()
-	if _, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, '*')`,
-		userID, role, scope.DefaultCluster); err != nil {
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET role=? WHERE id=?", role, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(t.Context(), nil, userID, scope.DefaultCluster, role); err != nil {
 		t.Fatalf("bind %s to %d: %v", role, userID, err)
 	}
 }
@@ -65,14 +70,14 @@ func TestPrivGrant_IsFullAdmin(t *testing.T) {
 	if isFullAdmin(nil) {
 		t.Fatal("nil user must not be a full admin")
 	}
-	if !isFullAdmin(&auth.User{Role: rbac.RoleAdmin}) {
-		t.Fatal("built-in admin role must be a full admin")
+	if isFullAdmin(&auth.User{Role: rbac.RoleAdmin}) {
+		t.Fatal("a role name alone cannot prove primary admin identity")
 	}
 	wildcard := &auth.User{Role: "pg-custom", Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {"*": {"*": {}}},
 	}}
-	if !isFullAdmin(wildcard) {
-		t.Fatal("holder of the * permission must be a full admin")
+	if isFullAdmin(wildcard) {
+		t.Fatal("a workload wildcard cannot prove primary admin identity")
 	}
 	if isFullAdmin(pgUser(1, "users:manage", "roles:manage")) {
 		t.Fatal("delegated manager must not be a full admin")
@@ -162,7 +167,7 @@ func TestPrivGrant_AllowRoleGrant(t *testing.T) {
 
 	// Full administrator may grant a privileged role.
 	rr := httptest.NewRecorder()
-	if !allowRoleGrant(rr, pgGuardRequest(t, &auth.User{ID: 1, Role: rbac.RoleAdmin}), store.DB, "pg-grant-priv") {
+	if !allowRoleGrant(rr, pgGuardRequest(t, pgPrimaryAdmin()), store.DB, "pg-grant-priv") {
 		t.Fatal("full admin refused a privileged grant")
 	}
 
@@ -229,7 +234,7 @@ func TestPrivGrant_AllowTargetChange(t *testing.T) {
 
 	// A full administrator may change any account.
 	rr = httptest.NewRecorder()
-	if !allowTargetChange(rr, pgGuardRequest(t, &auth.User{ID: 1, Role: rbac.RoleAdmin}), store.DB, privileged) {
+	if !allowTargetChange(rr, pgGuardRequest(t, pgPrimaryAdmin()), store.DB, privileged) {
 		t.Fatal("full admin refused a privileged account change")
 	}
 

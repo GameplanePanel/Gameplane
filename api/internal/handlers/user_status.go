@@ -1,0 +1,130 @@
+package handlers
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
+)
+
+// profile returns the account-level projection needed for a help-desk change.
+func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
+	if !panelCan(auth.UserFromContext(req.Context()), "users:profile:read", "users:read") {
+		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+		return
+	}
+	id, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
+	if err != nil {
+		httperr.WriteMessage(w, req, messages.New("server.users.bad_id", nil))
+		return
+	}
+	var username, displayName, email string
+	var suspended int
+	err = h.db.DB.QueryRowContext(req.Context(), `
+		SELECT username, COALESCE(display_name, ''), COALESCE(email, ''), suspended FROM users WHERE id = ?`, id).
+		Scan(&username, &displayName, &email, &suspended)
+	if errors.Is(err, sql.ErrNoRows) {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	writeJSON(w, map[string]any{"id": id, "username": username, "displayName": displayName, "email": email, "suspended": suspended != 0})
+}
+
+func (h *userHandler) preserveAdmin(w http.ResponseWriter, req *http.Request, tx *sql.Tx, before int) bool {
+	err := h.db.PreservePrimaryAdmin(req.Context(), tx, before)
+	if errors.Is(err, db.ErrLastPrimaryAdmin) {
+		httperr.WriteCode(w, req, http.StatusConflict, err)
+	} else if err != nil {
+		httperr.Write(w, req, err)
+	}
+	return err == nil
+}
+
+func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		id, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
+		if err != nil {
+			httperr.WriteMessage(w, req, messages.New("server.users.bad_id", nil))
+			return
+		}
+		ctx := req.Context()
+		caller := auth.UserFromContext(ctx)
+		if caller == nil {
+			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+			return
+		}
+		tx, err := h.db.BeginUserManagement(ctx)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		perms, err := auth.LoadPrimaryPerms(ctx, tx, caller.ID)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		actor := &auth.User{ID: caller.ID, Perms: perms}
+		req = req.WithContext(auth.WithUser(ctx, actor))
+		key, state := "users:enable", 0
+		if suspend {
+			key, state = "users:disable", 1
+		}
+		if !actor.Can(key, false, "", "") || !(actor.Can("users:profile:read", false, "", "") || actor.Can("users:read", false, "", "")) {
+			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+			return
+		}
+		if !allowTargetChange(w, req, tx, id) {
+			return
+		}
+		var oldState int
+		err = tx.QueryRowContext(ctx, "SELECT suspended FROM users WHERE id = ?", id).Scan(&oldState)
+		if errors.Is(err, sql.ErrNoRows) {
+			httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+			return
+		}
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		if oldState == state {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		// Each real transition advances the epoch. A credential presented
+		// while the account was suspended cannot become valid on re-enable.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE users SET suspended = ?, session_epoch = session_epoch + 1, updated_at = ? WHERE id = ?`, state, db.NowTimestamp(), id); err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		if !h.preserveAdmin(w, req, tx, before) {
+			return
+		}
+		if err := h.sessions.DeleteForUserWith(ctx, tx, id); err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

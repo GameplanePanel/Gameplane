@@ -9,7 +9,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // privilegedPermissions lead to full administrator access: managing users,
@@ -32,7 +31,7 @@ func isPrivilegedPermission(perm string) bool {
 
 // isFullAdmin reports whether u holds the "*" wildcard (the built-in admin role).
 func isFullAdmin(u *auth.User) bool {
-	return u != nil && (u.Role == rbac.RoleAdmin || u.Can("*", false, "", ""))
+	return u.IsPrimaryAdmin()
 }
 
 // roleIsPrivileged reports whether role grants a privileged permission.
@@ -52,9 +51,10 @@ func roleIsPrivileged(ctx context.Context, q db.Reader, role string) (bool, erro
 func userIsPrivileged(ctx context.Context, q db.Reader, userID int64) (bool, error) {
 	var n int
 	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM user_role_bindings b
+		`SELECT COUNT(*) FROM user_role_bindings b JOIN users u ON u.id=b.user_id AND u.role=b.role_name
 		 JOIN role_permissions rp ON rp.role_name = b.role_name
-		 WHERE b.user_id = ? AND rp.permission IN ('*', 'users:manage', 'roles:manage', 'config:manage', 'cluster:manage')`,
+		 WHERE b.user_id = ? AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'
+		   AND rp.permission IN ('*', 'users:manage', 'roles:manage', 'config:manage', 'cluster:manage')`,
 		userID).Scan(&n); err != nil {
 		return false, fmt.Errorf("check privileged user %d: %w", userID, err)
 	}

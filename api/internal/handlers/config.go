@@ -148,6 +148,10 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	if section == "auth" {
 		auditEvents = h.detectAuthAuditEvents(req.Context(), canon)
 		if err := h.saveAuth(req.Context(), canon); err != nil {
+			if errors.Is(err, db.ErrLastPrimaryAdmin) {
+				httperr.WriteCode(w, req, http.StatusConflict, err)
+				return
+			}
 			var m *httperr.Message
 			if errors.As(err, &m) {
 				httperr.WriteMessage(w, req, m)
@@ -222,8 +226,14 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 	}
 
 	// Fetch the current auth config row.
+	tx, err := h.db.BeginUserManagement(req.Context())
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
 	var authJSON string
-	err := h.db.DB.QueryRowContext(req.Context(),
+	err = tx.QueryRowContext(req.Context(),
 		`SELECT value FROM config WHERE key = 'auth'`).Scan(&authJSON)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httperr.Write(w, req, err)
@@ -283,7 +293,7 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 	}
 
 	// Persist the updated config (even if unchanged, for idempotency).
-	if _, err := h.db.DB.ExecContext(req.Context(),
+	if _, err := tx.ExecContext(req.Context(),
 		`INSERT INTO config(key, value, updated_at)
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET
@@ -296,6 +306,10 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 	}
 
 	// Emit audit event only if there was an actual change.
+	if err := tx.Commit(); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	if hadOverride {
 		reason := fmt.Sprintf("oidc role mapping override reset: role=%s", roleParam)
 		// The configuration is committed. WriteSync reports any missing audit row.
@@ -435,6 +449,10 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) err
 	if err := h.checkAuthRoles(ctx, tx, canon); err != nil {
 		return err
 	}
+	before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO config(key, value, updated_at)
 		 VALUES (?, ?, ?)
@@ -444,6 +462,9 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) err
 		"auth", string(canon), db.NowTimestamp(),
 	); err != nil {
 		return fmt.Errorf("write auth config: %w", err)
+	}
+	if err := h.db.PreservePrimaryAdmin(ctx, tx, before); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit auth config: %w", err)
@@ -492,7 +513,7 @@ func (h *configHandler) checkAuthRoles(ctx context.Context, q db.Reader, canon j
 			continue
 		}
 		checked[name] = true
-		ok, err := (db.Roles{Reader: q}).RoleExists(ctx, name)
+		ok, err := (db.Roles{Reader: q}).PanelRoleExists(ctx, name)
 		if err != nil {
 			return fmt.Errorf("check role %q: %w", name, err)
 		}
