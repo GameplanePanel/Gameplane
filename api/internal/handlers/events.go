@@ -49,15 +49,20 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			httperr.Write(w, req, err)
 			return
 		}
-		// The route itself needs servers:read. Each kind is then streamed
-		// only when the caller holds that kind's read permission (the one
-		// its GET route needs) in this cluster and namespace.
+		// Server and recovery views use current per-object access. Other
+		// kinds require the same scoped permission as their GET route.
 		clusterID, err := scope.ResolveCluster(req, reg)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
 		caller := auth.UserFromContext(req.Context())
+		rt := access.RuntimeFrom(req.Context())
+		var watchScope scope.WorkloadIdentity
+		if rt != nil && caller != nil {
+			// An unverified watch scope cannot authorize a later tombstone.
+			watchScope, _ = reg.ResolveWorkloadScope(req.Context(), clusterID, ns)
+		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -80,7 +85,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		var wg sync.WaitGroup
 		for path, gvr := range kube.GVRs {
 			path, gvr := path, gvr
-			projected := (path == "servers" || access.RecoveryKind(path) != "") && access.RuntimeFrom(ctx) != nil && caller != nil
+			projected := (path == "servers" || access.RecoveryKind(path) != "") && rt != nil && caller != nil
 			if !projected && !canReadKind(caller, path, clusterID, ns) {
 				continue
 			}
@@ -143,34 +148,41 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		// loop below terminates cleanly.
 		go func() { wg.Wait(); close(events) }()
 
+		op := sa.Operation{Transport: "SSE", Name: "GET /events"}
 		for event := range events {
 			u := event.object
-			if event.kind == "servers" {
-				if rt := access.RuntimeFrom(ctx); rt != nil {
-					b, ok := evaluateServer(ctx, rt, caller.ID, clusterID, ns, u)
-					if !ok {
-						continue
-					}
-					r := access.Request{Action: "server.view", Operation: sa.Operation{Transport: "SSE", Name: "GET /events"}}
-					if b.Snapshot.Decide(r, b.Server.Gates(ctx)).Status != access.Permitted {
-						continue
-					}
-					u = projectCurrentServer(ctx, b, newConfigRuleCache(k))
-				} else {
-					u = u.DeepCopy()
-					newConfigRuleCache(k).redact(ctx, u)
+			projected := rt != nil && (event.kind == "servers" || access.RecoveryKind(event.kind) != "")
+			switch {
+			case projected && caller == nil:
+				continue
+			case projected && event.typ == watch.Deleted:
+				if !rt.CanViewDeletedEvent(ctx, k, watchScope, caller.ID, event.kind, u, op) {
+					continue
 				}
-			}
-			if rt := access.RuntimeFrom(ctx); rt != nil && access.RecoveryKind(event.kind) != "" {
+				tombstone := &unstructured.Unstructured{Object: map[string]any{}}
+				tombstone.SetName(u.GetName())
+				tombstone.SetNamespace(ns)
+				tombstone.SetUID(u.GetUID())
+				u = tombstone
+			case projected && event.kind == "servers":
+				b, ok := evaluateServer(ctx, rt, caller.ID, clusterID, ns, u)
+				if !ok || b.Snapshot.Decide(access.Request{Action: "server.view", Operation: op}, b.Server.Gates(ctx)).Status != access.Permitted {
+					continue
+				}
+				u = projectCurrentServer(ctx, b, newConfigRuleCache(k))
+			case projected:
 				current, err := k.Dynamic.Resource(kube.GVRs[event.kind]).Namespace(ns).Get(ctx, u.GetName(), metav1.GetOptions{})
 				if err != nil || current.GetUID() != u.GetUID() || current.GetResourceVersion() != u.GetResourceVersion() {
 					continue
 				}
-				projected, visible := projectRecovery(ctx, rt, caller.ID, clusterID, ns, event.kind, current, sa.Operation{Transport: "SSE", Name: "GET /events"})
+				view, visible := projectRecovery(ctx, rt, caller.ID, clusterID, ns, event.kind, current, op)
 				if !visible {
 					continue
 				}
-				u = projected
+				u = view
+			case event.kind == "servers":
+				u = u.DeepCopy()
+				newConfigRuleCache(k).redact(ctx, u)
 			}
 			b, mErr := json.Marshal(map[string]any{"kind": event.kind, "eventType": event.typ, "object": u.Object})
 			if mErr != nil {

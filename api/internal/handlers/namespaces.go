@@ -4,11 +4,9 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/GameplanePanel/gameplane/api/internal/access"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -36,33 +34,17 @@ func MountNamespaces(r chi.Router, reg *kube.Registry) {
 	r.Get("/namespaces", listNamespacesHandler(reg))
 }
 
-func visibleServerNamespace(ctx context.Context, reg *kube.Registry, u *auth.User, cl, ns string) bool {
+func visibleServerNamespace(ctx context.Context, u *auth.User, cl, ns string) bool {
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil || u == nil {
-		return false
-	}
-	k, ok := reg.Get(cl)
-	if !ok || k.Dynamic == nil {
-		return false
-	}
-	list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return false
-	}
-	for i := range list.Items {
-		if _, visible := evaluateServer(ctx, rt, u.ID, cl, ns, &list.Items[i]); visible {
-			return true
-		}
-	}
-	return false
+	return rt != nil && u != nil && rt.VisibleServerInNamespace(ctx, u.ID, cl, ns)
 }
 
-func visibleServerCluster(ctx context.Context, reg *kube.Registry, u *auth.User, cl string) bool {
+func visibleServerCluster(ctx context.Context, u *auth.User, cl string) bool {
 	if u.CanDiscoverCluster(cl) {
 		return true
 	}
 	for _, ns := range scope.AllowedNamespaces {
-		if visibleServerNamespace(ctx, reg, u, cl, ns) {
+		if visibleServerNamespace(ctx, u, cl, ns) {
 			return true
 		}
 	}
@@ -85,7 +67,7 @@ func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 		}
 		allowed := make([]string, 0, len(scope.AllowedNamespaces))
 		for _, ns := range scope.AllowedNamespaces {
-			if u.Can(perm, rbac.Namespaced(perm), cl, ns) || visibleServerNamespace(req.Context(), reg, u, cl, ns) {
+			if u.Can(perm, rbac.Namespaced(perm), cl, ns) || visibleServerNamespace(req.Context(), u, cl, ns) {
 				allowed = append(allowed, ns)
 			}
 		}

@@ -19,12 +19,7 @@ func evaluateServer(ctx context.Context, rt *access.Runtime, actor int64, cl, ns
 	if err != nil {
 		return access.Binding{}, false
 	}
-	snap, err := access.Load(ctx, rt.Store, actor, s.Target)
-	if err != nil {
-		return access.Binding{}, false
-	}
-	b := access.Binding{Server: s, Snapshot: snap}
-	return b, snap.Decide(access.Request{Action: "server.view", Operation: access.Projection("server.view")}, s.Gates(ctx)).Status == access.Permitted
+	return rt.ServerView(ctx, actor, s)
 }
 
 func projectServers(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList, cfgRules *configRuleCache) {

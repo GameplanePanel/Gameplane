@@ -203,7 +203,7 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	localView.RegistrationActions = registrationActions(policy, localView.RegistrationUID, true)
-	if h.reg.Default() != nil && (localView.CanReadSFTP || localView.RegistrationUID != "" || visibleServerCluster(req.Context(), h.reg, u, local)) {
+	if h.reg.Default() != nil && (localView.CanReadSFTP || localView.RegistrationUID != "" || visibleServerCluster(req.Context(), u, local)) {
 		if rt == nil || localView.RegistrationUID != "" || localInventory.Health {
 			localView.Phase = "Healthy"
 		}
@@ -237,7 +237,7 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		sftpRead := sftpPolicy.CanRead(id, string(registration.GetUID()))
-		if !sftpRead && !registryRead && !visibleServerCluster(req.Context(), h.reg, u, id) {
+		if !sftpRead && !registryRead && !visibleServerCluster(req.Context(), u, id) {
 			continue
 		}
 		inventory := u.InventoryOn(id)

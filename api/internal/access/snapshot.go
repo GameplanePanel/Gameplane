@@ -19,6 +19,17 @@ import (
 // Load reads fresh policy from one database snapshot. Resolve live Kubernetes
 // identity before calling it; standalone registration may use the same DB.
 func Load(ctx context.Context, store *db.Store, userID int64, target Target) (Snapshot, error) {
+	s, err := readSnapshot(ctx, store, userID, target)
+	if err == nil && len(s.Mismatches) > 0 {
+		if err := s.PersistSuspensions(ctx, store.DB); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	return s, err
+}
+
+// Tentative inventory candidates must not persist suspensions from a stale page.
+func readSnapshot(ctx context.Context, store *db.Store, userID int64, target Target) (Snapshot, error) {
 	opts := sql.TxOptions{ReadOnly: true}
 	if store.Driver == "postgres" {
 		opts.Isolation = sql.LevelRepeatableRead
@@ -34,11 +45,6 @@ func Load(ctx context.Context, store *db.Store, userID int64, target Target) (Sn
 	}
 	if err := tx.Commit(); err != nil {
 		return Snapshot{}, fmt.Errorf("close access snapshot: %w", err)
-	}
-	if len(s.Mismatches) > 0 {
-		if err := s.PersistSuspensions(ctx, store.DB); err != nil {
-			return Snapshot{}, err
-		}
 	}
 	return s, nil
 }

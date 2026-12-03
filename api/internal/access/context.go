@@ -24,6 +24,20 @@ type Binding struct {
 	Revalidate func(context.Context, int64) bool
 }
 
+// ServerView evaluates the caller's current visibility on the resolved server.
+func (rt Runtime) ServerView(ctx context.Context, actor int64, s Server) (Binding, bool) {
+	snap, err := Load(ctx, rt.Store, actor, s.Target)
+	if err != nil {
+		return Binding{}, false
+	}
+	return Binding{Server: s, Snapshot: snap}, snap.canViewServer(ctx, s)
+}
+
+func (s Snapshot) canViewServer(ctx context.Context, server Server) bool {
+	view := Request{Action: "server.view", Operation: Projection("server.view")}
+	return s.Decide(view, server.Gates(ctx)).Status == Permitted
+}
+
 // WithBinding attaches the live target and its policy snapshot to a request.
 func WithBinding(ctx context.Context, b Binding) context.Context {
 	return context.WithValue(ctx, bindingKey{}, b)

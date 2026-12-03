@@ -4,11 +4,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
+	"strconv"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -229,4 +237,77 @@ func TestNamespaces_UnknownClusterRejected(t *testing.T) {
 	if rr.Code == http.StatusOK {
 		t.Fatalf("got 200, want an error for an unregistered cluster")
 	}
+}
+
+func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
+	ns := scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns})
+	store := newTestStore(t)
+	owner := &auth.User{ID: seedUser(t, store, "arena-owner", assignedServersOnly, "")}
+	reg := bindingTestRegistry()
+	k, _ := reg.Get("remote")
+	rt := &access.Runtime{Store: store, Registry: reg}
+	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+	listed := fleetObject("GameServer", ns, "arena", "arena-uid")
+	listed.SetAnnotations(map[string]string{"gameplane.local/owner-id": strconv.FormatInt(owner.ID, 10)})
+	current := listed.DeepCopy()
+	var pages, gets []string
+	var repeatTail bool
+	dyn.PrependReactor("list", "gameservers", func(action ktesting.Action) (bool, runtime.Object, error) {
+		opts := action.(interface{ GetListOptions() metav1.ListOptions }).GetListOptions()
+		if opts.Limit <= 0 {
+			t.Fatal("unbounded namespace inventory")
+		}
+		pages = append(pages, opts.Continue)
+		page := &unstructured.UnstructuredList{}
+		switch opts.Continue {
+		case "":
+			page.Items = []unstructured.Unstructured{*fleetObject("GameServer", ns, "hidden", "hidden-uid")}
+			page.SetContinue("second")
+		case "second":
+			page.Items = []unstructured.Unstructured{*listed}
+			page.SetContinue("tail")
+		case "tail":
+			if repeatTail {
+				page.SetContinue("tail")
+				repeatTail = false
+			}
+		default:
+			t.Fatalf("unexpected continuation %q", opts.Continue)
+		}
+		return true, page, nil
+	})
+	dyn.PrependReactor("get", "gameservers", func(action ktesting.Action) (bool, runtime.Object, error) {
+		gets = append(gets, action.(ktesting.GetAction).GetName())
+		return true, current, nil
+	})
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listNamespacesHandler(reg)(w, r.WithContext(access.WithRuntime(r.Context(), rt)))
+	})
+	check := func(want []string, wantPages, wantGets []string) {
+		t.Helper()
+		pages, gets = nil, nil
+		rr := doNamespaces(t, router, owner, "cluster=remote")
+		if got := decodeNamespaces(t, rr); rr.Code != http.StatusOK || !slices.Equal(got, want) {
+			t.Fatalf("HTTP %d namespaces %v, want %v", rr.Code, got, want)
+		}
+		if !slices.Equal(pages, wantPages) || !slices.Equal(gets, wantGets) {
+			t.Fatalf("LIST pages %q, GET servers %q; want %q and %q", pages, gets, wantPages, wantGets)
+		}
+	}
+	check([]string{ns}, []string{"", "second"}, []string{"arena"})
+	current.SetAnnotations(nil)
+	check(nil, []string{"", "second", "tail"}, []string{"arena"})
+	current = listed.DeepCopy()
+	current.SetUID("replacement")
+	check(nil, []string{"", "second", "tail"}, []string{"arena"})
+	current = listed.DeepCopy()
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_blocks
+		(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('hide-arena',?,'remote','remote-generation',?,?,'arena','arena-uid','server.view','[]')`, owner.ID, ns, "uid-"+ns); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, []string{"", "second", "tail"}, nil)
+	repeatTail = true
+	check(nil, []string{"", "second", "tail"}, nil)
 }

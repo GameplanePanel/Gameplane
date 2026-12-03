@@ -9,6 +9,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,7 +50,18 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 	if obj.GetName() != name || obj.GetNamespace() != namespace || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil {
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
-	s := Server{Target: Target{Cluster: cluster, RegistrationUID: id.RegistrationUID, Namespace: namespace, NamespaceUID: id.NamespaceUID, Name: name, UID: string(obj.GetUID())}, Object: obj}
+	s := rt.resolveObject(ctx, k, id, obj)
+	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
+	if err != nil || again != id {
+		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+	}
+	return s, nil
+}
+
+// resolveObject derives policy inputs from an object obtained from the verified
+// workload client. The caller verifies its identity and brackets the lookup.
+func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj *unstructured.Unstructured) Server {
+	s := Server{Target: Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}, Object: obj}
 	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
 	if err == nil && owner > 0 {
 		s.Target.OwnerID = owner
@@ -73,11 +85,7 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 			}
 		}
 	}
-	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
-	if err != nil || again != id {
-		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
-	}
-	return s, nil
+	return s
 }
 
 // ReviewCandidate resolves installed declarations without requiring a running
@@ -155,6 +163,58 @@ func (rt Runtime) CurrentInventory(ctx context.Context, cluster, namespace strin
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), obj.GetName())
 	}
 	return s, err
+}
+
+// VisibleServerInNamespace scans a consistent, paginated LIST. Only a
+// candidate that would disclose the namespace needs a fresh server GET.
+func (rt Runtime) VisibleServerInNamespace(ctx context.Context, actor int64, cluster, namespace string) bool {
+	if rt.Registry == nil || rt.Store == nil {
+		return false
+	}
+	id, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
+	if err != nil {
+		return false
+	}
+	k, ok := rt.Registry.Get(cluster)
+	if !ok || k == nil || k.Dynamic == nil {
+		return false
+	}
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(namespace)
+	opts := metav1.ListOptions{Limit: 200}
+	for {
+		list, err := servers.List(ctx, opts)
+		if err != nil {
+			return false
+		}
+		again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
+		if err != nil || again != id {
+			return false
+		}
+		for i := range list.Items {
+			obj := &list.Items[i]
+			if obj.GetName() == "" || obj.GetUID() == "" || obj.GetNamespace() != namespace || obj.GetDeletionTimestamp() != nil {
+				continue
+			}
+			listed := rt.resolveObject(ctx, k, id, obj)
+			snap, err := readSnapshot(ctx, rt.Store, actor, listed.Target)
+			if err != nil || !snap.canViewServer(ctx, listed) {
+				continue
+			}
+			// Ownership, template or the entire UID may have changed since LIST.
+			current, err := rt.CurrentInventory(ctx, cluster, namespace, obj)
+			if err != nil || current.Target.RegistrationUID != id.RegistrationUID || current.Target.NamespaceUID != id.NamespaceUID {
+				continue
+			}
+			if _, visible := rt.ServerView(ctx, actor, current); visible {
+				return true
+			}
+		}
+		next := list.GetContinue()
+		if next == "" || next == opts.Continue {
+			return false
+		}
+		opts.Continue = next
+	}
 }
 
 func effectiveRuntime(obj *unstructured.Unstructured, spec map[string]any) (string, string) {
