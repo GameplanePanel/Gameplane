@@ -196,18 +196,39 @@ func Run(ctx context.Context, cfg Config, keyFile, knownHostsFile string, stdin 
 		return fmt.Errorf("open session: %w", err)
 	}
 	defer func() { _ = session.Close() }()
-	session.Stdin = stdin
-	session.Stdout = stdout
-	session.Stderr = stderr
+	// RequestSubsystem does not start the session the way Start or Run
+	// do, so Session.Wait cannot be used: the pipes carry the SFTP stream
+	// and the session ends when the server closes its side.
+	in, err := session.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("sftp stdin: %w", err)
+	}
+	out, err := session.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("sftp stdout: %w", err)
+	}
+	errOut, err := session.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("sftp stderr: %w", err)
+	}
 	if err := session.RequestSubsystem("sftp"); err != nil {
 		return fmt.Errorf("start sftp subsystem: %w", err)
 	}
+	go func() {
+		if stdin != nil {
+			_, _ = io.Copy(in, stdin)
+		}
+		_ = in.Close()
+	}()
+	go func() { _, _ = io.Copy(stderr, errOut) }()
 	done := make(chan error, 1)
-	go func() { done <- session.Wait() }()
+	go func() {
+		_, err := io.Copy(stdout, out)
+		done <- err
+	}()
 	select {
 	case err := <-done:
-		var exitMissing *ssh.ExitMissingError
-		if err != nil && !errors.As(err, &exitMissing) {
+		if err != nil {
 			return fmt.Errorf("sftp session: %w", err)
 		}
 		return nil
