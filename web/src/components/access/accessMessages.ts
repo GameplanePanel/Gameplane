@@ -55,6 +55,21 @@ const descriptors = defineMessages({
     defaultMessage: "Raw console commands can change game settings and moderate players when the game accepts those commands.",
     description: "Access review notice when a role grants raw console input",
   },
+  rawFileEffect: {
+    id: "web.access.raw_file_effect",
+    defaultMessage: "Writing raw files can change game settings or startup behavior when the selected paths include those files.",
+    description: "Effect of raw file edits within the granted selectors",
+  },
+  backupExportEffect: {
+    id: "web.access.backup_export_effect",
+    defaultMessage: "A backup download exports the whole archive, including any saved passwords and configuration files.",
+    description: "Scope of a whole-server backup download",
+  },
+  restoreOverwriteEffect: {
+    id: "web.access.restore_overwrite_effect",
+    defaultMessage: "Confirming a restore can overwrite data on the selected server.",
+    description: "Effect of confirming recovery into an existing server",
+  },
   addSelector: {
     id: "web.access.add_selector",
     defaultMessage: "Add selector",

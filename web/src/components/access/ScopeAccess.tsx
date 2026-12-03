@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
 import { api, APIError } from "@/lib/api";
@@ -32,6 +32,8 @@ interface Binding {
   namespace: string;
   cluster: string;
   active: boolean;
+  registrationUid?: string;
+  namespaceUid?: string;
 }
 interface ScopeOptions {
   selections?: Record<
@@ -79,6 +81,7 @@ interface BindingImpact extends ScopeCoverage {
   preview: string;
 }
 type Operation = "create" | "edit" | "delete";
+const scopeRefreshInterval = 10_000;
 
 function ScopeError({error}:{error:Error}) {
   const intl=useOptionalIntl();
@@ -248,15 +251,17 @@ function ScopePanel({
 }) {
   const intl = useOptionalIntl(),
     qc = useQueryClient(),
-    { data: me } = useMe();
+    principal = useMe(scopeRefreshInterval);
   const { cluster, namespace } = scope;
   const query = "?namespace=" + encodeURIComponent(namespace);
-  const allowed = (key: string) => can(me, key, namespace, cluster);
+  const allowed = (key: string) => !principal.isError && can(principal.data, key, namespace, cluster);
   const scopeKey = ["access", "scope", cluster, namespace];
   const roles = useQuery({
     queryKey: [...scopeKey, "roles"],
     queryFn: () => api<ScopeRole[]>("/scope-roles" + query, { cluster }),
     enabled: allowed("scopeRoles:read"),
+    refetchInterval: scopeRefreshInterval,
+    retry: false,
   });
   const options = useQuery({
     queryKey: [...scopeKey, "options"],
@@ -265,13 +270,19 @@ function ScopePanel({
     enabled:
       allowed("scopeRoles:read") &&
       (allowed("scopeRoles:create") || allowed("scopeRoles:edit")),
+    refetchInterval: scopeRefreshInterval,
+    retry: false,
   });
   const bindings = useQuery({
     queryKey: [...scopeKey, "bindings"],
     queryFn: () => api<Binding[]>("/scope-bindings" + query, { cluster }),
     enabled: allowed("bindings:read"),
+    refetchInterval: scopeRefreshInterval,
+    retry: false,
   });
-  const visibleBindings = bindings.data?.filter((binding) => initialUser === undefined || binding.userId === initialUser);
+  const availableRoles = roles.isError || !allowed("scopeRoles:read") ? undefined : roles.data;
+  const availableOptions = options.isError ? undefined : options.data;
+  const visibleBindings = bindings.isError || !allowed("bindings:read") ? undefined : bindings.data?.filter((binding) => initialUser === undefined || binding.userId === initialUser);
   const [edit, setEdit] = useState<{
     role?: ScopeRole;
     operation: Operation;
@@ -283,33 +294,87 @@ function ScopePanel({
         operation: "assign" | "revoke";
         rebind?: boolean;
         namespace?: string;
+        binding?: Binding;
       }
     | undefined
   >(reviewId ? { operation: "assign" } : undefined);
+  const currentRole = edit?.role && availableRoles?.find((r) => r.name === edit.role?.name);
+  const canEdit =
+    !!edit &&
+    allowed("scopeRoles:" + edit.operation) &&
+    !!availableRoles &&
+    (edit.operation === "delete" || !!availableOptions) &&
+    (!edit.role || !!currentRole);
+  const currentBinding = assignment?.binding;
+  const bindingStillCurrent =
+    !currentBinding ||
+    visibleBindings?.some(
+      (b) =>
+        b.userId === currentBinding.userId &&
+        b.roleName === currentBinding.roleName &&
+        b.cluster === currentBinding.cluster &&
+        b.namespace === currentBinding.namespace &&
+        b.registrationUid === currentBinding.registrationUid &&
+        b.namespaceUid === currentBinding.namespaceUid &&
+        b.active === currentBinding.active,
+    );
+  const mayRebind =
+    !principal.isError &&
+    can(principal.data, "*") &&
+    allowed("bindings:assign") &&
+    allowed("bindings:revoke") &&
+    !!availableRoles;
+  const canBind =
+    !!assignment &&
+    allowed("bindings:" + assignment.operation) &&
+    !!availableRoles &&
+    !!visibleBindings &&
+    (!assignment.rebind || mayRebind) &&
+    bindingStillCurrent;
+  useEffect(() => {
+    if (edit && !canEdit) setEdit(undefined);
+    if (
+      assignment &&
+      !canBind &&
+      (principal.isError || (!principal.isPending && !roles.isLoading && !bindings.isLoading))
+    )
+      setAssignment(undefined);
+  }, [
+    edit,
+    canEdit,
+    assignment,
+    canBind,
+    principal.isError,
+    principal.isPending,
+    roles.isLoading,
+    bindings.isLoading,
+  ]);
   async function refresh() {
     await qc.invalidateQueries({ queryKey: ["access"] });
     setEdit(undefined);
     setAssignment(undefined);
   }
-  if (edit)
+  if (edit && canEdit)
     return (
       <ScopeRoleForm
         {...edit}
+        key={JSON.stringify(currentRole ?? "new")}
+        role={currentRole}
         cluster={cluster}
         namespace={namespace}
-        options={options.data}
+        options={availableOptions}
         onCancel={() => setEdit(undefined)}
         onSave={refresh}
       />
     );
-  if (assignment)
+  if (assignment && canBind)
     return (
       <BindingForm
         key={assignment.operation}
         {...assignment}
         userId={assignment.userId ?? initialUser}
         reviewId={reviewId}
-        roles={roles.data ?? []}
+        roles={availableRoles ?? []}
         cluster={cluster}
         namespace={assignment.namespace ?? namespace}
         onCancel={() => setAssignment(undefined)}
@@ -327,7 +392,7 @@ function ScopePanel({
             <h3 className="font-semibold">
               {intl.formatMessage(m.assignments)}
             </h3>
-            {allowed("bindings:assign") && allowed("scopeRoles:read") && (
+            {allowed("bindings:assign") && availableRoles && visibleBindings && (
               <Button
                 size="sm"
                 variant="outline"
@@ -353,13 +418,14 @@ function ScopePanel({
                   {[b.cluster,b.namespace].join(" / ")}
                 </p>
               </div>
-              {allowed("bindings:revoke") && allowed("scopeRoles:read") && (
+              {allowed("bindings:revoke") && availableRoles && (
                 <Button
                   size="sm"
                   variant="ghost"
                   onPress={() =>
                     setAssignment({
                       operation: "revoke",
+                      binding: b,
                       userId: b.userId,
                       namespace: b.namespace,
                       role: b.roleName,
@@ -369,15 +435,14 @@ function ScopePanel({
                   {intl.formatMessage(m.remove)}
                 </Button>
               )}
-              {!b.active &&
-                allowed("bindings:assign") &&
-                allowed("bindings:revoke") && (
+              {!b.active && mayRebind && (
                   <Button
                     size="sm"
                     variant="outline"
                     onPress={() =>
                       setAssignment({
                         operation: "assign",
+                        binding:b,
                         userId: b.userId,
                         namespace: b.namespace,
                         role: b.roleName,
@@ -404,7 +469,7 @@ function ScopePanel({
             <h3 className="font-semibold">
               {intl.formatMessage(m.scopeRoles)}
             </h3>
-            {allowed("scopeRoles:create") && options.data && (
+            {allowed("scopeRoles:create") && availableRoles && availableOptions && (
               <Button
                 size="sm"
                 variant="outline"
@@ -414,7 +479,7 @@ function ScopePanel({
               </Button>
             )}
           </div>
-          {roles.data?.map((r) => (
+          {availableRoles?.map((r) => (
             <div
               key={r.name}
               className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
@@ -423,7 +488,7 @@ function ScopePanel({
               {r.scope?.cluster === cluster &&
                 r.scope.namespace === namespace && (
                   <div className="flex gap-2">
-                    {allowed("scopeRoles:edit") && options.data && (
+                    {allowed("scopeRoles:edit") && availableOptions && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -447,7 +512,7 @@ function ScopePanel({
                 )}
             </div>
           ))}
-          {roles.data?.length === 0 && <p>{intl.formatMessage(m.none)}</p>}
+          {availableRoles?.length === 0 && <p>{intl.formatMessage(m.none)}</p>}
         </Card>
       )}
       {!(allowed("scopeRoles:read") || allowed("bindings:read")) && (
@@ -465,6 +530,24 @@ interface EditorProps {
   namespace: string;
   onCancel: () => void;
   onSave: () => Promise<void>;
+}
+// Refetches may return new object instances for the same authoring options.
+// Retain the reviewed receipt only for the selected role and relevant choices.
+function useScopePreview<T>(authority: string, load: () => Promise<T>) {
+  const result = useMutation({ mutationFn: load });
+  const [reviewed, setReviewed] = useState<string>();
+  const { data, reset } = result;
+  useEffect(() => {
+    if (data && authority !== reviewed) reset();
+  }, [authority, reviewed, data, reset]);
+  return {
+    ...result,
+    data: authority === reviewed ? data : undefined,
+    mutate: () => {
+      setReviewed(authority);
+      result.mutate();
+    },
+  };
 }
 function ScopeRoleForm({
   cluster,
@@ -502,14 +585,20 @@ function ScopeRoleForm({
     ),
   };
   const query = "?namespace=" + encodeURIComponent(namespace);
-  const preview = useMutation({
-    mutationFn: () =>
-      api<RoleImpact>("/scope-roles/preview" + query, {
-        cluster,
-        method: "POST",
-        body,
-      }),
-  });
+  const availableSelection = JSON.stringify([
+    permissions.map((k) => options?.permissions.includes(k)),
+    serverRoleIds.map((id) => options?.serverRoles.find((r) => r.id === id)),
+    Object.entries(body.selections).map(([k, ids]) =>
+      ids.map((id) => options?.selections?.[k]?.find((o) => o.id === id)),
+    ),
+  ]);
+  const preview = useScopePreview(availableSelection, () =>
+    api<RoleImpact>("/scope-roles/preview" + query, {
+      cluster,
+      method: "POST",
+      body,
+    }),
+  );
   const save = useMutation({
     mutationFn: () => {
       const path =
@@ -536,6 +625,7 @@ function ScopeRoleForm({
       );
     },
     onSuccess: onSave,
+    onError: (err)=>{if(err instanceof APIError && [401,403,409].includes(err.status)) preview.reset()},
   });
   const flip = (a: string[], id: string) =>
     a.includes(id) ? a.filter((k) => k !== id) : [...a, id];
@@ -680,10 +770,10 @@ export function BindingForm({
     rebind,
     reviewId,
   };
-  const preview = useMutation({
-    mutationFn: () =>
+  const selectedRole = JSON.stringify(roles.find(r=>r.name===selected) ?? null);
+  const preview = useScopePreview(selectedRole, () =>
       api<BindingImpact>(path + "/preview", { method: "POST", cluster, body }),
-  });
+  );
   const save = useMutation({
     mutationFn: () =>
       operation === "revoke"
@@ -705,6 +795,7 @@ export function BindingForm({
             body: { ...body, preview: preview.data!.preview },
           }),
     onSuccess: onSave,
+    onError: (err)=>{if(err instanceof APIError && [401,403,409].includes(err.status)) preview.reset()},
   });
   return (
     <Card className="space-y-3 p-4">

@@ -104,7 +104,7 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
                 <div>
                   <p className="text-sm font-medium text-warning">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything", defaultMessage: "This archive contains every server file", description: "Download dialog: warning heading saying the archive holds all server files" })}</p>
-                  <p className="text-sm">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything_hint", defaultMessage: "It includes configs that may hold passwords. Keep it private.", description: "Download dialog: warning text under the heading; anyone who can view backups can download them" })}</p>
+                  <p className="text-sm">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything_hint", defaultMessage: "It includes configs that may hold passwords. Keep it private.", description: "Download dialog warning about the contents of an authorized whole-backup export" })}</p>
                 </div>
               </div>
             </ModalBody>

@@ -244,6 +244,10 @@ func (h *handler) locate(rootFD int, comps []string) (int, string, error) {
 // reads through a fresh descriptor for the same directory so the caller's fd
 // offset is untouched.
 func dirNames(fd int) ([]string, error) {
+	return dirNamesLimit(fd, -1)
+}
+
+func dirNamesLimit(fd, limit int) ([]string, error) {
 	rd, err := openat(fd, ".", dirFlags, 0)
 	if err != nil {
 		return nil, fmt.Errorf("reopen directory: %w", err)
@@ -253,8 +257,8 @@ func dirNames(fd int) ([]string, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	names, err := f.Readdirnames(-1)
-	if err != nil {
+	names, err := f.Readdirnames(limit)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("read directory: %w", err)
 	}
 	slices.Sort(names)

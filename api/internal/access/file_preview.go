@@ -57,6 +57,12 @@ func FileIntent(p sa.FilePolicy, req Request, kind string) Decision {
 	case "delete", "archiveDownload", "archiveCreate":
 		check := p.Allows
 		if kind == "directory" {
+			if !p.Allows(req.Action, name) || !p.Allows("files.list", name) {
+				return d
+			}
+			// A narrower selector may cover every current child. The explicit
+			// directory review checks those entries on the UID-bound agent.
+			d.Status = Unavailable
 			check = p.AllowsTree
 			if !check("files.list", name) {
 				return d

@@ -248,14 +248,29 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	}
 	call(first, admin, "PUT", role, retire, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	// SQLite runs with foreign keys disabled. Remove the synthetic scope
+	// definition and its inheritance exactly as the workload-role writer does.
 	execCoverage("DELETE FROM user_role_bindings WHERE role_name='retire-coverage'")
+	execCoverage("DELETE FROM workload_role_inheritance WHERE role_name='retire-coverage'")
+	execCoverage("DELETE FROM workload_role_scopes WHERE role_name='retire-coverage'")
 	execCoverage("DELETE FROM roles WHERE name='retire-coverage'")
+	assertReferences := func(wantDirect int) {
+		t.Helper()
+		var direct, inherited int
+		if err := store.DB.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM server_access_member_roles WHERE role_id=?),
+			(SELECT COUNT(*) FROM workload_role_inheritance WHERE server_role_id=?)`, "match-observer", "match-observer").Scan(&direct, &inherited); err != nil || direct != wantDirect || inherited != 0 {
+			t.Fatalf("role references: direct=%d want=%d inherited=%d want=0 err=%v", direct, wantDirect, inherited, err)
+		}
+	}
+	assertReferences(1)
 	call(first, admin, "POST", role+"/preview", map[string]string{"operation": "delete"}, 409)
 	call(first, admin, "POST", "/servers/staging/access/members/preview", invite, 400)
 	remove := map[string]any{"operation": "remove", "userId": reader.id}
 	preview(members, remove)
 	call(second, admin, "DELETE", fmt.Sprintf("%s/%d", members, reader.id), remove, 204)
 	call(first, reader, "GET", "/servers/survival", nil, 404)
+	assertReferences(0)
 	drop := map[string]any{"operation": "delete"}
 	preview(role, drop)
 	call(first, admin, "PUT", role, drop, 200)

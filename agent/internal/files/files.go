@@ -77,12 +77,13 @@ func (h *handler) readComponents(rel string) ([]string, error) {
 }
 
 type handler struct {
-	policy      *sa.FilePolicy
-	shared      *handler
-	operation   string
-	ctx         context.Context
-	archiveLock sync.Mutex
-	root        string
+	policy          *sa.FilePolicy
+	shared          *handler
+	operation       string
+	ctx             context.Context
+	reviewRemaining *int // optional bound for a read-only directory inspection
+	archiveLock     sync.Mutex
+	root            string
 
 	// beforeOpen is a test seam. When non-nil it is called synchronously
 	// immediately before a path component is opened ("open"), before the

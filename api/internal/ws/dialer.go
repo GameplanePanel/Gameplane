@@ -84,6 +84,7 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	r.Route("/servers/{name}/files", func(r chi.Router) {
 		// File routes start a file-only pod for a stopped server first (ensure_files.go).
 		r.Get("/list", p.filesRoute("/files/list", defaultBodyLimit))
+		r.Get("/review", p.filesRoute("/files/review", defaultBodyLimit))
 		r.Get("/stat", p.filesRoute("/files/stat", defaultBodyLimit))
 		r.Get("/read", p.filesRoute("/files/read", defaultBodyLimit))
 		r.Get("/download", p.filesRoute("/files/download", defaultBodyLimit))
@@ -371,6 +372,12 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		// session material and the agent doesn't need them (mTLS is what
 		// it authenticates on). Leaking them to agent logs or a
 		// compromised sidecar would hand over live session tokens.
+		if agentPath == "/files/review" {
+			if _, ok := rbac.BoundFilePolicy(req.Context()); !ok || target.uid == "" || target.uid != req.Header.Get("X-Gameplane-Server-UID") {
+				http.Error(w, "file selection unavailable", http.StatusForbidden)
+				return
+			}
+		}
 		var filePolicy string
 		upstreamPath := agentPath
 		if policy, ok := rbac.BoundFilePolicy(req.Context()); ok && strings.HasPrefix(agentPath, "/files/") {

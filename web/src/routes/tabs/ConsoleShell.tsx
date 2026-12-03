@@ -82,16 +82,15 @@ export function ConsoleShell({ handle,canDownload=true }: { handle: ConsoleHandl
           >
             <Eraser className="h-4 w-4" />
           </Button>
-          <Button
+          {canDownload && <Button
             isIconOnly
             variant="ghost"
             size="sm"
-            isDisabled={!canDownload}
             onPress={download}
             aria-label={intl.formatMessage({ id: "web.routes.tabs.console_shell.download_terminal_buffer", defaultMessage: "Download terminal buffer", description: "Console shell: icon-only button that downloads the console output as a file; read by screen readers; keep it short" })}
           >
             <Download className="h-4 w-4" />
-          </Button>
+          </Button>}
           <Button
             isIconOnly
             variant="ghost"

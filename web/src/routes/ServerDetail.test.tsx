@@ -576,7 +576,7 @@ describe("ServerDetailPage clone action", () => {
     await openMenu(user);
     const item = screen.getByText("Clone server").closest("[role='menuitem']");
     await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "true"));
-    expect(item?.querySelector("[title]")).toHaveAttribute("title", "Requires operator role");
+    expect(item?.querySelector("[title]")).toHaveAttribute("title", "Your role does not allow cloning servers.");
   });
 
   it("opens the dialog prefilled and validates the name", async () => {

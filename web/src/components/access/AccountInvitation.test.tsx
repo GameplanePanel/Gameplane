@@ -18,7 +18,13 @@ it("requires explicit grants on each immutable server and confirms only the fres
   const preview = vi.fn(), save = vi.fn();
   server.use(
     http.get("/fleet/servers", () => HttpResponse.json({items:[target,next,stale].map(t => ({target:t})),issues:[]})),
-    http.get("/servers/:server/access/members/options", ({params}) => HttpResponse.json(options(params.server==="survival" ? target.uid : next.uid))),
+    http.get("/servers/:server/access/members/options", ({params,request}) => {
+      const selected = [target,next,stale].find(t => t.name === params.server)!;
+      expect(request.headers.get("X-Gameplane-Server-UID")).toBe(selected.uid);
+      const q = new URL(request.url).searchParams;
+      expect([q.get("cluster"),q.get("namespace")]).toEqual([selected.cluster,selected.namespace]);
+      return HttpResponse.json(options(selected === stale ? "replacement" : selected.uid));
+    }),
     http.post("/users/invitations/preview", async ({request}) => {
       preview(await request.json());
       return HttpResponse.json({preview:"review-"+preview.mock.calls.length,targets:[target,next].map(t=>({uid:t.uid,decisions:[]}))});

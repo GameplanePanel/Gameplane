@@ -75,7 +75,8 @@ export function useResourceTarget(fallback: { name: string; namespace?: string }
   const cluster = explicit?.cluster ?? context?.target.cluster ?? "local";
   const namespace = explicit?.namespace ?? fallback.namespace ?? context?.target.namespace;
   const name = explicit?.name ?? fallback.name;
-  const uid = explicit?.uid ?? (name === context?.target.name ? context.target.uid : undefined);
+  const parent = context?.target;
+  const uid = explicit?.uid ?? (parent && name === parent.name && namespace === parent.namespace && cluster === parent.cluster ? parent.uid : undefined);
   return useMemo(() => Object.freeze({ cluster, namespace, name, uid }), [cluster, namespace, name, uid]);
 }
 

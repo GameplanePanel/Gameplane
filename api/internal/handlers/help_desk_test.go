@@ -26,6 +26,17 @@ func TestHelpDeskResetRequiresProfileLocalCredentialAndFreshAuthority(t *testing
 	if got := reset(local); got != 204 {
 		t.Fatalf("local reset = %d", got)
 	}
+	target := srv.URL + "/users/" + strconv.FormatInt(local, 10)
+	if code, _ := doReq(t, http.MethodPatch, target, map[string]string{"role": "admin"}); code != http.StatusForbidden {
+		t.Fatalf("credential-only role change = %d", code)
+	}
+	if code, _ := doReq(t, http.MethodDelete, target, nil); code != http.StatusForbidden {
+		t.Fatalf("credential-only account deletion = %d", code)
+	}
+	var currentRole string
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT role FROM users WHERE id=?", local).Scan(&currentRole); err != nil || currentRole != "viewer" {
+		t.Fatalf("account after denied changes: role=%q err=%v", currentRole, err)
+	}
 	for _, id := range []int64{pending, protected} {
 		if got := reset(id); got != 403 {
 			t.Fatalf("protected or nonlocal reset = %d", got)

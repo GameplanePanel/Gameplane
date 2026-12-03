@@ -1,6 +1,7 @@
 import { type Selector, describeGrant } from "@/lib/serverAccess";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
+import { GrantEffects } from "./GrantEffects";
 
 export interface Decision {
   request: { action: string; selector?: Selector };
@@ -45,9 +46,7 @@ export function DecisionChanges({ changes }: { changes: Change[] }) {
   const intl = useOptionalIntl();
   return (
     <div className="max-h-96 space-y-2 overflow-y-auto">
-      {changes.some(c => c.after.request.action === "console.send" &&
-        (c.before.status === "permitted" || c.after.status === "permitted")) &&
-        <p className="text-sm text-muted">{intl.formatMessage(m.rawConsoleEffect)}</p>}
+      <GrantEffects actions={changes.filter(c => c.before.status === "permitted" || c.after.status === "permitted").map(c => c.after.request.action)} />
       {changes.map(({ before, after }, i) => (
         <div key={i} className="border-t border-border py-2">
           <strong className="break-words font-mono text-xs">

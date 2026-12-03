@@ -244,6 +244,109 @@ components:
       properties:
         preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
       additionalProperties: true
+    ScopeCount:
+      description: "A current count within the reviewer's authority. Partial counts are verified lower bounds. An unknown count has no numeric value."
+      oneOf:
+        - type: object
+          required: [state, count]
+          properties:
+            state: { const: exact }
+            count: { type: integer, minimum: 0 }
+        - type: object
+          required: [state, count]
+          properties:
+            state: { const: partial }
+            count: { type: integer, minimum: 1 }
+        - type: object
+          required: [state]
+          properties:
+            state: { const: unknown }
+          additionalProperties: false
+    TemplateMatchCount:
+      type: object
+      required: [templateIdentity, installations, matches]
+      properties:
+        templateIdentity: { type: string, description: "Verified identity of the effective game template." }
+        installations: { type: array, items: { type: string }, description: "Observed installation names sharing the verified identity." }
+        matches: { "$ref": "#/components/schemas/ScopeCount" }
+    InheritedRoleCounts:
+      type: object
+      required: [matches, templates, roles]
+      properties:
+        matches: { "$ref": "#/components/schemas/ScopeCount", description: "Distinct servers matched by at least one selected role." }
+        templates: { type: array, items: { "$ref": "#/components/schemas/TemplateMatchCount" } }
+        roles:
+          type: array
+          items:
+            type: object
+            required: [id, name, matches, templates]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              templateIdentity: { type: string, description: "If present, this role applies only to current and future servers with a verified match. Game-neutral roles cover all in-scope servers." }
+              matches: { "$ref": "#/components/schemas/ScopeCount" }
+              templates: { type: array, items: { "$ref": "#/components/schemas/TemplateMatchCount" } }
+    ScopeImpact:
+      allOf:
+        - { "$ref": "#/components/schemas/PolicyImpact" }
+        - type: object
+          required: [counts, coverage, targets, partial, future]
+          properties:
+            counts:
+              type: object
+              required: [servers, newlyVisible, losingVisibility, before, after]
+              properties:
+                servers: { "$ref": "#/components/schemas/ScopeCount" }
+                newlyVisible: { "$ref": "#/components/schemas/ScopeCount", description: "Distinct servers gaining visibility for at least one affected assignee." }
+                losingVisibility: { "$ref": "#/components/schemas/ScopeCount", description: "Distinct servers losing visibility for at least one affected assignee." }
+                before: { "$ref": "#/components/schemas/InheritedRoleCounts" }
+                after: { "$ref": "#/components/schemas/InheritedRoleCounts" }
+            coverage:
+              type: array
+              items:
+                type: object
+                required: [cluster, namespace, server, uid, beforeRoleIds, afterRoleIds]
+                properties:
+                  cluster: { type: string }
+                  namespace: { type: string }
+                  server: { type: string }
+                  uid: { type: string }
+                  beforeRoleIds: { type: array, items: { type: string } }
+                  afterRoleIds: { type: array, items: { type: string } }
+                  templateIdentity: { type: string }
+                  templateName: { type: string }
+                  visibility:
+                    type: array
+                    items:
+                      type: object
+                      required: [userId, change]
+                      properties:
+                        userId: { type: integer, format: int64 }
+                        change:
+                          type: object
+                          required: [before, after]
+                          properties:
+                            before: { "$ref": "#/components/schemas/AccessDecision" }
+                            after: { "$ref": "#/components/schemas/AccessDecision" }
+            targets: { type: array, items: { type: object }, description: "Authorized effective decision changes per assignee and target UID." }
+            partial: { type: boolean }
+            future: { type: boolean }
+    UnverifiedScope:
+      type: object
+      description: "The workload identity could not be verified. No confirmation token is issued."
+      required: [status, counts]
+      properties:
+        status: { const: 503 }
+        counts:
+          type: object
+          required: [servers]
+          properties:
+            servers:
+              type: object
+              required: [state]
+              properties:
+                state: { const: unknown }
+              additionalProperties: false
     DirectAssignment:
       type: "object"
       properties:
@@ -352,7 +455,7 @@ components:
       properties:
         operation:
           type: "string"
-          enum: ["approve","reject","publish-permission","reapprove","publish-role","activate-recommendation","withdraw-recommendation","withdraw"]
+          enum: ["approve","reject","publish-permission","reapprove","publish-role","activate-recommendation","withdraw-recommendation","withdraw-declared","withdraw"]
         base: { type: "string" }
         id: { type: "string" }
         preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
@@ -1231,10 +1334,17 @@ paths:
             schema: { "$ref": "#/components/schemas/ScopeRoleChange" }
       responses:
         "200":
-          description: "Current and future coverage with a preview digest"
+          description: "Authorized current counts, future role coverage and a short-lived confirmation token"
           content:
             "application/json":
-              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+              schema: { "$ref": "#/components/schemas/ScopeImpact" }
+        "503":
+          description: "Workload identity unavailable for verification"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
+            "application/problem+json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
         "403": { description: "The role or selected effects exceed the caller's delegation authority" }
         "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/access':
@@ -1548,10 +1658,17 @@ paths:
             schema: { "$ref": "#/components/schemas/BindingChange" }
       responses:
         "200":
-          description: "Effective changes and a digest bound to the verified scope"
+          description: "Effective changes, authorized current counts and a short-lived confirmation token bound to the verified scope"
           content:
             "application/json":
-              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+              schema: { "$ref": "#/components/schemas/ScopeImpact" }
+        "503":
+          description: "Workload identity unavailable for verification"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
+            "application/problem+json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
   '/users/{id}/disable':
     parameters:
       -
@@ -2334,6 +2451,27 @@ paths:
         '409': { description: Server identity changed }
         '200':
           description: OK
+  '/servers/{name}/files/review':
+    get:
+      summary: Review one selected directory for recursive delete and ZIP operations
+      description: Resolves the actual entries on the UID-bound Files agent. The response contains operation decisions for the selected directory. Archive creation also requires a separate decision for the destination. File operations repeat the checks at execution.
+      parameters:
+        - {name: path, in: query, required: true, schema: {type: string}}
+        - {name: X-Gameplane-Server-UID, in: header, required: true, schema: {type: string}}
+        - {name: policyTag, in: query, schema: {type: string}, description: Opaque tag from an earlier review of this selection. A matching tag revalidates its policy without inspecting the files again.}
+      responses:
+        '200':
+          description: Current recursive permissions or confirmation that the selection policy is unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policyTag]
+                properties:
+                  policyTag: {type: string}
+                  actions: {type: object, additionalProperties: {type: boolean}}
+        '403': {description: The selected directory cannot be reviewed.}
+        '404': {description: Target unavailable.}
   '/servers/{name}/files/list':
     get:
       responses:

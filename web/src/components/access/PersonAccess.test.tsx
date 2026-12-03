@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, it, vi } from "vitest";
@@ -7,10 +7,66 @@ import { renderWithQuery } from "@/test/render";
 import { server } from "@/test/server";
 import { PersonAccess } from "./PersonAccess";
 
+it("keeps an unchanged person review, discards a replaced binding and hides cached details after access is revoked", async () => {
+  const scope = {
+    cluster: "west",
+    namespace: "games",
+    registrationUid: "registration",
+    namespaceUid: "original",
+  };
+  let denied = false,
+    namespaceUid = scope.namespaceUid;
+  server.use(
+    http.get("/access/people/39", () =>
+      denied
+        ? new HttpResponse(null, { status: 403 })
+        : HttpResponse.json({
+            primary: { role: "viewer", source: "manual" },
+            bindings: [{ ...scope, namespaceUid, kind: "workload", roleName: "match-lead" }],
+            memberships: [],
+          }),
+    ),
+    http.post("/users/39/bindings/preview", () =>
+      HttpResponse.json({
+        scope: { ...scope, namespaceUid },
+        preview: "reviewed",
+        remove: { name: "match-lead", permissions: [], serverRoles: [] },
+        targets: [],
+      }),
+    ),
+  );
+  const { client } = renderWithQuery(<PersonAccess id={39} name="Alex" onClose={() => {}} />);
+  const refresh = async () => {
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["access", "people", 39] });
+    });
+  };
+  const user = userEvent.setup();
+  async function open() {
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Preview impact" }));
+    expect(await screen.findByRole("button", { name: "Confirm change" })).toBeEnabled();
+  }
+  await open();
+  await refresh();
+  expect(screen.getByRole("button", { name: "Confirm change" })).toBeEnabled();
+  namespaceUid = "replacement";
+  await refresh();
+  expect(await screen.findByText(/registration.*replacement/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
+  await open();
+  denied = true;
+  await refresh();
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "match-lead" })).toBeNull();
+});
+
 vi.mock("@tanstack/react-router", async (original) => ({
-  ...await original<typeof import("@tanstack/react-router")>(),
-  Link: ({ children, search }: { children: ReactNode; search: Record<string, string> }) =>
-    <a href={"?" + new URLSearchParams(search)}>{children}</a>,
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  Link: ({ children, search }: { children: ReactNode; search: Record<string, string> }) => (
+    <a href={"?" + new URLSearchParams(search)}>{children}</a>
+  ),
 }));
 
 it("removes a workload assignment from the person view while preserving panel and direct access", async () => {

@@ -46,6 +46,7 @@ func (h *handler) mountScoped(r chi.Router) {
 		r.Group(func(b chi.Router) {
 			b.Use(middleware.Timeout(30 * time.Second))
 			mount(b, "GET", "list", (*handler).list)
+			mount(b, "GET", "review", (*handler).reviewTree)
 			mount(b, "GET", "stat", (*handler).stat)
 			mount(b, "GET", "read", (*handler).read)
 			mount(b, "POST", "create", (*handler).create)
@@ -86,6 +87,10 @@ func (h *handler) allowQuery(method string, q url.Values) bool {
 			return h.operation == "stat" && h.policy.CanProbe(intent, p)
 		}
 		switch h.operation {
+		case "review":
+			if !h.allowed(p, "list") {
+				return false
+			}
 		case "list", "upload":
 			if !h.policy.Reachable("files."+h.operation, p) {
 				return false
@@ -149,6 +154,12 @@ func (h *handler) entryEffects(fd int, parents []string, name, dest string, desc
 	if h.policy == nil {
 		return nil
 	}
+	if h.reviewRemaining != nil {
+		if *h.reviewRemaining <= 0 || len(parents) >= 128 {
+			return errArchiveLimit
+		}
+		*h.reviewRemaining--
+	}
 	source := strings.TrimPrefix(entryPath(parents, name), "/")
 	if !h.allowed(source, "delete") || dest != "" && (!h.allowed(source, "rename") || !h.allowed(dest, "rename")) {
 		return os.ErrPermission
@@ -175,7 +186,11 @@ func (h *handler) entryEffects(fd int, parents []string, name, dest string, desc
 		return err
 	}
 	defer closeFD(child)
-	names, err := dirNames(child)
+	limit := -1
+	if h.reviewRemaining != nil {
+		limit = *h.reviewRemaining + 1
+	}
+	names, err := dirNamesLimit(child, limit)
 	if err != nil {
 		return err
 	}

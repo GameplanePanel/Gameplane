@@ -1,6 +1,7 @@
 import { useResourceAccess, useResourceTarget, resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import {readServerActionDecisions, useServerActionDecisions, type ActionRequest} from "@/lib/useServerActionDecisions";
 import {fileRequest} from "./fileActionPreview";
+import { useDirectoryReviews } from "./useDirectoryReviews";
 import {
   useEffect,
   useId,
@@ -102,7 +103,8 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const [confirmDelete, setConfirmDelete] = useState<FileEntry[] | null>(null);
   const [checked, setChecked] = useState<FileEntry[]>([]);
   const paths = [...new Set([...drafts.paths(), ...(selectedPath ? [selectedPath] : [])])];
-  const requests: Record<string, ActionRequest> = {list: fileRequest("list",cwd,"directory")};
+  const listingAccess = useServerActionDecisions(resourceTarget, {list: fileRequest("list", cwd, "directory")});
+  const requests: Record<string, ActionRequest> = {};
   for (const op of ["create","mkdir","upload"]) requests[op]=fileRequest(op,cwd,"browse-targets");
   for (const path of paths) {
     for (const op of ["read","write","download","delete"]) requests[op+path]=fileRequest(op,path,"file");
@@ -111,7 +113,10 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
     for (const op of ["delete","archiveCreate","archiveDownload"]) requests[op+item.path]=fileRequest(op,item.path,item.dir?"directory":"file");
   }
   const allow=useServerActionDecisions(resourceTarget,requests);
-  const mayList=allow("list",true);
+  const reviewed = useDirectoryReviews(resourceTarget, [...checked, ...(confirmDelete ?? [])], projected);
+  const allowSelection = (verb: string, item: FileEntry, fallback: boolean) =>
+    item.dir && projected ? reviewed(verb, item.path) === true : allow(verb + item.path, fallback);
+  const mayList = listingAccess("list", true);
   const mayRead=!!selectedPath && allow("read"+selectedPath,true);
   const mayWrite=!!selectedPath && allow("write"+selectedPath,canControl);
   const writable=JSON.stringify(projected ? paths.filter(p=>allow("write"+p)) : null);
@@ -393,8 +398,24 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
     setUploads((current) => current.filter((item) => item.status === "failed"));
   }
 
-  function retryUpload(id: number) {
+  async function retryUpload(id: number) {
     if (!canRetry(id)) return;
+    if (projected) {
+      const item = uploads.find(row => row.id === id && row.status === "failed");
+      if (!item) return;
+      const request = fileRequest("upload", joinPath(item.dir, item.file.name), item.existingFile ? "file" : "new");
+      try {
+        const decisions = await readServerActionDecisions(resourceTarget, {retry: request});
+        if (!decisions.retry) {
+          await qc.invalidateQueries({queryKey: resourceKey(resourceTarget, "decisions")});
+          return;
+        }
+      } catch (err) {
+        setOpError((err as Error).message);
+        return;
+      }
+      if (!mounted.current) return;
+    }
     setUploads((current) => current.map((item) => (item.id === id && item.status === "failed" ? { ...item, status: "waiting", loaded: 0, error: undefined } : item)));
     pumpUploads();
   }
@@ -442,7 +463,10 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
             size="sm"
             aria-label={intl.formatMessage({ id: "web.routes.tabs.files.refresh", defaultMessage: "Refresh", description: "Files tab: icon-only button that reloads the file list; read by screen readers; keep it short" })}
             isDisabled={!mayList}
-            onPress={() => refetch()}
+            onPress={() => {
+              void refetch();
+              void qc.invalidateQueries({queryKey: resourceKey(resourceTarget, "directory-review")});
+            }}
           >
             <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
           </Button>
@@ -455,9 +479,9 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
       {checked.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <span>{intl.formatMessage({ id: "web.routes.tabs.files.selected_count", defaultMessage: "{count} selected", description: "Number of checked file paths." }, { count: checked.length })}</span>
-          <Button size="sm" isDisabled={!selectedRoots.every(e=>allow("archiveDownload"+e.path,true)) || archiveMutation.isPending} onPress={() => archiveMutation.mutate(undefined)}>{intl.formatMessage({ id: "web.routes.tabs.files.download_zip", defaultMessage: "Download ZIP", description: "Download the selected paths as one ZIP archive." })}</Button>
-          <Button size="sm" isDisabled={!allow("create",canControl) || !selectedRoots.every(e=>allow("archiveCreate"+e.path,canControl)) || archiveMutation.isPending} onPress={() => setZipOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
-          <Button size="sm" variant="danger" isDisabled={!selectedRoots.every(e=>allow("delete"+e.path,canControl)) || deleteMutation.isPending} onPress={() => setConfirmDelete(selectedRoots)}>{intl.formatMessage({ id: "web.routes.tabs.files.delete_selected", defaultMessage: "Delete selected", description: "Delete all selected files and folders." })}</Button>
+          <Button size="sm" isDisabled={!selectedRoots.every(e=>allowSelection("archiveDownload",e,true)) || archiveMutation.isPending} onPress={() => archiveMutation.mutate(undefined)}>{intl.formatMessage({ id: "web.routes.tabs.files.download_zip", defaultMessage: "Download ZIP", description: "Download the selected paths as one ZIP archive." })}</Button>
+          <Button size="sm" isDisabled={!allow("create",canControl) || !selectedRoots.every(e=>allowSelection("archiveCreate",e,canControl)) || archiveMutation.isPending} onPress={() => setZipOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
+          <Button size="sm" variant="danger" isDisabled={!selectedRoots.every(e=>allowSelection("delete",e,canControl)) || deleteMutation.isPending} onPress={() => setConfirmDelete(selectedRoots)}>{intl.formatMessage({ id: "web.routes.tabs.files.delete_selected", defaultMessage: "Delete selected", description: "Delete all selected files and folders." })}</Button>
         </div>
       )}
 
@@ -501,7 +525,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
               <li className="px-3 py-4 text-center text-xs text-default-500">{intl.formatMessage({ id: "web.routes.tabs.files.empty_folder", defaultMessage: "Empty folder", description: "Files tab: text shown in the file list when the current folder has no entries" })}</li>
             )}
             <FileTreeRows entries={entries ?? []} target={resourceTarget} checked={checked} active={selectedPath}
-              canControl={canControl} onToggle={toggleEntry} onOpen={(entry) => entry.dir ? navigateTo(entry.path) : selectFile(entry)}
+              canControl={canControl} reviewedDelete={path => reviewed("delete", path)} onToggle={toggleEntry} onOpen={(entry) => entry.dir ? navigateTo(entry.path) : selectFile(entry)}
               onDelete={(entry) => setConfirmDelete([entry])} />
           </ul>
         </aside>
@@ -608,7 +632,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         />
       )}
 
-      {confirmDelete && confirmDelete.every(item=>allow("delete"+item.path,canControl)) && (
+      {confirmDelete && confirmDelete.every(item=>allowSelection("delete",item,canControl)) && (
         <ConfirmDialog
           open={!!confirmDelete}
           onOpenChange={(open) => !open && setConfirmDelete(null)}

@@ -488,7 +488,57 @@ func (p *gatewayParity) raw(t *testing.T, method, path, contentType string, body
 	return raw
 }
 
+func (p *gatewayParity) pinnedRead(t *testing.T, client *APIClient, suffix, uid string, want int) []byte {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, client.BaseURL+p.route(suffix), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Gameplane-Server-UID", uid)
+	resp, err := client.HTTP.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != want {
+		t.Fatalf("remote GET %s: %d %s %v", suffix, resp.StatusCode, raw, err)
+	}
+	return raw
+}
+
+func (p *gatewayParity) directoryReview(t *testing.T) {
+	t.Helper()
+	p.expect(t, p.client, http.MethodPost, p.route("/files/mkdir?path=/selected-folder"), nil, http.StatusNoContent)
+	p.raw(t, http.MethodPost, p.route("/files/write?path=/selected-folder/one.txt"), "application/octet-stream", []byte("review"), http.StatusNoContent)
+	const path = "/files/review?path=/selected-folder"
+	p.pinnedRead(t, p.client, path, p.localUID, http.StatusConflict)
+	raw := p.pinnedRead(t, p.client, path, p.remoteUID, http.StatusOK)
+	var review struct {
+		Actions   map[string]bool
+		PolicyTag string
+	}
+	if json.Unmarshal(raw, &review) != nil || review.PolicyTag == "" || !review.Actions["archiveDownload"] || !review.Actions["delete"] || bytes.Contains(raw, []byte("one.txt")) {
+		t.Fatalf("unexpected remote review: %s", raw)
+	}
+}
+
+func (p *gatewayParity) memberReads(t *testing.T) {
+	t.Helper()
+	const path = "/access/members"
+	p.pinnedRead(t, p.admin, path, p.localUID, http.StatusConflict)
+	p.pinnedRead(t, p.admin, path+"/options", p.localUID, http.StatusConflict)
+	raw := p.pinnedRead(t, p.admin, path+"/options", p.remoteUID, http.StatusOK)
+	var options struct{ UID string }
+	if err := json.Unmarshal(raw, &options); err != nil || options.UID != p.remoteUID {
+		t.Fatalf("remote member options returned a different server: %s", raw)
+	}
+	p.pinnedRead(t, p.admin, path, p.remoteUID, http.StatusOK)
+}
+
 func (p *gatewayParity) operations(t *testing.T) {
+	p.memberReads(t)
+	p.directoryReview(t)
 	remoteFile := p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusOK)
 	if string(remoteFile) != "SITE:remote\n" {
 		t.Fatalf("remote read reached wrong site: %q", remoteFile)

@@ -184,6 +184,10 @@ func (a *selectionArchive) add(components []string, name string) error {
 		return errArchiveLimit
 	}
 	a.size += info.Size()
+	if a.zip == nil {
+		// An explicit access review checks descriptors, types and sizes without reading file data.
+		return nil
+	}
 	header := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: info.ModTime()}
 	dst, err := a.zip.CreateHeader(header)
 	if err != nil {
@@ -201,10 +205,12 @@ func (a *selectionArchive) add(components []string, name string) error {
 }
 
 func (a *selectionArchive) addFolder(components []string, name string, folder *os.File, info fs.FileInfo) error {
-	header := &zip.FileHeader{Name: name + "/", Modified: info.ModTime()}
-	header.SetMode(fs.ModeDir | 0o755)
-	if _, err := a.zip.CreateHeader(header); err != nil {
-		return fmt.Errorf("create archive directory: %w", err)
+	if a.zip != nil {
+		header := &zip.FileHeader{Name: name + "/", Modified: info.ModTime()}
+		header.SetMode(fs.ModeDir | 0o755)
+		if _, err := a.zip.CreateHeader(header); err != nil {
+			return fmt.Errorf("create archive directory: %w", err)
+		}
 	}
 	for {
 		names, err := folder.Readdirnames(128)

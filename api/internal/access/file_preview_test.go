@@ -42,7 +42,7 @@ func TestFileIntentUsesExactEntryAndDescendantPrerequisites(t *testing.T) {
 	for _, tc := range []struct{ action, path, kind, want string }{
 		{"list", ".", "directory", Permitted}, {"read", "world/config", "file", Permitted},
 		{"write", "world/config", "file", Permitted}, {"write", "world/private/config", "file", Denied},
-		{"archiveDownload", "world", "directory", Denied}, {"delete", "world", "directory", Denied},
+		{"archiveDownload", "world", "directory", Unavailable}, {"delete", "world", "directory", Unavailable},
 		{"delete", "world/config", "file", Permitted}, {"mkdir", "world/new", "new", Permitted},
 		{"create", "world/new", "new", Denied}, {"mkdir", "sibling/new", "new", Denied},
 		{"write", "world/new", "new", Denied},

@@ -9,17 +9,17 @@ import {
   type ServerAction,
 } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
+import { GrantEffects } from "./GrantEffects";
 
 export function GrantList({ grants }: { grants?: Grant[] | null }) {
   const intl = useOptionalIntl();
   return grants?.length ? (
-    <ul className="space-y-1 break-words font-mono text-xs">
-      {grants.map((g) => (
-        <li key={grantKey(g)}>{describeGrant(g)}
-          {g.action === "console.send" && <p className="font-sans text-muted">{intl.formatMessage(m.rawConsoleEffect)}</p>}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="space-y-1 break-words font-mono text-xs">
+        {grants.map((g) => <li key={grantKey(g)}>{describeGrant(g)}</li>)}
+      </ul>
+      <GrantEffects actions={grants.map(g => g.action)} />
+    </>
   ) : (
     <span className="text-muted">{intl.formatMessage(m.none)}</span>
   );
@@ -49,6 +49,7 @@ export function GrantEditor({
   return (
     <fieldset className="space-y-2">
       <legend className="font-medium">{intl.formatMessage(m.actions)}</legend>
+      <GrantEffects actions={grants.map(g => g.action)} />
       <Input
         value={search}
         onChange={(e) => setSearch(e.target.value)}

@@ -1,7 +1,7 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { ResourceTargetProvider, resourceKey } from "@/lib/resourceTarget";
 import { renderWithQuery } from "@/test/render";
 import { SettingsTab } from "../Settings";
 
@@ -18,6 +18,7 @@ const access = {
 };
 
 function mount(returnedUID: string = target.uid, conflict = false) {
+  const live = {uid: returnedUID, editable: true};
   const writes: Record<string, unknown>[] = [];
   const previews: {
     expectedUid: string;
@@ -36,7 +37,7 @@ function mount(returnedUID: string = target.uid, conflict = false) {
       previews.push(request);
       return Response.json(
         request.requests.map((r: { value: unknown }) => ({
-          status: r.value === "denied.example" ? "denied" : "permitted",
+          status: !live.editable || request.expectedUid !== live.uid || r.value === "denied.example" ? "denied" : "permitted",
         })),
       );
     }
@@ -52,7 +53,7 @@ function mount(returnedUID: string = target.uid, conflict = false) {
       reads.push(url.pathname);
     }
     return Response.json({
-      uid: returnedUID,
+      uid: live.uid,
       resourceVersion: "23",
       fields: { hostname: "current.example", address: "10.0.0.2" },
       controls: {
@@ -62,12 +63,12 @@ function mount(returnedUID: string = target.uid, conflict = false) {
     });
   });
   vi.stubGlobal("fetch", fetcher);
-  renderWithQuery(
+  const {client} = renderWithQuery(
     <ResourceTargetProvider target={target} access={access}>
       <SettingsTab name={target.name} ns={target.namespace} />
     </ResourceTargetProvider>,
   );
-  return { writes, previews, reads };
+  return { writes, previews, reads, live, client };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -118,5 +119,34 @@ it("hides field values when the selected workload has been replaced", async () =
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(previews).toHaveLength(0);
+  expect(writes).toHaveLength(0);
+});
+
+it("rechecks the same hostname draft after revocation and recovery and discards its editor when the target UID changes",async()=>{
+  const {client,live,previews,writes}=mount();
+  const hostname=await screen.findByRole("textbox",{name:"Hostname"});
+  fireEvent.change(hostname,{target:{value:"staging.example"}});
+  const save=screen.getByRole("button",{name:"Save changes"});
+  await waitFor(()=>expect(save).toBeEnabled());
+  live.editable=false;
+  const refreshDecisions=()=>act(async()=>{
+    await client.invalidateQueries({queryKey:resourceKey(target,"decisions")});
+  });
+  await refreshDecisions();
+  await waitFor(()=>expect(save).toBeDisabled());
+  expect(hostname).toHaveValue("staging.example");
+  fireEvent.click(save);
+  expect(writes).toHaveLength(0);
+  live.editable=true;
+  await refreshDecisions();
+  await waitFor(()=>expect(save).toBeEnabled());
+  expect(previews.at(-1)).toMatchObject({expectedUid:target.uid,requests:[{selector:{field:"hostname"},value:"staging.example"}]});
+  live.uid="replacement-server";
+  await act(async()=>{
+    await client.invalidateQueries({queryKey:resourceKey(target,"typed-settings","networking")});
+  });
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("textbox",{name:"Hostname"})).toBeNull();
+  expect(screen.queryByRole("button",{name:"Save changes"})).toBeNull();
   expect(writes).toHaveLength(0);
 });

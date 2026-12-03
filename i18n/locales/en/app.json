@@ -1667,6 +1667,10 @@
     "defaultMessage": "Back to users",
     "description": "Return to the account directory"
   },
+  "web.access.backup_export_effect": {
+    "defaultMessage": "A backup download exports the whole archive, including any saved passwords and configuration files.",
+    "description": "Scope of a whole-server backup download"
+  },
   "web.access.before": {
     "defaultMessage": "Before",
     "description": "Current grants in an access impact preview"
@@ -1935,6 +1939,10 @@
     "defaultMessage": "Raw console commands can change game settings and moderate players when the game accepts those commands.",
     "description": "Access review notice when a role grants raw console input"
   },
+  "web.access.raw_file_effect": {
+    "defaultMessage": "Writing raw files can change game settings or startup behavior when the selected paths include those files.",
+    "description": "Effect of raw file edits within the granted selectors"
+  },
   "web.access.rebind": {
     "defaultMessage": "Rebind",
     "description": "Review and bind a stale assignment to a new workload identity"
@@ -1966,6 +1974,10 @@
   "web.access.reset_review": {
     "defaultMessage": "Review access removed during the upgrade",
     "description": "Breaking access reset review banner for primary administrators"
+  },
+  "web.access.restore_overwrite_effect": {
+    "defaultMessage": "Confirming a restore can overwrite data on the selected server.",
+    "description": "Effect of confirming recovery into an existing server"
   },
   "web.access.resume_schedule": {
     "defaultMessage": "Resume schedule",
@@ -2625,7 +2637,7 @@
   },
   "web.components.backups.backup_download_dialog.contains_everything_hint": {
     "defaultMessage": "It includes configs that may hold passwords. Keep it private.",
-    "description": "Download dialog: warning text under the heading; anyone who can view backups can download them"
+    "description": "Download dialog warning about the contents of an authorized whole-backup export"
   },
   "web.components.backups.backup_download_dialog.download": {
     "defaultMessage": "Download",

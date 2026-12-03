@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ const coverage = {partial: true, future: true, targets: [{...scope, server: "are
   coverage: [{...scope, server: "arena", uid: "arena-uid", beforeRoleIds: [], afterRoleIds: ["referee"]}]};
 
 it("reviews exact totals, deduplicated role and template matches, future roles and unknown visibility",async()=>{
-  fixtures();
+  fixtures(scopeKeys,true);
   const exact=(count:number)=>({state:"exact",count});
   const matched={templateIdentity:"verified-cs2",installations:["cs2-east","cs2-west"],matches:exact(2)};
   const summary={servers:{state:"partial",count:3},newlyVisible:{state:"unknown"},losingVisibility:exact(0),
@@ -37,9 +37,9 @@ it("reviews exact totals, deduplicated role and template matches, future roles a
   expect(screen.getByText(/Other games receive no access from this role/)).toBeVisible();
 });
 
-function fixtures(keys = scopeKeys) {
+function fixtures(keys = scopeKeys, primaryAdmin=false) {
   server.use(
-    http.get("/users/me", () => HttpResponse.json({id: 22, role: "lead", permissionsByCluster: {west: {games: keys}}})),
+    http.get("/users/me", () => HttpResponse.json({id: 22, role: primaryAdmin ? "admin":"lead", permissionsByCluster: primaryAdmin ? {"*":{"*":["*"]}} : {west: {games: keys}}})),
     http.get("/scope-roles", () => HttpResponse.json([role])),
     http.get("/scope-roles/options", () => HttpResponse.json({permissions: ["templates:use"], selections: {
       "templates:use": [{id: "template-uid", name: "CS2", namespace: "games"}]}, serverRoles: [{id: "referee", name: "Match referee", templateIdentity: "cs2"}]})),
@@ -48,7 +48,7 @@ function fixtures(keys = scopeKeys) {
 }
 
 it("reports an unavailable workload identity without a count or a usable confirmation",async()=>{
-  fixtures();
+  fixtures(scopeKeys,true);
   server.use(http.post("/users/39/bindings/preview",()=>HttpResponse.json({status:503,detail:"Unavailable",args:{scopeInventory:"unknown"},counts:{servers:{state:"unknown"}}},{status:503,headers:{"Content-Type":"application/problem+json"}})));
   renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games"/>);
   const user=userEvent.setup();
@@ -101,7 +101,7 @@ it.each(["create", "edit", "delete"] as const)("reviews the affected assignments
 });
 
 it("offers only the permitted binding actions and asks for a preview before rebinding a replaced namespace", async () => {
-  fixtures();
+  fixtures(scopeKeys,true);
   const user = userEvent.setup();
   const save = vi.fn();
   server.use(
@@ -124,8 +124,8 @@ it("offers only the permitted binding actions and asks for a preview before rebi
   await user.click(screen.getByRole("button", {name: "Confirm change"}));
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({rebind: true, preview: "rebind-proof"})));
   await user.click(await screen.findByRole("button", {name: "Whole cluster"}));
-  expect(screen.queryByRole("button", {name: "Create role"})).toBeNull();
   const field = screen.getByLabelText("Namespace");
+  expect(field).toHaveValue("*");
   await user.clear(field);
   await user.type(field, "games");
   await user.click(screen.getByRole("button", {name: "Open scope"}));
@@ -140,4 +140,99 @@ it("lets a scoped reader inspect roles without opening assignment or authoring c
   for (const name of ["Edit", "Create role", "Rebind", "Assign role", "Remove", "Delete"]) {
     expect(within(document.body).queryByRole("button", {name})).toBeNull();
   }
+});
+
+it("polls the open scope, keeps an unchanged review and closes it when the author loses edit", async () => {
+  fixtures();
+  let duties = [...scopeKeys];
+  let reads = 0;
+  const save = vi.fn();
+  server.use(
+    http.get("/users/me", () => {
+      reads++;
+      return HttpResponse.json({ id: 22, role: "lead", permissionsByCluster: { west: { games: duties } } });
+    }),
+    http.post("/scope-roles/preview", () =>
+      HttpResponse.json({
+        scope,
+        before: role,
+        after: role,
+        assignments: 1,
+        ...coverage,
+        preview: "same-proof",
+      }),
+    ),
+    http.put("/scope-roles/match-lead", () => {
+      save();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const user = userEvent.setup();
+    renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Preview impact" }));
+    expect(await screen.findByRole("button", { name: "Confirm change" })).toBeEnabled();
+    duties = duties.filter((d) => d !== "bindings:assign");
+    const before = reads;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_001);
+    });
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+    expect(screen.getByRole("button", { name: "Confirm change" })).toBeEnabled();
+    duties = duties.filter((d) => d !== "scopeRoles:edit");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_001);
+    });
+    expect(await screen.findByRole("button", { name: "Create role" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("drops an obsolete assignment review and redacts cached rows after an unsuccessful scope refresh", async () => {
+  fixtures();
+  let changed = false,
+    denied = false;
+  server.use(
+    http.get("/scope-roles", () =>
+      denied
+        ? new HttpResponse(null, { status: 403 })
+        : HttpResponse.json([{ ...role, description: changed ? "Revised duties" : "Initial duties" }]),
+    ),
+    http.get("/scope-bindings", () =>
+      denied
+        ? new HttpResponse(null, { status: 403 })
+        : HttpResponse.json([{ ...scope, username: "alex", userId: 39, roleName: role.name, active: true }]),
+    ),
+    http.post("/users/39/bindings/preview", () =>
+      HttpResponse.json({ scope, remove: role, ...coverage, preview: "previous" }),
+    ),
+  );
+  const { client } = renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: "Preview impact" }));
+  expect(await screen.findByRole("button", { name: "Confirm change" })).toBeEnabled();
+  changed = true;
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["access", "scope"] });
+  });
+  expect(await screen.findByRole("button", { name: "Preview impact" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Preview impact" }));
+  expect(await screen.findByRole("button", { name: "Confirm change" })).toBeEnabled();
+  denied = true;
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["access", "scope"] });
+  });
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText("alex")).toBeNull();
+  expect(screen.queryByText(role.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Assign role" })).toBeNull();
 });

@@ -93,6 +93,15 @@ func bindFileRequest(ctx context.Context, req *http.Request, b access.Binding, a
 		return ctx, ErrFileAccessDenied
 	}
 	paths := q["path"]
+	if strings.HasSuffix(req.URL.Path, "/files/review") {
+		if sftp || req.Header.Get("X-Gameplane-Server-UID") != b.Server.Target.UID || len(paths) != 1 {
+			return ctx, ErrFileAccessDenied
+		}
+		name, valid := sa.CanonicalFilePath(paths[0])
+		if !valid || name == "." || !policy.Allows("files.list", name) {
+			return ctx, ErrFileAccessDenied
+		}
+	}
 	if sftp && (len(q["expectedUID"]) != 1 || q.Get("expectedUID") != b.Server.Target.UID) {
 		return ctx, ErrFileAccessDenied
 	}

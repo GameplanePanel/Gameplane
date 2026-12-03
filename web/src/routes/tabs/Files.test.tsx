@@ -77,12 +77,14 @@ interface FileIntent {
   value: string;
 }
 
-function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: string[]) {
+function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: string[],
+  review?: (url: URL, init?: FetchInit) => Response) {
   fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
     if (url.includes("/access/preview")) {
       const { requests } = JSON.parse(String(init?.body)) as { requests: FileIntent[] };
       return jsonRes(requests.map((request) => ({ status: allowed(request) ? "permitted" : "denied" })));
     }
+    if (url.includes("/files/review") && review) return review(new URL(url, "http://localhost"), init);
     if (url.includes("/files/list")) return jsonRes(TWO_FILES);
     if (url.includes("/files/read")) return textRes("content");
     writes.push(new URL(url, "http://localhost").pathname);
@@ -98,6 +100,29 @@ function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: 
 }
 
 describe("FilesTab", () => {
+  it("reviews actual descendants only for a selected directory and withdraws mixed selections", async () => {
+    let blockedChild = false;
+    const review = vi.fn((url: URL, init?: FetchInit) => {
+      expect(url.searchParams.get("path")).toBe("/config");
+      expect(new Headers(init?.headers).get("X-Gameplane-Server-UID")).toBe("alpha-uid");
+      return jsonRes({policyTag: "policy", actions: {delete: !blockedChild, archiveDownload: !blockedChild, archiveCreate: false}});
+    });
+    const writes: string[] = [];
+    renderProjectedFiles(intent => intent.action === "files.list", writes, review);
+    const checkbox = await screen.findByRole("checkbox", {name: "Select /config"});
+    expect(review).not.toHaveBeenCalled();
+    fireEvent.click(checkbox);
+    const remove = await screen.findByRole("button", {name: "Delete selected"});
+    await waitFor(() => expect(remove).toBeEnabled());
+    expect(screen.getByRole("button", {name: "Download ZIP"})).toBeEnabled();
+    expect(screen.getByRole("button", {name: "Create ZIP"})).toBeDisabled();
+    blockedChild = true;
+    fireEvent.click(screen.getByRole("button", {name: "Refresh"}));
+    await waitFor(() => expect(remove).toBeDisabled());
+    expect(screen.getByRole("button", {name: "Download ZIP"})).toBeDisabled();
+    expect(writes).toEqual([]);
+  });
+
   it("withdraws cached file names, contents and pending saves after a path-specific Block", async () => {
     let blocked = false;
     const writes: string[] = [];
@@ -137,7 +162,7 @@ describe("FilesTab", () => {
     await waitFor(() => expect(retry).toBeEnabled());
     permitted = false;
     await act(async () => { await client.invalidateQueries({predicate:(q) => q.queryKey.includes("decisions")}); });
-    expect(retry).toBeDisabled();
+    await waitFor(() => expect(retry).toBeDisabled());
     fireEvent.click(retry);
     expect(FakeXHR.instances).toHaveLength(1);
     permitted = true;
@@ -160,7 +185,7 @@ describe("FilesTab", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select /server.properties" }));
     const zip = screen.getByRole("button", { name: "Download ZIP" });
     await waitFor(() => expect(zip).toBeEnabled());
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select /config.yaml" }));
+    fireEvent.click(await screen.findByRole("checkbox", {name: "Select /config.yaml"}));
     await waitFor(() => {
       expect(zip).toBeDisabled();
       expect(screen.getByRole("button", { name: "Delete selected" })).toBeDisabled();

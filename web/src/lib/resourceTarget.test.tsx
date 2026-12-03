@@ -60,4 +60,11 @@ describe("resource identity", () => {
     const { result } = renderHook(() => useResourceTarget({ name: "backup" }), { wrapper });
     expect(result.current).toEqual({ cluster: "remote", namespace: "games", name: "backup", uid: undefined });
   });
+  it.each([
+    {cluster: "other", namespace: "games", name: "same"},
+    {cluster: "remote", namespace: "other-games", name: "same"},
+  ])("does not lend the current UID to a namesake in $cluster / $namespace", (selected) => {
+    const {result} = renderHook(() => useResourceTarget({name: "same"}, selected), {wrapper});
+    expect(result.current).toEqual({...selected, uid: undefined});
+  });
 });

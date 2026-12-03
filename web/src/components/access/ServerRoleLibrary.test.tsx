@@ -118,3 +118,34 @@ it("distinguishes permanent and template-managed roles while previewing retireme
   expect(within(saved).getByText(/Retired/)).toBeInTheDocument();
   expect(within(saved).queryByRole("button",{name:"Edit"})).toBeNull();
 });
+
+it("requires a fresh review after a new reference prevents deleting a retired role",async()=>{
+  const user=userEvent.setup(), saved=vi.fn();
+  let conflict=true, deleted=false, reviewed=0;
+  server.use(
+    http.get("/access/roles",()=>HttpResponse.json({roles:deleted?[]:[{...observer,retired:true}],actions:[]})),
+    http.post("/access/roles/observer/preview",async({request})=>{
+      expect(await request.json()).toEqual({operation:"delete"});
+      return HttpResponse.json({preview:"receipt-"+(++reviewed),impact:{before:observer,after:null,references:[],targets:[],partial:false,future:false}});
+    }),
+    http.put("/access/roles/observer",async({request})=>{
+      saved(await request.json());
+      if(conflict) return HttpResponse.json({detail:"Role is referenced"},{status:409});
+      deleted=true; return HttpResponse.json({});
+    }),
+  );
+  renderWithQuery(<ServerRoleLibrary/>);
+  await user.click(await screen.findByRole("button",{name:"Delete"}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  await user.click(await screen.findByRole("button",{name:"Confirm change"}));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
+  conflict=false;
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  await user.click(await screen.findByRole("button",{name:"Confirm change"}));
+  await waitFor(()=>expect(saved.mock.calls.map(([body])=>body)).toEqual([
+    {operation:"delete",preview:"receipt-1"},{operation:"delete",preview:"receipt-2"},
+  ]));
+  await screen.findByRole("heading",{name:"Server role library"});
+  expect(screen.queryByRole("heading",{name:"Observer"})).toBeNull();
+});

@@ -14,6 +14,7 @@ interface TreeProps {
   checked: FileEntry[];
   active?: string;
   canControl: boolean;
+  reviewedDelete?: (path: string) => boolean | undefined;
   onOpen: (entry: FileEntry) => void;
   onToggle: (entry: FileEntry) => void;
   onDelete: (entry: FileEntry) => void;
@@ -31,7 +32,7 @@ export function FileTreeRows({ entries, ...tree }: TreeProps & {entries: FileEnt
   return entries.filter((entry) => allow("list" + entry.path, true)).map((entry) => (
     <FileRow key={entry.path} entry={entry} {...tree}
       mayOpen={entry.dir || allow("read" + entry.path, true)}
-      mayDelete={allow("delete" + entry.path, tree.canControl)} />
+      mayDelete={tree.reviewedDelete?.(entry.path) ?? allow("delete" + entry.path, tree.canControl)} />
   ));
 }
 

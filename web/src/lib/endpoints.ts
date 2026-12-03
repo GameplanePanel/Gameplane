@@ -438,6 +438,11 @@ export const ModRegistries = {
 
 // FileEntry mirrors the agent's response shape (agent/openapi.yaml). The
 // dashboard ignores `mode`, but it's typed here for completeness.
+export interface DirectoryReview {
+  policyTag: string;
+  actions?: Record<string, boolean>;
+}
+
 export interface FileEntry {
   name: string;
   path: string;
@@ -1131,6 +1136,13 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   }
 
   const Files = {
+    reviewDirectory: (server: string, path: string, policyTag?: string, ns?: string) => {
+      const query = new URLSearchParams({path});
+      if (policyTag) query.set("policyTag", policyTag);
+      return api<DirectoryReview>(withNS(`${filesBase(server)}/review?${query}`, ns), {
+        headers: {"X-Gameplane-Server-UID": serverUID(server) ?? ""},
+      });
+    },
     list: (server: string, path: string, ns?: string) =>
       api<FileEntry[]>(withNS(`${filesBase(server)}/list?path=${encodeURIComponent(path)}`, ns)),
     read: async (server: string, path: string, ns?: string): Promise<string> => {

@@ -49,6 +49,55 @@ func TestScopedFileOperations(t *testing.T) {
 		r.ServeHTTP(rec, req)
 		return rec
 	}
+	// The same exact Block can be absent from or present in the selected tree.
+	// The worker makes the decision without exposing any descendant names.
+	readReview := func(tag string) (map[string]bool, string) {
+		t.Helper()
+		rec := call("one", http.MethodGet, "review?path=maps/event&policyTag="+tag, nil, "")
+		var got struct {
+			Actions map[string]bool `json:"actions"`
+			Tag     string          `json:"policyTag"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Tag == "" || strings.Contains(rec.Body.String(), "blocked") {
+			t.Fatalf("selection review: %d %s", rec.Code, rec.Body)
+		}
+		return got.Actions, got.Tag
+	}
+	original := filepath.Join(root, "maps", "event", "blocked")
+	other := filepath.Join(root, "maps", "event", "allowed")
+	if err := os.Rename(original, other); err != nil {
+		t.Fatal(err)
+	}
+	actions, tag := readReview("")
+	for _, verb := range []string{"archiveCreate", "archiveDownload", "delete"} {
+		if !actions[verb] {
+			t.Fatalf("absent blocked child suppressed %s", verb)
+		}
+	}
+	if rec := call("one", http.MethodGet, "archive?path=maps/event", nil, ""); rec.Code != http.StatusOK {
+		t.Fatalf("allowed archive: %d %s", rec.Code, rec.Body)
+	}
+	if reused, _ := readReview(tag); reused != nil {
+		t.Fatal("unchanged policy repeated the walk")
+	}
+	if err := os.Rename(other, original); err != nil {
+		t.Fatal(err)
+	}
+	actions, _ = readReview("")
+	for _, verb := range []string{"archiveCreate", "archiveDownload", "delete"} {
+		if actions[verb] {
+			t.Fatalf("present blocked child permitted %s", verb)
+		}
+	}
+	if rec := call("one", http.MethodDelete, "delete?path=maps/event&recursive=true", nil, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("mixed directory delete: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := os.Stat(original); err != nil {
+		t.Fatal(err)
+	}
+	if rec := call("two", http.MethodGet, "review?path=maps/event", nil, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("replaced target accepted directory review: %d", rec.Code)
+	}
 	for _, c := range []struct {
 		method, url string
 		want        int

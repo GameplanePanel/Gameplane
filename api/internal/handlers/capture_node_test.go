@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -35,7 +36,7 @@ func TestNodeCaptureOptOutDrainsOnlyThisServersNodeWorkers(t *testing.T) {
 		child("server", "Running", "server", server.GetUID()), child("previous", "Running", "node", "previous-uid"),
 		child("finished", "Completed", "node", server.GetUID()))
 	target := access.Target{Name: "game", Namespace: scope.DefaultNamespace, UID: string(server.GetUID())}
-	if active, err := activeCapturesForDisable(t.Context(), k, target, &rbac.CaptureDuty{Node: true}, false); err != errScopeDenied || len(active) != 0 {
+	if active, err := activeCapturesForDisable(t.Context(), k, target, &rbac.CaptureDuty{Node: true}, false); !errors.Is(err, errScopeDenied) || len(active) != 0 {
 		t.Fatalf("generic disable on mixed active backends must fail before stopping any: %v, %v", active, err)
 	}
 	router := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))

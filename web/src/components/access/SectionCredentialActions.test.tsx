@@ -67,7 +67,7 @@ it("forgets an unsubmitted credential when replacement is withdrawn while testin
   });
   await setDuties(["test"]);
   expect(await screen.findByRole("button", { name: "Test delivery" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
   expect(screen.queryByLabelText("Endpoint URL")).toBeNull();
   expect(writes).toHaveLength(0);
   await setDuties(["replaceCredential"]);
@@ -90,7 +90,7 @@ it("replaces a registry key without granting removal or disclosing the saved cre
   await userEvent.click(screen.getByRole("button", { name: "Replace credential" }));
   expect(screen.getByLabelText("API key")).toHaveValue("");
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: "replacement" } });
-  await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  await userEvent.click(screen.getByRole("button", { name: "Confirm change" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Operation completed");
   expect(writes).toEqual([
     { method: "PUT", path: "/admin/registries/curseforge/secret", body: { apiKey: "replacement" } },
@@ -105,7 +105,7 @@ it.each(["modRegistries", "notifications"] as const)(
     expect(screen.queryByRole("button", { name: "Replace credential" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Test delivery" })).toBeNull();
     expect(writes).toHaveLength(0);
-    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm change" }));
     await waitFor(() =>
       expect(writes).toEqual([
         {
@@ -164,7 +164,7 @@ it.each([
   for (const [label, value] of Object.entries(fields)) {
     if (value !== undefined) fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
-  await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  await userEvent.click(screen.getByRole("button", { name: "Confirm change" }));
   await waitFor(() =>
     expect(writes).toEqual([
       { method: "PUT", path: "/admin/notifications/sinks/ops/secret", body: { kind, ...expected } },

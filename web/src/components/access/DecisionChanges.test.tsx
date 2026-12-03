@@ -18,3 +18,17 @@ it("identifies raw console effects and the independent source of a required view
   await user.click(screen.getByText("Required views", {exact: true}));
   expect(screen.getByText(/inherited-role.*staff.*local\/games/)).toBeVisible();
 });
+
+it("explains whole-backup exports and raw writes without implying overwrite authority", () => {
+  function change(action: string, status: string) {
+    return {before: {request: {action}, status: "denied"}, after: {request: {action}, status}};
+  }
+  renderWithQuery(<DecisionChanges changes={[
+    change("backups.download", "permitted"), change("files.write", "permitted"),
+    change("files.write", "permitted"), change("restores.upload", "permitted"),
+    change("restores.applyExisting", "blocked"),
+  ]} />);
+  expect(screen.getByText(/whole archive, including any saved passwords/)).toBeVisible();
+  expect(screen.getAllByText(/Writing raw files/)).toHaveLength(1);
+  expect(screen.queryByText(/Confirming a restore/)).toBeNull();
+});

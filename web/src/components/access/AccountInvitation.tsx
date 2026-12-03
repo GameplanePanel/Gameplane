@@ -17,8 +17,9 @@ import {
 } from "@/components/ui/admin/InviteUserDialog";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { useFleetServers, type FleetTarget } from "@/lib/fleet";
-import { api } from "@/lib/api";
+import { api, createRequestClient } from "@/lib/api";
 import { describeGrant, type Grant } from "@/lib/serverAccess";
+import { GrantEffects } from "./GrantEffects";
 import {
   DecisionChanges,
   groupGrants,
@@ -270,18 +271,14 @@ function TargetAssignment({
       "invitation-options",
       ...[t.cluster, t.namespace, t.name, t.uid],
     ],
-    queryFn: () =>
-      api<MemberOptions>(
-        "/servers/" +
-          encodeURIComponent(t.name) +
-          "/access/members/options?namespace=" +
-          encodeURIComponent(t.namespace),
-        { cluster: t.cluster },
-      ),
+    queryFn: ({signal}) => createRequestClient(t, signal).api<MemberOptions>(
+      "/servers/" + encodeURIComponent(t.name) + "/access/members/options",
+    ),
+    enabled: !!t.uid && !!t.namespace,
     retry: false,
   });
   const [custom, setCustom] = useState<Grant[]>([]);
-  const canInvite = opts.data?.uid === t.uid && opts.data.management?.invite;
+  const canInvite = !opts.isError && opts.data?.uid === t.uid && opts.data.management?.invite;
   return (
     <Card
       role="group"
@@ -354,6 +351,7 @@ function TargetAssignment({
                 </label>
               );
             })}
+          {mode === "custom" && <GrantEffects actions={custom.map(g => g.action)} />}
         </>
       )}
     </Card>

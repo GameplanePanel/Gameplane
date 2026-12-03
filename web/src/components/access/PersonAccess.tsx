@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import { Link } from "@tanstack/react-router";
@@ -45,9 +45,25 @@ export function PersonAccess({
   const query = useQuery({
     queryKey: ["access", "people", id],
     queryFn: () => api<Person>(`/access/people/${id}`, { cluster: "local" }),
+    refetchInterval: 10_000,
+    retry: false,
   });
-  const person = query.data;
-  if (revoking) {
+  const person = query.isError ? undefined : query.data;
+  const bindingCurrent =
+    !!revoking &&
+    person?.bindings.some(
+      (b) =>
+        b.kind === "workload" &&
+        b.roleName === revoking.roleName &&
+        b.cluster === revoking.cluster &&
+        b.namespace === revoking.namespace &&
+        b.registrationUid === revoking.registrationUid &&
+        b.namespaceUid === revoking.namespaceUid,
+    );
+  useEffect(() => {
+    if (revoking && !bindingCurrent) setRevoking(undefined);
+  }, [revoking, bindingCurrent]);
+  if (revoking && bindingCurrent) {
     return (
       <BindingForm
         operation="revoke"

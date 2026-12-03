@@ -473,7 +473,6 @@ function ModsByIdTab({
   // provider is declared but unavailable (e.g. no CurseForge API key) — in
   // either case Add-by-ID below keeps working on its own.
   const provider = caps?.registry?.providers?.[0]?.provider;
-  const canBrowse = !!caps?.registry && allowed("browse", legacy);
   const providerName = provider ? providerLabel(provider) : undefined;
 
   const [browsing, setBrowsing] = useState(false);
@@ -493,14 +492,17 @@ function ModsByIdTab({
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.modIDs(name, ns),
   });
   // Never offer edits against an unknown or unavailable server-side list.
-  const canAdd = saved !== undefined && !isError && hasServerAction(access, "content.install", legacy);
-  const canRemove = saved !== undefined && !isError && hasServerAction(access, "content.remove", legacy);
+  const listAvailable = saved !== undefined && !isError;
+  const canBrowse = listAvailable && !!caps?.registry && allowed("browse", legacy);
+  const canAdd = listAvailable && hasServerAction(access, "content.install", legacy);
+  const canRemove = listAvailable && hasServerAction(access, "content.remove", legacy);
+  if (browsing && !canBrowse) setBrowsing(false);
   const selectedIDs = rows.filter(r => r.state !== "removed").map(({id, name: label}) => label ? {id, name: label} : {id});
   const edits: Record<string, ActionRequest> = {};
   if (rows.some(r => r.state === "added")) edits.add = {...httpAction("content.install", "PUT /servers/{name}/mods/ids"), value: selectedIDs};
   if (rows.some(r => r.state === "removed")) edits.remove = {...httpAction("content.remove", "PUT /servers/{name}/mods/ids"), value: selectedIDs};
   const editAllowed = useServerActionDecisions(resourceTarget, edits);
-  const canSave = Object.keys(edits).every(key => editAllowed(key, legacy));
+  const canSave = listAvailable && Object.keys(edits).every(key => editAllowed(key, legacy));
 
   const dirty = useMemo(() => rows.some((r) => r.state !== "kept"), [rows]);
 

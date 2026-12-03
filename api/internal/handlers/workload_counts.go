@@ -100,7 +100,7 @@ func matchingCounts(rows []scopeCoverage, roles []inheritedRole, before, incompl
 		}
 		g := groups[row.Template]
 		if g == nil {
-			g = &templateGroup{}
+			g = &templateGroup{names: []string{}}
 			groups[row.Template] = g
 		}
 		g.n++

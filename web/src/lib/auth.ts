@@ -17,10 +17,11 @@ export function canTransferPanelRole(me: User | undefined, role: Role) {
 // retry card. Three covers a rolling API restart without stalling the UI.
 const ME_ATTEMPTS = 3;
 
-export function useMe() {
+export function useMe(refetchInterval?: number) {
   return useQuery({
     queryKey: ["me"],
     queryFn: () => api<User>("/users/me"),
+    refetchInterval,
     // A 401 is a definitive answer: retrying only delays the /login redirect.
     // Anything else (API rollout, proxy hiccup, a stalled DB connection) is
     // transient, and must not be mistaken for "you are not allowed here".

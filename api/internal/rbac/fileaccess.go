@@ -252,7 +252,7 @@ var fileRouteRe = regexp.MustCompile(`^/servers/([^/:]+)/files/([a-z]+)$`)
 // action yet; spec 039 decides it.
 var fileRouteActions = map[string]map[string]FileAction{
 	http.MethodGet: {
-		"list": FileList, "stat": FileStat, "read": FileRead,
+		"list": FileList, "review": FileList, "stat": FileStat, "read": FileRead,
 		"download": FileDownload, "archive": FileDownload,
 	},
 	http.MethodPost: {

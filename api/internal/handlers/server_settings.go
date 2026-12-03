@@ -25,6 +25,7 @@ func MountServerSettings(r chi.Router, reg *kube.Registry, auditor *audit.Audito
 	MountServerSettingsWithContent(r, reg, auditor, nil, RegistryOptions{})
 }
 
+// MountServerSettingsWithContent registers typed settings and previews backed by the configured mod registries.
 func MountServerSettingsWithContent(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, providers registrySet, opts RegistryOptions) {
 	h := settingsAccess{reg: reg, auditor: auditor, providers: providers, registryOptions: opts}
 	r.Get("/servers/{name}/settings/{section}", h.get)

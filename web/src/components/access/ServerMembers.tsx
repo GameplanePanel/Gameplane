@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, Button, Input } from "@heroui/react";
-import { api } from "@/lib/api";
+import { createRequestClient } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { type Grant, describeGrant, grantKey } from "@/lib/serverAccess";
@@ -10,6 +10,7 @@ export { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 import { GrantList } from "./GrantEditor";
 import { EditorFooter } from "./ScopeAccess";
 import { accessMessages as m } from "./accessMessages";
+import { GrantEffects } from "./GrantEffects";
 
 interface Assignment {
   roleIds: string[];
@@ -63,49 +64,53 @@ export function groupGrants(items: Grant[]) {
   return [...merged.values()];
 }
 
-export function ServerMembers({
-  target,
-  initialUser,
-  reviewId,
-  onSaved,
-}: {
+interface ServerMembersProps {
   target: ResourceTarget;
   initialUser?: number;
   reviewId?: string;
   onSaved?: () => void;
-}) {
+}
+
+export function ServerMembers(props: ServerMembersProps) {
+  return <ServerMemberPanel key={JSON.stringify(resourceKey(props.target, "members"))} {...props} />;
+}
+
+function ServerMemberPanel({target, initialUser, reviewId, onSaved}: ServerMembersProps) {
   const intl = useOptionalIntl(),
     qc = useQueryClient();
-  const { cluster, namespace, name, uid } = target;
-  const base = "/servers/" + encodeURIComponent(name) + "/access/members",
-    query = "?namespace=" + encodeURIComponent(namespace ?? "gameplane-games");
+  const { namespace, name, uid } = target;
+  const base = "/servers/" + encodeURIComponent(name) + "/access/members";
+  const request = createRequestClient(target).api;
   const keys = resourceKey(target, "members");
   const [editing, setEditing] = useState<
     { operation: Op; member?: Member } | undefined
   >(reviewId ? { operation: "invite" } : undefined);
   const opts = useQuery({
     queryKey: [...keys, "options"],
-    queryFn: () => api<MemberOptions>(base + "/options" + query, { cluster }),
+    queryFn: ({signal}) => request<MemberOptions>(base + "/options", {signal}),
+    enabled: !!uid && !!namespace,
+    refetchInterval: 5000,
     retry: false,
   });
   const members = useQuery({
     queryKey: keys,
-    queryFn: () => api<Member[]>(base + query, { cluster }),
-    enabled: !!opts.data && opts.data.uid === uid,
+    queryFn: ({signal}) => request<Member[]>(base, {signal}),
+    enabled: !!uid && !!namespace && !opts.isError && opts.data?.uid === uid,
+    retry: false,
+    refetchInterval: 5000,
   });
   if (opts.isError || members.isError)
     return <p role="alert">{(opts.error ?? members.error)?.message}</p>;
+  if (!uid || !namespace || (opts.data && opts.data.uid !== uid)) return <p role="alert">{intl.formatMessage(m.denied)}</p>;
   if (!opts.data) return <p>{intl.formatMessage(m.loading)}</p>;
-  if (!uid || opts.data.uid !== uid)
-    return <p role="alert">{intl.formatMessage(m.denied)}</p>;
   const options = opts.data;
-  if (editing)
+  if (editing && options.management?.[editing.operation])
     return (
       <MemberEditor
         key={[uid, editing.operation, editing.member?.userId].join("/")}
         {...editing}
         base={base}
-        query={query}
+        request={request}
         target={target}
         options={options}
         initialUser={initialUser}
@@ -218,7 +223,7 @@ function MemberEditor({
   target,
   options,
   base,
-  query,
+  request,
   onClose,
   onSaved,
 }: {
@@ -229,7 +234,7 @@ function MemberEditor({
   target: ResourceTarget;
   options: MemberOptions;
   base: string;
-  query: string;
+  request: ReturnType<typeof createRequestClient>["api"];
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -257,23 +262,21 @@ function MemberEditor({
     ...(reviewId ? { reviewId } : {}),
   };
   const preview = useMutation({
-    mutationFn: () =>
-      api<MemberImpact>(base + "/preview" + query, {
-        method: "POST",
-        body,
-        cluster: target.cluster,
-      }),
+    mutationFn: async () => {
+      const result = await request<MemberImpact>(base + "/preview", {method: "POST", body});
+      if (!target.uid || result.uid !== target.uid) throw new Error(intl.formatMessage(m.denied));
+      return result;
+    },
   });
   const save = useMutation({
     mutationFn: () =>
-      api(base + (operation === "invite" ? "" : "/" + member!.userId) + query, {
+      request(base + (operation === "invite" ? "" : "/" + member!.userId), {
         method:
           operation === "invite"
             ? "POST"
             : operation === "edit"
               ? "PUT"
               : "DELETE",
-        cluster: target.cluster,
         body: { ...body, preview: preview.data!.preview },
       }),
     onSuccess: onSaved,
@@ -371,6 +374,7 @@ function MemberEditor({
           </>
         )}
       </fieldset>
+      {mode === "custom" && !p && <GrantEffects actions={grants.map(g => g.action)} />}
       {p && (
         <>
           <h4 className="font-semibold">{intl.formatMessage(m.preview)}</h4>
