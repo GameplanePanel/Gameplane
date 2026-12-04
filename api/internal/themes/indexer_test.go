@@ -77,16 +77,36 @@ func (f *fakeOCI) publish(ref, version, digest string, files map[string][]byte) 
 }
 
 // fakeVerifier stands in for the Sigstore verifier; err is returned by Verify.
+// After hold, the next call is held instead (see hold).
 type fakeVerifier struct {
-	mu  sync.Mutex
-	err error
+	mu      sync.Mutex
+	err     error
+	entered chan struct{}
+	release chan struct{}
 }
 
-// Verify reports the configured result.
+// Verify reports the configured result, or runs a held call.
 func (f *fakeVerifier) Verify(context.Context, string, string) error {
 	f.mu.Lock()
+	entered, release := f.entered, f.release
+	f.entered, f.release = nil, nil
+	if entered == nil {
+		defer f.mu.Unlock()
+		return f.err
+	}
+	f.mu.Unlock()
+	close(entered)
+	<-release
+	return nil
+}
+
+// hold makes the next Verify call close entered, wait until release is
+// closed, then pass.
+func (f *fakeVerifier) hold() (entered, release chan struct{}) {
+	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.err
+	f.entered, f.release = make(chan struct{}), make(chan struct{})
+	return f.entered, f.release
 }
 
 func (f *fakeVerifier) set(err error) {
