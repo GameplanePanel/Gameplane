@@ -162,446 +162,184 @@
           "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
           "strokeWeight": 1,
           "cornerRadius": 6,
-          "layout": {
-            "mode": "VERTICAL",
-            "gap": 12,
-            "padding": [12, 12, 12, 12],
-            "primary": "MIN",
-            "counter": "MIN",
-            "sizing": ["FIXED", "FIXED"]
-          },
           "layoutAlignSelf": "STRETCH",
           "clips": true,
           "variables": {"strokes/0/color": "border/border"},
           "children": [
             {
-              "id": "1:10194",
-              "name": "frame",
-              "type": "FRAME",
+              "name": "Checkbox",
+              "type": "RECTANGLE",
               "x": 12,
               "y": 12,
-              "width": 416,
-              "height": 34,
-              "layout": {
-                "mode": "VERTICAL",
-                "gap": 4,
-                "padding": [0, 0, 0, 0],
-                "primary": "MIN",
-                "counter": "MIN",
-                "sizing": ["HUG", "FIXED"]
-              },
-              "layoutAlignSelf": "STRETCH",
-              "children": [
-                {
-                  "id": "1:10195",
-                  "name": "text",
-                  "type": "TEXT",
-                  "x": 0,
-                  "y": 0,
-                  "width": 91,
-                  "height": 14,
-                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
-                  "text": "GAME SERVERS",
-                  "font": ["Geist", 600, 11],
-                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                },
-                {
-                  "id": "1:10196",
-                  "name": "frame",
-                  "type": "FRAME",
-                  "x": 0,
-                  "y": 18,
-                  "width": 416,
-                  "height": 16,
-                  "layout": {
-                    "mode": "HORIZONTAL",
-                    "gap": 4,
-                    "padding": [0, 0, 0, 0],
-                    "primary": "MIN",
-                    "counter": "MIN",
-                    "sizing": ["FIXED", "HUG"]
-                  },
-                  "layoutAlignSelf": "STRETCH",
-                  "children": [
-                    {
-                      "id": "1:10197",
-                      "name": "frame",
-                      "type": "FRAME",
-                      "x": 0,
-                      "y": 0,
-                      "width": 206,
-                      "height": 16,
-                      "layout": {
-                        "mode": "HORIZONTAL",
-                        "gap": 8,
-                        "padding": [0, 0, 0, 0],
-                        "primary": "MIN",
-                        "counter": "CENTER",
-                        "sizing": ["FIXED", "HUG"]
-                      },
-                      "layoutGrow": 1,
-                      "children": [
-                        {
-                          "id": "1:10198",
-                          "name": "Checkbox",
-                          "type": "INSTANCE",
-                          "x": 0,
-                          "y": 0,
-                          "width": 16,
-                          "height": 16,
-                          "component": "Checkbox/Checked",
-                          "componentId": "1:6050",
-                          "layout": {
-                            "mode": "HORIZONTAL",
-                            "gap": 8,
-                            "padding": [0, 0, 0, 0],
-                            "primary": "MIN",
-                            "counter": "CENTER",
-                            "sizing": ["HUG", "HUG"]
-                          }
-                        },
-                        {
-                          "id": "1:10199",
-                          "name": "text",
-                          "type": "TEXT",
-                          "x": 24,
-                          "y": 0,
-                          "width": 87,
-                          "height": 16,
-                          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-                          "text": "servers:read",
-                          "font": ["JetBrains Mono", 400, 12],
-                          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
-                        },
-                        {
-                          "id": "1:10200",
-                          "name": "frame",
-                          "type": "FRAME",
-                          "x": 119,
-                          "y": 2,
-                          "width": 18,
-                          "height": 12,
-                          "fills": [{"type": "SOLID", "color": "#94949426", "opacity": 0.15}],
-                          "cornerRadius": 4,
-                          "layout": {
-                            "mode": "HORIZONTAL",
-                            "gap": 0,
-                            "padding": [0, 4, 0, 4],
-                            "primary": "MIN",
-                            "counter": "CENTER",
-                            "sizing": ["HUG", "HUG"]
-                          },
-                          "children": [
-                            {
-                              "id": "1:10201",
-                              "name": "text",
-                              "type": "TEXT",
-                              "x": 4,
-                              "y": 0,
-                              "width": 10,
-                              "height": 12,
-                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-                              "text": "ns",
-                              "font": ["Geist", 400, 9],
-                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "id": "1:10202",
-                      "name": "frame",
-                      "type": "FRAME",
-                      "x": 210,
-                      "y": 0,
-                      "width": 206,
-                      "height": 16,
-                      "layout": {
-                        "mode": "HORIZONTAL",
-                        "gap": 8,
-                        "padding": [0, 0, 0, 0],
-                        "primary": "MIN",
-                        "counter": "CENTER",
-                        "sizing": ["FIXED", "HUG"]
-                      },
-                      "layoutGrow": 1,
-                      "children": [
-                        {
-                          "id": "1:10203",
-                          "name": "Checkbox",
-                          "type": "INSTANCE",
-                          "x": 0,
-                          "y": 0,
-                          "width": 16,
-                          "height": 16,
-                          "component": "Checkbox/Checked",
-                          "componentId": "1:6050",
-                          "layout": {
-                            "mode": "HORIZONTAL",
-                            "gap": 8,
-                            "padding": [0, 0, 0, 0],
-                            "primary": "MIN",
-                            "counter": "CENTER",
-                            "sizing": ["HUG", "HUG"]
-                          }
-                        },
-                        {
-                          "id": "1:10204",
-                          "name": "text",
-                          "type": "TEXT",
-                          "x": 24,
-                          "y": 0,
-                          "width": 94,
-                          "height": 16,
-                          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-                          "text": "servers:write",
-                          "font": ["JetBrains Mono", 400, 12],
-                          "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
-                        },
-                        {
-                          "id": "1:10205",
-                          "name": "frame",
-                          "type": "FRAME",
-                          "x": 126,
-                          "y": 2,
-                          "width": 18,
-                          "height": 12,
-                          "fills": [{"type": "SOLID", "color": "#94949426", "opacity": 0.15}],
-                          "cornerRadius": 4,
-                          "layout": {
-                            "mode": "HORIZONTAL",
-                            "gap": 0,
-                            "padding": [0, 4, 0, 4],
-                            "primary": "MIN",
-                            "counter": "CENTER",
-                            "sizing": ["HUG", "HUG"]
-                          },
-                          "children": [
-                            {
-                              "id": "1:10206",
-                              "name": "text",
-                              "type": "TEXT",
-                              "x": 4,
-                              "y": 0,
-                              "width": 10,
-                              "height": 12,
-                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-                              "text": "ns",
-                              "font": ["Geist", 400, 9],
-                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
+              "width": 15,
+              "height": 15,
+              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
+              "strokeWeight": 1,
+              "cornerRadius": 3
             },
             {
-              "id": "1:10207",
-              "name": "frame",
-              "type": "FRAME",
-              "x": 12,
-              "y": 58,
-              "width": 416,
-              "height": 34,
-              "layout": {
-                "mode": "VERTICAL",
-                "gap": 4,
-                "padding": [0, 0, 0, 0],
-                "primary": "MIN",
-                "counter": "MIN",
-                "sizing": ["HUG", "FIXED"]
-              },
+              "name": "Game servers",
+              "type": "TEXT",
+              "x": 37,
+              "y": 9,
+              "width": 345,
+              "height": 22,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
               "layoutAlignSelf": "STRETCH",
-              "children": [
-                {
-                  "id": "1:10208",
-                  "name": "text",
-                  "type": "TEXT",
-                  "x": 0,
-                  "y": 0,
-                  "width": 125,
-                  "height": 14,
-                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
-                  "text": "NETWORK CAPTURES",
-                  "font": ["Geist", 600, 11],
-                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                },
-                {
-                  "id": "1:10209",
-                  "name": "captures-manage-row",
-                  "type": "FRAME",
-                  "x": 0,
-                  "y": 18,
-                  "width": 416,
-                  "height": 16,
-                  "layout": {
-                    "mode": "HORIZONTAL",
-                    "gap": 8,
-                    "padding": [0, 0, 0, 0],
-                    "primary": "MIN",
-                    "counter": "CENTER",
-                    "sizing": ["FIXED", "HUG"]
-                  },
-                  "layoutAlignSelf": "STRETCH",
-                  "children": [
-                    {
-                      "id": "1:10210",
-                      "name": "Checkbox",
-                      "type": "INSTANCE",
-                      "x": 0,
-                      "y": 0,
-                      "width": 16,
-                      "height": 16,
-                      "component": "Checkbox/Unchecked",
-                      "componentId": "1:2237",
-                      "layout": {
-                        "mode": "HORIZONTAL",
-                        "gap": 8,
-                        "padding": [0, 0, 0, 0],
-                        "primary": "MIN",
-                        "counter": "CENTER",
-                        "sizing": ["HUG", "HUG"]
-                      }
-                    },
-                    {
-                      "id": "1:10211",
-                      "name": "text",
-                      "type": "TEXT",
-                      "x": 24,
-                      "y": 0,
-                      "width": 109,
-                      "height": 16,
-                      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-                      "text": "captures:manage",
-                      "font": ["JetBrains Mono", 400, 12],
-                      "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
-                    },
-                    {
-                      "id": "1:10212",
-                      "name": "frame",
-                      "type": "FRAME",
-                      "x": 141,
-                      "y": 2,
-                      "width": 18,
-                      "height": 12,
-                      "fills": [{"type": "SOLID", "color": "#94949426", "opacity": 0.15}],
-                      "cornerRadius": 4,
-                      "layout": {
-                        "mode": "HORIZONTAL",
-                        "gap": 0,
-                        "padding": [0, 4, 0, 4],
-                        "primary": "MIN",
-                        "counter": "CENTER",
-                        "sizing": ["HUG", "HUG"]
-                      },
-                      "children": [
-                        {
-                          "id": "1:10213",
-                          "name": "text",
-                          "type": "TEXT",
-                          "x": 4,
-                          "y": 0,
-                          "width": 10,
-                          "height": 12,
-                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
-                          "text": "ns",
-                          "font": ["Geist", 400, 9],
-                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
+              "text": "Game servers",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
             },
             {
-              "id": "1:10214",
-              "name": "frame",
-              "type": "FRAME",
-              "x": 12,
-              "y": 104,
-              "width": 416,
-              "height": 34,
-              "layout": {
-                "mode": "VERTICAL",
-                "gap": 4,
-                "padding": [0, 0, 0, 0],
-                "primary": "MIN",
-                "counter": "MIN",
-                "sizing": ["HUG", "FIXED"]
-              },
+              "name": "Checkbox",
+              "type": "RECTANGLE",
+              "x": 43,
+              "y": 42,
+              "width": 15,
+              "height": 15,
+              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
+              "strokeWeight": 1,
+              "cornerRadius": 3
+            },
+            {
+              "name": "Read servers",
+              "type": "TEXT",
+              "x": 68,
+              "y": 39,
+              "width": 345,
+              "height": 22,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
               "layoutAlignSelf": "STRETCH",
-              "children": [
-                {
-                  "id": "1:10215",
-                  "name": "text",
-                  "type": "TEXT",
-                  "x": 0,
-                  "y": 0,
-                  "width": 39,
-                  "height": 14,
-                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
-                  "text": "USERS",
-                  "font": ["Geist", 600, 11],
-                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                },
-                {
-                  "id": "1:10216",
-                  "name": "frame",
-                  "type": "FRAME",
-                  "x": 0,
-                  "y": 18,
-                  "width": 416,
-                  "height": 16,
-                  "layout": {
-                    "mode": "HORIZONTAL",
-                    "gap": 8,
-                    "padding": [0, 0, 0, 0],
-                    "primary": "MIN",
-                    "counter": "CENTER",
-                    "sizing": ["FIXED", "HUG"]
-                  },
-                  "layoutAlignSelf": "STRETCH",
-                  "children": [
-                    {
-                      "id": "1:10217",
-                      "name": "Checkbox",
-                      "type": "INSTANCE",
-                      "x": 0,
-                      "y": 0,
-                      "width": 16,
-                      "height": 16,
-                      "component": "Checkbox/Unchecked",
-                      "componentId": "1:2237",
-                      "layout": {
-                        "mode": "HORIZONTAL",
-                        "gap": 8,
-                        "padding": [0, 0, 0, 0],
-                        "primary": "MIN",
-                        "counter": "CENTER",
-                        "sizing": ["HUG", "HUG"]
-                      }
-                    },
-                    {
-                      "id": "1:10218",
-                      "name": "text",
-                      "type": "TEXT",
-                      "x": 24,
-                      "y": 0,
-                      "width": 87,
-                      "height": 16,
-                      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-                      "text": "users:manage",
-                      "font": ["JetBrains Mono", 400, 12],
-                      "variables": {"fontFamily": "typography/font-mono", "fills/0/color": "foreground/foreground"}
-                    }
-                  ]
-                }
-              ]
+              "text": "Read servers",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "Checkbox",
+              "type": "RECTANGLE",
+              "x": 43,
+              "y": 68,
+              "width": 15,
+              "height": 15,
+              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
+              "strokeWeight": 1,
+              "cornerRadius": 3
+            },
+            {
+              "name": "Change servers",
+              "type": "TEXT",
+              "x": 68,
+              "y": 65,
+              "width": 345,
+              "height": 22,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Change servers",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "Checkbox",
+              "type": "RECTANGLE",
+              "x": 12,
+              "y": 111,
+              "width": 15,
+              "height": 15,
+              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
+              "strokeWeight": 1,
+              "cornerRadius": 3
+            },
+            {
+              "name": "Network captures",
+              "type": "TEXT",
+              "x": 37,
+              "y": 108,
+              "width": 345,
+              "height": 22,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Network captures",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "Checkbox",
+              "type": "RECTANGLE",
+              "x": 43,
+              "y": 141,
+              "width": 15,
+              "height": 15,
+              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
+              "strokeWeight": 1,
+              "cornerRadius": 3
+            },
+            {
+              "name": "Manage network captures",
+              "type": "TEXT",
+              "x": 68,
+              "y": 138,
+              "width": 345,
+              "height": 22,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Manage network captures",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "Checkbox",
+              "type": "RECTANGLE",
+              "x": 12,
+              "y": 184,
+              "width": 15,
+              "height": 15,
+              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
+              "strokeWeight": 1,
+              "cornerRadius": 3
+            },
+            {
+              "name": "Users",
+              "type": "TEXT",
+              "x": 37,
+              "y": 181,
+              "width": 345,
+              "height": 22,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Users",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "Checkbox",
+              "type": "RECTANGLE",
+              "x": 43,
+              "y": 214,
+              "width": 15,
+              "height": 15,
+              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
+              "strokeWeight": 1,
+              "cornerRadius": 3
+            },
+            {
+              "name": "Manage users",
+              "type": "TEXT",
+              "x": 68,
+              "y": 211,
+              "width": 345,
+              "height": 22,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Manage users",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
             }
           ]
         },

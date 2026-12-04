@@ -789,7 +789,7 @@
     "name": "Screen/Server Detail — Access and members",
     "width": 1440,
     "height": 900,
-    "hash": "00f05e9849177b213f276f45ccbc36613eebb7bf676a7e26d899e66ccf1a6ee1"
+    "hash": "468fe2e55fba245a782c0f37fae67121edaf4ef8e0a92546481fe6375bb60754"
   },
   {
     "file": "XR0f9",
@@ -973,7 +973,7 @@
     "name": "Screen/Server Detail — Access (read-only)",
     "width": 1440,
     "height": 900,
-    "hash": "57c3cb469da8b25cca0e2b69c538ef8e236fb30fd93b86ab0dfb7202abdfe2cb"
+    "hash": "020f50e6a61fba439cef46f7393aa49339dbea83a569d653daaa91d3757c520d"
   },
   {
     "file": "UCNBm",
@@ -2802,10 +2802,10 @@
   {
     "file": "319096369-266",
     "figId": "319096369:266",
-    "name": "Screen/Cluster Details — Roles & permissions",
+    "name": "Screen/Cluster Details — Roles & Permissions",
     "width": 1440,
     "height": 900,
-    "hash": "0ccae5de27b5460c089ec090de3a4591f539e477fe922d00ef157b15863f7122"
+    "hash": "1c6107c6fb3f62a02db03798f690b693b822024b34556affb961c9c1d025fabb"
   },
   {
     "file": "736324820-1",
@@ -2821,7 +2821,7 @@
     "name": "Screen/Cluster Details — Scoped role impact",
     "width": 1440,
     "height": 900,
-    "hash": "8356f8cd0e978eb038c83acd0938e07651cdf7121eaa51642284bbb3c4b99426"
+    "hash": "0be450c10c42a9ce3a779cc8cad967b064ba23237712bcf7742383a5fb27ea7c"
   },
   {
     "file": "328960456-1",
@@ -2834,10 +2834,10 @@
   {
     "file": "319096369-837",
     "figId": "319096369:837",
-    "name": "Screen/Users & RBAC — Server role library",
+    "name": "Screen/Users & RBAC — Server Role Library",
     "width": 1440,
     "height": 900,
-    "hash": "e6237f68dd4507d0de87bbcc32793223c50a126f9f065cea0b91d8669a761e27"
+    "hash": "1d81cd089637f73d59f2145ed6b7ecf2b5ee818b5bf58508a1059cb1a305089b"
   },
   {
     "file": "328960456-253",
@@ -2869,7 +2869,7 @@
     "name": "Screen/Users & RBAC — GameTemplate proposal impact",
     "width": 1440,
     "height": 900,
-    "hash": "a25d42ae8ed15b266129768121476da998862916ffe53617deb03769a1cc67f2"
+    "hash": "eba6b2dadb81f665c9489ebaca24c9ab18adf55b16500c968a9ad50f8254decd"
   },
   {
     "file": "319096369-1632",
@@ -2901,6 +2901,6 @@
     "name": "Screen/Cluster Details — Assign a scoped role",
     "width": 1440,
     "height": 900,
-    "hash": "982f15c8813af7ad7bd579156ad1ffb6e3c9e4fbc8c0da2955b09a2d575655df"
+    "hash": "bf4838edde82941cb4024900a422b6bf3701903d3e338289c757e9c0e182f73e"
   }
 ]

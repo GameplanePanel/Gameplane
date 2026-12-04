@@ -232,7 +232,7 @@
               "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
               "children": [
                 {
-                  "name": "Roles & permissions",
+                  "name": "Roles & Permissions",
                   "type": "TEXT",
                   "x": 3,
                   "y": 5,
@@ -240,7 +240,7 @@
                   "height": 20,
                   "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                   "layoutAlignSelf": "STRETCH",
-                  "text": "Roles & permissions",
+                  "text": "Roles & Permissions",
                   "font": ["Geist", 600, 13],
                   "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
                   "align": "CENTER",

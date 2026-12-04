@@ -127,7 +127,7 @@
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
             },
             {
-              "name": "Remote lab  /  Roles & permissions  /  games",
+              "name": "Remote lab  /  Roles & Permissions  /  games",
               "type": "TEXT",
               "x": 24,
               "y": 61,
@@ -135,7 +135,7 @@
               "height": 21,
               "fills": [{"type": "SOLID", "color": "#A29BA9"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "Remote lab  /  Roles & permissions  /  games",
+              "text": "Remote lab  /  Roles & Permissions  /  games",
               "font": ["Geist", 400, 14],
               "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}

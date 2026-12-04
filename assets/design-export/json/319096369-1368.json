@@ -131,7 +131,7 @@
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
             },
             {
-              "name": "Server role library  /  GameTemplate proposals",
+              "name": "Server Role Library  /  Template Access",
               "type": "TEXT",
               "x": 24,
               "y": 61,
@@ -139,7 +139,7 @@
               "height": 21,
               "fills": [{"type": "SOLID", "color": "#A29BA9"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "Server role library  /  GameTemplate proposals",
+              "text": "Server Role Library  /  Template Access",
               "font": ["Geist", 400, 14],
               "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
@@ -156,7 +156,7 @@
               "variables": {"fills/0/color": "accent/accent"},
               "children": [
                 {
-                  "name": "Approve declarations",
+                  "name": "Review changes",
                   "type": "TEXT",
                   "x": 4,
                   "y": 8,
@@ -164,7 +164,7 @@
                   "height": 21,
                   "fills": [{"type": "SOLID", "color": "#17151A"}],
                   "layoutAlignSelf": "STRETCH",
-                  "text": "Approve declarations",
+                  "text": "Review changes",
                   "font": ["Geist", 600, 14],
                   "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
                   "align": "CENTER",
