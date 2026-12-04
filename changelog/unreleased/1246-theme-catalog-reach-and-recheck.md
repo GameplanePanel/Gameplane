@@ -1,0 +1,3 @@
+# Theme catalog reachable before the first install, and unverified themes re-checked
+
+Settings → Theme now shows the Installed themes card with its Browse themes button even when you have installed no theme, so the theme catalog can be opened without typing its address. A theme whose signature check failed once (shown as Not verified, without previews and not installable) is now checked again at every refresh of its source, so it recovers on its own once its signature verifies. A restart that changes the official source's signing key also re-checks every official theme. [PR #1246](https://github.com/GameplanePanel/Gameplane/pull/1246)
