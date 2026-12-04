@@ -114,8 +114,9 @@ it("offers only the permitted binding actions and asks for a preview before rebi
   renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
   await user.click(await screen.findByRole("button", {name: "Assign role"}));
   expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
-  await user.type(screen.getByLabelText("Account ID"), "39");
-  await user.selectOptions(screen.getByLabelText("Role name"), "match-lead");
+  await user.type(screen.getByRole("textbox", {name: "Exact username"}), "alex");
+  await user.click(screen.getByRole("button", {name: /Role name/}));
+  await user.click(await screen.findByRole("option", {name: "match-lead"}));
   expect(screen.getByRole("button", {name: "Preview impact"})).toBeEnabled();
   await user.click(screen.getByRole("button", {name: "Cancel"}));
   await user.click(await screen.findByRole("button", {name: "Rebind"}));
@@ -140,6 +141,40 @@ it("lets a scoped reader inspect roles without opening assignment or authoring c
   for (const name of ["Edit", "Create role", "Rebind", "Assign role", "Remove", "Delete"]) {
     expect(within(document.body).queryByRole("button", {name})).toBeNull();
   }
+});
+
+it.each([true, false])("assigns to the reviewed account with account lookup permission %s", async (lookup) => {
+  fixtures(scopeKeys, lookup);
+  const user = userEvent.setup();
+  const resolve = vi.fn();
+  const save = vi.fn();
+  server.use(
+    http.get("/users/lookup", ({request}) => {
+      const query = new URL(request.url).searchParams;
+      resolve(query.get("username"), query.get("cluster"));
+      return HttpResponse.json({id: 39, username: "alex"});
+    }),
+    http.post("/users/39/bindings/preview", async ({request}) => {
+      expect(await request.json()).toMatchObject({operation: "assign", roleName: role.name, cluster: "west", namespace: "games"});
+      return HttpResponse.json({scope, add: role, preview: "assigned-to-alex"});
+    }),
+    http.post("/users/39/bindings", async ({request}) => {
+      save(await request.json());
+      return new HttpResponse(null, {status: 204});
+    }),
+  );
+  renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+  await user.click(await screen.findByRole("button", {name: "Assign role"}));
+  await user.type(screen.getByLabelText(lookup ? "Exact username" : "Account ID"), lookup ? "alex" : "39");
+  await user.click(screen.getByRole("button", {name: /Role name/}));
+  await user.click(await screen.findByRole("option", {name: role.name}));
+  await user.click(screen.getByRole("button", {name: "Preview impact"}));
+  expect(await screen.findByText(lookup ? /alex.*match-lead/ : /#39.*match-lead/)).toBeVisible();
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", {name: "Confirm change"}));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({preview: "assigned-to-alex"})));
+  if (lookup) expect(resolve).toHaveBeenCalledWith("alex", null);
+  expect(resolve).toHaveBeenCalledTimes(lookup ? 1 : 0);
 });
 
 it("polls the open scope, keeps an unchanged review and closes it when the author loses edit", async () => {

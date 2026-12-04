@@ -3,6 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Card,
+  Checkbox,
+  Label,
+  ListBox,
+  ListBoxItem,
   Modal,
   ModalBackdrop,
   ModalContainer,
@@ -10,16 +14,22 @@ import {
   ModalBody,
   ModalHeading,
   ModalHeader,
+  Radio,
+  RadioGroup,
+  Select,
 } from "@heroui/react";
 import {
   InviteUserDialog,
   type InviteUserDialogProps,
 } from "@/components/ui/admin/InviteUserDialog";
 import { useOptionalIntl } from "@/lib/i18n/format";
-import { useFleetServers, type FleetTarget } from "@/lib/fleet";
+import { panelRoleLabel } from "@/lib/panelRole";
+import { targetLabel, useFleetServers, type FleetTarget } from "@/lib/fleet";
 import { api, createRequestClient } from "@/lib/api";
 import { describeGrant, type Grant } from "@/lib/serverAccess";
 import { GrantEffects } from "./GrantEffects";
+import { grantLabel } from "./actionLabels";
+import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import {
   DecisionChanges,
   groupGrants,
@@ -47,6 +57,7 @@ interface Impact {
 const path = "/users/invitations";
 const identity = (t: FleetTarget) =>
   JSON.stringify([t.cluster, t.namespace, t.uid]);
+const serverLabel = (t: FleetTarget) => [t.cluster, t.namespace, t.name].join(" / ");
 
 export function AccountInvitation(props: InviteUserDialogProps) {
   const intl = useOptionalIntl(),
@@ -140,13 +151,16 @@ export function AccountInvitation(props: InviteUserDialogProps) {
                 </ModalHeader>
                 <ModalBody className="space-y-3">
                   <p>
-                    {intl.formatMessage(m.labelDetail, {label:review.account.username,detail:review.account.role})}
+                    {intl.formatMessage(m.labelDetail, {
+                      label: review.account.username,
+                      detail: panelRoleLabel(intl, review.account.role),
+                    })}
                   </p>
                   {review.targets.map((t, i) => (
-                    <div key={identity(t)}>
-                      <h4 className="font-mono text-sm">
-                        {[t.cluster, t.namespace, t.name, t.uid].join(" / ")}
-                      </h4>
+                    <div key={identity(t)} role="group" aria-label={serverLabel(t)} className="space-y-1">
+                      <h4 className="text-sm font-semibold">{t.name}</h4>
+                      <p className="text-xs text-muted">{targetLabel(t)}</p>
+                      <ServerIdentityDetails uid={t.uid} />
                       <DecisionChanges
                         changes={review.impact.targets[i]?.decisions ?? []}
                       />
@@ -191,32 +205,32 @@ function TargetPicker({
       <legend className="text-sm font-semibold">
         {intl.formatMessage(m.serverAccess)}
       </legend>
-      <select
+      <Select
         aria-label={intl.formatMessage(m.serverAccess)}
-        className="block w-full rounded border border-border bg-surface p-2"
-        value={selected}
-        onChange={(e) => setSelected(e.target.value)}
+        value={selected || null}
+        onChange={(key) => setSelected(String(key ?? ""))}
+        placeholder={intl.formatMessage({
+          id: "web.access.choose_server",
+          defaultMessage: "Choose a server",
+          description: "Blank option before selecting the exact server for a direct grant",
+        })}
       >
-        <option value="">
-          {intl.formatMessage({
-            id: "web.access.choose_server",
-            defaultMessage: "Choose a server",
-            description:
-              "Blank option before selecting the exact server for a direct grant",
-          })}
-        </option>
-        {inventory.data?.items
-          .filter(
-            (i) =>
-              i.target.uid &&
-              !targets.some((t) => identity(t) === identity(i.target)),
-          )
-          .map(({ target: t }) => (
-            <option key={identity(t)} value={identity(t)}>
-              {[t.cluster, t.namespace, t.name].join(" / ")}
-            </option>
-          ))}
-      </select>
+        <Select.Trigger id="invite-server" className="w-full">
+          <Select.Value />
+          <Select.Indicator />
+        </Select.Trigger>
+        <Select.Popover>
+          <ListBox aria-label={intl.formatMessage(m.serverAccess)}>
+            {inventory.data?.items
+              .filter(({ target }) => target.uid && !targets.some(t => identity(t) === identity(target)))
+              .map(({ target }) => (
+                <ListBoxItem key={identity(target)} id={identity(target)}>
+                  {serverLabel(target)}
+                </ListBoxItem>
+              ))}
+          </ListBox>
+        </Select.Popover>
+      </Select>
       <Button
         size="sm"
         variant="outline"
@@ -282,73 +296,80 @@ function TargetAssignment({
   return (
     <Card
       role="group"
-      aria-label={[t.cluster, t.namespace, t.name, t.uid].join(" / ")}
+      aria-label={serverLabel(t)}
       className="space-y-2 p-3"
     >
       <div className="flex justify-between">
-        <strong>{[t.cluster, t.namespace, t.name, t.uid].join(" / ")}</strong>
+        <div>
+          <strong>{t.name}</strong>
+          <p className="text-xs text-muted">{targetLabel(t)}</p>
+        </div>
         <Button size="sm" variant="ghost" onPress={onRemove}>
           {intl.formatMessage(m.remove)}
         </Button>
       </div>
+      <ServerIdentityDetails uid={t.uid} />
       {opts.isPending ? (
         <p>{intl.formatMessage(m.loading)}</p>
       ) : !canInvite ? (
         <p role="alert">{intl.formatMessage(m.denied)}</p>
       ) : (
         <>
-          <div className="flex gap-3">
+          <RadioGroup
+            aria-label={intl.formatMessage(m.actions)}
+            value={mode}
+            orientation="horizontal"
+            onChange={value => {
+              setMode(value);
+              setCustom([]);
+              onChange({ ...t, roleIds: [], grants: [] });
+            }}
+          >
             {(["named", "custom"] as const).map((k) => (
-              <label key={k} className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  checked={mode === k}
-                  onChange={() => {
-                    setMode(k);
-                    setCustom([]);
-                    onChange({ ...t, roleIds: [], grants: [] });
-                  }}
-                />
-                {intl.formatMessage(m[k])}
-              </label>
+              <Radio key={k} value={k}>
+                <Radio.Content>
+                  <Radio.Control><Radio.Indicator /></Radio.Control>
+                  <Label>{intl.formatMessage(m[k])}</Label>
+                </Radio.Content>
+              </Radio>
             ))}
-          </div>
+          </RadioGroup>
           {mode === "named" &&
             opts.data?.roles.map((r) => (
-              <label key={r.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={t.roleIds.includes(r.id)}
-                  onChange={(e) =>
-                    onChange({
-                      ...t,
-                      roleIds: e.target.checked
-                        ? [...t.roleIds, r.id]
-                        : t.roleIds.filter((id) => id !== r.id),
-                    })
-                  }
-                />
-                {r.name}
-              </label>
+              <Checkbox
+                key={r.id}
+                isSelected={t.roleIds.includes(r.id)}
+                onChange={checked => onChange({
+                  ...t,
+                  roleIds: checked ? [...t.roleIds, r.id] : t.roleIds.filter(id => id !== r.id),
+                })}
+              >
+                <Checkbox.Content>
+                  <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                  <Label>{r.name}</Label>
+                </Checkbox.Content>
+              </Checkbox>
             ))}
           {mode === "custom" &&
             opts.data?.grants.map((g) => {
               const key = describeGrant(g);
               return (
-                <label key={key} className="flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={custom.some((v) => describeGrant(v) === key)}
-                    onChange={(e) => {
-                      const next = e.target.checked
-                        ? [...custom, g]
-                        : custom.filter((v) => describeGrant(v) !== key);
-                      setCustom(next);
-                      onChange({ ...t, grants: groupGrants(next) });
-                    }}
-                  />
-                  {key}
-                </label>
+                <Checkbox
+                  key={key}
+                  isSelected={custom.some(v => describeGrant(v) === key)}
+                  onChange={checked => {
+                    const next = checked
+                      ? [...custom, g]
+                      : custom.filter((v) => describeGrant(v) !== key);
+                    setCustom(next);
+                    onChange({ ...t, grants: groupGrants(next) });
+                  }}
+                >
+                  <Checkbox.Content>
+                    <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                    <Label>{grantLabel(intl, g)}</Label>
+                  </Checkbox.Content>
+                </Checkbox>
               );
             })}
           {mode === "custom" && <GrantEffects actions={custom.map(g => g.action)} />}

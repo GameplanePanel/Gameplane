@@ -55,7 +55,7 @@ import {
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
-import { ASSIGNED_SERVERS_ONLY } from "@/components/ui/admin/InviteUserDialog";
+import { ASSIGNED_SERVERS_ONLY, assignedServersOnlyHint, panelRoleLabel } from "@/lib/panelRole";
 import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
 import {PersonAccess} from "@/components/access/PersonAccess";
 import {AccountSupport,type AccountIdentity} from "@/components/access/AccountSupport";
@@ -225,12 +225,6 @@ export function UsersPage() {
 
   return (
     <div className="space-y-6 p-6">
-      {can(me, "*") && <AccessReview onReplace={setReplacement}/>}
-      {replacement && <section className="space-y-3">
-        <Button variant="ghost" size="sm" onPress={()=>setReplacement(undefined)}>{intl.formatMessage(accessMessages.cancel)}</Button>
-        {replacement.source==="collaborator" && replacement.server && replacement.serverUid && <ServerMembers key={replacement.id} initialUser={replacement.subjectId} reviewId={replacement.id} target={{cluster:replacement.cluster,namespace:replacement.namespace,name:replacement.server,uid:replacement.serverUid}} onSaved={()=>setReplacement(undefined)}/>}
-        {replacement.source==="supplemental" && <ScopeAccess key={replacement.id} cluster={replacement.cluster} initialNamespace={replacement.namespace} initialUser={replacement.subjectId} reviewId={replacement.id}/>}
-      </section>}
       {person ? <PersonAccess id={person.id} name={person.name} onClose={()=>setPerson(undefined)}/> : <>
       <PageHeader
         title={intl.formatMessage({ id: "web.routes.users.users_rbac", defaultMessage: "Users & RBAC", description: "Users: page title, Users & RBAC, at the top of the users screen; keep it short" })}
@@ -250,12 +244,28 @@ export function UsersPage() {
         }
       />
 
+      {can(me, "*") && <AccessReview onReplace={setReplacement} />}
+      {can(me, "*") && replacement && (
+        <section className="space-y-3">
+          <Button variant="ghost" size="sm" onPress={() => setReplacement(undefined)}>{intl.formatMessage(accessMessages.cancel)}</Button>
+          {replacement.source === "collaborator" && replacement.server && replacement.serverUid && (
+            <ServerMembers key={replacement.id} initialUser={replacement.subjectId} reviewId={replacement.id}
+              target={{ cluster: replacement.cluster, namespace: replacement.namespace, name: replacement.server, uid: replacement.serverUid }}
+              onSaved={() => setReplacement(undefined)} />
+          )}
+          {replacement.source === "supplemental" && (
+            <ScopeAccess key={replacement.id} cluster={replacement.cluster} initialNamespace={replacement.namespace}
+              initialUser={replacement.subjectId} reviewId={replacement.id} />
+          )}
+        </section>
+      )}
+
       <Tabs
         selectedKey={tab}
         onSelectionChange={(key) => setTab(key as TabKey)}
         variant="secondary"
       >
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Tabs.List className="users-rbac-tabs min-w-0">
             <TabComponent id="users">
               <div className="flex items-center gap-2">
@@ -273,18 +283,16 @@ export function UsersPage() {
             <TabComponent id="idp">{intl.formatMessage({ id: "web.routes.users.identity_providers", defaultMessage: "Identity providers", description: "Users: name of the Identity providers tab; keep it short" })}</TabComponent>
             {can(me, "*") && <TabComponent id="library">{intl.formatMessage(accessMessages.library)}</TabComponent>}
           </Tabs.List>
-          <div className="relative ml-auto w-64 shrink-0">
+          {tab === "users" && readDirectory && <div className="relative w-full sm:ml-auto sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground/60" />
             <Input
               className="pl-9"
-              placeholder={tab === "users"
-                ? intl.formatMessage({ id: "web.routes.users.search_users_placeholder", defaultMessage: "Search users…", description: "Users: placeholder of the search box on the users tab" })
-                : intl.formatMessage({ id: "web.routes.users.search_placeholder", defaultMessage: "Search…", description: "Users: placeholder of the search box on the other tabs" })}
+              placeholder={intl.formatMessage({ id: "web.routes.users.search_users_placeholder", defaultMessage: "Search users…", description: "Users: placeholder of the search box on the users tab" })}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label={intl.formatMessage({ id: "web.routes.users.search_users", defaultMessage: "Search users", description: "Users: accessible name of the search field that filters the list in the open tab" })}
             />
-          </div>
+          </div>}
         </div>
 
         <Tabs.Panel id="users">
@@ -336,7 +344,7 @@ export function UsersPage() {
                     <Table.Cell>
                       <div className="flex flex-col items-start gap-1">
                         <span className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase ${roleColor[u.role] ?? "bg-muted/20 text-muted"}`}>
-                          {u.role === ASSIGNED_SERVERS_ONLY ? intl.formatMessage({ id: "web.access.assigned_servers_only", defaultMessage: "Assigned servers only", description: "Explicit choice giving an account zero panel permissions" }) : u.role}
+                          {panelRoleLabel(intl, u.role)}
                         </span>
                         <RoleSourceBadge user={u} />
                       </div>
@@ -568,7 +576,7 @@ export function UsersPage() {
           title={intl.formatMessage({ id: "web.routes.users.return_to_sso_title", defaultMessage: "Return {username} to SSO control?", description: "Users: title of the dialog confirming that a user's role goes back to the SSO rules; {username} is the user name" }, { username: returning.username })}
           description={
             <>
-              {intl.formatMessage({ id: "web.routes.users.return_to_sso_body", defaultMessage: "Their role will follow your SSO rules again from their next sign-in. Until then they keep {role}.", description: "Users: text of the Return to SSO control dialog; {role} is the user's current role name" }, { role: returning.role })}
+              {intl.formatMessage({ id: "web.routes.users.return_to_sso_body", defaultMessage: "Their role will follow your SSO rules again from their next sign-in. Until then they keep {role}.", description: "Users: text of the Return to SSO control dialog; {role} is the user's current role name" }, { role: panelRoleLabel(intl, returning.role) })}
               <ErrorLine error={returnToSso.error} />
             </>
           }
@@ -786,12 +794,12 @@ function RolesTab() {
         {roles.map((r) => (
           <Card key={r.name} className="flex flex-col gap-2 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-sm">{r.name}</span>
+              <span className="font-mono text-sm">{panelRoleLabel(intl, r.name)}</span>
               {r.builtin && (
                 <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] uppercase text-foreground/70">{intl.formatMessage({ id: "web.routes.users.built_in", defaultMessage: "built-in", description: "Users: small badge marking a built-in role; keep it short" })}</span>
               )}
             </div>
-            <p className="min-h-8 text-xs text-foreground/60">{r.description || intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
+            <p className="min-h-8 text-xs text-foreground/60">{r.name === ASSIGNED_SERVERS_ONLY ? assignedServersOnlyHint(intl) : r.description || intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
             <div className="text-[11px] text-foreground/60">
               {r.permissions.includes("*")
                 ? intl.formatMessage({ id: "web.routes.users.all_permissions", defaultMessage: "all permissions", description: "Users: role card summary when the role grants every permission" })

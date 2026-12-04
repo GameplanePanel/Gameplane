@@ -8,7 +8,7 @@ import type { Grant } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
 import { GrantList } from "./GrantEditor";
 import { BindingForm } from "./ScopeAccess";
-import { ASSIGNED_SERVERS_ONLY } from "@/components/ui/admin/InviteUserDialog";
+import { panelRoleLabel } from "@/lib/panelRole";
 
 interface Binding {
   roleName: string;
@@ -68,6 +68,7 @@ export function PersonAccess({
         cluster={revoking.cluster}
         namespace={revoking.namespace}
         userId={id}
+        username={name}
         role={revoking.roleName}
         roles={[]}
         onCancel={() => setRevoking(undefined)}
@@ -101,14 +102,7 @@ export function PersonAccess({
           <Card className="space-y-2 p-4">
             <h3 className="font-semibold">{intl.formatMessage(m.panel)}</h3>
             <span>
-              {intl.formatMessage(m.labelDetail, {label:person.primary.role === ASSIGNED_SERVERS_ONLY
-                ? intl.formatMessage({
-                    id: "web.access.assigned_servers_only",
-                    defaultMessage: "Assigned servers only",
-                    description:
-                      "Explicit choice giving an account zero panel permissions",
-                  })
-                : person.primary.role,detail:person.primary.source})}
+              {intl.formatMessage(m.labelDetail, {label:panelRoleLabel(intl, person.primary.role),detail:person.primary.source})}
             </span>
           </Card>
           <Card className="space-y-2 p-4">

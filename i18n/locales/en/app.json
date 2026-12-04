@@ -1611,6 +1611,370 @@
     "defaultMessage": "Action",
     "description": "One explicitly selected server action"
   },
+  "web.access.action_label.actions_run": {
+    "defaultMessage": "Run named commands",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.activity_view": {
+    "defaultMessage": "View server activity",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.allowlist_add": {
+    "defaultMessage": "Add players to the allowlist",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.allowlist_remove": {
+    "defaultMessage": "Remove players from the allowlist",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.allowlist_view": {
+    "defaultMessage": "View allowlist",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.backups_create": {
+    "defaultMessage": "Create backups",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.backups_delete": {
+    "defaultMessage": "Delete backups",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.backups_download": {
+    "defaultMessage": "Download backups",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.backups_view": {
+    "defaultMessage": "View backups",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.console_send": {
+    "defaultMessage": "Send console commands",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_browse": {
+    "defaultMessage": "Browse available content",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_install": {
+    "defaultMessage": "Install content",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_install_url": {
+    "defaultMessage": "Install content from a URL",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_pack_install": {
+    "defaultMessage": "Install modpacks",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_pack_remove": {
+    "defaultMessage": "Remove modpacks",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_pack_replace": {
+    "defaultMessage": "Replace modpacks",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_remove": {
+    "defaultMessage": "Remove content",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_update": {
+    "defaultMessage": "Update content",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_upload": {
+    "defaultMessage": "Upload content",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.content_view": {
+    "defaultMessage": "View installed content",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.events_view": {
+    "defaultMessage": "View server events",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_archive_create": {
+    "defaultMessage": "Create file archives",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_archive_download": {
+    "defaultMessage": "Download file archives",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_create": {
+    "defaultMessage": "Create files",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_delete": {
+    "defaultMessage": "Delete files",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_download": {
+    "defaultMessage": "Download files",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_list": {
+    "defaultMessage": "List directory contents",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_mkdir": {
+    "defaultMessage": "Create directories",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_read": {
+    "defaultMessage": "Read files",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_rename": {
+    "defaultMessage": "Rename or move files",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_stat": {
+    "defaultMessage": "View file information",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_upload": {
+    "defaultMessage": "Upload files",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.files_write": {
+    "defaultMessage": "Write files",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.logs_download": {
+    "defaultMessage": "Download logs",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.logs_history": {
+    "defaultMessage": "Read log history",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.logs_live": {
+    "defaultMessage": "Read live logs",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.members_edit": {
+    "defaultMessage": "Edit member access",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.members_invite": {
+    "defaultMessage": "Invite server members",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.members_remove": {
+    "defaultMessage": "Remove server members",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.members_view": {
+    "defaultMessage": "View server members",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.metrics_view": {
+    "defaultMessage": "View server metrics",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.network_mappings_add": {
+    "defaultMessage": "Add port mappings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.network_mappings_edit": {
+    "defaultMessage": "Edit port mappings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.network_mappings_remove": {
+    "defaultMessage": "Remove port mappings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_ban": {
+    "defaultMessage": "Ban players",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_ban_details": {
+    "defaultMessage": "View ban details",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_bans": {
+    "defaultMessage": "View banned players",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_count": {
+    "defaultMessage": "View player count",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_identity_details": {
+    "defaultMessage": "View player identities",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_kick": {
+    "defaultMessage": "Kick players",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_operators": {
+    "defaultMessage": "View player operators",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_roster": {
+    "defaultMessage": "View player list",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.players_unban": {
+    "defaultMessage": "Unban players",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.power_restart": {
+    "defaultMessage": "Restart server",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.power_start": {
+    "defaultMessage": "Start server",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.power_stop": {
+    "defaultMessage": "Stop server",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.power_wake": {
+    "defaultMessage": "Wake server",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.restores_apply_existing": {
+    "defaultMessage": "Restore to an existing server",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.restores_create_new": {
+    "defaultMessage": "Restore to a new server",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.restores_upload": {
+    "defaultMessage": "Upload restore archives",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.restores_view": {
+    "defaultMessage": "View restores",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_create": {
+    "defaultMessage": "Create backup schedules",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_delete": {
+    "defaultMessage": "Delete backup schedules",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_edit": {
+    "defaultMessage": "Edit backup schedules",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_pause": {
+    "defaultMessage": "Pause backup schedules",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_resume": {
+    "defaultMessage": "Resume backup schedules",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_retarget": {
+    "defaultMessage": "Change the server for a backup schedule",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_retention": {
+    "defaultMessage": "Change backup retention",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.schedules_view": {
+    "defaultMessage": "View backup schedules",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.server_view": {
+    "defaultMessage": "View server",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_environment_edit": {
+    "defaultMessage": "Edit environment settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_environment_view": {
+    "defaultMessage": "View environment settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_game_edit": {
+    "defaultMessage": "Edit game settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_game_view": {
+    "defaultMessage": "View game settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_general_edit": {
+    "defaultMessage": "Edit general settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_general_view": {
+    "defaultMessage": "View general settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_lifecycle_edit": {
+    "defaultMessage": "Edit lifecycle settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_lifecycle_view": {
+    "defaultMessage": "View lifecycle settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_networking_edit": {
+    "defaultMessage": "Edit network settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_networking_view": {
+    "defaultMessage": "View network settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_placement_edit": {
+    "defaultMessage": "Edit placement settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_placement_view": {
+    "defaultMessage": "View placement settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_resources_edit": {
+    "defaultMessage": "Edit resource settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_resources_view": {
+    "defaultMessage": "View resource settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_security_edit": {
+    "defaultMessage": "Edit security settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_security_view": {
+    "defaultMessage": "View security settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_version_edit": {
+    "defaultMessage": "Edit version settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.settings_version_view": {
+    "defaultMessage": "View version settings",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.sftp_connect": {
+    "defaultMessage": "Connect using SFTP",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.tunnel_credentials_remove": {
+    "defaultMessage": "Remove tunnel credentials",
+    "description": "Permission to perform this action on a game server"
+  },
+  "web.access.action_label.tunnel_credentials_replace": {
+    "defaultMessage": "Replace tunnel credentials",
+    "description": "Permission to perform this action on a game server"
+  },
   "web.access.actions": {
     "defaultMessage": "Server actions",
     "description": "Selectable action grants on a server"
@@ -1618,6 +1982,10 @@
   "web.access.actions_count": {
     "defaultMessage": "{count, plural, one {# action} other {# actions}}",
     "description": "Number of server actions in a role"
+  },
+  "web.access.active_recommendations": {
+    "defaultMessage": "Active recommendations",
+    "description": "Recommended permissions explicitly activated for a base role"
   },
   "web.access.add": {
     "defaultMessage": "Add",
@@ -1643,6 +2011,10 @@
     "defaultMessage": "API key",
     "description": "Write-only mod provider key"
   },
+  "web.access.approval_revision": {
+    "defaultMessage": "{permission} (approval {revision})",
+    "description": "Show the approval generation for a published permission, including when it is reapproved"
+  },
   "web.access.assign_role": {
     "defaultMessage": "Assign role",
     "description": "Start assigning a workload role to an explicit person"
@@ -1650,6 +2022,10 @@
   "web.access.assigned_servers_only": {
     "defaultMessage": "Assigned servers only",
     "description": "Explicit choice giving an account zero panel permissions"
+  },
+  "web.access.assigned_servers_only_hint": {
+    "defaultMessage": "Sign in and use explicitly assigned servers.",
+    "description": "Explains the primary role that grants no panel-wide permissions"
   },
   "web.access.assignments": {
     "defaultMessage": "Assignments",
@@ -1711,6 +2087,10 @@
     "defaultMessage": "Game action ID",
     "description": "Exact identifier of a trusted game action"
   },
+  "web.access.command_transport": {
+    "defaultMessage": "Command transport",
+    "description": "How a proposed template game action reaches the running game"
+  },
   "web.access.confirm": {
     "defaultMessage": "Confirm change",
     "description": "Apply the exact previewed access change"
@@ -1718,6 +2098,10 @@
   "web.access.create_block": {
     "defaultMessage": "Create Block",
     "description": "Open the protected Block editor"
+  },
+  "web.access.created_server_roles": {
+    "defaultMessage": "Panel-created and GameTemplate roles",
+    "description": "Role library section for custom roles and roles published by templates"
   },
   "web.access.credential_grant": {
     "defaultMessage": "{phase} · {status, select, granted {Issuance and its required view are granted} missing {Issuance selected; requires {view}} other {Issuance unavailable from this role}}",
@@ -1735,13 +2119,33 @@
     "defaultMessage": "Token",
     "description": "Optional notification service token"
   },
+  "web.access.current_account": {
+    "defaultMessage": "Current account: #{id}",
+    "description": "Identifies the current account on an existing Block when editing by exact username"
+  },
   "web.access.custom": {
     "defaultMessage": "Custom permissions",
     "description": "Assign individual server actions"
   },
+  "web.access.decision.allowed": {
+    "defaultMessage": "Allowed",
+    "description": "The access evaluator allows this action"
+  },
+  "web.access.decision.denied": {
+    "defaultMessage": "Denied",
+    "description": "The access evaluator denies this action"
+  },
+  "web.access.decision.unavailable": {
+    "defaultMessage": "Unavailable",
+    "description": "The access evaluator cannot verify this action"
+  },
   "web.access.definition": {
     "defaultMessage": "Definition",
     "description": "Effective template definition qualifying a selector"
+  },
+  "web.access.definition_details": {
+    "defaultMessage": "Technical details",
+    "description": "Expand to inspect the exact reviewed policy or permission definition"
   },
   "web.access.delete": {
     "defaultMessage": "Delete",
@@ -1758,6 +2162,10 @@
   "web.access.description": {
     "defaultMessage": "Description",
     "description": "Description of a role's intended duties"
+  },
+  "web.access.destructive_game_action": {
+    "defaultMessage": "The template marks this game action as destructive.",
+    "description": "Warning on a proposed game command explicitly marked as destructive"
   },
   "web.access.disable_account": {
     "defaultMessage": "Suspend account",
@@ -1831,6 +2239,10 @@
     "defaultMessage": "{label} · {detail}",
     "description": "A label with its associated access detail or identity"
   },
+  "web.access.last_proposal_decision": {
+    "defaultMessage": "Last decision",
+    "description": "Most recent administrator decision about this publication"
+  },
   "web.access.legacy_security_fields": {
     "defaultMessage": "Existing grant covers all security fields.",
     "description": "A historical broad security permission retained by this role"
@@ -1871,6 +2283,10 @@
     "defaultMessage": "No grants will be added.",
     "description": "Explicit consequence of resolving a review by keeping access removed"
   },
+  "web.access.no_server_roles": {
+    "defaultMessage": "No server roles",
+    "description": "Empty state when the server role library contains no roles"
+  },
   "web.access.none": {
     "defaultMessage": "None",
     "description": "Empty access assignment or grant list"
@@ -1895,6 +2311,10 @@
     "defaultMessage": "Panel access",
     "description": "Access supplied by a person's primary panel role"
   },
+  "web.access.panel_created_role": {
+    "defaultMessage": "Panel-created",
+    "description": "Library badge for a server role created by a panel administrator"
+  },
   "web.access.partial_inventory": {
     "defaultMessage": "Some workload scopes are unavailable.",
     "description": "The impact preview includes an unknown or offline scope"
@@ -1910,6 +2330,10 @@
   "web.access.pause_schedule": {
     "defaultMessage": "Pause schedule",
     "description": "Pause future runs of this backup schedule"
+  },
+  "web.access.permanent_server_roles": {
+    "defaultMessage": "Permanent server roles",
+    "description": "Role library section for permanent built-in server roles"
   },
   "web.access.permission_withdrawn": {
     "defaultMessage": "This definition is no longer published.",
@@ -1934,6 +2358,38 @@
   "web.access.profile_name": {
     "defaultMessage": "Display name",
     "description": "Contact name in an ordinary account profile"
+  },
+  "web.access.proposal_approve": {
+    "defaultMessage": "Approve proposal",
+    "description": "Preview approving the template's declared permissions and roles"
+  },
+  "web.access.proposal_publish_permission": {
+    "defaultMessage": "Publish permission",
+    "description": "Preview publication of a single template permission"
+  },
+  "web.access.proposal_publish_role": {
+    "defaultMessage": "Publish role",
+    "description": "Preview publication of a template-defined server role"
+  },
+  "web.access.proposal_reapprove": {
+    "defaultMessage": "Reapprove permission",
+    "description": "Review the current definition of a previously published permission"
+  },
+  "web.access.proposal_reject": {
+    "defaultMessage": "Reject proposal",
+    "description": "Record a decision to reject this template proposal"
+  },
+  "web.access.proposal_withdraw": {
+    "defaultMessage": "Withdraw published access",
+    "description": "Preview withdrawing publication of this template's access policy"
+  },
+  "web.access.published_permissions": {
+    "defaultMessage": "Published permissions",
+    "description": "Template permission definitions currently available for assignments"
+  },
+  "web.access.published_roles": {
+    "defaultMessage": "Published roles",
+    "description": "Assignable roles published by this template"
   },
   "web.access.raw_console_effect": {
     "defaultMessage": "Raw console commands can change game settings and moderate players when the game accepts those commands.",
@@ -1966,6 +2422,10 @@
   "web.access.replace_credential": {
     "defaultMessage": "Replace credential",
     "description": "Replace the write-only credential for this saved registration or sink"
+  },
+  "web.access.required_field": {
+    "defaultMessage": "Required visible field",
+    "description": "Field the account needs permission to view for this operation"
   },
   "web.access.reset_counts": {
     "defaultMessage": "{people} people · {servers} server assignments · {scopes} scope assignments · {unknown} unknown",
@@ -2011,17 +2471,53 @@
     "defaultMessage": "{count, plural, =0 {No new observations to record.} one {# new observation for review.} other {# new observations for review.}} Recording observations leaves access unchanged.",
     "description": "Result of comparing a returning cluster with historical beta permissions"
   },
+  "web.access.review_assignment_source": {
+    "defaultMessage": "{source, select, collaborator {Former server collaborator} supplemental {Former scope assignment} inventory {Workload inventory} returning_observation {Returning inventory observation} other {{original}}}",
+    "description": "Origin of a removed assignment in the upgrade review queue"
+  },
   "web.access.review_assignments": {
     "defaultMessage": "Review assignments",
     "description": "Expand or collapse the outstanding access decisions"
+  },
+  "web.access.review_disposition": {
+    "defaultMessage": "Recorded outcome",
+    "description": "Historical disposition of the removed assignment"
+  },
+  "web.access.review_former_role": {
+    "defaultMessage": "Former role: {role}",
+    "description": "Role previously granted by the removed assignment"
+  },
+  "web.access.review_identity_details": {
+    "defaultMessage": "Identity details",
+    "description": "Expand immutable cluster, namespace and server IDs recorded during the upgrade"
+  },
+  "web.access.review_namespace_uid": {
+    "defaultMessage": "Namespace UID",
+    "description": "Immutable namespace in an upgrade review item"
   },
   "web.access.review_recommendation": {
     "defaultMessage": "Review proposed recommendation",
     "description": "Preview activation of the template's proposed permissions for this base role"
   },
+  "web.access.review_registration_uid": {
+    "defaultMessage": "Cluster registration UID",
+    "description": "Immutable cluster registration in an upgrade review item"
+  },
+  "web.access.review_retained_role": {
+    "defaultMessage": "Retained primary role: {role}",
+    "description": "Account-level role that survived the access upgrade"
+  },
+  "web.access.review_server_uid": {
+    "defaultMessage": "Server UID",
+    "description": "Immutable server in an upgrade review item"
+  },
   "web.access.review_target": {
     "defaultMessage": "Review target",
     "description": "Open the exact subject and workload of a removed assignment"
+  },
+  "web.access.role_additions": {
+    "defaultMessage": "Base role additions",
+    "description": "Template permissions added to a base server role"
   },
   "web.access.role_count.direct": {
     "defaultMessage": "Direct assignments",
@@ -2050,6 +2546,10 @@
   "web.access.running_server": {
     "defaultMessage": "Running server (optional)",
     "description": "Select the server’s effective template revision"
+  },
+  "web.access.runtime_check": {
+    "defaultMessage": "Runtime check",
+    "description": "Evaluator check applied when this permission is used"
   },
   "web.access.save_profile": {
     "defaultMessage": "Save profile",
@@ -2115,6 +2615,10 @@
     "defaultMessage": "Cluster / namespace access",
     "description": "Workload scope assignments for a person"
   },
+  "web.access.server_identity": {
+    "defaultMessage": "Server identity",
+    "description": "Expand to inspect the immutable UID of the server receiving this change"
+  },
   "web.access.server_optional": {
     "defaultMessage": "Server (leave blank for the whole namespace)",
     "description": "Target for a protected namespace or exact-server Block"
@@ -2170,6 +2674,10 @@
   "web.access.template_review": {
     "defaultMessage": "GameTemplate permission proposals",
     "description": "Review permissions and role proposals from installed templates"
+  },
+  "web.access.template_role_source": {
+    "defaultMessage": "Template role",
+    "description": "Library badge for a read-only role supplied by a GameTemplate"
   },
   "web.access.test_delivery": {
     "defaultMessage": "Test delivery",
@@ -6833,11 +7341,7 @@
   },
   "web.components.ui.admin.edit_user_dialog.primary_role": {
     "defaultMessage": "Primary role",
-    "description": "Edit user dialog: screen-reader name of the list of roles in the primary role dropdown; not visible on screen"
-  },
-  "web.components.ui.admin.edit_user_dialog.primary_role_cluster_wide": {
-    "defaultMessage": "Primary role (cluster-wide)",
-    "description": "Edit user dialog: label above the primary role dropdown; the role applies across the whole cluster"
+    "description": "Edit user dialog: label of the account’s primary role selector"
   },
   "web.components.ui.admin.edit_user_dialog.role_is_required": {
     "defaultMessage": "Role is required",
@@ -15682,10 +16186,6 @@
   "web.routes.users.roles": {
     "defaultMessage": "Roles",
     "description": "Users: name of the Roles tab, followed by a count in brackets; keep it short"
-  },
-  "web.routes.users.search_placeholder": {
-    "defaultMessage": "Search…",
-    "description": "Users: placeholder of the search box on the other tabs"
   },
   "web.routes.users.search_users": {
     "defaultMessage": "Search users",

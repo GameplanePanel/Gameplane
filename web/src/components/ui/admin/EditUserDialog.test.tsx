@@ -18,7 +18,7 @@ describe("EditUserDialog", () => {
     expect(screen.getByText("Edit user")).toBeInTheDocument();
     expect(screen.getByLabelText("Display name")).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toBeInTheDocument();
-    expect(screen.getByLabelText("Primary role (cluster-wide)")).toBeInTheDocument();
+    expect(screen.getByLabelText("Primary role")).toBeInTheDocument();
   });
 
   it("does not render when closed", () => {
@@ -189,7 +189,7 @@ describe("EditUserDialog", () => {
         roles={["admin", "operator", "viewer", "custom"]}
       />,
     );
-    expect(screen.getByText("Primary role (cluster-wide)")).toBeInTheDocument();
+    expect(screen.getByText("Primary role")).toBeInTheDocument();
   });
 
   it("shows the username as a description when provided", () => {
@@ -242,6 +242,21 @@ describe("EditUserDialog", () => {
       />,
     );
     expect(screen.getByRole("button", { name: /Save changes/i })).toBeDisabled();
+  });
+
+  it("keeps the reserved role distinct from a similarly named custom role", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn();
+    render(
+      <EditUserDialog open onOpenChange={() => {}} onSave={save} contactFieldsOptional
+        role="assigned-servers-only" roles={["assigned-servers-only", "@assigned-servers-only"]} />,
+    );
+    await user.click(screen.getByRole("button", { name: /assigned-servers-only/ }));
+    expect(screen.getByRole("option", { name: "assigned-servers-only" })).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Assigned servers only" }));
+    expect(screen.getByText("Sign in and use explicitly assigned servers.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Save changes/ }));
+    expect(save).toHaveBeenCalledWith("", "", "@assigned-servers-only");
   });
 
   it("warns and blocks save on a self-demotion from a user-management role", async () => {

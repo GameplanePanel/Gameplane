@@ -822,7 +822,8 @@ describe("delegated workload assignments",()=>{
     await user.click(screen.getByRole("button",{name:"Open scope"}));
     await user.click(await screen.findByRole("button",{name:"Assign role"}));
     expect(screen.getByRole("button",{name:"Preview impact"})).toBeDisabled();
-    await user.selectOptions(screen.getByLabelText("Role name"),"inventory");
+    await user.click(screen.getByRole("button", {name: /Role name/}));
+    await user.click(await screen.findByRole("option", {name: "inventory"}));
     await user.click(screen.getByRole("button",{name:"Preview impact"}));
     expect(await screen.findByText(/registered \/ games-uid/)).toBeInTheDocument();
     expect(preview).toHaveBeenCalledWith(expect.objectContaining({cluster:"remote-1",namespace:"games",roleName:"inventory"}));
@@ -847,7 +848,8 @@ describe("delegated workload assignments",()=>{
     server.use(http.post("/users/2/bindings/preview",()=>new HttpResponse("Scope changed",{status:409})),http.post("/users/2/bindings",()=>{save();return HttpResponse.json({})}));
     const user=await openEditor();
     await user.click(await screen.findByRole("button",{name:"Assign role"}));
-    await user.selectOptions(screen.getByLabelText("Role name"),"inventory");
+    await user.click(screen.getByRole("button", {name: /Role name/}));
+    await user.click(await screen.findByRole("option", {name: "inventory"}));
     await user.click(screen.getByRole("button",{name:"Preview impact"}));
     await waitFor(()=>expect(screen.getAllByRole("alert").some(e=>e.textContent?.includes("Scope changed"))).toBe(true));
     expect(save).not.toHaveBeenCalled();

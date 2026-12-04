@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Card, Button, Input } from "@heroui/react";
+import { Card, Button, Chip, Input, Radio, RadioGroup } from "@heroui/react";
+import { ClusterSection, ClusterField } from "@/components/clusters/ClusterSection";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { LoadingCard } from "@/components/ui/LoadingCard";
 import { createRequestClient } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
@@ -11,6 +14,9 @@ import { GrantList } from "./GrantEditor";
 import { EditorFooter } from "./ScopeAccess";
 import { accessMessages as m } from "./accessMessages";
 import { GrantEffects } from "./GrantEffects";
+import { decisionStatus, grantLabel } from "./actionLabels";
+import { ServerIdentityDetails } from "./ServerIdentityDetails";
+import { AccessCheckbox } from "./AccessCheckbox";
 
 interface Assignment {
   roleIds: string[];
@@ -99,10 +105,10 @@ function ServerMemberPanel({target, initialUser, reviewId, onSaved}: ServerMembe
     retry: false,
     refetchInterval: 5000,
   });
-  if (opts.isError || members.isError)
-    return <p role="alert">{(opts.error ?? members.error)?.message}</p>;
-  if (!uid || !namespace || (opts.data && opts.data.uid !== uid)) return <p role="alert">{intl.formatMessage(m.denied)}</p>;
-  if (!opts.data) return <p>{intl.formatMessage(m.loading)}</p>;
+  if (!uid || !namespace || (opts.data && opts.data.uid !== uid)) return <div role="alert"><ErrorCard message={intl.formatMessage(m.denied)} /></div>;
+  if (opts.isError) return <div role="alert"><ErrorCard message={opts.error.message} onRetry={() => void opts.refetch()} /></div>;
+  if (members.isError) return <div role="alert"><ErrorCard message={members.error.message} onRetry={() => void members.refetch()} /></div>;
+  if (!opts.data || members.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   const options = opts.data;
   if (editing && options.management?.[editing.operation])
     return (
@@ -126,18 +132,20 @@ function ServerMemberPanel({target, initialUser, reviewId, onSaved}: ServerMembe
     );
   return (
     <div className="space-y-4">
-      <Card className="space-y-2 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="font-semibold">{intl.formatMessage(m.list)}</h3>
-          {options.management?.invite && (
-            <Button
-              size="sm"
-              onPress={() => setEditing({ operation: "invite" })}
-            >
-              {intl.formatMessage(m.invite)}
-            </Button>
-          )}
-        </div>
+      <ClusterSection headingAs="h3" title={intl.formatMessage(m.list)} footer={options.management?.invite && (
+        <Button size="sm" onPress={() => setEditing({ operation: "invite" })}>
+          {intl.formatMessage(m.invite)}
+        </Button>
+      )}>
+        {options.owner && (
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="text-sm">{options.owner.username}</strong>
+            <Chip size="sm" variant="soft" color="accent">{intl.formatMessage({
+              id: "web.access.owner", defaultMessage: "Owner", description: "Owner of this verified server",
+            })}</Chip>
+            <span className="text-xs text-muted">{options.owner.scope}</span>
+          </div>
+        )}
         {members.data?.map((member) => (
           <article
             className="flex flex-wrap items-start justify-between gap-2 border-t border-border py-2"
@@ -183,34 +191,19 @@ function ServerMemberPanel({target, initialUser, reviewId, onSaved}: ServerMembe
             )}
           </article>
         ))}
-        {members.data?.length === 0 && (
+        {members.data?.length === 0 && !options.owner && (
           <p className="text-sm text-muted">{intl.formatMessage(m.none)}</p>
         )}
-      </Card>
-      {options.owner && (
-        <Card className="space-y-2 p-4">
-          <h3 className="font-semibold">
-            {intl.formatMessage({
-              id: "web.access.owner",
-              defaultMessage: "Owner",
-              description: "Owner of this verified server",
-            })}
-          </h3>
-          <p>
-            {[options.owner.username, options.owner.scope].join(" · ")}
-          </p>
-        </Card>
-      )}
+      </ClusterSection>
       {options.inherited && (
-        <Card className="space-y-2 p-4">
-          <h3 className="font-semibold">{intl.formatMessage(m.inherited)}</h3>
+        <ClusterSection headingAs="h3" title={intl.formatMessage(m.inherited)}>
           {options.inherited.map((row, i) => (
             <p key={i}>
               {[row.username,row.role,row.scope].join(" · ")}
             </p>
           ))}
-          {!options.inherited.length && <p>{intl.formatMessage(m.none)}</p>}
-        </Card>
+          {!options.inherited.length && <p className="text-sm text-muted">{intl.formatMessage(m.none)}</p>}
+        </ClusterSection>
       )}
     </div>
   );
@@ -294,79 +287,54 @@ function MemberEditor({
               : m.remove,
         )}
       </h3>
-      <p className="font-mono text-xs">
-        {[target.cluster, target.namespace, target.name, target.uid].join(
-          " / ",
-        )}
+      <p className="text-sm">
+        <strong>{target.name}</strong>
+        <span className="ml-2 text-muted">{[target.cluster, target.namespace].join(" / ")}</span>
       </p>
+      <ServerIdentityDetails uid={target.uid} />
       <fieldset disabled={preview.isPending || !!p} className="space-y-3">
         {id ? (
           <p>{member?.username ?? intl.formatMessage(m.accountNumber, {id})}</p>
         ) : (
-          <label className="block text-sm">
-            {intl.formatMessage(m.username)}
+          <ClusterField label={intl.formatMessage(m.username)}>
             <Input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
             />
-          </label>
+          </ClusterField>
         )}
         {operation !== "remove" && (
           <>
-            <div className="flex gap-4">
+            <RadioGroup value={mode} onChange={(value) => { if (value === "named" || value === "custom") setMode(value); }}
+              aria-label={intl.formatMessage(m.actions)} orientation="horizontal" isDisabled={preview.isPending || !!p}>
               {(["named", "custom"] as const).map((k) => (
-                <label key={k} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    checked={mode === k}
-                    onChange={() => setMode(k)}
-                  />
-                  {intl.formatMessage(m[k])}
-                </label>
+                <Radio key={k} value={k}>
+                  <Radio.Content className="flex items-center gap-2">
+                    <Radio.Control><Radio.Indicator /></Radio.Control>
+                    <span>{intl.formatMessage(m[k])}</span>
+                  </Radio.Content>
+                </Radio>
               ))}
-            </div>
+            </RadioGroup>
             {mode === "named" &&
               options.roles.map((r) => (
-                <label key={r.id} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={roles.includes(r.id)}
-                    onChange={(e) =>
-                      setRoles(
-                        e.target.checked
-                          ? [...roles, r.id]
-                          : roles.filter((id) => id !== r.id),
-                      )
-                    }
-                  />
+                <AccessCheckbox key={r.id} selected={roles.includes(r.id)} disabled={preview.isPending || !!p}
+                  onChange={(checked) => setRoles(checked ? [...roles, r.id] : roles.filter((id) => id !== r.id))}>
                   {r.name}
-                </label>
+                </AccessCheckbox>
               ))}
             {mode === "custom" && (
               <div className="max-h-72 space-y-1 overflow-y-auto">
                 {options.grants.map((g, i) => {
                   const key = describeGrant(g),
                     selected = grants.some((v) => describeGrant(v) === key);
+                  const decision = options.decisions[i]?.status;
                   return (
-                    <label
-                      key={key}
-                      className="flex items-center gap-2 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        onChange={(e) =>
-                          setGrants(
-                            e.target.checked
-                              ? [...grants, g]
-                              : grants.filter((v) => describeGrant(v) !== key),
-                          )
-                        }
-                      />
-                      <span>
-                        {intl.formatMessage(m.labelDetail, {label:key,detail:options.decisions[i]?.status})}
-                      </span>
-                    </label>
+                    <AccessCheckbox key={key} selected={selected} disabled={preview.isPending || !!p}
+                      description={decision && decisionStatus(intl, decision)}
+                      onChange={(checked) => setGrants(checked ? [...grants, g] : grants.filter((v) => describeGrant(v) !== key))}>
+                      {grantLabel(intl, g)}
+                    </AccessCheckbox>
                   );
                 })}
               </div>
@@ -383,6 +351,7 @@ function MemberEditor({
       )}
       <EditorFooter
         ready={ready}
+        destructive={operation === "remove"}
         busy={preview.isPending || save.isPending}
         disabled={
           (!id && !username.trim()) ||

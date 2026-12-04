@@ -29,7 +29,7 @@ it("keeps two published permissions independent of each other and their canonica
   );
   renderWithQuery(<ServerRoleLibrary />);
   await user.click(await screen.findByRole("button", {name: "Edit"}));
-  const common = screen.getByRole("checkbox", {name: "actions.run"});
+  const common = screen.getByRole("checkbox", {name: "Run named commands"});
   expect(common).not.toBeChecked();
   await user.click(common);
   await user.click(screen.getByRole("checkbox", {name: /trusted-cs2 \/ resume/}));
@@ -60,13 +60,13 @@ it("saves an exact field and a named game command after previewing a new reusabl
   await user.click(await screen.findByRole("button", {name: "Create role"}));
   await user.type(screen.getByLabelText("Role ID"), "game-lead");
   await user.type(screen.getByLabelText("Role name"), "Game lead");
-  await user.click(screen.getByLabelText("power.restart"));
-  await user.click(screen.getByLabelText("power.restart"));
-  await user.click(screen.getByLabelText("settings.general.view"));
+  await user.click(screen.getByLabelText("Restart server"));
+  await user.click(screen.getByLabelText("Restart server"));
+  await user.click(screen.getByLabelText("View general settings"));
   await user.click(screen.getByRole("button", {name: "Add selector"}));
   await user.type(screen.getByLabelText("Field", {exact: true}), "description");
   await user.type(screen.getByLabelText("Find an action"), "actions.run");
-  await user.click(screen.getByLabelText("actions.run"));
+  await user.click(screen.getByLabelText("Run named commands"));
   await user.click(screen.getByRole("button", {name: "Add selector"}));
   await user.type(screen.getByLabelText("Game action ID"), "pause");
   await user.type(screen.getByLabelText("Template identity"), "cs2");
@@ -95,11 +95,19 @@ it("distinguishes permanent and template-managed roles while previewing retireme
     http.put("/access/roles/observer",async({request})=>{save(await request.json());retired=true;return HttpResponse.json({});}),
   );
   renderWithQuery(<ServerRoleLibrary/>);
-  const shipped=(await screen.findByRole("heading",{name:"Viewer"})).closest("article")!;
+  const permanent = await screen.findByRole("region", {name: "Permanent server roles"});
+  const custom = screen.getByRole("region", {name: "Panel-created and GameTemplate roles"});
+  const shipped=within(permanent).getByRole("heading",{name:"Viewer"}).closest("article")!;
   expect(within(shipped).getByRole("button",{name:"Edit"})).toBeInTheDocument();
   expect(within(shipped).queryByRole("button",{name:"Retire"})).toBeNull();
   expect(within(shipped).queryByRole("button",{name:"Delete"})).toBeNull();
-  const qualified=screen.getByRole("heading",{name:"Match referee"}).closest("article")!;
+  const qualified=within(custom).getByRole("heading",{name:"Match referee"}).closest("article")!;
+  expect(within(custom).getByText("Panel-created")).toBeVisible();
+  expect(within(qualified).getByText("Template role")).toBeVisible();
+  expect(within(qualified).getByText("trusted-cs2")).not.toBeVisible();
+  await user.click(within(qualified).getByText("1 action"));
+  expect(within(qualified).getByText("trusted-cs2")).toBeVisible();
+  expect(within(qualified).getByText("referee")).toBeVisible();
   expect(within(qualified).queryByRole("button")).toBeNull();
   await user.click(screen.getByRole("button",{name:"Retire"}));
   await user.click(screen.getByRole("button",{name:"Preview impact"}));

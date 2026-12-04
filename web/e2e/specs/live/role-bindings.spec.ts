@@ -48,11 +48,13 @@ test.describe("live: role bindings", () => {
     };
     await page.getByRole("button", {name: "Create role", exact: true}).click();
     await page.getByLabel("Role name").fill(roleName);
-    await page.getByRole("checkbox", {name: "servers:inventory", exact: true}).check();
+    await page.getByText("servers:inventory", {exact: true}).click();
+    await expect(page.getByRole("checkbox", {name: "servers:inventory", exact: true})).toBeChecked();
     await reviewAndSave();
     await page.getByRole("button", {name: "Assign role", exact: true}).click();
-    await page.getByLabel("Account ID").fill(String(userId));
-    await page.getByLabel("Role name").selectOption(roleName);
+    await page.getByLabel("Exact username").fill(uname);
+    await page.getByRole("button", { name: /Role name/ }).click();
+    await page.getByRole("option", { name: roleName, exact: true }).click();
     await reviewAndSave();
     const row = page.locator("div.border-t").filter({hasText: uname}).filter({hasText: roleName});
     await expect(row).toBeVisible();

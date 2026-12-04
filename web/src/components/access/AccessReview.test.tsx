@@ -91,7 +91,7 @@ it("shows a changed registration and requires confirmation before recording a re
 it("keeps former access removed through an explicit current review and permits another preview after a stale decision", async () => {
   const user = userEvent.setup();
   const replace = vi.fn(), saves = vi.fn();
-  const item = {id:"former",source:"collaborator",subjectId:21,cluster:"west",registrationUid:"registered",namespace:"games",namespaceUid:"namespace",server:"match",serverUid:"former-server",currentServers:1,futureServers:false,unknown:false,missingViews:["server.view"],retainsOwner:true};
+  const item = {id:"former",source:"collaborator",subjectId:21,cluster:"west",registrationUid:"registered",namespace:"games",namespaceUid:"namespace",server:"match",serverUid:"former-server",currentServers:1,futureServers:false,unknown:false,missingViews:["users:edit on account requires users:profile:read"],retainsOwner:true};
   let revision=0, done=false;
   server.use(
     http.get("/access/review",()=>HttpResponse.json({items:done?[]:[item],people:1,servers:1,scopes:0,unknown:0,observations:0})),
@@ -108,7 +108,10 @@ it("keeps former access removed through an explicit current review and permits a
   );
   renderWithQuery(<AccessReview onReplace={replace}/>);
   await user.click(await screen.findByRole("button",{name:"Review assignments"}));
-  expect(screen.getByText(/Required views.*server.view/)).toBeInTheDocument();
+  expect(screen.getByText(/Required views.*users:edit on account requires users:profile:read/)).toBeInTheDocument();
+  expect(screen.getByText("Former server collaborator")).toBeInTheDocument();
+  await user.click(screen.getByText("Identity details"));
+  expect(screen.getByText("former-server")).toBeVisible();
   expect(screen.getByText("Ownership is retained.")).toBeInTheDocument();
   expect(replace).not.toHaveBeenCalled();
   expect(revision).toBe(0);

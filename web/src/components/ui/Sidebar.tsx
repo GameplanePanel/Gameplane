@@ -8,6 +8,7 @@ import type { User } from "@/types";
 import { cn } from "@/lib/utils";
 import { AppearanceToggle, type AppearanceMode } from "./AppearanceToggle";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { panelRoleLabel } from "@/lib/panelRole";
 
 export interface SidebarNavItem {
   to: string;
@@ -184,7 +185,7 @@ export function Sidebar({
               {user?.displayName || user?.username || intl.formatMessage({ id: "web.components.ui.sidebar.guest", defaultMessage: "guest", description: "Sidebar: name shown for a user with no display name or username" })}
             </div>
             <div className="truncate text-[11px] text-muted">
-              {user?.role ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}
+              {user?.role ? panelRoleLabel(intl, user.role) : intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}
             </div>
           </div>
           <button

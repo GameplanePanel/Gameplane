@@ -10,6 +10,11 @@ import { CredentialImpact, type IssuanceEffect } from "./CredentialImpact";
 import { ScopeCoverageTotals, type ScopeCounts } from "./ScopeCoverageTotals";
 import type { Grant } from "@/lib/serverAccess";
 import { GrantList } from "./GrantEditor";
+import { AccessSelect } from "./AccessSelect";
+import { AccessAccountField, canLookupAccounts, isValidAccount, lookupAccount } from "./AccessAccountField";
+import { AccessCheckbox } from "./AccessCheckbox";
+import { ClusterField } from "@/components/clusters/ClusterSection";
+import { ErrorCard } from "@/components/ui/ErrorCard";
 
 interface Scope {
   cluster: string;
@@ -85,9 +90,9 @@ const scopeRefreshInterval = 10_000;
 
 function ScopeError({error}:{error:Error}) {
   const intl=useOptionalIntl();
-  return <p role="alert" className="text-danger">{error instanceof APIError && error.args?.scopeInventory==="unknown"
+  return <div role="alert"><ErrorCard message={error instanceof APIError && error.args?.scopeInventory==="unknown"
     ? intl.formatMessage({id:"web.access.scope_counts.unverified",defaultMessage:"Current server counts are unknown. The workload identity must be verified before this change can be confirmed.",description:"The selected workload API is unreachable, so the panel cannot issue a confirmation for this scope."})
-    : error.message}</p>;
+    : error.message}/></div>;
 }
 
 function Coverage({ impact }: { impact: ScopeCoverage }) {
@@ -208,10 +213,9 @@ export function ScopeAccess({
         }}
         className="flex flex-wrap items-end gap-2"
       >
-        <label className="text-sm">
-          {intl.formatMessage(m.namespace)}
+        <ClusterField label={intl.formatMessage(m.namespace)}>
           <Input value={draft} onChange={(e) => setDraft(e.target.value)} />
-        </label>
+        </ClusterField>
         <Button size="sm" type="submit" variant="outline">
           {intl.formatMessage({
             id: "web.access.open_scope",
@@ -306,6 +310,7 @@ function ScopePanel({
     (edit.operation === "delete" || !!availableOptions) &&
     (!edit.role || !!currentRole);
   const currentBinding = assignment?.binding;
+  const canLookup = !principal.isError && canLookupAccounts(principal.data);
   const bindingStillCurrent =
     !currentBinding ||
     visibleBindings?.some(
@@ -358,9 +363,11 @@ function ScopePanel({
   if (assignment && canBind)
     return (
       <BindingForm
-        key={assignment.operation}
+        key={JSON.stringify([assignment.operation, assignment.userId ?? initialUser, canLookup])}
         {...assignment}
         userId={assignment.userId ?? initialUser}
+        username={currentBinding?.username ?? visibleBindings?.find((b) => b.userId === initialUser)?.username}
+        canLookup={canLookup}
         reviewId={reviewId}
         roles={availableRoles ?? []}
         cluster={cluster}
@@ -627,37 +634,32 @@ function ScopeRoleForm({
       </p>
       {!preview.data && operation !== "delete" && (
         <fieldset disabled={preview.isPending} className="space-y-3">
-          <label className="block">
-            {intl.formatMessage(m.roleName)}
+          <ClusterField label={intl.formatMessage(m.roleName)}>
             <Input
               value={name}
               disabled={!!role}
               onChange={(e) => setName(e.target.value)}
             />
-          </label>
-          <label className="block">
-            {intl.formatMessage({
+          </ClusterField>
+          <ClusterField label={intl.formatMessage({
               id: "web.access.description",
               defaultMessage: "Description",
               description: "Description of a role's intended duties",
-            })}
+            })}>
             <Input
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
-          </label>
+          </ClusterField>
           <fieldset>
             <legend>{intl.formatMessage(m.duties)}</legend>
             <div className="max-h-60 overflow-y-auto">
               {options?.permissions.map((id) => (
-                <label key={id} className="flex gap-2 p-1 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={permissions.includes(id)}
-                    onChange={() => setPermissions(flip(permissions, id))}
-                  />
+                <AccessCheckbox key={id}
+                  selected={permissions.includes(id)} disabled={preview.isPending}
+                  onChange={() => setPermissions(flip(permissions, id))}>
                   {id}
-                </label>
+                </AccessCheckbox>
               ))}
             </div>
           </fieldset>
@@ -667,21 +669,19 @@ function ScopeRoleForm({
                 <fieldset key={k}>
                   <legend className="font-mono text-sm">{k}</legend>
                   {options.selections[k].map((item) => (
-                    <label key={item.id} className="flex gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={(selections[k] ?? []).includes(item.id)}
+                    <AccessCheckbox key={item.id}
+                        disabled={preview.isPending}
+                        selected={(selections[k] ?? []).includes(item.id)}
                         onChange={() =>
                           setSelections({
                             ...selections,
                             [k]: flip(selections[k] ?? [], item.id),
                           })
                         }
-                      />
-                      {[item.namespace, item.name, item.id]
-                        .filter(Boolean)
-                        .join(" / ")}
-                    </label>
+                      >
+                      {item.name}
+                      <span className="ml-2 text-xs text-muted">{[item.namespace, item.id].filter(Boolean).join(" / ")}</span>
+                    </AccessCheckbox>
                   ))}
                 </fieldset>
               ),
@@ -689,15 +689,11 @@ function ScopeRoleForm({
           <fieldset>
             <legend>{intl.formatMessage(m.inheritedRoles)}</legend>
             {options?.serverRoles.map((r) => (
-              <label key={r.id} className="flex gap-2 p-1 text-sm">
-                <input
-                  type="checkbox"
-                  checked={serverRoleIds.includes(r.id)}
-                  onChange={() => setServerRoleIds(flip(serverRoleIds, r.id))}
-                />
+              <AccessCheckbox key={r.id} selected={serverRoleIds.includes(r.id)}
+                disabled={preview.isPending} onChange={() => setServerRoleIds(flip(serverRoleIds, r.id))}>
                 {r.name}
-                {r.templateIdentity && <span className="ml-2 font-mono">{r.templateIdentity}</span>}
-              </label>
+                {r.templateIdentity && <span className="ml-2 text-xs text-muted">{r.templateIdentity}</span>}
+              </AccessCheckbox>
             ))}
           </fieldset>
         </fieldset>
@@ -713,6 +709,7 @@ function ScopeRoleForm({
       )}
       <EditorFooter
         error={save.error ?? preview.error}
+        destructive={operation === "delete"}
         busy={preview.isPending || save.isPending}
         ready={!!preview.data && !save.error}
         disabled={!name}
@@ -730,6 +727,8 @@ export function BindingForm({
   cluster,
   namespace,
   userId,
+  username,
+  canLookup = false,
   role,
   operation,
   rebind,
@@ -739,6 +738,8 @@ export function BindingForm({
   onSave,
 }: EditorProps & {
   userId?: number;
+  username?: string;
+  canLookup?: boolean;
   role?: string;
   operation: "assign" | "revoke";
   rebind?: boolean;
@@ -746,9 +747,10 @@ export function BindingForm({
   roles: ScopeRole[];
 }) {
   const intl = useOptionalIntl();
-  const [subject, setSubject] = useState(userId ? String(userId) : ""),
+  const [subject, setSubject] = useState(""),
     [selected, setSelected] = useState(role ?? "");
-  const path = `/users/${encodeURIComponent(subject)}/bindings`;
+  const lookupByName = userId === undefined && canLookup;
+  const validSubject = userId !== undefined || isValidAccount(subject, lookupByName);
   const body = {
     roleName: selected,
     namespace,
@@ -758,13 +760,19 @@ export function BindingForm({
     rebind,
     reviewId,
   };
-  const selectedRole = JSON.stringify(roles.find(r=>r.name===selected) ?? null);
-  const preview = useScopePreview(selectedRole, () =>
-      api<BindingImpact>(path + "/preview", { method: "POST", cluster, body }),
-  );
+  const authority = JSON.stringify([cluster, namespace, userId, lookupByName, subject, selected, roles.find(r => r.name === selected)]);
+  const preview = useScopePreview(authority, async () => {
+    const account = lookupByName
+      ? await lookupAccount(subject)
+      : {id: userId ?? Number(subject), username};
+    if (!Number.isSafeInteger(account.id) || account.id <= 0) throw new Error(intl.formatMessage(m.denied));
+    const impact = await api<BindingImpact>(`/users/${account.id}/bindings/preview`, {method: "POST", cluster, body});
+    return {...impact, account};
+  });
   const save = useMutation({
-    mutationFn: () =>
-      operation === "revoke"
+    mutationFn: () => {
+      const path = `/users/${preview.data!.account.id}/bindings`;
+      return operation === "revoke"
         ? api(
             path +
               "/" +
@@ -781,59 +789,41 @@ export function BindingForm({
             method: "POST",
             cluster,
             body: { ...body, preview: preview.data!.preview },
-          }),
+          });
+    },
     onSuccess: onSave,
     onError: (err)=>{if(err instanceof APIError && [401,403,409].includes(err.status)) preview.reset()},
   });
   return (
     <Card className="space-y-3 p-4">
       <h3 className="font-semibold">{intl.formatMessage(m.assignments)}</h3>
-      <p>
-        {[cluster, namespace].join(" / ")}
+      <p className="text-sm text-muted">
+        {[cluster, namespace === "*" ? intl.formatMessage(m.clusterWide) : namespace].join(" / ")}
       </p>
       {!preview.data && (
         <fieldset disabled={preview.isPending} className="space-y-3">
-          <label className="block">
-            {intl.formatMessage({
-              id: "web.access.account_id",
-              defaultMessage: "Account ID",
-              description: "Exact account number for the selected person",
-            })}
-            <Input
-              value={subject}
-              type="number"
-              min={1}
-              disabled={userId !== undefined}
-              onChange={(e) => setSubject(e.target.value)}
-            />
-          </label>
-          <label className="block">
-            {intl.formatMessage(m.roleName)}
-            <select
-              className="block w-full rounded border border-border bg-surface p-2"
-              disabled={role !== undefined}
-              value={selected}
-              onChange={(e) => setSelected(e.target.value)}
-            >
-              <option value="">
-                {intl.formatMessage({
+          {userId !== undefined ? (
+            <p className="font-medium">{username ?? intl.formatMessage(m.accountNumber, {id: userId})}</p>
+          ) : (
+            <AccessAccountField byName={lookupByName} value={subject} onChange={setSubject} />
+          )}
+          <AccessSelect label={intl.formatMessage(m.roleName)} value={selected} onChange={setSelected}
+            disabled={role !== undefined || preview.isPending}
+            placeholder={intl.formatMessage({
                   id: "web.access.choose_access",
                   defaultMessage: "Choose access",
                   description: "Placeholder before selecting a person's access",
-                })}
-              </option>
-              {role && !roles.some((r) => r.name === role) && (
-                <option>{role}</option>
-              )}
-              {roles.map((r) => (
-                <option key={r.name}>{r.name}</option>
-              ))}
-            </select>
-          </label>
+            })}
+            options={(role && !roles.some((r) => r.name === role) ? [{name: role}, ...roles] : roles)
+              .map(({name}) => ({id: name, name}))} />
         </fieldset>
       )}
       {preview.data && (
         <>
+          <p className="font-medium">{intl.formatMessage(m.labelDetail, {
+            label: preview.data.account.username ?? intl.formatMessage(m.accountNumber, {id: preview.data.account.id}),
+            detail: selected,
+          })}</p>
           <p className="font-mono text-xs">
             {[
               preview.data.scope.registrationUid,
@@ -849,11 +839,8 @@ export function BindingForm({
       <EditorFooter
         ready={!!preview.data && !save.error}
         busy={preview.isPending || save.isPending}
-        disabled={
-          !selected ||
-          !Number.isSafeInteger(Number(subject)) ||
-          Number(subject) <= 0
-        }
+        destructive={operation === "revoke"}
+        disabled={!selected || !validSubject}
         error={save.error ?? preview.error}
         onPreview={() => {
           save.reset();
@@ -890,6 +877,7 @@ export function EditorFooter({
   ready,
   busy,
   disabled,
+  destructive,
   error,
   onPreview,
   onSave,
@@ -898,6 +886,7 @@ export function EditorFooter({
   ready: boolean;
   busy: boolean;
   disabled?: boolean;
+  destructive?: boolean;
   error: Error | null;
   onPreview: () => void;
   onSave: () => void;
@@ -907,12 +896,13 @@ export function EditorFooter({
   return (
     <>
       {error && <ScopeError error={error}/>}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button size="sm" variant="ghost" isDisabled={busy} onPress={onCancel}>
           {intl.formatMessage(m.cancel)}
         </Button>
         <Button
           size="sm"
+          variant={ready && destructive ? "danger" : "primary"}
           isDisabled={busy || disabled}
           onPress={ready ? onSave : onPreview}
         >

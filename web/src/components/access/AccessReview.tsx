@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { panelRoleLabel } from "@/lib/panelRole";
 import { accessMessages as m } from "./accessMessages";
 
 export interface ReviewItem {
@@ -192,6 +193,7 @@ export function AccessReview({
         <Button
           size="sm"
           variant="outline"
+          aria-expanded={expanded}
           onPress={() => setExpanded(!expanded)}
         >
           {intl.formatMessage({
@@ -219,19 +221,34 @@ export function AccessReview({
                 .filter(Boolean)
                 .join(" / ")}
             </div>
-            <div className="text-sm text-muted">
-              {[
-                row.source,
-                row.priorRole,
-                row.retainedPrimary,
-                row.registrationUid,
-                row.namespaceUid,
-                row.serverUid,
-                row.disposition,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </div>
+            <p className="text-sm text-muted">{intl.formatMessage({
+              id: "web.access.review_assignment_source",
+              defaultMessage: "{source, select, collaborator {Former server collaborator} supplemental {Former scope assignment} inventory {Workload inventory} returning_observation {Returning inventory observation} other {{original}}}",
+              description: "Origin of a removed assignment in the upgrade review queue",
+            }, { source: row.source.replaceAll("-", "_"), original: row.source })}</p>
+            {row.priorRole && <p className="text-sm">{intl.formatMessage({
+              id: "web.access.review_former_role", defaultMessage: "Former role: {role}", description: "Role previously granted by the removed assignment",
+            }, { role: panelRoleLabel(intl, row.priorRole) })}</p>}
+            {row.retainedPrimary && <p className="text-sm">{intl.formatMessage({
+              id: "web.access.review_retained_role", defaultMessage: "Retained primary role: {role}", description: "Account-level role that survived the access upgrade",
+            }, { role: panelRoleLabel(intl, row.retainedPrimary) })}</p>}
+            {(row.registrationUid || row.namespaceUid || row.serverUid || row.disposition) && (
+              <details className="text-xs text-muted">
+                <summary className="cursor-pointer">{intl.formatMessage({
+                  id: "web.access.review_identity_details", defaultMessage: "Identity details", description: "Expand immutable cluster, namespace and server IDs recorded during the upgrade",
+                })}</summary>
+                <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {[
+                    { label: intl.formatMessage({ id: "web.access.review_registration_uid", defaultMessage: "Cluster registration UID", description: "Immutable cluster registration in an upgrade review item" }), value: row.registrationUid },
+                    { label: intl.formatMessage({ id: "web.access.review_namespace_uid", defaultMessage: "Namespace UID", description: "Immutable namespace in an upgrade review item" }), value: row.namespaceUid },
+                    { label: intl.formatMessage({ id: "web.access.review_server_uid", defaultMessage: "Server UID", description: "Immutable server in an upgrade review item" }), value: row.serverUid },
+                    { label: intl.formatMessage({id:"web.access.review_disposition", defaultMessage:"Recorded outcome", description:"Historical disposition of the removed assignment"}), value: row.disposition },
+                  ].filter(field => field.value).map(field => <div key={field.label}>
+                    <dt>{field.label}</dt><dd className="break-all font-mono">{field.value}</dd>
+                  </div>)}
+                </dl>
+              </details>
+            )}
             {row.unverified && <p><IdentityStatus value={row.unverified} /></p>}
             {row.source === "inventory" && <ReturningInventory row={row} />}
             {row.unknown && (
@@ -247,7 +264,7 @@ export function AccessReview({
             {row.futureServers && <p>{intl.formatMessage(m.future)}</p>}
             {!!row.missingViews?.length && (
               <p>
-                {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),detail:row.missingViews.join(", ")})}
+                {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),detail:intl.formatList(row.missingViews)})}
               </p>
             )}
             {row.retainsOwner && (

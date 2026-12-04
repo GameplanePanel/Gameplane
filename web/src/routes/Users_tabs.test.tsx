@@ -91,6 +91,7 @@ describe("UsersPage tabs", () => {
     renderPage();
     await screen.findByText("root");
     await userEvent.click(screen.getByRole("tab", { name: /Service accounts/i }));
+    expect(screen.queryByRole("textbox", { name: "Search users" })).not.toBeInTheDocument();
     expect(
       await screen.findByText(/Service accounts.*tracked for v1\.1/i),
     ).toBeInTheDocument();

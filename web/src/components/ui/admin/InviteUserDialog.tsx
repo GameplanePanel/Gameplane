@@ -12,14 +12,11 @@ import {
   Input,
   Label,
   Description,
-  Select,
-  ListBox,
-  ListBoxItem,
 } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
 
 const MIN_PASSWORD_LEN = 12;
-export const ASSIGNED_SERVERS_ONLY = "@assigned-servers-only";
 
 export interface InviteUserDialogProps {
   open: boolean;
@@ -207,25 +204,15 @@ export function InviteUserDialog({
 
             {hasRoles && (
               <div>
-                <Select className="flex flex-col gap-1.5" value={role || null} onChange={(v) => setRole(String(v ?? ""))} isDisabled={isLoading} placeholder={intl.formatMessage({ id: "web.access.choose_access", defaultMessage: "Choose access", description: "Placeholder before selecting a person's access" })}>
-                  <Label htmlFor="invite-role" className="text-xs">{intl.formatMessage({ id: "web.access.panel_access", defaultMessage: "Panel access", description: "Access supplied by a person's primary panel role" })}</Label>
-                  <Select.Trigger
-                    id="invite-role"
-                    className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80"
-                  >
-                    <Select.Value className="text-[var(--field-placeholder)]" />
-                    <Select.Indicator className="ml-auto h-4 w-4" />
-                  </Select.Trigger>
-                  <Select.Popover className="rounded border border-border">
-                    <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.access.panel_access", defaultMessage: "Panel access", description: "Access supplied by a person's primary panel role" })}>
-                      {roles?.map((r) => (
-                        <ListBoxItem key={r} id={r}>
-                          {r === ASSIGNED_SERVERS_ONLY ? intl.formatMessage({ id: "web.access.assigned_servers_only", defaultMessage: "Assigned servers only", description: "Explicit choice giving an account zero panel permissions" }) : r}
-                        </ListBoxItem>
-                      ))}
-                    </ListBox>
-                  </Select.Popover>
-                </Select>
+                <PanelRoleSelect
+                  id="invite-role"
+                  label={intl.formatMessage({ id: "web.access.panel_access", defaultMessage: "Panel access", description: "Access supplied by a person's primary panel role" })}
+                  roles={roles ?? []}
+                  value={role}
+                  onChange={setRole}
+                  disabled={isLoading}
+                  placeholder={intl.formatMessage({ id: "web.access.choose_access", defaultMessage: "Choose access", description: "Placeholder before selecting a person's access" })}
+                />
               </div>
             )}
 

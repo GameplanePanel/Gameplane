@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { can, useMe, canTransferPanelRole } from "@/lib/auth";
 import type { Role } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
 import { accessMessages as m } from "./accessMessages";
 
 export type AccountIdentity = { id: number; username: string; editable?: boolean };
@@ -215,6 +216,9 @@ function ProfileControls({
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
+  const roleChoices = (roles.data ?? [])
+    .filter(r => r.name === profile.primaryRole || canTransferPanelRole(me, r))
+    .map(r => r.name);
   return (
     <div className="space-y-2">
       {edits && (
@@ -265,19 +269,23 @@ function ProfileControls({
         </form>
       )}
       {assigns && (
-        <label className="flex items-center gap-2">
-          {intl.formatMessage(m.panel)}
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {roles.data?.filter(r => r.name===profile.primaryRole || canTransferPanelRole(me,r)).map((r) => <option key={r.name}>{r.name}</option>)}
-          </select>
+        <div className="flex flex-wrap items-end gap-2">
+          <PanelRoleSelect
+            id={`account-support-role-${profile.id}`}
+            label={intl.formatMessage(m.panel)}
+            roles={roleChoices}
+            value={role}
+            onChange={setRole}
+            disabled={roles.isPending || roles.isError || mutation.isPending}
+          />
           <Button
             size="sm"
-            isDisabled={mutation.isPending || role === profile.primaryRole}
+            isDisabled={mutation.isPending || roles.isError || role === profile.primaryRole || !roleChoices.includes(role)}
             onPress={() => mutation.mutate({ fields: { role } })}
           >
             {intl.formatMessage(m.confirm)}
           </Button>
-        </label>
+        </div>
       )}
       {can(me, profile.suspended ? "users:enable" : "users:disable") && (
         <Button

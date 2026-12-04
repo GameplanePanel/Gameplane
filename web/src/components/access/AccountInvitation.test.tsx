@@ -42,9 +42,10 @@ it("requires explicit grants on each immutable server and confirms only the fres
   await user.click(screen.getByRole("button",{name:"Add server access"}));
   const picker = within(screen.getByRole("group",{name:"Server access"}));
   const add = async (t:typeof target) => {
-    await user.selectOptions(picker.getByRole("combobox"), await picker.findByRole("option",{name:label(t)}));
+    await user.click(document.getElementById("invite-server")!);
+    await user.click(await screen.findByRole("option",{name:label(t)}));
     await user.click(picker.getByRole("button",{name:"Add"}));
-    return within(picker.getByRole("group",{name:label(t)+" / "+t.uid}));
+    return within(picker.getByRole("group",{name:label(t)}));
   };
   const removed = await add(stale);
   await removed.findByRole("alert");
@@ -55,9 +56,16 @@ it("requires explicit grants on each immutable server and confirms only the fres
   await user.click(first.getByRole("checkbox",{name:"Match reader"}));
   const second = await add(next);
   await user.click(await second.findByRole("radio",{name:"Custom permissions"}));
-  await user.click(second.getByRole("checkbox",{name:"server.view"}));
+  await user.click(second.getByRole("checkbox",{name:"View server"}));
   await user.click(screen.getByRole("button",{name:"Preview impact"}));
-  await screen.findByRole("heading",{name:label(target)+" / "+target.uid});
+  const review = within(await screen.findByRole("dialog", { name: "Preview impact" }));
+  for (const selected of [target, next]) {
+    const group = within(review.getByRole("group", { name: label(selected) }));
+    expect(group.getByRole("heading", { name: selected.name })).toBeInTheDocument();
+    expect(group.getByText(selected.uid).closest("details")).not.toHaveAttribute("open");
+  }
+  expect(screen.getByText(/alex.*Assigned servers only/)).toBeInTheDocument();
+  expect(screen.queryByText(/@assigned-servers-only/)).not.toBeInTheDocument();
   const body = {account:{username:"alex",role},targets:[{...target,roleIds:["reader"],grants:[]},{...next,roleIds:[],grants:[{action:"server.view"}]}]};
   expect(preview).toHaveBeenCalledWith(body);
   await user.click(screen.getByRole("button",{name:"Confirm change"}));

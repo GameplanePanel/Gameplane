@@ -57,7 +57,7 @@ const rolePath = (id: string) => "/access/roles/" + encodeURIComponent(id);
 async function openMembers(page: Page, name: string, uid: string) {
   await page.goto(detail(name, uid) + "&access=members");
   await expect(
-    page.getByRole("heading", { name: "Direct memberships" }),
+    page.getByRole("region", { name: "Direct memberships" }),
   ).toBeVisible();
 }
 async function openLibrary(page: Page) {
@@ -242,12 +242,12 @@ test.describe("per-server access on a live panel", () => {
         exact: true,
       });
       const choose = async (t: typeof x) => {
-        await picker.getByRole("combobox").selectOption({
-          label: [t.cluster, t.namespace, t.name].join(" / "),
-        });
+        const label = [t.cluster, t.namespace, t.name].join(" / ");
+        await picker.locator("#invite-server").click();
+        await page.getByRole("option", { name: label, exact: true }).click();
         await picker.getByRole("button", { name: "Add", exact: true }).click();
         return picker.getByRole("group", {
-          name: [t.cluster, t.namespace, t.name, t.uid].join(" / "),
+          name: label,
           exact: true,
         });
       };
@@ -255,27 +255,34 @@ test.describe("per-server access on a live panel", () => {
       await expect(
         page.getByRole("button", { name: "Preview impact", exact: true }),
       ).toBeDisabled();
-      await first.getByRole("radio", { name: "Custom permissions" }).check();
-      for (const key of [
-        "server.view",
-        "members.view",
-        "members.invite",
-        "logs.live",
+      await first.getByText("Custom permissions", { exact: true }).click();
+      for (const label of [
+        "View server",
+        "View server members",
+        "Invite server members",
+        "Read live logs",
       ]) {
-        await first.getByRole("checkbox", { name: key, exact: true }).check();
+        await first.getByText(label, { exact: true }).click();
+        await expect(first.getByRole("checkbox", { name: label, exact: true })).toBeChecked();
       }
       const second = await choose(y);
-      await second.getByRole("radio", { name: "Named roles" }).check();
-      await second.getByRole("checkbox", { name: id, exact: true }).check();
+      await second.getByText("Named roles", { exact: true }).click();
+      await second.getByText(id, { exact: true }).click();
       await page
         .getByRole("button", { name: "Preview impact", exact: true })
         .click();
-      await expect(
-        page.getByRole("heading", { name: new RegExp(x.uid) }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("heading", { name: new RegExp(y.uid) }),
-      ).toBeVisible();
+      const review = page.getByRole("dialog").filter({
+        has: page.getByRole("heading", { name: "Preview impact" }),
+      });
+      for (const target of [x, y]) {
+        const item = review.getByRole("group", {
+          name: [target.cluster, target.namespace, target.name].join(" / "),
+          exact: true,
+        });
+        await expect(item.getByRole("heading", { name: target.name, exact: true })).toBeVisible();
+        await item.getByText("Server identity", { exact: true }).click();
+        await expect(item.getByText(target.uid, { exact: true })).toBeVisible();
+      }
       const createdResponse = page.waitForResponse(
         (r) =>
           new URL(r.url()).pathname === "/users/invitations" &&
@@ -315,8 +322,8 @@ test.describe("per-server access on a live panel", () => {
       await expect(
         alex.getByRole("button", { name: "Preview impact" }),
       ).toBeDisabled();
-      await alex.getByLabel("Custom permissions").check();
-      await alex.getByRole("checkbox", { name: /^server\.view\b/ }).check();
+      await alex.getByText("Custom permissions", { exact: true }).click();
+      await alex.getByText("View server", { exact: true }).click();
       await alex.getByRole("button", { name: "Preview impact" }).click();
       await expect(
         alex.getByRole("button", { name: "Confirm change" }),
@@ -360,9 +367,7 @@ test.describe("per-server access on a live panel", () => {
         .filter({ has: page.getByRole("heading", { name: id, exact: true }) })
         .getByRole("button", { name: "Edit", exact: true })
         .click();
-      await page
-        .getByRole("checkbox", { name: "events.view", exact: true })
-        .check();
+      await page.getByText("View server events", { exact: true }).click();
       await page.getByRole("button", { name: "Preview impact" }).click();
       await expect(
         page.getByRole("heading", { name: "Before", exact: true }),
@@ -402,8 +407,9 @@ test.describe("per-server access on a live panel", () => {
       scopeCreated = true;
       await page.goto("/clusters/local?tab=access&ns=" + namespace);
       await page.getByRole("button", { name: "Assign role" }).click();
-      await page.getByLabel("Account ID").fill(String(createdID));
-      await page.getByLabel("Role name").selectOption(scopeRole);
+      await page.getByLabel("Exact username").fill(who);
+      await page.getByRole("button", { name: /Role name/ }).click();
+      await page.getByRole("option", { name: scopeRole, exact: true }).click();
       await page.getByRole("button", { name: "Preview impact" }).click();
       await expect(
         page.getByRole("heading", { name: "After", exact: true }),
@@ -798,9 +804,10 @@ test.describe("per-server access on a live panel", () => {
           has: page.getByRole("button", { name: "Edit", exact: true }),
         });
       await card.getByRole("button", { name: "Edit", exact: true }).click();
-      await page
-        .getByRole("checkbox", { name: new RegExp("Match referee " + tag) })
-        .uncheck();
+      const referee = page.getByRole("checkbox", { name: new RegExp("Match referee " + tag) });
+      await expect(referee).toBeChecked();
+      await referee.press("Space");
+      await expect(referee).not.toBeChecked();
       await page.getByRole("button", { name: "Preview impact" }).click();
       await expect(
         page.getByText(new RegExp(existing.name)).first(),

@@ -1,14 +1,47 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
+import { defineMessages, type MessageDescriptor } from "react-intl";
+import { ClusterField } from "@/components/clusters/ClusterSection";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { LoadingCard } from "@/components/ui/LoadingCard";
 import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import type { Grant, Selector } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
+import { actionLabel, grantLabel } from "./actionLabels";
 import { DecisionChanges, type Change } from "./ServerMembers";
 import { EditorFooter } from "./ScopeAccess";
 
+const operations = defineMessages({
+  approve: { id: "web.access.proposal_approve", defaultMessage: "Approve proposal", description: "Preview approving the template's declared permissions and roles" },
+  reject: { id: "web.access.proposal_reject", defaultMessage: "Reject proposal", description: "Record a decision to reject this template proposal" },
+  withdraw: { id: "web.access.proposal_withdraw", defaultMessage: "Withdraw published access", description: "Preview withdrawing publication of this template's access policy" },
+  reapprove: { id: "web.access.proposal_reapprove", defaultMessage: "Reapprove permission", description: "Review the current definition of a previously published permission" },
+  "publish-permission": { id: "web.access.proposal_publish_permission", defaultMessage: "Publish permission", description: "Preview publication of a single template permission" },
+  "publish-role": { id: "web.access.proposal_publish_role", defaultMessage: "Publish role", description: "Preview publication of a template-defined server role" },
+  "activate-recommendation": { id: "web.access.review_recommendation", defaultMessage: "Review proposed recommendation", description: "Preview activation of the template's proposed permissions for this base role" },
+  "withdraw-recommendation": { id: "web.access.withdraw_recommendation", defaultMessage: "Withdraw active recommendation", description: "Preview withdrawing the currently activated recommendation for this base role" },
+  "withdraw-declared": { id: "web.access.withdraw_declared", defaultMessage: "Withdraw approved addition", description: "Preview withdrawing only this base role's declared template permissions" },
+});
+
+const policyMessages = defineMessages({
+  permissions: { id: "web.access.published_permissions", defaultMessage: "Published permissions", description: "Template permission definitions currently available for assignments" },
+  roles: { id: "web.access.published_roles", defaultMessage: "Published roles", description: "Assignable roles published by this template" },
+  additions: { id: "web.access.role_additions", defaultMessage: "Base role additions", description: "Template permissions added to a base server role" },
+  recommendations: { id: "web.access.active_recommendations", defaultMessage: "Active recommendations", description: "Recommended permissions explicitly activated for a base role" },
+  details: { id: "web.access.definition_details", defaultMessage: "Technical details", description: "Expand to inspect the exact reviewed policy or permission definition" },
+  revision: { id: "web.access.approval_revision", defaultMessage: "{permission} (approval {revision})", description: "Show the approval generation for a published permission, including when it is reapproved" },
+  decision: { id: "web.access.last_proposal_decision", defaultMessage: "Last decision", description: "Most recent administrator decision about this publication" },
+  transport: { id: "web.access.command_transport", defaultMessage: "Command transport", description: "How a proposed template game action reaches the running game" },
+  check: { id: "web.access.runtime_check", defaultMessage: "Runtime check", description: "Evaluator check applied when this permission is used" },
+  viewField: { id: "web.access.required_field", defaultMessage: "Required visible field", description: "Field the account needs permission to view for this operation" },
+  destructive: { id: "web.access.destructive_game_action", defaultMessage: "The template marks this game action as destructive.", description: "Warning on a proposed game command explicitly marked as destructive" },
+});
+const policyLabels: Record<keyof typeof policyMessages, MessageDescriptor> = policyMessages;
+
 interface Proposal {
-  operation: string;
+  operation: keyof typeof operations;
   id?: string;
   base?: string;
 }
@@ -17,6 +50,7 @@ interface Definition {
   action: string;
   definition: string;
   meaning: Record<string, unknown>;
+  selector?: Selector;
 }
 interface Base {
   baseRole: string;
@@ -30,11 +64,53 @@ interface Candidate {
   baseRoleRecommendations: Base[];
 }
 interface Policy {
-  permissions: Record<string, { definition: string }>;
+  permissions: Record<string, { definition: string; grant: Grant; epoch: number }>;
   declared: Record<string, string[]>;
   activatedRecommendations: Record<string, string[]>;
-  roles: Record<string, unknown>;
+  roles: Record<string, { displayName: string; permissions: string[] }>;
   lastDecision?: string;
+}
+
+function PolicySummary({ policy, title }: { policy: Policy; title: string }) {
+  const intl = useOptionalIntl();
+  const roleGrants = (roles: Record<string, string[]>) => Object.entries(roles ?? {}).map(([role, permissions]) =>
+    intl.formatMessage(m.labelDetail, { label: role, detail: intl.formatList(permissions) }));
+  const groups = [
+    { label: policyLabels.permissions, values: Object.entries(policy.permissions ?? {}).map(([id, permission]) => {
+      const name = intl.formatMessage(policyLabels.revision, { permission: id, revision: permission.epoch });
+      const { action, selectors } = permission.grant;
+      const detail = grantLabel(intl, { action, selectors: selectors?.map(({ field, actionId, path, mode }) => ({ field, actionId, path, mode })) });
+      return intl.formatMessage(m.labelDetail, { label: name, detail });
+    }) },
+    { label: policyLabels.roles, values: Object.values(policy.roles ?? {}).map(role =>
+      intl.formatMessage(m.labelDetail, { label: role.displayName, detail: intl.formatList(role.permissions ?? []) })) },
+    { label: policyLabels.additions, values: roleGrants(policy.declared) },
+    { label: policyLabels.recommendations, values: roleGrants(policy.activatedRecommendations) },
+  ].filter(group => group.values.length);
+  return (
+    <section className="min-w-0 space-y-3 rounded-lg border border-border p-3">
+      <h5 className="font-medium">{title}</h5>
+      {groups.length === 0 && <p className="text-sm text-muted">{intl.formatMessage(m.none)}</p>}
+      <dl className="space-y-2 text-sm">
+        {policy.lastDecision && <div>
+          <dt className="text-xs text-muted">{intl.formatMessage(policyLabels.decision)}</dt>
+          <dd>{Object.hasOwn(operations, policy.lastDecision)
+            ? intl.formatMessage(operations[policy.lastDecision as Proposal["operation"]])
+            : policy.lastDecision}</dd>
+        </div>}
+        {groups.map(({ label, values }) => (
+          <div key={label.id}>
+            <dt className="text-xs text-muted">{intl.formatMessage(label)}</dt>
+            {values.map(value => <dd key={value} className="break-words">{value}</dd>)}
+          </div>
+        ))}
+      </dl>
+      <details className="text-xs text-muted">
+        <summary className="cursor-pointer">{intl.formatMessage(policyLabels.details)}</summary>
+        <pre className="mt-2 max-h-56 overflow-auto">{JSON.stringify(policy, null, 2)}</pre>
+      </details>
+    </section>
+  );
 }
 interface Impact {
   installations?: { cluster: string; template: string; uid: string }[];
@@ -78,6 +154,7 @@ export function TemplateReview() {
       </h3>
       <form
         className="grid gap-2 sm:grid-cols-2"
+        onChange={() => setLocation(undefined)}
         onSubmit={(e) => {
           e.preventDefault();
           const q = new URLSearchParams({ cluster });
@@ -95,42 +172,38 @@ export function TemplateReview() {
           });
         }}
       >
-        <label>
-          {intl.formatMessage({
+        <ClusterField label={intl.formatMessage({
             id: "web.access.cluster",
             defaultMessage: "Cluster",
             description: "Verified workload registration",
-          })}
+          })}>
           <Input
             value={cluster}
             required
             onChange={(e) => setCluster(e.target.value)}
           />
-        </label>
-        <label>
-          {intl.formatMessage(m.template)}
+        </ClusterField>
+        <ClusterField label={intl.formatMessage(m.template)}>
           <Input
             value={name}
             required
             onChange={(e) => setName(e.target.value)}
           />
-        </label>
-        <label>
-          {intl.formatMessage(m.namespace)}
+        </ClusterField>
+        <ClusterField label={intl.formatMessage(m.namespace)}>
           <Input
             value={ns}
             required={!!server}
             onChange={(e) => setNS(e.target.value)}
           />
-        </label>
-        <label>
-          {intl.formatMessage({
+        </ClusterField>
+        <ClusterField label={intl.formatMessage({
             id: "web.access.running_server",
             defaultMessage: "Running server (optional)",
             description: "Select the server’s effective template revision",
-          })}
+          })}>
           <Input value={server} onChange={(e) => setServer(e.target.value)} />
-        </label>
+        </ClusterField>
         <Button
           size="sm"
           type="submit"
@@ -184,8 +257,8 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
     setSelected(p);
     preview.mutate(p);
   };
-  if (data.error) return <p role="alert">{data.error.message}</p>;
-  if (!data.data) return <p>{intl.formatMessage(m.loading)}</p>;
+  if (data.error) return <ErrorCard message={data.error.message} onRetry={() => void data.refetch()} />;
+  if (!data.data) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   const { candidate: c, policy: p } = data.data;
   return (
     <section className="space-y-3">
@@ -193,21 +266,16 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
       <p className="break-all font-mono text-xs">{c.identity}</p>
       {selected ? (
         <>
-          <p className="font-mono">
-            {[selected.operation, selected.id, selected.base]
+          <p className="font-medium">
+            {[intl.formatMessage(operations[selected.operation]), selected.id, selected.base]
               .filter(Boolean)
               .join(" / ")}
           </p>
           {preview.data && (
             <>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 {(["before", "after"] as const).map((k) => (
-                  <div key={k}>
-                    <h5>{intl.formatMessage(m[k])}</h5>
-                    <pre className="max-h-56 overflow-auto text-xs">
-                      {JSON.stringify(preview.data[k], null, 2)}
-                    </pre>
-                  </div>
+                  <PolicySummary key={k} title={intl.formatMessage(m[k])} policy={preview.data[k]} />
                 ))}
               </div>
               {preview.data.installations && (
@@ -311,19 +379,34 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
                 variant="outline"
                 onPress={() => choose({ operation: op })}
               >
-                {op}
+                {intl.formatMessage(operations[op])}
               </Button>
             ))}
           </div>
           {c.permissions?.map((a) => (
             <details key={a.id} className="border-t border-border py-2">
               <summary>
-                {[a.id,a.action].join(" · ")}
+                {intl.formatMessage(m.labelDetail, { label: a.id, detail: actionLabel(intl, a.action) })}
               </summary>
-              <pre className="overflow-auto text-xs">
-                {JSON.stringify(a.meaning, null, 2)}
-              </pre>
-              <p className="break-all font-mono text-xs">{a.definition}</p>
+              <dl className="my-2 grid gap-2 text-sm sm:grid-cols-2">
+                {[
+                  { label: m.command, value: a.selector?.actionId }, { label: m.field, value: a.selector?.field },
+                  { label: m.path, value: a.selector?.path }, { label: m.pathMode, value: a.selector?.mode },
+                  { label: policyLabels.transport, value: a.meaning?.transport },
+                  { label: policyLabels.check, value: a.meaning?.check },
+                  { label: policyLabels.viewField, value: a.meaning?.viewField },
+                  { label: m.prerequisites, value: Array.isArray(a.meaning?.requires)
+                    ? intl.formatList(a.meaning.requires.filter((id): id is string => typeof id === "string").map(id => actionLabel(intl, id))) : undefined },
+                ].map(({ label, value }) => typeof value === "string" && value.length > 0 && (
+                  <div key={label.id}><dt className="text-xs text-muted">{intl.formatMessage(label)}</dt><dd className="break-words">{value}</dd></div>
+                ))}
+              </dl>
+              {a.meaning?.danger === true && <p className="mb-2 text-sm text-warning">{intl.formatMessage(policyLabels.destructive)}</p>}
+              <details className="mb-2 text-xs text-muted">
+                <summary className="cursor-pointer">{intl.formatMessage(policyLabels.details)}</summary>
+                <pre className="mt-2 max-h-56 overflow-auto">{JSON.stringify(a.meaning, null, 2)}</pre>
+                <p className="break-all font-mono">{a.definition}</p>
+              </details>
               <Button
                 size="sm"
                 variant="outline"
@@ -336,7 +419,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
                   })
                 }
               >
-                {intl.formatMessage(m.preview)}
+                {intl.formatMessage(operations[p.permissions?.[a.id] ? "reapprove" : "publish-permission"])}
               </Button>
             </details>
           ))}
@@ -348,7 +431,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
                 variant="outline"
                 onPress={() => choose({ operation: "publish-role", id: r.id })}
               >
-                {intl.formatMessage(m.preview)}
+                {intl.formatMessage(operations["publish-role"])}
               </Button>
             </div>
           ))}
@@ -361,11 +444,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
             <div key={base}>
               {intl.formatMessage(m.labelDetail, {label:<strong>{base}</strong>,detail:permissions.join(", ")})}
               <Button size="sm" variant="outline" onPress={() => choose({ operation: "withdraw-declared", base })}>
-                {intl.formatMessage({
-                  id: "web.access.withdraw_declared",
-                  defaultMessage: "Withdraw approved addition",
-                  description: "Preview withdrawing only this base role's declared template permissions",
-                })}
+                {intl.formatMessage(operations["withdraw-declared"])}
               </Button>
             </div>
           ))}
@@ -373,11 +452,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
             <div key={base}>
               {intl.formatMessage(m.labelDetail, {label:<strong>{base}</strong>,detail:permissions.join(", ")})}
               <Button size="sm" variant="outline" onPress={() => choose({ operation: "withdraw-recommendation", base })}>
-                {intl.formatMessage({
-                  id: "web.access.withdraw_recommendation",
-                  defaultMessage: "Withdraw active recommendation",
-                  description: "Preview withdrawing the currently activated recommendation for this base role",
-                })}
+                {intl.formatMessage(operations["withdraw-recommendation"])}
               </Button>
             </div>
           ))}
@@ -397,11 +472,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
                   })
                 }
               >
-                {intl.formatMessage({
-                  id: "web.access.review_recommendation",
-                  defaultMessage: "Review proposed recommendation",
-                  description: "Preview activation of the template's proposed permissions for this base role",
-                })}
+                {intl.formatMessage(operations["activate-recommendation"])}
               </Button>
             </div>
           ))}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Input } from "@heroui/react";
+import { Button, Card, Chip, Input } from "@heroui/react";
+import { ClusterSection } from "@/components/clusters/ClusterSection";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import {
   serverRoles,
@@ -39,6 +40,22 @@ export function ServerRoleLibrary() {
         onDone={() => setSelected(undefined)}
       />
     );
+  const groups = [
+    {
+      title: intl.formatMessage({
+        id: "web.access.permanent_server_roles", defaultMessage: "Permanent server roles",
+        description: "Role library section for permanent built-in server roles",
+      }),
+      roles: query.data.roles.filter((role) => permanentRoles.has(role.id)),
+    },
+    {
+      title: intl.formatMessage({
+        id: "web.access.created_server_roles", defaultMessage: "Panel-created and GameTemplate roles",
+        description: "Role library section for custom roles and roles published by templates",
+      }),
+      roles: query.data.roles.filter((role) => !permanentRoles.has(role.id)),
+    },
+  ];
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -52,64 +69,67 @@ export function ServerRoleLibrary() {
           {intl.formatMessage(m.newRole)}
         </Button>
       </div>
-      <Card className="divide-y divide-border px-4">
-        {query.data.roles.map((role) => (
-          <article className="py-3" key={role.id}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-medium">{role.name}</h3>
-                <span className="font-mono text-xs text-muted">
-                  {[
-                    role.id,
-                    role.templateIdentity,
-                    role.retired && intl.formatMessage(m.retired),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </div>
-              {!role.templateIdentity && (
-                <div className="flex gap-2">
-                  {!role.retired && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onPress={() => setSelected({ role, operation: "edit" })}
-                    >
-                      {intl.formatMessage(m.edit)}
-                    </Button>
-                  )}
-                  {!permanentRoles.has(role.id) && !role.retired && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onPress={() => setSelected({ role, operation: "retire" })}
-                    >
-                      {intl.formatMessage(m.retire)}
-                    </Button>
-                  )}
-                  {!permanentRoles.has(role.id) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onPress={() => setSelected({ role, operation: "delete" })}
-                    >
-                      {intl.formatMessage(m.delete)}
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
-            <details className="mt-2 text-sm">
-              <summary>
-                {intl.formatMessage(m.actionsCount, {count:role.grants?.length ?? 0})}
-              </summary>
-              <GrantList grants={role.grants} />
-            </details>
-          </article>
-        ))}
-      </Card>
+      {groups.filter((group) => group.roles.length > 0).map((group) => (
+        <ClusterSection key={group.title} title={group.title} contentClassName="space-y-0 divide-y divide-border">
+          {group.roles.map((role) => (
+            <RoleRow key={role.id} role={role} onSelect={(operation) => setSelected({role, operation})} />
+          ))}
+        </ClusterSection>
+      ))}
+      {query.data.roles.length === 0 && (
+        <p className="text-sm text-muted">{intl.formatMessage({
+          id: "web.access.no_server_roles", defaultMessage: "No server roles",
+          description: "Empty state when the server role library contains no roles",
+        })}</p>
+      )}
     </section>
+  );
+}
+
+function RoleRow({role, onSelect}: {role: ServerRole; onSelect: (operation: RoleOperation) => void}) {
+  const intl = useOptionalIntl();
+  const permanent = permanentRoles.has(role.id);
+  return (
+    <article className="space-y-2 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-medium">{role.name}</h3>
+          {!permanent && (
+            <Chip size="sm" variant="soft">{role.templateIdentity ? intl.formatMessage({
+              id: "web.access.template_role_source", defaultMessage: "Template role",
+              description: "Library badge for a read-only role supplied by a GameTemplate",
+            }) : intl.formatMessage({
+              id: "web.access.panel_created_role", defaultMessage: "Panel-created",
+              description: "Library badge for a server role created by a panel administrator",
+            })}</Chip>
+          )}
+          {role.retired && <Chip size="sm" variant="soft">{intl.formatMessage(m.retired)}</Chip>}
+        </div>
+        {!role.templateIdentity && (
+          <div className="flex flex-wrap gap-2">
+            {!role.retired && (
+              <Button size="sm" variant="outline" onPress={() => onSelect("edit")}>{intl.formatMessage(m.edit)}</Button>
+            )}
+            {!permanent && !role.retired && (
+              <Button size="sm" variant="ghost" onPress={() => onSelect("retire")}>{intl.formatMessage(m.retire)}</Button>
+            )}
+            {!permanent && (
+              <Button size="sm" variant="ghost" onPress={() => onSelect("delete")}>{intl.formatMessage(m.delete)}</Button>
+            )}
+          </div>
+        )}
+      </div>
+      <details className="space-y-2 text-sm">
+        <summary className="cursor-pointer">{intl.formatMessage(m.actionsCount, {count: role.grants?.length ?? 0})}</summary>
+        <GrantList grants={role.grants} />
+        <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs text-muted">
+          <dt>{intl.formatMessage(m.roleId)}</dt><dd className="break-all font-mono">{role.id}</dd>
+          {role.templateIdentity && <>
+            <dt>{intl.formatMessage(m.template)}</dt><dd className="break-all font-mono">{role.templateIdentity}</dd>
+          </>}
+        </dl>
+      </details>
+    </article>
   );
 }
 
@@ -176,7 +196,7 @@ function RoleForm({
               onChange={(e) => setName(e.target.value)}
             />
           </label>
-          <GrantEditor grants={grants} actions={actions} templateGrants={templateGrants} onChange={setGrants} />
+          <GrantEditor grants={grants} actions={actions} templateGrants={templateGrants} onChange={setGrants} disabled={preview.isPending} />
         </fieldset>
       )}
       {current && (

@@ -1,7 +1,8 @@
-import { type Selector, describeGrant } from "@/lib/serverAccess";
+import type { Selector } from "@/lib/serverAccess";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { GrantEffects } from "./GrantEffects";
+import { actionLabel, decisionStatus, grantLabel } from "./actionLabels";
 
 export interface Decision {
   request: { action: string; selector?: Selector };
@@ -25,7 +26,7 @@ function DecisionEvidence({decision}: {decision: Decision}) {
       </p>
     )}
     {!!decision.missing?.length && <p className="text-xs">
-      {intl.formatMessage(m.labelDetail, {label: intl.formatMessage(m.prerequisites), detail: decision.missing.join(", ")})}
+      {intl.formatMessage(m.labelDetail, {label: intl.formatMessage(m.prerequisites), detail: intl.formatList(decision.missing.map(id => actionLabel(intl, id)))})}
     </p>}
     {!!decision.blocks?.length && <p className="text-xs">
       {intl.formatMessage(m.blockIds, {ids: decision.blocks.map(b => b.id).filter(Boolean).join(", ")})}
@@ -34,7 +35,7 @@ function DecisionEvidence({decision}: {decision: Decision}) {
       <summary>{intl.formatMessage(m.prerequisites)}</summary>
       <ul className="ml-3 space-y-1">
         {decision.needed.map((d, i) => <li key={i}>
-          {intl.formatMessage(m.labelDetail, {label: describeGrant({action: d.request.action, selectors: d.request.selector ? [d.request.selector] : []}), detail: d.status})}
+          {intl.formatMessage(m.labelDetail, {label: grantLabel(intl, {action: d.request.action, selectors: d.request.selector ? [d.request.selector] : []}), detail: decisionStatus(intl, d.status)})}
           <DecisionEvidence decision={d} />
         </li>)}
       </ul>
@@ -49,15 +50,15 @@ export function DecisionChanges({ changes }: { changes: Change[] }) {
       <GrantEffects actions={changes.filter(c => c.before.status === "permitted" || c.after.status === "permitted").map(c => c.after.request.action)} />
       {changes.map(({ before, after }, i) => (
         <div key={i} className="border-t border-border py-2">
-          <strong className="break-words font-mono text-xs">
-            {describeGrant({
+          <strong className="break-words text-sm">
+            {grantLabel(intl, {
               action: after.request.action,
               selectors: after.request.selector
                 ? [after.request.selector]
                 : undefined,
             })}
           </strong>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             {(
               [
                 ["before", before],
@@ -66,7 +67,7 @@ export function DecisionChanges({ changes }: { changes: Change[] }) {
             ).map(([key, d]) => (
               <div key={key} className="text-sm">
                 <p>
-                  {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m[key]),detail:d.status})}
+                  {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m[key]),detail:decisionStatus(intl, d.status)})}
                 </p>
                 <DecisionEvidence decision={d} />
               </div>

@@ -10,13 +10,16 @@ import {
 } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
 import { GrantEffects } from "./GrantEffects";
+import { actionLabel, grantLabel } from "./actionLabels";
+import { AccessSelect } from "./AccessSelect";
+import { AccessCheckbox } from "./AccessCheckbox";
 
 export function GrantList({ grants }: { grants?: Grant[] | null }) {
   const intl = useOptionalIntl();
   return grants?.length ? (
     <>
-      <ul className="space-y-1 break-words font-mono text-xs">
-        {grants.map((g) => <li key={grantKey(g)}>{describeGrant(g)}</li>)}
+      <ul className="space-y-1 break-words text-sm">
+        {grants.map((g) => <li key={grantKey(g)}>{grantLabel(intl, g)}</li>)}
       </ul>
       <GrantEffects actions={grants.map(g => g.action)} />
     </>
@@ -29,15 +32,19 @@ export function GrantEditor({
   actions,
   grants,
   templateGrants,
+  disabled,
   onChange,
 }: {
   actions: ServerAction[];
   grants: Grant[];
   templateGrants?: Grant[];
+  disabled?: boolean;
   onChange: (grants: Grant[]) => void;
 }) {
   const intl = useOptionalIntl();
   const [search, setSearch] = useState("");
+  const query = search.trim().toLocaleLowerCase(intl.locale);
+  const matches = (text: string) => text.toLocaleLowerCase(intl.locale).includes(query);
   function update(item: Grant) {
     onChange(grants.map((g) => (grantKey(g) === grantKey(item) ? item : g)));
   }
@@ -47,7 +54,7 @@ export function GrantEditor({
     if (selected.templatePermission) qualified.set(grantKey(selected), selected);
   }
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="space-y-2" disabled={disabled}>
       <legend className="font-medium">{intl.formatMessage(m.actions)}</legend>
       <GrantEffects actions={grants.map(g => g.action)} />
       <Input
@@ -59,7 +66,7 @@ export function GrantEditor({
       <div className="max-h-96 overflow-auto rounded-xl border border-border p-3">
         {actions
           .filter((a) =>
-            a.id.toLowerCase().includes(search.trim().toLowerCase()),
+            matches(a.id) || matches(actionLabel(intl, a.id)),
           )
           .map((a) => {
             const current = grants.find((g) => !g.templatePermission && g.action === a.id);
@@ -78,23 +85,20 @@ export function GrantEditor({
                 key={a.id}
                 className="border-b border-border py-2 last:border-b-0"
               >
-                <label className="flex items-center gap-2 font-mono text-sm">
-                  <input
-                    type="checkbox"
-                    checked={!!current}
-                    onChange={(e) =>
+                <AccessCheckbox selected={!!current} disabled={disabled}
+                    onChange={(checked) =>
                       onChange(
-                        e.target.checked
+                        checked
                           ? [...grants, { action: a.id }]
                           : grants.filter((g) => g !== current),
                       )
                     }
-                  />
-                  {a.id}
-                </label>
+                  >
+                  {actionLabel(intl, a.id)}
+                </AccessCheckbox>
                 {current && !!a.required?.length && (
                   <p className="ml-5 text-xs text-muted">
-                    {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),detail:a.required.join(", ")})}
+                    {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.prerequisites),detail:intl.formatList(a.required.map(id => actionLabel(intl, id)))})}
                   </p>
                 )}
                 {current && a.selectorKind && (
@@ -125,23 +129,11 @@ export function GrantEditor({
                             />
                           </label>
                           {key === "path" && (
-                            <label className="text-xs">
-                              {intl.formatMessage(m.pathMode)}
-                              <select
-                                className="block w-full rounded border border-border bg-surface p-2"
-                                value={s.mode ?? "exact"}
-                                onChange={(e) =>
-                                  changeSelector(i, { mode: e.target.value })
-                                }
-                              >
-                                <option value="exact">
-                                  {intl.formatMessage(m.exact)}
-                                </option>
-                                <option value="subtree">
-                                  {intl.formatMessage(m.subtree)}
-                                </option>
-                              </select>
-                            </label>
+                            <AccessSelect label={intl.formatMessage(m.pathMode)} disabled={disabled}
+                              value={s.mode ?? "exact"} onChange={(mode) => changeSelector(i, {mode})}
+                              options={["exact", "subtree"].map((id) => ({
+                                id, name: intl.formatMessage(id === "exact" ? m.exact : m.subtree),
+                              }))} />
                           )}
                           <label className="text-xs">
                             {intl.formatMessage(m.template)}
@@ -207,17 +199,16 @@ export function GrantEditor({
         {templateGrants && qualified.size > 0 && (
           <fieldset className="mt-3 space-y-2">
             <legend className="font-medium">{intl.formatMessage(m.templatePermissions)}</legend>
-            {[...qualified].filter(([, g]) => describeGrant(g).toLowerCase().includes(search.trim().toLowerCase())).map(([key, g]) => {
+            {[...qualified].filter(([, g]) => matches(describeGrant(g)) || matches(grantLabel(intl, g))).map(([key, g]) => {
               const ref = g.templatePermission!;
               const selected = grants.some(item => grantKey(item) === key);
               return (
-                <label key={key} className="flex items-start gap-2 break-words font-mono text-sm">
-                  <input type="checkbox" checked={selected} onChange={e => {
+                <AccessCheckbox key={key} selected={selected} disabled={disabled} onChange={checked => {
                     const others = grants.filter(item => item.templatePermission?.template !== ref.template || item.templatePermission.id !== ref.id);
-                    onChange(e.target.checked ? [...others, g] : others);
-                  }} />
-                  <span>{describeGrant(g)}{!published.has(key) && <small className="block text-muted">{intl.formatMessage(m.permissionWithdrawn)}</small>}</span>
-                </label>
+                    onChange(checked ? [...others, g] : others);
+                  }}>
+                  {grantLabel(intl, g)}{!published.has(key) && <small className="block text-muted">{intl.formatMessage(m.permissionWithdrawn)}</small>}
+                </AccessCheckbox>
               );
             })}
           </fieldset>

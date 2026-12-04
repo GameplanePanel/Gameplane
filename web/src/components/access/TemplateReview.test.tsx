@@ -9,7 +9,7 @@ import { TemplateReview } from "./TemplateReview";
 const policy={permissions:{},declared:{},activatedRecommendations:{},roles:{}};
 const path="/access/templates/cs2-league";
 const candidate={
-  identity:"module-origin",permissions:[{id:"competitive",action:"console.commands.named",definition:"fingerprint",meaning:{label:"Round start"}}],
+  identity:"module-origin",permissions:[{id:"competitive",action:"actions.run",selector:{actionId:"round-start"},definition:"fingerprint",meaning:{requires:["server.view"],check:"reviewed-command-and-effects",transport:"rcon",danger:true}}],
   roles:[{id:"referee",displayName:"Match referee",permissions:["competitive"]}],
   baseRoleAdditions:[{baseRole:"administrator",permissions:["competitive"]}],
   baseRoleRecommendations:[{baseRole:"power-user",permissions:["competitive"]}],
@@ -27,11 +27,11 @@ it("previews changes for verified aliases and distinguishes matching servers fro
     http.post(path+"/preview",async({request})=>{
       expect(await request.json()).toEqual({operation:"approve"});
       return HttpResponse.json({
-        preview:"review-"+(++preview),before:policy,after:{...policy,declared:{administrator:["competitive"]}},
+        preview:"review-"+(++preview),before:policy,after:{...policy,declared:{administrator:["competitive"]},permissions:{competitive:{epoch:1,definition:"fingerprint",grant:{action:"actions.run",selectors:[{actionId:"round-start",template:"module-origin",definition:"fingerprint"}]}}}},
         installations:[{cluster:"eu",template:"cs2-league",uid:"eu-uid"},{cluster:"us",template:"counterstrike",uid:"us-uid"}],
         matchingServers:[{cluster:"eu",namespace:"games",server:"match",uid:"match-uid"},{cluster:"us",namespace:"games",server:"empty",uid:"empty-uid"}],
         affectedServerCount:1,partial:true,future:true,
-        targets:[{cluster:"eu",namespace:"games",server:"match",uid:"match-uid",userId:21,decisions:[{before:{request:{action:"console.commands.named"},status:"blocked",blocks:[{id:"league-hold"}]},after:{request:{action:"console.commands.named"},status:"permitted",grants:[{kind:"direct",id:"referee"}]}}]}],
+        targets:[{cluster:"eu",namespace:"games",server:"match",uid:"match-uid",userId:21,decisions:[{before:{request:{action:"actions.run"},status:"denied",blocks:[{id:"league-hold"}]},after:{request:{action:"actions.run"},status:"permitted",grants:[{kind:"direct",id:"referee"}]}}]}],
       });
     }),
     http.put(path,async({request})=>{
@@ -49,10 +49,18 @@ it("previews changes for verified aliases and distinguishes matching servers fro
   await user.type(screen.getByRole("textbox",{name:"Namespace"}),"games");
   await user.click(open);
   await screen.findByText("Match referee");
-  await user.click(screen.getByRole("button",{name:"approve"}));
+  await user.click(screen.getByText(/^competitive · /));
+  expect(screen.getByText("reviewed-command-and-effects")).toBeVisible();
+  expect(screen.getByText("The template marks this game action as destructive.")).toBeVisible();
+  await user.click(screen.getByRole("button",{name:"Approve proposal"}));
   expect(await screen.findByText("us / counterstrike / us-uid")).toBeInTheDocument();
   expect(screen.getByText("2 visible servers match")).toBeInTheDocument();
   expect(screen.getByText("1 visible server affected")).toBeInTheDocument();
+  expect(screen.getByText("Base role additions")).toBeInTheDocument();
+  expect(screen.getByText("administrator · competitive")).toBeInTheDocument();
+  const permission = screen.getByText(/competitive \(approval 1\) · /);
+  expect(permission).toHaveTextContent("round-start");
+  expect(permission).not.toHaveTextContent("fingerprint");
   expect(screen.getByText(/matching future servers/)).toBeInTheDocument();
   expect(screen.getByText("Some workload scopes are unavailable.")).toBeInTheDocument();
   expect(screen.getByText(/Blocks.*league-hold/)).toBeInTheDocument();
@@ -64,6 +72,8 @@ it("previews changes for verified aliases and distinguishes matching servers fro
   await user.click(await screen.findByRole("button",{name:"Confirm change"}));
   await waitFor(()=>expect(save).toHaveBeenLastCalledWith({operation:"approve",preview:"review-2"}));
   expect(await screen.findByText("Match referee")).toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", {name:"Cluster"}), "-other");
+  expect(screen.queryByText("Match referee")).not.toBeInTheDocument();
 });
 
 it.each([

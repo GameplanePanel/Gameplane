@@ -11,11 +11,17 @@ const rule = { id: "no-stop", cluster: "west", namespace: "games", namespaceUid:
   server: "survival", serverUid: "survival-old", subjectUser: 39, action: "power.stop" };
 const actions = [{ id: "power.stop" }, { id: "files.read", selectorKind: "path", required: ["server.view", "files.list"] }];
 
-it("creates an account Block for the exact path and target the administrator reviewed", async () => {
+it.each([true, false])("creates an account Block for the reviewed path and target with lookup permission %s", async (lookup) => {
   const user = userEvent.setup();
   const saved = vi.fn();
+  const resolved = vi.fn();
   let rows: unknown[] = [];
   server.use(
+    http.get("/users/me", () => HttpResponse.json({id: 22, permissions: {"*": lookup ? ["users:lookup"] : []}})),
+    http.get("/users/lookup", ({request}) => {
+      resolved(new URL(request.url).searchParams.get("username"));
+      return HttpResponse.json({id: 39, username: "alex"});
+    }),
     http.get("/access/blocks", () => HttpResponse.json(rows)),
     http.get("/access/roles", () => HttpResponse.json({ actions, roles: [{id: "viewer", name: "Viewer"}] })),
     http.post("/access/blocks/:id/preview", async ({ request }) => {
@@ -31,20 +37,24 @@ it("creates an account Block for the exact path and target the administrator rev
     }),
   );
   renderWithQuery(<Blocks />);
-  await user.click(await screen.findByRole("button", {name: "Create Block"}));
+  const create = screen.getByRole("button", {name: "Create Block"});
+  await waitFor(() => expect(create).toBeEnabled());
+  await user.click(create);
   expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
   await user.type(screen.getByLabelText("Cluster"), scope.cluster);
   await user.type(screen.getByLabelText("Namespace"), scope.namespace);
   await user.type(screen.getByLabelText(/Server \(leave blank/), scope.name);
-  await user.selectOptions(await screen.findByLabelText("Role name"), "viewer");
-  await user.type(screen.getByLabelText("Account ID"), "39");
-  expect(screen.getByLabelText("Role name")).toHaveValue("");
+  await user.click(screen.getByRole("button", {name: /Role name/}));
+  await user.click(await screen.findByRole("option", {name: "Viewer"}));
+  await user.type(screen.getByLabelText(lookup ? "Exact username" : "Account ID"), lookup ? "alex" : "39");
+  expect(screen.getByRole("button", {name: /Role name/})).toHaveTextContent("None");
   await user.type(screen.getByLabelText("Find an action"), "files");
-  await user.click(screen.getByLabelText("files.read"));
-  expect(screen.getByText(/server.view, files.list/)).toBeInTheDocument();
+  await user.click(screen.getByLabelText("Read files"));
+  expect(screen.getByText(/View server.*List directory contents/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", {name: "Add selector"}));
   await user.type(screen.getByLabelText("Path", {exact: true}), "private");
-  await user.selectOptions(screen.getByLabelText("Path scope"), "subtree");
+  await user.click(screen.getByRole("button", {name: /Path scope/}));
+  await user.click(await screen.findByRole("option", {name: "Subtree"}));
   await user.type(screen.getByLabelText("Template identity"), "trusted");
   await user.type(screen.getByLabelText("Definition"), "v3");
   await user.click(screen.getByRole("button", {name: "Add selector"}));
@@ -58,6 +68,8 @@ it("creates an account Block for the exact path and target the administrator rev
     operation: "create", preview: "reviewed-path", rule: { id: expect.any(String), cluster: "west", namespace: "games", server: "survival",
       subjectUser: 39, action: "files.read", selectors: [{ path: "private", mode: "subtree", template: "trusted", definition: "v3" }] },
   }));
+  if (lookup) expect(resolved).toHaveBeenCalledWith("alex");
+  expect(resolved).toHaveBeenCalledTimes(lookup ? 1 : 0);
   expect(await screen.findByRole("heading", {name: "Blocks"})).toBeInTheDocument();
 });
 
