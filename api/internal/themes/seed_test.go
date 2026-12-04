@@ -284,3 +284,43 @@ func TestSeedOfficialKeyChangeRechecksCatalog(t *testing.T) {
 		t.Fatalf("status after unchanged restart = %q, want unverified", e.Status)
 	}
 }
+
+// TestSeedOfficialKeyChangeSurvivesRegistryOutage: when the re-check after a key
+// change cannot reach the registry, no theme stays valid under the new key, and
+// a later refresh that reaches it verifies them again.
+func TestSeedOfficialKeyChangeSurvivesRegistryOutage(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.oci.publish(deepOceanRepo, "1.2.0", "sha256:sig", goodFiles(t))
+	first := OfficialConfig{Enabled: true, URL: "registry.test/themes", Themes: []string{"deep-ocean"}, VerifyEnabled: true, CosignPublicKey: seedTestKey}
+	if err := h.svc.SeedOfficial(ctx, first); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	h.refresh(OfficialSourceName)
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status = %q, want valid", e.Status)
+	}
+
+	// The registry is down when the restart with the rotated key re-checks.
+	h.oci.mu.Lock()
+	h.oci.tagsErr[deepOceanRepo] = errors.New("registry unavailable")
+	h.oci.mu.Unlock()
+	second := first
+	second.CosignPublicKey = seedTestKeyRotated
+	if err := h.svc.SeedOfficial(ctx, second); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	h.svc.WaitIdle()
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("status after a failed re-check = %q, want unverified", e.Status)
+	}
+
+	// The registry is back and the package verifies: a plain refresh restores it.
+	h.oci.mu.Lock()
+	delete(h.oci.tagsErr, deepOceanRepo)
+	h.oci.mu.Unlock()
+	h.refresh(OfficialSourceName)
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status after the registry is back = %q, want valid", e.Status)
+	}
+}
