@@ -77,7 +77,7 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// Log in after the binding: binding changes invalidate existing sessions.
+	// Log in after the binding (binding changes keep existing sessions).
 	user := envInstance.APIClient(t, userName, userPW)
 	defer user.Close()
 	lastLogin := time.Now()
