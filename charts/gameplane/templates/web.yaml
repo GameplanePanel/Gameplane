@@ -42,6 +42,9 @@ spec:
             # Dashboard file upload limit; follows files.maxUploadSize.
             - name: FILES_MAX_UPLOAD_BYTES
               value: {{ include "gameplane.quantityBytes" ((.Values.files | default dict).maxUploadSize | default "20Gi") | quote }}
+            # Backup archive upload limit; follows backups.maxUploadSize.
+            - name: BACKUPS_MAX_UPLOAD_BYTES
+              value: {{ include "gameplane.backupsQuantityBytes" ((.Values.backups | default dict).maxUploadSize | default "20Gi") | quote }}
           ports:
             - { name: http, containerPort: 8080 }
           livenessProbe:  { httpGet: { path: /nginx-health, port: http }, initialDelaySeconds: 5 }
