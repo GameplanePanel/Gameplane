@@ -349,7 +349,7 @@ func TestRefreshInvalidPackageIsNotServed(t *testing.T) {
 	}
 }
 
-func TestRefreshVerifyFailureIsUnverifiedUntilRecheck(t *testing.T) {
+func TestRefreshVerifyFailureIsRetriedOnEveryRefresh(t *testing.T) {
 	h := newHarness(t)
 	h.oci.publish(deepOceanRepo, "1.2.0", "sha256:sig", goodFiles(t))
 	policy := `{"keyless":{"issuer":"https://issuer.test","identity":"id"}}`
@@ -365,18 +365,38 @@ func TestRefreshVerifyFailureIsUnverifiedUntilRecheck(t *testing.T) {
 		t.Fatalf("problems = %s", e.Problems)
 	}
 
-	// The policy now passes, but the digest is unchanged, so a plain refresh
-	// keeps the row. A recheck re-verifies every entry (spec 043 R4).
+	// The signature now passes. The digest is unchanged, but an unverified
+	// entry is checked again on every refresh, so a plain refresh makes it valid.
 	h.verifier.set(nil)
 	h.refresh("oci-src")
-	if e, _ := h.detail("oci-src", "deep-ocean"); e.Status != "unverified" {
-		t.Fatalf("unchanged digest re-verified without recheck: %s", e.Status)
+	if e, _ := h.detail("oci-src", "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status after refresh = %q, want valid", e.Status)
+	}
+}
+
+func TestRefreshValidEntryIsReverifiedOnlyOnRecheck(t *testing.T) {
+	h := newHarness(t)
+	h.oci.publish(deepOceanRepo, "1.2.0", "sha256:sig", goodFiles(t))
+	policy := `{"keyless":{"issuer":"https://issuer.test","identity":"id"}}`
+	h.addSource("oci-src", "oci", ociSpecOne, &policy)
+
+	h.refresh("oci-src")
+	if e, _ := h.detail("oci-src", "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status = %q, want valid", e.Status)
+	}
+
+	// The check would now fail, but a valid entry with an unchanged digest is
+	// skipped by a plain refresh. A recheck re-verifies every entry (spec 043 R4).
+	h.verifier.set(errors.New("no matching signatures"))
+	h.refresh("oci-src")
+	if e, _ := h.detail("oci-src", "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("unchanged valid digest re-verified without recheck: %s", e.Status)
 	}
 	if err := h.svc.refresh(context.Background(), h.source("oci-src"), true); err != nil {
 		t.Fatalf("recheck: %v", err)
 	}
-	if e, _ := h.detail("oci-src", "deep-ocean"); e.Status != "valid" {
-		t.Fatalf("recheck status = %q, want valid", e.Status)
+	if e, _ := h.detail("oci-src", "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("recheck status = %q, want unverified", e.Status)
 	}
 }
 

@@ -245,3 +245,42 @@ func TestSeedOfficialKeepsAdminSpecFields(t *testing.T) {
 		t.Fatalf("list not reconciled: %v", got.Themes)
 	}
 }
+
+// TestSeedOfficialKeyChangeRechecksCatalog: a restart with a new verify key
+// (a rotated signing key) re-checks every official theme, including ones whose
+// digest did not change.
+func TestSeedOfficialKeyChangeRechecksCatalog(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.oci.publish(deepOceanRepo, "1.2.0", "sha256:sig", goodFiles(t))
+	first := OfficialConfig{Enabled: true, URL: "registry.test/themes", Themes: []string{"deep-ocean"}, VerifyEnabled: true, CosignPublicKey: seedTestKey}
+	if err := h.svc.SeedOfficial(ctx, first); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	h.refresh(OfficialSourceName)
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status = %q, want valid", e.Status)
+	}
+
+	// The package is not signed by the rotated key.
+	h.verifier.set(errors.New("no matching signatures"))
+	second := first
+	second.CosignPublicKey = seedTestKeyRotated
+	if err := h.svc.SeedOfficial(ctx, second); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	h.svc.WaitIdle()
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("status after key change = %q, want unverified", e.Status)
+	}
+
+	// A restart with the same key starts no new check.
+	h.verifier.set(nil)
+	if err := h.svc.SeedOfficial(ctx, second); err != nil {
+		t.Fatalf("second restart: %v", err)
+	}
+	h.svc.WaitIdle()
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("status after unchanged restart = %q, want unverified", e.Status)
+	}
+}
