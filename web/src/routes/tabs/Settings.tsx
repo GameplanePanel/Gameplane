@@ -14,7 +14,6 @@ import {
   Network,
   RadioTower,
   Settings as SettingsIcon,
-  ShieldCheck,
   Sliders,
   SlidersHorizontal,
   Variable,
@@ -37,7 +36,6 @@ import { EnvVarsSection } from "./settings/EnvVars";
 import { LifecycleSection } from "./settings/Lifecycle";
 import { BackupsSection } from "./settings/Backups";
 import { NetworkCaptureSection } from "./settings/NetworkCapture";
-import { AccessSection } from "./settings/Access";
 import { ShareLinksSection } from "./settings/ShareLinks";
 import { DangerSection } from "./settings/Danger";
 import { ScopedSettings } from "./settings/ScopedSettings";
@@ -64,25 +62,23 @@ type SectionKey =
   | "capture"
   | "placement"
   | "security"
-  | "access"
   | "sharelinks"
   | "danger";
 
 const SECTION_LABELS = defineMessages({
   general: { id: "web.routes.tabs.settings.section_general", defaultMessage: "General", description: "Settings: name of the General section in the settings tab list" },
   version: { id: "web.routes.tabs.settings.section_version", defaultMessage: "Version", description: "Settings: name of the Version section in the settings tab list" },
-  config: { id: "web.routes.tabs.settings.section_game_configuration", defaultMessage: "Game configuration", description: "Settings: name of the Game configuration section in the settings tab list" },
+  config: { id: "web.routes.tabs.settings.section_game_configuration", defaultMessage: "Game Configuration", description: "Settings: name of the Game configuration section in the settings tab list" },
   resources: { id: "web.routes.tabs.settings.section_resources", defaultMessage: "Resources", description: "Settings: name of the Resources section in the settings tab list" },
   networking: { id: "web.routes.tabs.settings.section_networking", defaultMessage: "Networking", description: "Settings: name of the Networking section in the settings tab list" },
   env: { id: "web.routes.tabs.settings.section_environment", defaultMessage: "Environment", description: "Settings: name of the Environment section in the settings tab list" },
   lifecycle: { id: "web.routes.tabs.settings.section_lifecycle", defaultMessage: "Lifecycle", description: "Settings: name of the Lifecycle section in the settings tab list" },
-  backups: { id: "web.routes.tabs.settings.section_scheduled_backups", defaultMessage: "Scheduled backups", description: "Settings: name of the Scheduled backups section in the settings tab list" },
-  capture: { id: "web.routes.tabs.settings.section_network_capture", defaultMessage: "Network capture", description: "Settings: name of the Network capture section in the settings tab list" },
+  backups: { id: "web.routes.tabs.settings.section_scheduled_backups", defaultMessage: "Scheduled Backups", description: "Settings: name of the Scheduled backups section in the settings tab list" },
+  capture: { id: "web.routes.tabs.settings.section_network_capture", defaultMessage: "Network Capture", description: "Settings: name of the Network capture section in the settings tab list" },
   placement: { id: "web.routes.tabs.settings.section_placement", defaultMessage: "Placement", description: "Settings: name of the Placement section in the settings tab list" },
   security: { id: "web.routes.tabs.settings.section_security", defaultMessage: "Security", description: "Settings: name of the Security section in the settings tab list" },
-  access: { id: "web.routes.tabs.settings.section_rbac_access", defaultMessage: "RBAC & access", description: "Settings: name of the RBAC and access section in the settings tab list" },
-  sharelinks: { id: "web.routes.tabs.settings.section_share_links", defaultMessage: "Share links", description: "Settings: name of the Share links section in the settings tab list" },
-  danger: { id: "web.routes.tabs.settings.section_danger_zone", defaultMessage: "Danger zone", description: "Settings: name of the Danger zone section in the settings tab list" },
+  sharelinks: { id: "web.routes.tabs.settings.section_share_links", defaultMessage: "Share Links", description: "Settings: name of the Share links section in the settings tab list" },
+  danger: { id: "web.routes.tabs.settings.section_danger_zone", defaultMessage: "Danger Zone", description: "Settings: name of the Danger zone section in the settings tab list" },
 });
 
 const SECTIONS: { key: SectionKey; label: MessageDescriptor; icon: typeof SettingsIcon }[] = [
@@ -97,7 +93,6 @@ const SECTIONS: { key: SectionKey; label: MessageDescriptor; icon: typeof Settin
   { key: "capture",    label: SECTION_LABELS.capture,    icon: RadioTower },
   { key: "placement",  label: SECTION_LABELS.placement,  icon: MapPin },
   { key: "security",   label: SECTION_LABELS.security,   icon: Lock },
-  { key: "access",     label: SECTION_LABELS.access,     icon: ShieldCheck },
   { key: "sharelinks", label: SECTION_LABELS.sharelinks, icon: Link2 },
   { key: "danger",     label: SECTION_LABELS.danger,     icon: AlertTriangle },
 ];
@@ -121,8 +116,6 @@ export function SettingsTab(props: SettingsTabProps) {
           return access.canDelete;
         case "sharelinks":
           return access.isOwner;
-        case "access":
-          return access.canViewMembers;
         case "backups":
           return access.availableActions?.includes("schedules.view");
         case "capture":
@@ -139,8 +132,6 @@ export function SettingsTab(props: SettingsTabProps) {
           return <DangerSection name={props.name} ns={props.ns} />;
         case "sharelinks":
           return <ShareLinksSection name={props.name} ns={props.ns} />;
-        case "access":
-          return <AccessSection gs={props.gs} />;
         case "backups":
           return <BackupsTab name={props.name} ns={props.ns} />;
         case "capture":
@@ -400,12 +391,11 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
             </Suspense>
           )}
           {section === "security"   && <SecuritySection   draft={draft} onChange={onChangeDraft} template={template} onValidityChange={validityCallbacks.security} />}
-          {section === "access"     && <AccessSection     gs={gs} />}
           {section === "sharelinks" && <ShareLinksSection name={name} ns={ns} />}
           {section === "danger"     && <DangerSection     name={name} ns={ns} />}
         </fieldset>
 
-        {section !== "danger" && section !== "access" && section !== "sharelinks" && (
+        {section !== "danger" && section !== "sharelinks" && (
           <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-border bg-surface/30 px-6 py-3">
             <div className="min-w-0 text-xs">
               {conflict && !error && (

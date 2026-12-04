@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -9,11 +10,58 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestRemoteRoleOptionsIsolateForbiddenDestinationDiscovery(t *testing.T) {
+	store, reg := newTestStore(t), bindingTestRegistry()
+	router, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	remote, _ := reg.Get("remote")
+	remote.Typed.(*kubefake.Clientset).PrependReactor("list", "secrets", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(corev1.Resource("secrets"), "", errors.New("cannot list destinations"))
+	})
+	query := "?cluster=remote&namespace=" + scope.DefaultNamespace
+	read := rawBindingRequest(t, router, http.MethodGet, "/scope-roles/options"+query, nil)
+	var opts scopeOptions
+	if err := json.Unmarshal(read.Body.Bytes(), &opts); read.Code != http.StatusOK || err != nil ||
+		!slices.Equal(opts.UnavailableSelections, []string{"destinations:use"}) || !slices.Contains(opts.Permissions, "servers:inventory") || len(opts.Selections["destinations:use"]) != 0 {
+		t.Fatalf("denied destination lookup must leave unrelated choices available: %d %s", read.Code, read.Body)
+	}
+	body := map[string]any{"operation": "create", "name": "destination-reader", "permissions": []string{"destinations:use"}, "selections": map[string][]string{"destinations:use": {"unverified"}}}
+	preview := rawBindingRequest(t, router, http.MethodPost, "/scope-roles/preview"+query, body)
+	if preview.Code != http.StatusForbidden {
+		t.Fatalf("an unverified destination must still be refused: %d %s", preview.Code, preview.Body)
+	}
+}
+
+func TestReservedPrimaryRoleCannotBeAssignedToAWorkload(t *testing.T) {
+	store := newTestStore(t)
+	router, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
+	subject := seedUser(t, store, "restricted-player", assignedServersOnly, "")
+	path := "/users/" + strconv.FormatInt(subject, 10) + "/bindings"
+	query := "?cluster=remote&namespace=*"
+	read := rawBindingRequest(t, router, http.MethodGet, "/scope-roles"+query, nil)
+	var roles []workloadRole
+	if err := json.Unmarshal(read.Body.Bytes(), &roles); read.Code != http.StatusOK || err != nil || slices.ContainsFunc(roles, func(r workloadRole) bool { return r.Name == assignedServersOnly }) {
+		t.Fatalf("reserved role listed or role list unavailable: %d %s", read.Code, read.Body)
+	}
+	if r := rawBindingRequest(t, router, http.MethodPost, path+"/preview", addBindingReq{Cluster: "remote", Namespace: "*", RoleName: assignedServersOnly}); r.Code != http.StatusBadRequest {
+		t.Fatalf("reserved role was assignable: %d %s", r.Code, r.Body)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES(?,?,'remote','*','workload','remote-generation','')`, subject, assignedServersOnly); err != nil {
+		t.Fatal(err)
+	}
+	if r := remoteBindingRequest(t, router, http.MethodDelete, path+"/"+assignedServersOnly+"/*?kind=workload&cluster=remote", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("historical supplemental binding could not be removed: %d %s", r.Code, r.Body)
+	}
+}
 
 // The primary and workload rows may use the same user, role and local/*
 // simultaneously. Both OIDC-like primary synchronization and revocation
@@ -177,6 +225,19 @@ func TestWorkloadAssignmentInventoryAndRoleOptions(t *testing.T) {
 	}
 	if !slices.Contains(opts.Permissions, "servers:read") || slices.Contains(opts.Permissions, "cluster:manage") || !slices.ContainsFunc(opts.ServerRoles, func(role scopeRoleOption) bool { return role.ID == "power-user" }) || slices.ContainsFunc(opts.ServerRoles, func(role scopeRoleOption) bool { return role.ID == "administrator" }) {
 		t.Fatalf("options %+v", opts)
+	}
+	var grouped []string
+	for _, group := range opts.Groups {
+		for _, perm := range group.Permissions {
+			if group.Label == "" || perm.Label == "" {
+				t.Fatal("scoped options missing display labels", group)
+			}
+			grouped = append(grouped, perm.Key)
+		}
+	}
+	slices.Sort(grouped)
+	if !slices.Equal(grouped, opts.Permissions) {
+		t.Fatalf("grouped duties %v do not match transferable duties %v", grouped, opts.Permissions)
 	}
 	rr = rawBindingRequest(t, router, http.MethodGet, "/scope-bindings"+query, nil)
 	var rows []scopeBindingRow

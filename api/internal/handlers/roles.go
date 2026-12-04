@@ -70,7 +70,7 @@ type roleDTO struct {
 }
 
 func (h *roleHandler) catalog(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"groups": rbac.Catalog})
+	writeJSON(w, map[string]any{"groups": rbac.EditorCatalog})
 }
 
 func (h *roleHandler) list(w http.ResponseWriter, req *http.Request) {

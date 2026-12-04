@@ -22,8 +22,9 @@ type MemberOptions struct {
 
 // RoleOption is an active current-template role within the reviewer's ceiling.
 type RoleOption struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID     string     `json:"id"`
+	Name   string     `json:"name"`
+	Grants []sa.Grant `json:"grants"`
 }
 
 // Options expands only the reviewed choices the caller could actually assign.
@@ -74,6 +75,7 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 			return out, err
 		}
 		if actor.CanTransfer(rights) {
+			role.Grants = rights
 			out.Roles = append(out.Roles, role)
 		}
 	}

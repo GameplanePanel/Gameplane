@@ -27,6 +27,9 @@ func TestReferenceMemberDutiesThroughHTTP(t *testing.T) {
 	lead := seedUser(t, store, "shift-lead", "@assigned-servers-only", "")
 	newMember := seedUser(t, store, "teammate", "@assigned-servers-only", "")
 	owner := seedUser(t, store, "arena-owner", "@assigned-servers-only", "")
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_roles(id,name,grants) VALUES('match-observer','Match observer','[{"action":"server.view"}]')`); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"arena", "sibling"} {
 		obj := fleetObject("GameServer", ns, name, "server-"+name)
 		obj.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(owner, 10)})
@@ -83,6 +86,11 @@ func TestReferenceMemberDutiesThroughHTTP(t *testing.T) {
 	if !slices.Contains(offered, "power.restart") || slices.Contains(offered, "power.stop") ||
 		slices.ContainsFunc(options.Roles, func(r access.RoleOption) bool { return r.ID == "administrator" }) {
 		t.Fatalf("offered rights exceed the permitted grant: %v, %v", offered, options.Roles)
+	}
+	if !slices.ContainsFunc(options.Roles, func(r access.RoleOption) bool {
+		return r.ID == "match-observer" && len(r.Grants) == 1 && r.Grants[0].Action == "server.view"
+	}) {
+		t.Fatalf("assignable role must explain the permissions it grants: %+v", options.Roles)
 	}
 	call("GET", "/servers/sibling/access/members/options", nil, 403)
 	call("POST", "/servers/sibling/access/members/preview", invite, 403)

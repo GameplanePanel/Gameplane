@@ -1408,7 +1408,7 @@
     "description": "How a proposed template game action reaches the running game"
   },
   "web.access.created_server_roles": {
-    "defaultMessage": "Rôles créés dans le panneau ou fournis par un GameTemplate",
+    "defaultMessage": "Rôles personnalisés et rôles fournis par un modèle",
     "description": "Role library section for custom roles and roles published by templates"
   },
   "web.access.current_account": {
@@ -1448,7 +1448,7 @@
     "description": "Library badge for a server role created by a panel administrator"
   },
   "web.access.permanent_server_roles": {
-    "defaultMessage": "Rôles de serveur permanents",
+    "defaultMessage": "Rôles serveur intégrés",
     "description": "Role library section for permanent built-in server roles"
   },
   "web.access.proposal_approve": {
@@ -1760,7 +1760,7 @@
     "description": "Primary administrator's library of reusable server roles"
   },
   "web.access.library_note": {
-    "defaultMessage": "Les modifications s’appliquent aux attributions existantes. Examinez leur effet avant d’enregistrer le rôle.",
+    "defaultMessage": "Définissez des rôles réutilisables sur les serveurs. Attribuez-les depuis l’onglet Accès d’un serveur, ou au niveau d’un cluster ou d’un espace de noms. Toute modification s’applique aussi aux personnes qui ont déjà ce rôle.",
     "description": "Server role library introduction"
   },
   "web.access.list": {
@@ -1796,7 +1796,7 @@
     "description": "Empty access assignment or grant list"
   },
   "web.access.open_proposal": {
-    "defaultMessage": "Ouvrir la proposition",
+    "defaultMessage": "Voir les accès demandés",
     "description": "Read the candidate's current and published definitions"
   },
   "web.access.open_scope": {
@@ -2076,7 +2076,7 @@
     "description": "Reviewed template permissions selectable in a reusable server role"
   },
   "web.access.template_review": {
-    "defaultMessage": "Propositions de permissions GameTemplate",
+    "defaultMessage": "Examiner les accès du modèle",
     "description": "Review permissions and role proposals from installed templates"
   },
   "web.access.test_delivery": {
@@ -4875,10 +4875,6 @@
     "defaultMessage": "Modifier le rôle : {name}",
     "description": "Role editor modal: heading when editing an existing role; {name} is the role name"
   },
-  "web.components.ui.role_editor_modal.grant_a_curated_set_of_permissions": {
-    "defaultMessage": "Accorde un ensemble de permissions sélectionnées.",
-    "description": "Role editor dialog: explanation under the title saying the role grants a curated set of permissions"
-  },
   "web.components.ui.role_editor_modal.manage_game_servers_backups_templates": {
     "defaultMessage": "Gérer les serveurs de jeu, les sauvegardes, les modèles et les planifications.",
     "description": "Role editor dialog: example value shown inside the empty role description field, hinting what a role can cover"
@@ -4890,10 +4886,6 @@
   "web.components.ui.role_editor_modal.new_role": {
     "defaultMessage": "Nouveau rôle",
     "description": "Role editor modal: heading when creating a role"
-  },
-  "web.components.ui.role_editor_modal.ns": {
-    "defaultMessage": "ns",
-    "description": "Role editor dialog: small tag shown next to a permission name to mark it as namespaced; ns is short for namespace; keep it short"
   },
   "web.components.ui.role_editor_modal.save_role": {
     "defaultMessage": "Enregistrer le rôle",
@@ -10368,7 +10360,7 @@
     "description": "Server tunnel credential is absent."
   },
   "web.routes.tabs.settings.section_danger_zone": {
-    "defaultMessage": "Zone dangereuse",
+    "defaultMessage": "Zone de danger",
     "description": "Settings: name of the Danger zone section in the settings tab list"
   },
   "web.routes.tabs.settings.section_environment": {
@@ -10398,10 +10390,6 @@
   "web.routes.tabs.settings.section_placement": {
     "defaultMessage": "Placement",
     "description": "Settings: name of the Placement section in the settings tab list"
-  },
-  "web.routes.tabs.settings.section_rbac_access": {
-    "defaultMessage": "RBAC et accès",
-    "description": "Settings: name of the RBAC and access section in the settings tab list"
   },
   "web.routes.tabs.settings.section_resources": {
     "defaultMessage": "Ressources",
@@ -11112,7 +11100,7 @@
     "description": "Users: accessible name of the cluster dropdown for adding a grant"
   },
   "web.routes.users.identity_providers": {
-    "defaultMessage": "Fournisseurs d'identité",
+    "defaultMessage": "Fournisseurs d’identité",
     "description": "Users: name of the Identity providers tab; keep it short"
   },
   "web.routes.users.invite_user": {
@@ -11172,7 +11160,7 @@
     "description": "Users: column heading for the role of each user; keep it short"
   },
   "web.routes.users.roles": {
-    "defaultMessage": "Rôles",
+    "defaultMessage": "Rôles du panneau",
     "description": "Users: name of the Roles tab, followed by a count in brackets; keep it short"
   },
   "web.routes.users.search_users": {
@@ -13469,5 +13457,353 @@
   "web.components.ui.settings_nav.dns_zones": {
     "defaultMessage": "Zones DNS",
     "description": "Settings nav: label of the DNS zones settings section (administrators)"
+  },
+  "web.access.assignment_inactive": {
+    "defaultMessage": "Inactive",
+    "description": "Binding belongs to a previous registration or namespace identity"
+  },
+  "web.access.assignments_hint": {
+    "defaultMessage": "Consultez les rôles attribués à chacun et leur périmètre d’accès.",
+    "description": "Scope assignment list explanation"
+  },
+  "web.access.blocks_help": {
+    "defaultMessage": "Un blocage interdit une action précise sur un serveur à une personne ou à un rôle, même si un autre rôle autorise cette action.",
+    "description": "Purpose and effect of a Block rule"
+  },
+  "web.access.builtin_roles_hint": {
+    "defaultMessage": "Ces rôles sont disponibles sur tous les serveurs. Développez un rôle pour consulter ses permissions.",
+    "description": "Help for the editable built-in server roles"
+  },
+  "web.access.custom_roles_hint": {
+    "defaultMessage": "Les administrateurs peuvent modifier les rôles personnalisés ici. Les autres rôles de cette liste proviennent de modèles de jeu approuvés.",
+    "description": "Explains which server roles the administrator can edit"
+  },
+  "web.access.definitions_hint": {
+    "defaultMessage": "Un rôle regroupe les permissions et les rôles serveur que vous pouvez attribuer dans ce périmètre.",
+    "description": "Explanation of a scope role definition"
+  },
+  "web.access.delete_explanation": {
+    "defaultMessage": "La suppression de ce rôle est définitive. Retirez-le d’abord des attributions sur les serveurs et des définitions de rôles de périmètre.",
+    "description": "Prerequisites and effect of deleting a server role"
+  },
+  "web.access.empty_role": {
+    "defaultMessage": "Aucune permission n’est attribuée directement à ce rôle.",
+    "description": "Summary of a server role without direct grants"
+  },
+  "web.access.installed_template": {
+    "defaultMessage": "Modèle installé",
+    "description": "Installed GameTemplate resource name used for the proposal lookup"
+  },
+  "web.access.limited_action": {
+    "defaultMessage": "{action} (portée limitée)",
+    "description": "The grant applies only to selected paths, fields or commands"
+  },
+  "web.access.members.custom_hint": {
+    "defaultMessage": "Choisissez les actions que ce membre pourra effectuer.",
+    "description": "Explains the custom permissions choice"
+  },
+  "web.access.members.direct_hint": {
+    "defaultMessage": "Ces attributions s’appliquent uniquement à ce serveur.",
+    "description": "Explains which memberships can be changed here"
+  },
+  "web.access.members.edit_selections": {
+    "defaultMessage": "Modifier la sélection",
+    "description": "Return to the server assignment form and discard the previous preview"
+  },
+  "web.access.members.edit_title": {
+    "defaultMessage": "Modifier l’accès du membre",
+    "description": "Heading for editing a member's direct server assignment"
+  },
+  "web.access.members.empty_direct": {
+    "defaultMessage": "Aucun membre n’a reçu d’accès direct à ce serveur.",
+    "description": "Empty direct server membership list"
+  },
+  "web.access.members.empty_inherited": {
+    "defaultMessage": "Aucune attribution héritée n’est visible pour ce serveur.",
+    "description": "Empty inherited server access list under the viewer's permissions"
+  },
+  "web.access.members.hidden_details": {
+    "defaultMessage": "Votre rôle permet uniquement de voir le nom de ce membre.",
+    "description": "A member's permissions exceed the viewer's delegation ceiling"
+  },
+  "web.access.members.inherited_hint": {
+    "defaultMessage": "Ces rôles sont attribués au niveau du cluster ou de l’espace de noms. Gérez-les dans l’onglet Rôles et permissions du cluster.",
+    "description": "Explains the source and management location of inherited roles"
+  },
+  "web.access.members.invite_hint": {
+    "defaultMessage": "Donnez à un compte existant accès à ce serveur.",
+    "description": "Explains the server member invitation form"
+  },
+  "web.access.members.method": {
+    "defaultMessage": "Comment souhaitez-vous donner accès à ce membre ?",
+    "description": "Label for choosing roles or individual permissions"
+  },
+  "web.access.members.no_changes": {
+    "defaultMessage": "Aucune permission visible ne change de statut.",
+    "description": "The decisions visible to this reviewer have the same before and after status"
+  },
+  "web.access.members.no_roles": {
+    "defaultMessage": "Vous ne pouvez attribuer aucun rôle sur ce serveur.",
+    "description": "Empty list of server roles within the viewer's permissions"
+  },
+  "web.access.members.other_decisions": {
+    "defaultMessage": "Permissions dont le statut reste inchangé ({count})",
+    "description": "Expands permission evidence for decisions with the same before and after outcome"
+  },
+  "web.access.members.permissions": {
+    "defaultMessage": "Voir les permissions",
+    "description": "Expands the actual permissions in a role or assignment"
+  },
+  "web.access.members.remove_hint": {
+    "defaultMessage": "Si vous retirez l’attribution directe, ce compte conserve les accès accordés par ses autres rôles.",
+    "description": "Explains what removing a direct server assignment does"
+  },
+  "web.access.members.remove_title": {
+    "defaultMessage": "Retirer l’accès du membre",
+    "description": "Heading for removing a member's direct server assignment"
+  },
+  "web.access.members.role_hint": {
+    "defaultMessage": "Appliquez un ou plusieurs ensembles de permissions réutilisables.",
+    "description": "Explains the named roles choice"
+  },
+  "web.access.members.title": {
+    "defaultMessage": "Accès au serveur",
+    "description": "Heading for access to one server"
+  },
+  "web.access.namespace_hint": {
+    "defaultMessage": "Les rôles et leurs attributions s’appliquent dans l’espace de noms sélectionné.",
+    "description": "Breadth of an assignment in a single namespace"
+  },
+  "web.access.no_scope_assignments": {
+    "defaultMessage": "Aucun rôle n’est attribué dans ce périmètre.",
+    "description": "A successfully loaded scope has no matching role assignments"
+  },
+  "web.access.no_scope_roles": {
+    "defaultMessage": "Aucun rôle à attribuer dans ce périmètre.",
+    "description": "A successfully loaded scope has no eligible roles"
+  },
+  "web.access.picker.find_permission": {
+    "defaultMessage": "Rechercher une permission",
+    "description": "Search permission names, identifiers and groups"
+  },
+  "web.access.picker.group_actions": {
+    "defaultMessage": "Commandes de jeu",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_allowlist": {
+    "defaultMessage": "Liste d’autorisation",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_backups": {
+    "defaultMessage": "Sauvegardes",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_console": {
+    "defaultMessage": "Console",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_content": {
+    "defaultMessage": "Contenu du jeu",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_edit_settings": {
+    "defaultMessage": "Modifier les paramètres",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_files": {
+    "defaultMessage": "Fichiers",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_logs": {
+    "defaultMessage": "Journaux du serveur",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_members": {
+    "defaultMessage": "Membres du serveur",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_network": {
+    "defaultMessage": "Redirections de ports",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_other": {
+    "defaultMessage": "Autres permissions",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_overview": {
+    "defaultMessage": "Vue d’ensemble du serveur",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_players": {
+    "defaultMessage": "Joueurs",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_power": {
+    "defaultMessage": "Démarrage et arrêt",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_restores": {
+    "defaultMessage": "Restaurations",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_schedules": {
+    "defaultMessage": "Planifications de sauvegarde",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_settings": {
+    "defaultMessage": "Paramètres",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_sftp": {
+    "defaultMessage": "SFTP",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_tunnel_credentials": {
+    "defaultMessage": "Identifiants du tunnel",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.group_view_settings": {
+    "defaultMessage": "Consulter les paramètres",
+    "description": "Group of related options in the server permission picker"
+  },
+  "web.access.picker.namespace_scoped": {
+    "defaultMessage": "Portée par espace de noms",
+    "description": "This permission can be limited to a namespace"
+  },
+  "web.access.picker.no_matches": {
+    "defaultMessage": "Aucune permission correspondante",
+    "description": "Empty permission picker or search result"
+  },
+  "web.access.picker.role_help": {
+    "defaultMessage": "Cochez un groupe pour accorder toutes ses permissions, ou développez-le pour les choisir une par une.",
+    "description": "How to choose permissions in the panel role editor"
+  },
+  "web.access.picker.select_group": {
+    "defaultMessage": "Tout sélectionner dans {group}",
+    "description": "Toggle every permission offered in this group"
+  },
+  "web.access.picker.select_matching": {
+    "defaultMessage": "Sélectionner les permissions correspondantes dans {group}",
+    "description": "Toggle the visible search results in this permission group"
+  },
+  "web.access.picker.selected_count": {
+    "defaultMessage": "{selected} sur {total}",
+    "description": "Number of selected permissions in a group"
+  },
+  "web.access.picker.selector_needed": {
+    "defaultMessage": "Ajoutez un sélecteur pour préciser à quoi s’applique cette permission.",
+    "description": "An action with no field, path or command selected grants access to nothing"
+  },
+  "web.access.retire_explanation": {
+    "defaultMessage": "Après le retrait de ce rôle, vous ne pourrez plus l’attribuer. Les personnes qui le possèdent déjà conservent leur accès.",
+    "description": "Effect of retiring a reusable server role"
+  },
+  "web.access.role_definitions_tab": {
+    "defaultMessage": "Rôles serveur",
+    "description": "Library tab for reusable server roles"
+  },
+  "web.access.role_examples": {
+    "defaultMessage": "Permissions accordées : {actions}.",
+    "description": "Examples of the current server permissions in this role"
+  },
+  "web.access.role_id_hint": {
+    "defaultMessage": "Choisissez un identifiant permanent de 63 caractères maximum, par exemple backup-crew. Utilisez des minuscules et des chiffres, avec des traits d’union uniquement à l’intérieur de l’identifiant.",
+    "description": "Allowed format of a custom server role identifier"
+  },
+  "web.access.role_options_unavailable": {
+    "defaultMessage": "Le panneau n’a pas pu charger les permissions et les rôles serveur que vous pouvez attribuer dans ce périmètre.",
+    "description": "Editor choices could not be verified for the selected cluster and namespace"
+  },
+  "web.access.scope_choices_denied": {
+    "defaultMessage": "La connexion au cluster ne permet pas de consulter les options pour {permissions}. Les autres permissions restent disponibles.",
+    "description": "Some selected-target inventories were refused by the cluster credential"
+  },
+  "web.access.scope_picker": {
+    "defaultMessage": "Périmètre d’accès",
+    "description": "Select which part of a cluster to manage"
+  },
+  "web.access.scope_read_assignments": {
+    "defaultMessage": "les attributions de rôles",
+    "description": "Role assignments as a phrase in the scope error"
+  },
+  "web.access.scope_read_both": {
+    "defaultMessage": "les attributions et les définitions de rôles",
+    "description": "Role assignments and definitions as a phrase in the scope error"
+  },
+  "web.access.scope_read_definitions": {
+    "defaultMessage": "les définitions de rôles",
+    "description": "Role definitions as a phrase in the scope error"
+  },
+  "web.access.scope_read_refused": {
+    "defaultMessage": "Le panneau ne peut pas consulter {resource} dans ce périmètre. Vérifiez votre rôle et la connexion au cluster, puis réessayez.",
+    "description": "The server refused a scope read. Resource identifies which section is unavailable"
+  },
+  "web.access.scope_unavailable": {
+    "defaultMessage": "Vous n’avez pas accès aux rôles ni aux attributions dans ce périmètre.",
+    "description": "Selected scope cannot be opened by this person"
+  },
+  "web.access.template_access_tab": {
+    "defaultMessage": "Accès des modèles",
+    "description": "Library tab for reviewing access requested by game templates"
+  },
+  "web.access.template_approve_effect": {
+    "defaultMessage": "Publiez les permissions et les rôles du modèle et appliquez les ajouts prévus aux rôles intégrés. Les recommandations facultatives font l’objet d’un examen séparé.",
+    "description": "Effect of approving all template declarations"
+  },
+  "web.access.template_cluster_hint": {
+    "defaultMessage": "Choisissez le cluster où le modèle est installé.",
+    "description": "Help choosing the cluster for template review"
+  },
+  "web.access.template_name_hint": {
+    "defaultMessage": "Choisissez ou saisissez le nom sous lequel le modèle est installé.",
+    "description": "Help identifying a template on the selected cluster"
+  },
+  "web.access.template_reject_effect": {
+    "defaultMessage": "Enregistrez votre refus de cette proposition. Les accès déjà publiés restent en vigueur.",
+    "description": "Effect of recording a rejection"
+  },
+  "web.access.template_review_help": {
+    "defaultMessage": "Une proposition présente les permissions et les rôles qu’un modèle de jeu demande à publier. Choisissez un modèle installé pour consulter sa demande et voir qui serait concerné avant de l’approuver.",
+    "description": "Purpose of template permission proposals and how to review one"
+  },
+  "web.access.template_server_revision": {
+    "defaultMessage": "Utiliser la révision du modèle d’un serveur en cours d’exécution",
+    "description": "Expand optional namespace and server fields to review a server's effective template"
+  },
+  "web.access.template_withdraw_effect": {
+    "defaultMessage": "Retirez les permissions, les rôles et les ajouts publiés par ce modèle. L’aperçu indique qui perdra des accès.",
+    "description": "Effect of withdrawing the published template policy"
+  },
+  "web.access.whole_cluster_hint": {
+    "defaultMessage": "Une attribution au niveau du cluster s’applique à tous les espaces de noms gérés sur ce cluster.",
+    "description": "Breadth of an assignment in the whole cluster"
+  },
+  "web.access.picker.broad": {
+    "defaultMessage": "Permissions étendues",
+    "description": "Historical grants which can also authorize some individually listed duties"
+  },
+  "web.access.picker.broad_hint": {
+    "defaultMessage": "Pour restreindre l’accès, décochez d’abord la permission étendue, puis choisissez les permissions une par une.",
+    "description": "How to replace a selected broad grant that overlaps granular permissions"
+  },
+  "web.access.picker.overlap": {
+    "defaultMessage": "Cet accès est aussi accordé, en tout ou en partie, par {keys}.",
+    "description": "Another selected permission authorizes operations covered by this duty"
+  },
+  "web.access.scope_role_summary": {
+    "defaultMessage": "{duties, plural, one {# permission} other {# permissions}} · {roles, plural, one {# rôle serveur} other {# rôles serveur}}",
+    "description": "Expand to inspect the duties and server roles included in a workload role"
+  },
+  "web.access.template_grant_scope": {
+    "defaultMessage": "Chaque permission s’applique aux serveurs qui exécutent la version approuvée du modèle correspondant.",
+    "description": "Clarifies when the template contributions in a server role apply"
+  },
+  "web.access.template_grant_source": {
+    "defaultMessage": "Accordées par les modèles approuvés",
+    "description": "Heading for the conditional permissions a template supplies to a server role"
+  },
+  "web.access.template_role_examples": {
+    "defaultMessage": "Sur les serveurs correspondants, ce rôle accorde les permissions suivantes : {actions}.",
+    "description": "Examples of conditional permissions in a role supplied by approved game templates"
   }
 }

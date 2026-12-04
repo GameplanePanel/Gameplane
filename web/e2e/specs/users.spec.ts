@@ -76,7 +76,7 @@ test.describe("users page", () => {
 
     // HeroUI Tabs render each sub-tab with role="tab"; click "Roles" and
     // verify the role cards render.
-    await page.getByRole("tab", { name: /^roles/i }).first().click();
+    await page.getByRole("tab", { name: /^panel roles/i }).first().click();
     await expect(page.getByText(/full access to all resources/i)).toBeVisible();
 
     // Back to Users.

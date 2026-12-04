@@ -3,7 +3,11 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"net/http"
+	"slices"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -16,9 +20,11 @@ type scopeRoleOption struct {
 	Template string `json:"templateIdentity,omitempty"`
 }
 type scopeOptions struct {
-	Selections  map[string][]fleetTargetOption `json:"selections,omitempty"`
-	Permissions []string                       `json:"permissions"`
-	ServerRoles []scopeRoleOption              `json:"serverRoles"`
+	UnavailableSelections []string                       `json:"unavailableSelections,omitempty"`
+	Selections            map[string][]fleetTargetOption `json:"selections,omitempty"`
+	Permissions           []string                       `json:"permissions"`
+	Groups                []rbac.PermGroup               `json:"groups,omitempty"`
+	ServerRoles           []scopeRoleOption              `json:"serverRoles"`
 }
 
 func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request) {
@@ -58,10 +64,24 @@ func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request)
 		workloadError(w, req, err)
 		return
 	}
-	options.Selections, err = h.fleetTargetOptions(ctx, id, options.Permissions)
-	if err != nil {
-		workloadError(w, req, err)
-		return
+	options.Selections = map[string][]fleetTargetOption{}
+	for _, key := range options.Permissions {
+		def, ok := rbac.LookupFleetPermission(key)
+		if !ok || def.Selection.Kind == "" {
+			continue
+		}
+		choices, err := h.fleetTargetOptions(ctx, id, []string{key})
+		if apierrors.IsForbidden(err) {
+			// A registration may read game templates but have no access to
+			// destination Secrets. Writes still verify every selected UID.
+			options.UnavailableSelections = append(options.UnavailableSelections, key)
+			continue
+		}
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		maps.Copy(options.Selections, choices)
 	}
 	writeJSON(w, options)
 }
@@ -86,6 +106,20 @@ func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id s
 		}
 		if allowed {
 			out.Permissions = append(out.Permissions, p.Key)
+		}
+	}
+	for _, group := range rbac.EditorCatalog {
+		visible := rbac.PermGroup{Resource: group.Resource, Label: group.Label}
+		for _, perm := range group.Permissions {
+			if slices.Contains(out.Permissions, perm.Key) {
+				perm.Overlaps = slices.DeleteFunc(slices.Clone(perm.Overlaps), func(key string) bool {
+					return !slices.Contains(out.Permissions, key)
+				})
+				visible.Permissions = append(visible.Permissions, perm)
+			}
+		}
+		if len(visible.Permissions) > 0 {
+			out.Groups = append(out.Groups, visible)
 		}
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT id,name,template_identity FROM server_access_roles WHERE retired=0 ORDER BY name,id")

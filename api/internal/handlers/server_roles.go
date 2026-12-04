@@ -50,20 +50,32 @@ func protectedAccessWriter(w http.ResponseWriter, r *http.Request, q db.Reader) 
 }
 
 func (h serverRolesHandler) library(w http.ResponseWriter, r *http.Request) {
-	if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
-		return
-	}
-	roles, err := db.ServerRoles(r.Context(), h.store.DB)
+	ctx := r.Context()
+	tx, err := h.store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
 	}
-	grants, err := db.PublishedTemplateGrants(r.Context(), h.store.DB)
+	defer func() { _ = tx.Rollback() }()
+	if _, ok := protectedAccessWriter(w, r, tx); !ok {
+		return
+	}
+	roles, err := db.ServerRoles(ctx, tx)
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"roles": roles, "actions": serveraccess.Catalog(), "templateGrants": grants})
+	grants, err := db.PublishedTemplateGrants(ctx, tx)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	contributions, err := db.PublishedRoleGrants(ctx, tx)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"roles": roles, "actions": serveraccess.Catalog(), "templateGrants": grants, "roleTemplateGrants": contributions})
 }
 
 // decodeAccessRequest enforces the same payload boundary for preview and save.

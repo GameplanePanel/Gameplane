@@ -26,9 +26,9 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import { panelRoleLabel } from "@/lib/panelRole";
 import { targetLabel, useFleetServers, type FleetTarget } from "@/lib/fleet";
 import { api, createRequestClient } from "@/lib/api";
-import { describeGrant, type Grant } from "@/lib/serverAccess";
+import type { Grant } from "@/lib/serverAccess";
 import { GrantEffects } from "./GrantEffects";
-import { grantLabel } from "./actionLabels";
+import { ProjectedGrantPicker } from "./ProjectedGrantPicker";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import {
   DecisionChanges,
@@ -350,28 +350,12 @@ function TargetAssignment({
                 </Checkbox.Content>
               </Checkbox>
             ))}
-          {mode === "custom" &&
-            opts.data?.grants.map((g) => {
-              const key = describeGrant(g);
-              return (
-                <Checkbox
-                  key={key}
-                  isSelected={custom.some(v => describeGrant(v) === key)}
-                  onChange={checked => {
-                    const next = checked
-                      ? [...custom, g]
-                      : custom.filter((v) => describeGrant(v) !== key);
-                    setCustom(next);
-                    onChange({ ...t, grants: groupGrants(next) });
-                  }}
-                >
-                  <Checkbox.Content>
-                    <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-                    <Label>{grantLabel(intl, g)}</Label>
-                  </Checkbox.Content>
-                </Checkbox>
-              );
-            })}
+          {mode === "custom" && opts.data &&
+            <ProjectedGrantPicker options={opts.data.grants} decisions={opts.data.decisions} selected={custom}
+              onChange={next => {
+                setCustom(next);
+                onChange({ ...t, grants: groupGrants(next) });
+              }} />}
           {mode === "custom" && <GrantEffects actions={custom.map(g => g.action)} />}
         </>
       )}

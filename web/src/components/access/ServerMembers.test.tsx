@@ -93,7 +93,11 @@ it.each(["named","custom"] as const)("previews an explicit %s assignment for the
   );
   renderWithQuery(<ServerMembers target={target}/>);
   await screen.findByText("devon");
-  expect(screen.getByText(/jules.*Observer.*west\/games/)).toBeInTheDocument();
+  const inherited = within(screen.getByRole("region", {name: "Inherited access"}));
+  const inheritedMember = inherited.getByRole("listitem");
+  expect(within(inheritedMember).getByText("jules")).toBeVisible();
+  expect(within(inheritedMember).getByText("Observer")).toBeVisible();
+  expect(within(inheritedMember).getByText("west/games")).toBeVisible();
   const direct = within(screen.getByRole("region", {name:"Direct memberships"}));
   expect(direct.getByRole("heading", {name:"Direct memberships"})).toBeVisible();
   expect(direct.getByText("sara")).toBeVisible();
@@ -158,7 +162,36 @@ it("edits only the selected custom fields and sends a fresh removal receipt for 
   await user.click(await screen.findByRole("button",{name:"Confirm change"}));
   await waitFor(()=>expect(remove).toHaveBeenCalledWith({operation:"remove",userId:3,roleIds:[],grants:[],preview:"remove-token"}));
   await waitFor(()=>expect(screen.queryByText("devon")).toBeNull());
-  expect(screen.getByText(/jules.*Observer/)).toBeVisible();
+  const inherited = within(screen.getByRole("region", {name: "Inherited access"}));
+  expect(inherited.getByRole("listitem")).toHaveTextContent(/jules.*Observer/);
+});
+
+it("lets a reviewer inspect role permissions and revise an assignment before confirming", async () => {
+  const user = userEvent.setup();
+  const save = vi.fn();
+  const preview = vi.fn(() => HttpResponse.json({uid: target.uid, preview: "reviewed", decisions: []}));
+  server.use(
+    http.get(base + "/options", () => HttpResponse.json({...options, roles: [
+      {id: "observer", name: "Match observer", grants: [{action: "events.view"}]},
+    ]})),
+    http.get(base, () => HttpResponse.json([])),
+    http.post(base + "/preview", preview),
+    http.post(base, () => { save(); return new HttpResponse(null, {status: 204}); }),
+  );
+  renderWithQuery(<ServerMembers target={target} />);
+  await user.click(await screen.findByRole("button", {name: "Invite member"}));
+  await user.type(screen.getByRole("textbox", {name: "Exact username"}), "alex");
+  await user.click(screen.getByRole("radio", {name: "Named roles"}));
+  await user.click(screen.getByText("View permissions"));
+  expect(screen.getByText("View server events")).toBeVisible();
+  await user.click(screen.getByRole("checkbox", {name: "Match observer"}));
+  await user.click(screen.getByRole("button", {name: "Preview impact"}));
+  await user.click(await screen.findByRole("button", {name: "Change selection"}));
+  expect(screen.getByRole("textbox", {name: "Exact username"})).toHaveValue("alex");
+  expect(screen.getByRole("checkbox", {name: "Match observer"})).toBeChecked();
+  expect(screen.queryByRole("button", {name: "Confirm change"})).toBeNull();
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
 });
 
 it("cannot confirm a member preview returned for a replacement server",async()=>{

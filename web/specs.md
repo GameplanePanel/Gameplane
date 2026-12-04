@@ -462,7 +462,7 @@ All 11 sections render form controls from HeroUI (TextField, Select, Slider, Swi
 7. **Scheduled backups** (`web/src/routes/tabs/settings/Backups.tsx`) — Retention days selector, retention policy dropdown via HeroUI Select/TextField
 8. **Network capture** (`web/src/routes/tabs/settings/NetworkCapture.tsx`) — Capture enabled toggle, BPF filter input, retention policy via HeroUI Switch/TextField/Select; warning banner via ui/ component
 9. **Placement** (`web/src/routes/tabs/settings/Placement.tsx`) — Raw-JSON Monaco editors for `spec.tolerations` and `spec.affinity` (no node-selector builder)
-10. **RBAC & access** (`web/src/routes/tabs/settings/Access.tsx`) — Per-role read/exec/admin permissions toggle matrix via HeroUI Switch grid
+10. **Security** (`web/src/routes/tabs/settings/Security.tsx`) — Run-as identity and filesystem ownership settings.
 11. **Danger zone** (`web/src/routes/tabs/settings/Danger.tsx`) — Destructive action buttons (Delete server, Wipe world, Transfer ownership to another user) wired to confirmation dialogs via HeroUI Button (danger variant) + ui/ ConfirmDialog
 
 ### New Components (T112–T115)
@@ -735,7 +735,7 @@ Selectors updated to query by role (`getByRole("table")`, `getByRole("button", {
 
 **serverDetail.spec.ts** updated to navigate all ServerDetail tabs including the newly-rebuilt Mods and Modpacks tabs (added to the labels array in the tab-switching test; both tabs are gated by template capability, so the spec gracefully skips them if not present).
 
-**settingsSubTabs.spec.ts** updated with all 11 Settings sub-section names (General, Version, Resources, Networking, Environment, Lifecycle, Scheduled backups, Network capture, Placement, RBAC & access, Danger zone) to exercise the full configuration surface without console errors.
+**settingsSubTabs.spec.ts** exercises the available Settings tabs, including Security, Share Links and Danger Zone.
 
 ### Deviation Notes
 
@@ -1104,8 +1104,10 @@ Save fetches the latest server and applies only the changes from the original ba
 7. **Scheduled backups** — `BackupsSection` (`web/src/routes/tabs/settings/Backups.tsx`): a single inline toggle (enable/disable) and form editing `spec.backupPolicy` on the server draft — cron-expression input (no daily/weekly picker), destination picker, retention fields, and a suspend switch; not a separate CRUD list
 8. **Network capture** — `NetworkCaptureSection` (`web/src/routes/tabs/settings/NetworkCapture.tsx`). Enable/disable switch for `spec.capture.enabled` (the opt-in ephemeral-container sidecar); states plainly that disabling stops new captures immediately but the already-injected sidecar container stays in the pod, idle, until the pod is next recreated (Kubernetes has no API to remove an ephemeral container); admin-access + unredacted-data warning; a Retention Window control (numeric value + seconds/minutes/hours/days unit select) writing `spec.capture.retentionSeconds`, validated client-side against the cluster ceiling of 604,800 seconds (7 days — a storage-limitation-informed engineering default, explicitly not a legal requirement) mirroring the CRD's `+kubebuilder:validation:Maximum=604800` on `CaptureConfiguration.RetentionSeconds` (`operator/api/v1alpha1/gameserver_types.go`). Controls are disabled, with an explanatory note, for a session lacking the `captures:manage` permission (`api/internal/rbac/catalog.go`) — the API is still the real enforcer (FR-005: non-admin capture operations get 403).
 9. **Placement** — Raw-JSON Monaco editors for `spec.tolerations` (array) and `spec.affinity` (object), each with inline parse-error feedback. Each label and its helper description stack vertically, with a separate gap before the editor on narrow screens. Below 768px, settings navigation becomes a horizontally scrollable tab row with horizontal keyboard navigation, leaving the editors and save controls the full content width; no node-selector builder UI (`web/src/routes/tabs/settings/Placement.tsx`)
-10. **RBAC & access** — Server owner + collaborator list, permission inheritance. The `setCollaborators` mutation runs unconditionally at component render (not gated by an early return), so hook invocation order is consistent. The mutation's namespace is derived from the GameServer's `metadata.namespace` (or `gameplane-games` as fallback); when no server is loaded, the mutation returns early without calling the API. On success, the mutation invalidates the `["server", gs.metadata.name]` query cache, clears input state, and resets errors; on error, it sets a locally-rendered error message and does not clear input, allowing retry.
+10. **Security** — Run-as user, group and volume ownership overrides.
 11. **Danger zone** — Wipe world data (confirm-dialog), transfer ownership (confirm-dialog), delete server (confirm-dialog); no Clone action (`web/src/routes/tabs/settings/Danger.tsx`)
+
+The server's **Access** tab shows the owner, direct members and inherited roles. A member with invite or edit rights can inspect each assignable role's current permissions or choose individual actions. The preview shows which permission outcomes change and allows returning to the selection before confirming. Links with `access=members` open this tab.
 
 **Share links (T179):** `ShareLinksSection` in `web/src/routes/tabs/settings/ShareLinks.tsx` lets the server owner create, list, edit and revoke links. The table shows each link's non-secret ID, creation date, expiry, wake permission and status. An active row has a **Can start** switch and a **Revoke** button. Changing the switch updates wake access for everyone with the existing URL. Expired and revoked rows show a read-only capability chip. Revocation takes precedence over expiry. The create dialog sets expiry and wake permission, then shows the same link ID alongside the URL and its one-time copy prompt. The revoke dialog confirms revocation. An empty state appears when the server has no links (design xCJlu).
 

@@ -99,6 +99,10 @@ components:
         id: { type: "string" }
         name: { type: "string" }
         templateIdentity: { type: "string" }
+        grants:
+          type: [array, "null"]
+          description: "Permissions the role grants on this server, including approved template contributions. Included in member options."
+          items: { "$ref": "#/components/schemas/ServerGrant" }
     MemberSource:
       type: "object"
       required: ["username","scope"]
@@ -159,9 +163,33 @@ components:
       type: "object"
       required: ["permissions","serverRoles"]
       properties:
+        unavailableSelections:
+          type: "array"
+          description: "Duties whose target choices the workload cluster refused to list. Other choices remain available."
+          items: { type: "string" }
         permissions:
           type: "array"
           items: { type: "string" }
+        groups:
+          type: "array"
+          description: "The same delegable permissions grouped by resource, with display labels."
+          items:
+            type: "object"
+            required: ["resource", "label", "permissions"]
+            properties:
+              resource: { type: "string" }
+              label: { type: "string" }
+              permissions:
+                type: "array"
+                items:
+                  type: "object"
+                  required: ["key", "label", "namespaced"]
+                  properties:
+                    key: { type: "string" }
+                    label: { type: "string" }
+                    namespaced: { type: "boolean" }
+                    broad: { type: "boolean", description: "Historical grant which can cover more than one duty." }
+                    overlaps: { type: "array", items: { type: "string" }, description: "Visible individual duties that this broad grant can also authorize on some routes or targets." }
         selections: { "$ref": "#/components/schemas/DutySelections" }
         serverRoles:
           type: "array"
@@ -847,10 +875,24 @@ paths:
                     items: { type: "object", additionalProperties: true }
                   actions:
                     type: "array"
-                    items: { type: "object", additionalProperties: true }
+                    items:
+                      type: "object"
+                      additionalProperties: true
+                      properties:
+                        id: { type: "string" }
+                        fields:
+                          type: "array"
+                          description: "Platform-defined fields accepted by this action. Template-qualified fields require a reviewed template definition."
+                          items: { type: "string" }
                   templateGrants:
                     type: "array"
                     items: { "$ref": "#/components/schemas/ServerGrant" }
+                  roleTemplateGrants:
+                    type: "object"
+                    description: "Permissions contributed by approved templates, keyed by server role ID. Each applies on matching installations and stays separate from the editable role definition."
+                    additionalProperties:
+                      type: "array"
+                      items: { "$ref": "#/components/schemas/ServerGrant" }
         "403": { description: "Protected policy management requires a primary administrator" }
   '/access/roles/{id}':
     parameters:
@@ -2154,7 +2196,7 @@ paths:
       summary: "List visible registrations"
       responses:
         "200":
-          description: "Registration projections permitted by workload access or registration discovery; rows omit private credentials"
+          description: "Registration projections permitted by workload access or registration discovery. Each row lists the managed access scopes in which the caller can read roles or assignments."
           content:
             "application/json":
               schema:
@@ -2163,7 +2205,14 @@ paths:
                 properties:
                   items:
                     type: "array"
-                    items: { type: "object", additionalProperties: true }
+                    items:
+                      type: "object"
+                      additionalProperties: true
+                      properties:
+                        accessScopes:
+                          type: "array"
+                          items: { type: "string" }
+                          description: "Managed namespace names, including * when the caller can read cluster-wide roles or assignments."
     post:
       summary: "Register a workload cluster"
       description: "Requires registration creation for the collection. Registration configuration and credential replacement have separate checks."

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
@@ -6,6 +6,7 @@ import { ClusterField } from "@/components/clusters/ClusterSection";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { api } from "@/lib/api";
+import { Clusters, Templates } from "@/lib/endpoints";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { Grant, Selector } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
@@ -23,6 +24,12 @@ const operations = defineMessages({
   "activate-recommendation": { id: "web.access.review_recommendation", defaultMessage: "Review proposed recommendation", description: "Preview activation of the template's proposed permissions for this base role" },
   "withdraw-recommendation": { id: "web.access.withdraw_recommendation", defaultMessage: "Withdraw active recommendation", description: "Preview withdrawing the currently activated recommendation for this base role" },
   "withdraw-declared": { id: "web.access.withdraw_declared", defaultMessage: "Withdraw approved addition", description: "Preview withdrawing only this base role's declared template permissions" },
+});
+
+const effects = defineMessages({
+  approve: {id:"web.access.template_approve_effect", defaultMessage:"Publish the template’s permissions and roles, and apply its declared additions to built-in roles. Optional recommendations are reviewed separately.", description:"Effect of approving all template declarations"},
+  reject: {id:"web.access.template_reject_effect", defaultMessage:"Record that you declined this proposal. Previously published access stays in effect.", description:"Effect of recording a rejection"},
+  withdraw: {id:"web.access.template_withdraw_effect", defaultMessage:"Remove permissions, roles and additions published by this template. The preview shows who loses access.", description:"Effect of withdrawing the published template policy"},
 });
 
 const policyMessages = defineMessages({
@@ -142,16 +149,26 @@ export function TemplateReview() {
     [server, setServer] = useState(""),
     [ns, setNS] = useState("");
   const [location, setLocation] = useState<{ path: string; label: string }>();
+  const clusterList = useId(), templateList = useId();
+  const registry = useQuery({queryKey: ["clusters"], queryFn: Clusters.list});
+  const templates = useQuery({
+    queryKey: ["templates", cluster],
+    queryFn: ({signal}) => Templates.list(cluster, signal),
+    enabled: !!registry.data?.items.some(item => item.name === cluster),
+  });
   return (
     <Card className="space-y-3 p-4">
       <h3 className="font-semibold">
         {intl.formatMessage({
           id: "web.access.template_review",
-          defaultMessage: "GameTemplate permission proposals",
+          defaultMessage: "Review template access",
           description:
             "Review permissions and role proposals from installed templates",
         })}
       </h3>
+      <p className="max-w-prose text-sm text-muted">{intl.formatMessage({
+        id: "web.access.template_review_help", defaultMessage: "A proposal lists the permissions and roles a game template asks to publish. Choose an installed template to see its request and preview who would be affected before you approve it.", description: "Purpose of template permission proposals and how to review one",
+      })}</p>
       <form
         className="grid gap-2 sm:grid-cols-2"
         onChange={() => setLocation(undefined)}
@@ -168,7 +185,7 @@ export function TemplateReview() {
               encodeURIComponent(name) +
               "?" +
               q.toString(),
-            label: [cluster, ns, server, name].filter(Boolean).join(" / "),
+            label: [cluster, server && ns, server, name].filter(Boolean).join(" / "),
           });
         }}
       >
@@ -176,42 +193,52 @@ export function TemplateReview() {
             id: "web.access.cluster",
             defaultMessage: "Cluster",
             description: "Verified workload registration",
-          })}>
+          })} hint={intl.formatMessage({id:"web.access.template_cluster_hint", defaultMessage:"Choose the cluster where the template is installed.", description:"Help choosing the cluster for template review"})}>
           <Input
+            list={clusterList}
             value={cluster}
             required
-            onChange={(e) => setCluster(e.target.value)}
+            onChange={(e) => { setCluster(e.target.value); setName(""); setServer(""); setNS(""); }}
           />
+          <datalist id={clusterList}>{registry.data?.items.map(item => <option key={item.name} value={item.name}>{item.displayName}</option>)}</datalist>
         </ClusterField>
-        <ClusterField label={intl.formatMessage(m.template)}>
+        <ClusterField label={intl.formatMessage({id:"web.access.installed_template", defaultMessage:"Installed template", description:"Installed GameTemplate resource name used for the proposal lookup"})}
+          hint={intl.formatMessage({id:"web.access.template_name_hint", defaultMessage:"Choose or enter the template’s installed name.", description:"Help identifying a template on the selected cluster"})}>
           <Input
+            list={templateList}
             value={name}
             required
             onChange={(e) => setName(e.target.value)}
           />
+          <datalist id={templateList}>{templates.data?.items.map(item => <option key={item.metadata.name} value={item.metadata.name}>{item.spec.displayName}</option>)}</datalist>
         </ClusterField>
-        <ClusterField label={intl.formatMessage(m.namespace)}>
-          <Input
-            value={ns}
-            required={!!server}
-            onChange={(e) => setNS(e.target.value)}
-          />
-        </ClusterField>
-        <ClusterField label={intl.formatMessage({
-            id: "web.access.running_server",
-            defaultMessage: "Running server (optional)",
-            description: "Select the server’s effective template revision",
-          })}>
-          <Input value={server} onChange={(e) => setServer(e.target.value)} />
-        </ClusterField>
-        <Button
+        <details className="space-y-2 sm:col-span-2" onToggle={event => {
+          if (!event.currentTarget.open && (server || ns)) {
+            setServer(""); setNS(""); setLocation(undefined);
+          }
+        }}>
+          <summary className="cursor-pointer text-sm font-medium">{intl.formatMessage({
+            id:"web.access.template_server_revision", defaultMessage:"Use a running server’s template revision", description:"Expand optional namespace and server fields to review a server's effective template",
+          })}</summary>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <ClusterField label={intl.formatMessage(m.namespace)}>
+              <Input value={ns} required={!!server} onChange={e => setNS(e.target.value)} />
+            </ClusterField>
+            <ClusterField label={intl.formatMessage({
+              id: "web.access.running_server", defaultMessage: "Running server (optional)", description: "Select the server’s effective template revision",
+            })}>
+              <Input value={server} onChange={e => setServer(e.target.value)} />
+            </ClusterField>
+          </div>
+        </details>
+        <Button className="justify-self-start"
           size="sm"
           type="submit"
           isDisabled={!cluster || !name || (!!server && !ns)}
         >
           {intl.formatMessage({
             id: "web.access.open_proposal",
-            defaultMessage: "Open proposal",
+            defaultMessage: "View requested access",
             description:
               "Read the candidate's current and published definitions",
           })}
@@ -260,6 +287,7 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
   if (data.error) return <ErrorCard message={data.error.message} onRetry={() => void data.refetch()} />;
   if (!data.data) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   const { candidate: c, policy: p } = data.data;
+  const hasPublished = [p.permissions, p.roles, p.declared, p.activatedRecommendations].some(group => Object.keys(group ?? {}).length > 0);
   return (
     <section className="space-y-3">
       <h4 className="font-medium">{label}</h4>
@@ -371,16 +399,14 @@ function ReviewProposal({ path, label }: { path: string; label: string }) {
         </>
       ) : (
         <>
-          <div className="flex flex-wrap gap-2">
-            {(["approve", "reject", "withdraw"] as const).map((op) => (
-              <Button
-                key={op}
-                size="sm"
-                variant="outline"
-                onPress={() => choose({ operation: op })}
-              >
-                {intl.formatMessage(operations[op])}
-              </Button>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {(["approve", "reject", "withdraw"] as const).filter(op => op !== "withdraw" || hasPublished).map((op) => (
+              <div key={op} className="flex flex-col items-start justify-between gap-3 rounded-lg border border-border p-3">
+                <p className="text-sm text-muted">{intl.formatMessage(effects[op])}</p>
+                <Button size="sm" variant="outline" onPress={() => choose({ operation: op })}>
+                  {intl.formatMessage(operations[op])}
+                </Button>
+              </div>
             ))}
           </div>
           {c.permissions?.map((a) => (

@@ -48,8 +48,9 @@ test.describe("live: role bindings", () => {
     };
     await page.getByRole("button", {name: "Create role", exact: true}).click();
     await page.getByLabel("Role name").fill(roleName);
+    await page.getByRole("searchbox", {name: "Find a permission"}).fill("servers:inventory");
     await page.getByText("servers:inventory", {exact: true}).click();
-    await expect(page.getByRole("checkbox", {name: "servers:inventory", exact: true})).toBeChecked();
+    await expect(page.getByRole("checkbox", {name: /servers:inventory/})).toBeChecked();
     await reviewAndSave();
     await page.getByRole("button", {name: "Assign role", exact: true}).click();
     await page.getByLabel("Exact username").fill(uname);

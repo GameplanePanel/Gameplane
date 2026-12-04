@@ -55,7 +55,7 @@ import {
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
-import { ASSIGNED_SERVERS_ONLY, assignedServersOnlyHint, panelRoleLabel } from "@/lib/panelRole";
+import { ASSIGNED_SERVERS_ONLY, isPanelRoleDefinition, panelRoleLabel } from "@/lib/panelRole";
 import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
 import {PersonAccess} from "@/components/access/PersonAccess";
 import {AccountSupport,type AccountIdentity} from "@/components/access/AccountSupport";
@@ -172,7 +172,7 @@ export function UsersPage() {
   const counts = useMemo(
     () => ({
       users: users.length,
-      roles: roles.length,
+      roles: roles.filter(isPanelRoleDefinition).length,
     }),
     [users, roles],
   );
@@ -275,12 +275,12 @@ export function UsersPage() {
             </TabComponent>
             <TabComponent id="roles">
               <div className="flex items-center gap-2">
-                <span>{intl.formatMessage({ id: "web.routes.users.roles", defaultMessage: "Roles", description: "Users: name of the Roles tab, followed by a count in brackets; keep it short" })}</span>
+                <span>{intl.formatMessage({ id: "web.routes.users.roles", defaultMessage: "Panel Roles", description: "Users: name of the Roles tab, followed by a count in brackets; keep it short" })}</span>
                 <span className="text-xs text-foreground/60">{intl.formatMessage({ id: "web.routes.users.tab_count", defaultMessage: "({count})", description: "Users: item count shown after a tab name; {count} is the number of items" }, { count: counts.roles })}</span>
               </div>
             </TabComponent>
-            <TabComponent id="service">{intl.formatMessage({ id: "web.routes.users.service_accounts", defaultMessage: "Service accounts", description: "Users: name of the Service accounts tab; keep it short" })}</TabComponent>
-            <TabComponent id="idp">{intl.formatMessage({ id: "web.routes.users.identity_providers", defaultMessage: "Identity providers", description: "Users: name of the Identity providers tab; keep it short" })}</TabComponent>
+            <TabComponent id="service">{intl.formatMessage({ id: "web.routes.users.service_accounts", defaultMessage: "Service Accounts", description: "Users: name of the Service accounts tab; keep it short" })}</TabComponent>
+            <TabComponent id="idp">{intl.formatMessage({ id: "web.routes.users.identity_providers", defaultMessage: "Identity Providers", description: "Users: name of the Identity providers tab; keep it short" })}</TabComponent>
             {can(me, "*") && <TabComponent id="library">{intl.formatMessage(accessMessages.library)}</TabComponent>}
           </Tabs.List>
           {tab === "users" && readDirectory && <div className="relative w-full sm:ml-auto sm:w-64">
@@ -437,7 +437,7 @@ export function UsersPage() {
             </Table.Root>}
           </Tabs.Panel>
 
-          {can(me, "*") && <Tabs.Panel id="library"><div className="space-y-4"><ServerRoleLibrary /><TemplateReview /><Blocks /></div></Tabs.Panel>}
+          {can(me, "*") && <Tabs.Panel id="library"><LibraryTools /></Tabs.Panel>}
           <Tabs.Panel id="roles">
             <RolesTab />
           </Tabs.Panel>
@@ -763,6 +763,22 @@ function DeleteUserDialog({
   );
 }
 
+function LibraryTools() {
+  const intl = useOptionalIntl();
+  return (
+    <Tabs defaultSelectedKey="definitions" variant="secondary" className="space-y-4">
+      <Tabs.List aria-label={intl.formatMessage(accessMessages.library)}>
+        <TabComponent id="definitions">{intl.formatMessage({id:"web.access.role_definitions_tab", defaultMessage:"Server Roles", description:"Library tab for reusable server roles"})}</TabComponent>
+        <TabComponent id="templates">{intl.formatMessage({id:"web.access.template_access_tab", defaultMessage:"Template Access", description:"Library tab for reviewing access requested by game templates"})}</TabComponent>
+        <TabComponent id="blocks">{intl.formatMessage({id:"web.access.blocks", defaultMessage:"Blocks", description:"Protected exceptions that deny specific server effects"})}</TabComponent>
+      </Tabs.List>
+      <Tabs.Panel id="definitions"><ServerRoleLibrary /></Tabs.Panel>
+      <Tabs.Panel id="templates"><TemplateReview /></Tabs.Panel>
+      <Tabs.Panel id="blocks"><Blocks /></Tabs.Panel>
+    </Tabs>
+  );
+}
+
 function RolesTab() {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
@@ -791,7 +807,7 @@ function RolesTab() {
         )}
       </div>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {roles.map((r) => (
+        {roles.filter(isPanelRoleDefinition).map((r) => (
           <Card key={r.name} className="flex flex-col gap-2 p-4">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-sm">{panelRoleLabel(intl, r.name)}</span>
@@ -799,7 +815,7 @@ function RolesTab() {
                 <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] uppercase text-foreground/70">{intl.formatMessage({ id: "web.routes.users.built_in", defaultMessage: "built-in", description: "Users: small badge marking a built-in role; keep it short" })}</span>
               )}
             </div>
-            <p className="min-h-8 text-xs text-foreground/60">{r.name === ASSIGNED_SERVERS_ONLY ? assignedServersOnlyHint(intl) : r.description || intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
+            <p className="min-h-8 text-xs text-foreground/60">{r.description || intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
             <div className="text-[11px] text-foreground/60">
               {r.permissions.includes("*")
                 ? intl.formatMessage({ id: "web.routes.users.all_permissions", defaultMessage: "all permissions", description: "Users: role card summary when the role grants every permission" })
@@ -807,7 +823,7 @@ function RolesTab() {
             </div>
             {canTransferPanelRole(me,r) && (canAuthor("roles:edit") || canAuthor("roles:delete")) && (
               <div className="flex gap-2 pt-1">
-                {canAuthor("roles:edit") && (!r.builtin || canManage) && r.name !== "admin" && r.name !== ASSIGNED_SERVERS_ONLY && (
+                {canAuthor("roles:edit") && (!r.builtin || canManage) && r.name !== "admin" && (
                   <Button variant="ghost" className="h-7 px-2 text-xs" onPress={() => setEditing(r)}>
                     <Pencil className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.routes.users.edit", defaultMessage: "Edit", description: "Users: button that opens the edit dialog for a role other than admin; keep it short" })}</Button>
                 )}
@@ -921,7 +937,7 @@ function PersonScopes({userId}:{userId:number}) {
         {(clusters.data?.items??[]).filter(c=>c.name!=="local" || installation.data?.localCluster===true).map(c=><option key={c.name} value={c.name}>{c.displayName && c.displayName!==c.name ? [c.displayName,c.name].join(" / ") : c.name}</option>)}
       </select>
     </label>
-    {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId}/>}
+    {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId} accessScopes={clusters.data?.items.find(c=>c.name===cluster)?.accessScopes}/>}
   </section>;
 }
 

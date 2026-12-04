@@ -2,19 +2,23 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
 import { api, APIError } from "@/lib/api";
-import { can, useMe } from "@/lib/auth";
+import { can, readableAccessScopes, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { DecisionChanges, type Change } from "./DecisionChanges";
 import { CredentialImpact, type IssuanceEffect } from "./CredentialImpact";
 import { ScopeCoverageTotals, type ScopeCounts } from "./ScopeCoverageTotals";
 import type { Grant } from "@/lib/serverAccess";
+import { ASSIGNED_SERVERS_ONLY, panelRoleLabel } from "@/lib/panelRole";
 import { GrantList } from "./GrantEditor";
 import { AccessSelect } from "./AccessSelect";
 import { AccessAccountField, canLookupAccounts, isValidAccount, lookupAccount } from "./AccessAccountField";
 import { AccessCheckbox } from "./AccessCheckbox";
+import { DutyPicker, groupsFromKeys } from "./DutyPicker";
+import type { PermissionGroup } from "@/types";
 import { ClusterField } from "@/components/clusters/ClusterSection";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { LoadingCard } from "@/components/ui/LoadingCard";
 
 interface Scope {
   cluster: string;
@@ -28,7 +32,7 @@ interface ScopeRole {
   scope?: Scope;
   selections?: Record<string, string[]>;
   permissions: string[];
-  serverRoles: { id: string; templateIdentity?: string; grants?: Grant[] }[];
+  serverRoles: { id: string; name?: string; templateIdentity?: string; grants?: Grant[] }[];
 }
 interface Binding {
   userId: number;
@@ -41,6 +45,8 @@ interface Binding {
   namespaceUid?: string;
 }
 interface ScopeOptions {
+  groups?: PermissionGroup[];
+  unavailableSelections?: string[];
   selections?: Record<
     string,
     { id: string; name: string; namespace?: string }[]
@@ -87,12 +93,20 @@ interface BindingImpact extends ScopeCoverage {
 }
 type Operation = "create" | "edit" | "delete";
 const scopeRefreshInterval = 10_000;
+const refused = (error: unknown) => error instanceof APIError && (error.status === 401 || error.status === 403);
+const canRefreshScope = (query: {state: {error: Error | null}}) => !refused(query.state.error);
+const scopePolling = {
+  retry: false,
+  refetchInterval: (query: {state: {error: Error | null}}): number | false => canRefreshScope(query) ? scopeRefreshInterval : false,
+  refetchOnWindowFocus: canRefreshScope,
+  refetchOnReconnect: canRefreshScope,
+};
 
-function ScopeError({error}:{error:Error}) {
+function ScopeError({error, message, onRetry}:{error:Error; message?:string; onRetry?:()=>void}) {
   const intl=useOptionalIntl();
   return <div role="alert"><ErrorCard message={error instanceof APIError && error.args?.scopeInventory==="unknown"
     ? intl.formatMessage({id:"web.access.scope_counts.unverified",defaultMessage:"Current server counts are unknown. The workload identity must be verified before this change can be confirmed.",description:"The selected workload API is unreachable, so the panel cannot issue a confirmation for this scope."})
-    : error.message}/></div>;
+    : message ?? error.message} onRetry={onRetry}/></div>;
 }
 
 function Coverage({ impact }: { impact: ScopeCoverage }) {
@@ -168,16 +182,20 @@ function RoleDetails({ role }: { role?: ScopeRole }) {
   if (!role) return <p>{intl.formatMessage(m.none)}</p>;
   return (
     <div className="space-y-1">
-      <p className="font-medium">{role.name}</p>
+      <p className="font-medium">{panelRoleLabel(intl, role.name)}</p>
       {role.description && <p>{role.description}</p>}
-      <p className="text-xs text-muted">
+      <details className="text-sm text-muted">
+        <summary className="cursor-pointer">{intl.formatMessage({
+          id:"web.access.scope_role_summary",defaultMessage:"{duties, plural, one {# permission} other {# permissions}} · {roles, plural, one {# server role} other {# server roles}}",description:"Expand to inspect the duties and server roles included in a workload role",
+        }, {duties: role.permissions?.length ?? 0, roles: role.serverRoles?.length ?? 0})}</summary>
+      <p className="mt-2 break-words text-xs">
         {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.duties),detail:role.permissions
           ?.map((k) => [k, ...(role.selections?.[k] ?? [])].join(" / "))
           .join(", ") || intl.formatMessage(m.none)})}
       </p>
       <p className="text-xs text-muted">
         {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.inheritedRoles),detail:role.serverRoles
-          ?.map((r) => [r.id, r.templateIdentity].filter(Boolean).join(" / "))
+          ?.map((r) => [r.name || r.id, r.templateIdentity].filter(Boolean).join(" / "))
           .join(", ") || intl.formatMessage(m.none)})}
       </p>
       {role.serverRoles?.map(r => !!r.grants?.length && (
@@ -186,6 +204,7 @@ function RoleDetails({ role }: { role?: ScopeRole }) {
           <GrantList grants={r.grants} />
         </details>
       ))}
+      </details>
     </div>
   );
 }
@@ -195,18 +214,27 @@ export function ScopeAccess({
   initialNamespace,
   initialUser,
   reviewId,
+  accessScopes,
 }: {
   cluster: string;
   initialNamespace?: string;
   initialUser?: number;
   reviewId?: string;
+  accessScopes?: string[];
 }) {
   const intl = useOptionalIntl();
-  const [namespace, setNamespace] = useState(initialNamespace ?? "*"),
-    [draft, setDraft] = useState(initialNamespace ?? "*");
+  const principal = useMe(scopeRefreshInterval);
+  const scopes = readableAccessScopes(principal.data, cluster, accessScopes);
+  const [chosen, setNamespace] = useState(initialNamespace);
+  const namespace = chosen ?? scopes[0];
+  const [draft, setDraft] = useState(initialNamespace ?? "*");
+  const legacyInput = accessScopes === undefined && scopes.includes("*");
+  const canOpen = namespace && (scopes.includes(namespace) || legacyInput);
+  if (principal.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
+  if (principal.isError) return <ErrorCard message={intl.formatMessage(m.denied)} onRetry={() => void principal.refetch()} />;
   return (
     <section className="space-y-4">
-      <form
+      {legacyInput ? <form
         onSubmit={(event) => {
           event.preventDefault();
           if (draft.trim()) setNamespace(draft.trim());
@@ -234,63 +262,71 @@ export function ScopeAccess({
         >
           {intl.formatMessage(m.clusterWide)}
         </Button>
-      </form>
-      <ScopePanel
+      </form> : scopes.length > 0 && (
+        <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="max-w-sm">
+            <AccessSelect label={intl.formatMessage({id:"web.access.scope_picker",defaultMessage:"Access scope",description:"Select which part of a cluster to manage"})}
+              value={canOpen ? namespace : ""} onChange={setNamespace}
+              options={scopes.map(ns => ({id: ns, name: ns === "*" ? intl.formatMessage(m.clusterWide) : ns}))} />
+          </div>
+          <p className="mt-2 text-sm text-muted">{namespace === "*" ? intl.formatMessage({
+            id:"web.access.whole_cluster_hint",defaultMessage:"A whole-cluster assignment applies across all managed namespaces on this cluster.",description:"Breadth of an assignment in the whole cluster"
+          }) : intl.formatMessage({
+            id:"web.access.namespace_hint",defaultMessage:"Roles and assignments apply within the selected namespace.",description:"Breadth of an assignment in a single namespace"
+          })}</p>
+        </div>
+      )}
+      {canOpen ? <ScopePanel
         key={cluster + "/" + namespace}
         scope={{ cluster, namespace }}
+        principal={principal}
         initialUser={initialUser}
         reviewId={reviewId}
-      />
+      /> : <ErrorCard message={intl.formatMessage({id:"web.access.scope_unavailable",defaultMessage:"You don’t have access to roles or assignments in this scope.",description:"Selected scope cannot be opened by this person"})}/>}
     </section>
   );
 }
 function ScopePanel({
   scope,
+  principal,
   initialUser,
   reviewId,
 }: {
   scope: Pick<Scope, "cluster" | "namespace">;
+  principal: ReturnType<typeof useMe>;
   initialUser?: number;
   reviewId?: string;
 }) {
-  const intl = useOptionalIntl(),
-    qc = useQueryClient(),
-    principal = useMe(scopeRefreshInterval);
+  const intl = useOptionalIntl(), qc = useQueryClient();
   const { cluster, namespace } = scope;
   const query = "?namespace=" + encodeURIComponent(namespace);
   const allowed = (key: string) => !principal.isError && can(principal.data, key, namespace, cluster);
   const scopeKey = ["access", "scope", cluster, namespace];
+  const [edit, setEdit] = useState<{ role?: ScopeRole; operation: Operation }>();
   const roles = useQuery({
     queryKey: [...scopeKey, "roles"],
     queryFn: () => api<ScopeRole[]>("/scope-roles" + query, { cluster }),
     enabled: allowed("scopeRoles:read"),
-    refetchInterval: scopeRefreshInterval,
-    retry: false,
+    ...scopePolling,
   });
-  const options = useQuery({
+  const options = useQuery<ScopeOptions>({
     queryKey: [...scopeKey, "options"],
     queryFn: () =>
       api<ScopeOptions>("/scope-roles/options" + query, { cluster }),
     enabled:
-      allowed("scopeRoles:read") &&
-      (allowed("scopeRoles:create") || allowed("scopeRoles:edit")),
-    refetchInterval: scopeRefreshInterval,
-    retry: false,
+      !!edit && edit.operation !== "delete" && allowed("scopeRoles:read") && allowed("scopeRoles:" + edit.operation),
+    ...scopePolling,
+    refetchInterval: query => canRefreshScope(query) && !query.state.data?.unavailableSelections?.length ? scopeRefreshInterval : false,
   });
   const bindings = useQuery({
     queryKey: [...scopeKey, "bindings"],
     queryFn: () => api<Binding[]>("/scope-bindings" + query, { cluster }),
     enabled: allowed("bindings:read"),
-    refetchInterval: scopeRefreshInterval,
-    retry: false,
+    ...scopePolling,
   });
-  const availableRoles = roles.isError || !allowed("scopeRoles:read") ? undefined : roles.data;
+  const availableRoles = roles.isError || !allowed("scopeRoles:read") ? undefined : roles.data?.filter(role => role.name !== ASSIGNED_SERVERS_ONLY);
   const availableOptions = options.isError ? undefined : options.data;
   const visibleBindings = bindings.isError || !allowed("bindings:read") ? undefined : bindings.data?.filter((binding) => initialUser === undefined || binding.userId === initialUser);
-  const [edit, setEdit] = useState<{
-    role?: ScopeRole;
-    operation: Operation;
-  }>();
   const [assignment, setAssignment] = useState<
     | {
         role?: string;
@@ -307,7 +343,6 @@ function ScopePanel({
     !!edit &&
     allowed("scopeRoles:" + edit.operation) &&
     !!availableRoles &&
-    (edit.operation === "delete" || !!availableOptions) &&
     (!edit.role || !!currentRole);
   const currentBinding = assignment?.binding;
   const canLookup = !principal.isError && canLookupAccounts(principal.data);
@@ -347,6 +382,16 @@ function ScopePanel({
     setEdit(undefined);
     setAssignment(undefined);
   }
+  if (edit && canEdit && edit.operation !== "delete" && !availableOptions) {
+    return <div className="space-y-3">
+      {options.error
+        ? <ScopeError error={options.error} message={intl.formatMessage({
+            id:"web.access.role_options_unavailable",defaultMessage:"The panel couldn’t load the permissions and server roles you can grant in this scope.",description:"Editor choices could not be verified for the selected cluster and namespace"
+          })} onRetry={() => void options.refetch()} />
+        : <LoadingCard message={intl.formatMessage(m.loading)} />}
+      <Button size="sm" variant="ghost" onPress={() => setEdit(undefined)}>{intl.formatMessage(m.cancel)}</Button>
+    </div>;
+  }
   if (edit && canEdit)
     return (
       <ScopeRoleForm
@@ -356,6 +401,7 @@ function ScopePanel({
         cluster={cluster}
         namespace={namespace}
         options={availableOptions}
+        onReloadOptions={() => void options.refetch()}
         onCancel={() => setEdit(undefined)}
         onSave={refresh}
       />
@@ -378,15 +424,31 @@ function ScopePanel({
     );
   return (
     <div className="space-y-4">
-      <p className="font-mono text-sm">
-        {[cluster, namespace === "*" ? intl.formatMessage(m.clusterWide) : namespace].join(" / ")}
-      </p>
+      {(bindings.error || roles.error) && (
+        <ScopeError error={(bindings.error ?? roles.error)!}
+          message={refused(bindings.error ?? roles.error) ? intl.formatMessage({
+            id:"web.access.scope_read_refused", defaultMessage:"The panel was denied access to {resource} in this scope. Check your role and the cluster connection, then retry.", description:"The server refused a scope read. Resource identifies which section is unavailable"
+          }, {resource: bindings.error && roles.error ? intl.formatMessage({
+            id:"web.access.scope_read_both",defaultMessage:"role assignments and definitions",description:"Role assignments and definitions as a phrase in the scope error"
+          }) : bindings.error ? intl.formatMessage({
+            id:"web.access.scope_read_assignments",defaultMessage:"role assignments",description:"Role assignments as a phrase in the scope error"
+          }) : intl.formatMessage({
+            id:"web.access.scope_read_definitions",defaultMessage:"role definitions",description:"Role definitions as a phrase in the scope error"
+          })}) : undefined}
+          onRetry={() => {
+            if (roles.error && allowed("scopeRoles:read")) void roles.refetch();
+            if (bindings.error && allowed("bindings:read")) void bindings.refetch();
+          }} />
+      )}
       {allowed("bindings:read") && (
         <Card className="space-y-3 p-4">
-          <div className="flex justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
             <h3 className="font-semibold">
               {intl.formatMessage(m.assignments)}
             </h3>
+            <p className="mt-1 text-sm text-muted">{intl.formatMessage({id:"web.access.assignments_hint",defaultMessage:"See who has a role here and where their access applies.",description:"Scope assignment list explanation"})}</p>
+            </div>
             {allowed("bindings:assign") && availableRoles && visibleBindings && (
               <Button
                 size="sm"
@@ -402,15 +464,17 @@ function ScopePanel({
               </Button>
             )}
           </div>
+          {bindings.isLoading && <p role="status">{intl.formatMessage(m.loading)}</p>}
           {visibleBindings?.map((b) => (
             <div
               className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
               key={[b.userId, b.roleName, b.namespace].join("/")}
             >
               <div>
-                {intl.formatMessage(m.labelDetail, {label:<strong>{b.username}</strong>,detail:b.roleName})}
+                {intl.formatMessage(m.labelDetail, {label:<strong>{b.username}</strong>,detail:panelRoleLabel(intl, b.roleName)})}
                 <p className="text-xs text-muted">
-                  {[b.cluster,b.namespace].join(" / ")}
+                  {b.namespace === "*" ? intl.formatMessage(m.clusterWide) : b.namespace}
+                  {!b.active && <span className="ml-2 text-warning">{intl.formatMessage({id:"web.access.assignment_inactive",defaultMessage:"Inactive",description:"Binding belongs to a previous registration or namespace identity"})}</span>}
                 </p>
               </div>
               {allowed("bindings:revoke") && availableRoles && (
@@ -430,7 +494,7 @@ function ScopePanel({
                   {intl.formatMessage(m.remove)}
                 </Button>
               )}
-              {!b.active && mayRebind && (
+              {!b.active && mayRebind && b.roleName !== ASSIGNED_SERVERS_ONLY && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -455,16 +519,19 @@ function ScopePanel({
                 )}
             </div>
           ))}
-          {visibleBindings?.length === 0 && <p>{intl.formatMessage(m.none)}</p>}
+          {visibleBindings?.length === 0 && <p className="border-t border-border pt-3 text-sm text-muted">{intl.formatMessage({id:"web.access.no_scope_assignments",defaultMessage:"No role assignments in this scope.",description:"A successfully loaded scope has no matching role assignments"})}</p>}
         </Card>
       )}
       {allowed("scopeRoles:read") && (
         <Card className="space-y-3 p-4">
-          <div className="flex justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
             <h3 className="font-semibold">
               {intl.formatMessage(m.scopeRoles)}
             </h3>
-            {allowed("scopeRoles:create") && availableRoles && availableOptions && (
+            <p className="mt-1 text-sm text-muted">{intl.formatMessage({id:"web.access.definitions_hint",defaultMessage:"A role groups permissions and server roles you can assign to people in this scope.",description:"Explanation of a scope role definition"})}</p>
+            </div>
+            {allowed("scopeRoles:create") && availableRoles && (
               <Button
                 size="sm"
                 variant="outline"
@@ -474,6 +541,7 @@ function ScopePanel({
               </Button>
             )}
           </div>
+          {roles.isLoading && <p role="status">{intl.formatMessage(m.loading)}</p>}
           {availableRoles?.map((r) => (
             <div
               key={r.name}
@@ -483,7 +551,7 @@ function ScopePanel({
               {r.scope?.cluster === cluster &&
                 r.scope.namespace === namespace && (
                   <div className="flex gap-2">
-                    {allowed("scopeRoles:edit") && availableOptions && (
+                    {allowed("scopeRoles:edit") && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -507,14 +575,11 @@ function ScopePanel({
                 )}
             </div>
           ))}
-          {availableRoles?.length === 0 && <p>{intl.formatMessage(m.none)}</p>}
+          {availableRoles?.length === 0 && <p className="border-t border-border pt-3 text-sm text-muted">{intl.formatMessage({id:"web.access.no_scope_roles",defaultMessage:"No roles are available to assign in this scope.",description:"A successfully loaded scope has no eligible roles"})}</p>}
         </Card>
       )}
       {!(allowed("scopeRoles:read") || allowed("bindings:read")) && (
         <p>{intl.formatMessage(m.denied)}</p>
-      )}
-      {(bindings.error || roles.error || options.error) && (
-        <ScopeError error={(bindings.error ?? roles.error ?? options.error)!}/>
       )}
     </div>
   );
@@ -550,12 +615,14 @@ function ScopeRoleForm({
   role,
   operation,
   options,
+  onReloadOptions,
   onCancel,
   onSave,
 }: EditorProps & {
   role?: ScopeRole;
   operation: Operation;
   options?: ScopeOptions;
+  onReloadOptions: () => void;
 }) {
   const intl = useOptionalIntl();
   const [name, setName] = useState(role?.name ?? ""),
@@ -579,8 +646,12 @@ function ScopeRoleForm({
       Object.entries(selections).filter(([k]) => permissions.includes(k)),
     ),
   };
+  const unavailable = options?.unavailableSelections ?? [];
+  const unavailableRequested = operation !== "delete" && permissions.some(key => unavailable.includes(key));
+  const dutyLabels = options?.groups?.flatMap(group => group.permissions);
   const query = "?namespace=" + encodeURIComponent(namespace);
   const availableSelection = JSON.stringify([
+    unavailableRequested,
     permissions.map((k) => options?.permissions.includes(k)),
     serverRoleIds.map((id) => options?.serverRoles.find((r) => r.id === id)),
     Object.entries(body.selections).map(([k, ids]) =>
@@ -653,15 +724,14 @@ function ScopeRoleForm({
           </ClusterField>
           <fieldset>
             <legend>{intl.formatMessage(m.duties)}</legend>
-            <div className="max-h-60 overflow-y-auto">
-              {options?.permissions.map((id) => (
-                <AccessCheckbox key={id}
-                  selected={permissions.includes(id)} disabled={preview.isPending}
-                  onChange={() => setPermissions(flip(permissions, id))}>
-                  {id}
-                </AccessCheckbox>
-              ))}
-            </div>
+            {unavailable.length > 0 && <div role="status" className="mb-2 rounded-md border border-warning p-3 text-sm">
+              <p>{intl.formatMessage({id:"web.access.scope_choices_denied",defaultMessage:"The cluster connection can’t read the choices for {permissions}. Other permissions are available.",description:"Some selected-target inventories were refused by the cluster credential"}, {
+                permissions: intl.formatList(unavailable.map(key => dutyLabels?.find(duty => duty.key === key)?.label ?? key)),
+              })}</p>
+              <Button size="sm" variant="ghost" onPress={onReloadOptions}>{intl.formatMessage({ id: "web.components.ui.error_card.retry", defaultMessage: "Retry", description: "Error card: button that retries the failed request; keep it short" })}</Button>
+            </div>}
+            <DutyPicker groups={options?.groups ?? groupsFromKeys(options?.permissions ?? [])}
+              permissions={permissions} disabled={preview.isPending} onChange={setPermissions} />
           </fieldset>
           {permissions.map(
             (k) =>
@@ -712,7 +782,7 @@ function ScopeRoleForm({
         destructive={operation === "delete"}
         busy={preview.isPending || save.isPending}
         ready={!!preview.data && !save.error}
-        disabled={!name}
+        disabled={!name || unavailableRequested}
         onCancel={onCancel}
         onPreview={() => {
           save.reset();
@@ -815,14 +885,14 @@ export function BindingForm({
                   description: "Placeholder before selecting a person's access",
             })}
             options={(role && !roles.some((r) => r.name === role) ? [{name: role}, ...roles] : roles)
-              .map(({name}) => ({id: name, name}))} />
+              .map(({name}) => ({id: name, name: panelRoleLabel(intl, name)}))} />
         </fieldset>
       )}
       {preview.data && (
         <>
           <p className="font-medium">{intl.formatMessage(m.labelDetail, {
             label: preview.data.account.username ?? intl.formatMessage(m.accountNumber, {id: preview.data.account.id}),
-            detail: selected,
+            detail: panelRoleLabel(intl, selected),
           })}</p>
           <p className="font-mono text-xs">
             {[

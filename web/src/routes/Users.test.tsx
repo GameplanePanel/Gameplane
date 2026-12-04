@@ -124,7 +124,7 @@ describe("UsersPage", () => {
     rolesList.mockResolvedValue([...ROLE_DEFS, {name:"ordinary",description:"",builtin:false,permissions:["servers:read"]}]);
     const user=userEvent.setup();
     renderPage();
-    await user.click(await screen.findByRole("tab", {name:/^Roles/}));
+    await user.click(await screen.findByRole("tab", {name:/^Panel Roles/}));
     expect(await screen.findByText("ordinary")).toBeInTheDocument();
     for (const [permission,label] of [["roles:create","New role"],["roles:edit","Edit"],["roles:delete","Delete"]]) {
       const buttons=screen.queryAllByRole("button",{name:label});

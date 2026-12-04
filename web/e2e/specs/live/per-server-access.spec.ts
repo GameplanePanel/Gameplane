@@ -62,7 +62,7 @@ async function openMembers(page: Page, name: string, uid: string) {
 }
 async function openLibrary(page: Page) {
   await page.goto("/users");
-  await page.getByRole("tab", { name: "Server role library" }).click();
+  await page.getByRole("tab", { name: "Server Role Library", exact: true }).click();
 }
 test.describe("per-server access on a live panel", () => {
   test.skip(
@@ -262,6 +262,7 @@ test.describe("per-server access on a live panel", () => {
         "Invite server members",
         "Read live logs",
       ]) {
+        await first.getByRole("searchbox", { name: "Find an action" }).fill(label);
         await first.getByText(label, { exact: true }).click();
         await expect(first.getByRole("checkbox", { name: label, exact: true })).toBeChecked();
       }
@@ -323,6 +324,7 @@ test.describe("per-server access on a live panel", () => {
         alex.getByRole("button", { name: "Preview impact" }),
       ).toBeDisabled();
       await alex.getByText("Custom permissions", { exact: true }).click();
+      await alex.getByRole("searchbox", { name: "Find an action" }).fill("server.view");
       await alex.getByText("View server", { exact: true }).click();
       await alex.getByRole("button", { name: "Preview impact" }).click();
       await expect(
@@ -367,6 +369,7 @@ test.describe("per-server access on a live panel", () => {
         .filter({ has: page.getByRole("heading", { name: id, exact: true }) })
         .getByRole("button", { name: "Edit", exact: true })
         .click();
+      await page.getByRole("searchbox", { name: "Find an action" }).fill("events.view");
       await page.getByText("View server events", { exact: true }).click();
       await page.getByRole("button", { name: "Preview impact" }).click();
       await expect(
@@ -378,7 +381,7 @@ test.describe("per-server access on a live panel", () => {
       await expect(page.getByText(new RegExp(y.uid)).first()).toBeVisible();
       await page.getByRole("button", { name: "Confirm change" }).click();
       await expect(
-        page.getByRole("heading", { name: "Server role library", exact: true }),
+        page.getByRole("heading", { name: "Server Role Library", exact: true }),
       ).toBeVisible();
       await page.goto("/users");
       await page.getByRole("button", { name: who, exact: true }).click();

@@ -331,7 +331,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
 
   test("e9lV4: Users & RBAC — Roles", async ({ page }) => {
     await page.goto("/users");
-    await page.getByRole("tab", { name: /^roles/i }).click();
+    await page.getByRole("tab", { name: /^panel roles/i }).click();
     await expect(page.getByText(/full access to all resources/i)).toBeVisible({
       timeout: 10_000,
     });
@@ -362,7 +362,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
     // Design PNG is light theme — see the header comment.
     await setTheme(page, "light");
     await page.goto("/users");
-    await page.getByRole("tab", { name: /^roles/i }).click();
+    await page.getByRole("tab", { name: /^panel roles/i }).click();
     // Users.tsx's role Card ("flex flex-col gap-2 p-4" — unique to these
     // grid cards) containing the "operator" role-name span.
     const operatorCard = page.locator(".flex.flex-col.gap-2.p-4").filter({

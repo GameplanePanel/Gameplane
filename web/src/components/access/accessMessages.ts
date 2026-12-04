@@ -7,7 +7,7 @@ const descriptors = defineMessages({
   blockIds: {id:"web.access.block_ids",defaultMessage:"Blocks · {ids}",description:"Block rule IDs affecting this access decision"},
   library: {
     id: "web.access.library",
-    defaultMessage: "Server role library",
+    defaultMessage: "Server Role Library",
     description: "Primary administrator's library of reusable server roles",
   },
   newRole: {
@@ -190,7 +190,7 @@ const descriptors = defineMessages({
   roleLibraryNote: {
     id: "web.access.library_note",
     defaultMessage:
-      "Changes apply to existing assignments. Preview a role before saving.",
+      "Define reusable permissions for a server. Assign a role from Server Access, or use it on a cluster or namespace. Editing a role affects everyone who already has it.",
     description: "Server role library introduction",
   },
   filter: {
@@ -215,7 +215,7 @@ const descriptors = defineMessages({
   },
   rolePermissions: {
     id: "web.access.role_permissions",
-    defaultMessage: "Roles & permissions",
+    defaultMessage: "Roles & Permissions",
     description: "Cluster access administration tab",
   },
   scopes: {

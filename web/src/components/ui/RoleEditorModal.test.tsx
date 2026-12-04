@@ -63,6 +63,57 @@ describe("RoleEditorModal", () => {
     queryClient.clear();
   });
 
+  it("edits a whole group, then narrows it to one permission without changing another group", async () => {
+    const user = userEvent.setup();
+    vi.mocked(Roles.update).mockResolvedValue(mockRole);
+    const keys = ["bindings:read", "bindings:assign", "bindings:revoke"];
+    const duties = {resource:"bindings",label:"Scope assignments",permissions:keys.map(key => ({key, label:key, namespaced:false, broad:false}))};
+    render(<RoleEditorModal open onOpenChange={() => {}} role={{...mockRole, permissions:["bindings:read","backups:read"]}}
+      groups={[duties]} />, {wrapper: Wrapper});
+    const group = screen.getByRole("checkbox", {name: "Select all in Scope assignments"});
+    expect(group).toBePartiallyChecked();
+    await user.click(group);
+    expect(screen.getByRole("checkbox", {name: "bindings:assign"})).toBeChecked();
+    await user.click(group);
+    await user.click(screen.getByRole("checkbox", {name: "bindings:read"}));
+    await user.click(screen.getByRole("button", {name: "Save role"}));
+    await waitFor(() => expect(Roles.update).toHaveBeenCalledWith("operator", expect.objectContaining({permissions: ["backups:read", "bindings:read"]})));
+  });
+
+  it("represents an exact parent duty once and removes its broad grant when a child is cleared", async () => {
+    const user = userEvent.setup();
+    vi.mocked(Roles.update).mockResolvedValue(mockRole);
+    const keys = ["servers:edit", "servers:edit:settings", "servers:edit:files"];
+    const group = {resource:"servers", label:"Game servers", permissions:keys.map(key => ({key, label:key, namespaced:false, broad:false}))};
+    render(<RoleEditorModal open onOpenChange={() => {}} role={{...mockRole, permissions:[]}} groups={[group]} />, {wrapper:Wrapper});
+    expect(screen.queryByRole("checkbox", {name:"servers:edit"})).toBeNull();
+    await user.click(screen.getByRole("checkbox", {name:"Select all in servers:edit"}));
+    expect(screen.getByRole("checkbox", {name:"servers:edit:settings"})).toBeChecked();
+    await user.click(screen.getByRole("checkbox", {name:"servers:edit:files"}));
+    await user.click(screen.getByRole("button", {name:"Save role"}));
+    await waitFor(() => expect(Roles.update).toHaveBeenCalledWith("operator",expect.objectContaining({permissions:["servers:edit:settings"]})));
+  });
+
+  it("narrows a real broad capture grant without retaining it when an individual operation is cleared", async () => {
+    const user = userEvent.setup();
+    vi.mocked(Roles.update).mockResolvedValue(mockRole);
+    const read = "captures:server:read", remove = "captures:server:delete", manage = "captures:manage";
+    const permissions = [read, remove, manage].map(key => ({key, label:key, namespaced:true,
+      broad:key === manage, overlaps:key === manage ? [read, remove] : []}));
+    render(<RoleEditorModal open onOpenChange={() => {}} role={{...mockRole, permissions:[manage]}}
+      groups={[{resource:"captures",label:"Network captures",permissions}]} />, {wrapper:Wrapper});
+    const child = screen.getByRole("checkbox", {name:/captures:server:delete/});
+    expect(child).toBeDisabled();
+    expect(child).toHaveAccessibleDescription(/captures:manage/);
+    await user.click(screen.getByRole("checkbox", {name:/captures:manage/}));
+    const group = screen.getByRole("checkbox", {name:"Select all in Network captures"});
+    await user.click(group);
+    await user.click(child);
+    expect(screen.getByRole("checkbox", {name:/captures:manage/})).not.toBeChecked();
+    await user.click(screen.getByRole("button", {name:"Save role"}));
+    await waitFor(() => expect(Roles.update).toHaveBeenCalledWith("operator", expect.objectContaining({permissions:[read]})));
+  });
+
   it.each([
     ["templates:use", "approved-template-uid"],
     ["destinations:use", "approved-destination-uid"],
@@ -143,7 +194,7 @@ describe("RoleEditorModal", () => {
     );
     expect(screen.getByText("Edit role: operator")).toBeInTheDocument();
     expect(
-      screen.getByText("Grant a curated set of permissions."),
+      screen.getByText("Select a group to grant all its permissions, or expand it to choose individual permissions."),
     ).toBeInTheDocument();
   });
 
@@ -205,7 +256,7 @@ describe("RoleEditorModal", () => {
     expect(screen.getByText("backups:write")).toBeInTheDocument();
   });
 
-  it("shows 'ns' badge for namespaced permissions", () => {
+  it("identifies permissions that can be scoped to a namespace", () => {
     render(
       <RoleEditorModal
         open
@@ -215,8 +266,7 @@ describe("RoleEditorModal", () => {
       />,
       { wrapper: Wrapper },
     );
-    const nsBadges = screen.getAllByText("ns");
-    expect(nsBadges.length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Namespace scoped")).toHaveLength(5);
   });
 
   it("renders Cancel and Save buttons", () => {

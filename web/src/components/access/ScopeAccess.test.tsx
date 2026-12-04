@@ -47,6 +47,28 @@ function fixtures(keys = scopeKeys, primaryAdmin=false) {
   );
 }
 
+it("stops polling a refused read, keeps the other section and retries on request", async () => {
+  fixtures();
+  const bindings = vi.fn(() => new HttpResponse(null, { status: 403 }));
+  const options = vi.fn(() => HttpResponse.json({ permissions: [], serverRoles: [] }));
+  server.use(http.get("/scope-bindings", bindings), http.get("/scope-roles/options", options));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/role assignments/);
+    expect(await screen.findByText("match-lead")).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_001); });
+    expect(bindings).toHaveBeenCalledTimes(1);
+    expect(options).not.toHaveBeenCalled();
+    bindings.mockImplementation(() => HttpResponse.json([]));
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No role assignments in this scope.")).toBeVisible();
+    expect(bindings).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reports an unavailable workload identity without a count or a usable confirmation",async()=>{
   fixtures(scopeKeys,true);
   server.use(http.post("/users/39/bindings/preview",()=>HttpResponse.json({status:503,detail:"Unavailable",args:{scopeInventory:"unknown"},counts:{servers:{state:"unknown"}}},{status:503,headers:{"Content-Type":"application/problem+json"}})));
@@ -57,6 +79,22 @@ it("reports an unavailable workload identity without a count or a usable confirm
   expect(await screen.findByRole("alert")).toHaveTextContent(/Current server counts are unknown/);
   expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
   expect(screen.queryByText(/0 visible servers affected/)).toBeNull();
+});
+
+it("keeps unrelated duties editable when the remote registration cannot read destination choices", async () => {
+  fixtures();
+  server.use(http.get("/scope-roles/options", () => HttpResponse.json({
+    permissions: ["servers:inventory", "destinations:use"], unavailableSelections: ["destinations:use"], serverRoles: [],
+  })));
+  const user = userEvent.setup();
+  renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+  await user.click(await screen.findByRole("button", { name: "Create role" }));
+  await user.type(await screen.findByLabelText("Role name"), "inventory-reader");
+  expect(screen.getByText(/cluster connection can’t read the choices/i)).toHaveTextContent(/destinations:use/);
+  await user.click(screen.getByRole("checkbox", { name: "servers:inventory" }));
+  expect(screen.getByRole("button", { name: "Preview impact" })).toBeEnabled();
+  await user.click(screen.getByRole("checkbox", { name: "destinations:use" }));
+  expect(screen.getByRole("button", { name: "Preview impact" })).toBeDisabled();
 });
 
 it.each(["create", "edit", "delete"] as const)("reviews the affected assignments and exact scope for a role %s", async (operation) => {
@@ -79,6 +117,7 @@ it.each(["create", "edit", "delete"] as const)("reviews the affected assignments
   renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
   const buttonName = {create: "Create role", edit: "Edit", delete: "Delete"}[operation];
   await user.click(await screen.findByRole("button", {name: buttonName}));
+  await screen.findByRole("button", {name: "Preview impact"});
   if (operation === "create") {
     expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
     await user.type(screen.getByLabelText("Role name"), "match-coverage");
@@ -207,7 +246,7 @@ it("polls the open scope, keeps an unchanged review and closes it when the autho
     const user = userEvent.setup();
     renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.click(screen.getByRole("button", { name: "Preview impact" }));
+    await user.click(await screen.findByRole("button", { name: "Preview impact" }));
     expect(await screen.findByRole("button", { name: "Confirm change" })).toBeEnabled();
     duties = duties.filter((d) => d !== "bindings:assign");
     const before = reads;

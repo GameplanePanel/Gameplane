@@ -1446,6 +1446,8 @@ export interface Permission {
   key: string;
   label: string;
   namespaced: boolean;
+  broad?: boolean;
+  overlaps?: string[];
 }
 
 // Permissions grouped by resource, for the permission picker.
@@ -1517,6 +1519,8 @@ export interface NodeJoinInfo {
 }
 
 export interface ClusterRegistry {
+  /** Readable role or assignment scopes. "*" denotes the whole cluster. */
+  accessScopes?: string[];
   registrationActions?: string[];
   canReadSftp?: boolean;
   name: string;

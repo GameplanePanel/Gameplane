@@ -52,6 +52,7 @@ beforeEach(() => {
     { id: 1, username: "root", displayName: "Root", email: "r@x", role: "admin", provider: "local" },
   ]);
   rolesList.mockResolvedValue([
+    { name: "@assigned-servers-only", description: "", builtin: true, permissions: [] },
     {
       name: "admin",
       description: "Full access to all resources, including users and global config.",
@@ -81,10 +82,11 @@ describe("UsersPage tabs", () => {
   it("Roles tab renders the three role cards", async () => {
     renderPage();
     await screen.findByText("root");
-    await userEvent.click(screen.getByRole("tab", { name: /Roles/i }));
+    await userEvent.click(await screen.findByRole("tab", { name: /^Panel Roles\s*\(3\)$/ }));
     expect(await screen.findByText(/Full access/i)).toBeInTheDocument();
     expect(screen.getByText(/Manage game servers/i)).toBeInTheDocument();
     expect(screen.getByText(/Read-only access/i)).toBeInTheDocument();
+    expect(screen.queryByText(/assigned.servers.only/i)).not.toBeInTheDocument();
   });
 
   it("Service accounts tab renders the placeholder", async () => {

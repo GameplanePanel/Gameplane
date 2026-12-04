@@ -124,6 +124,12 @@ func (r workloadRole) eligible(target scope.WorkloadIdentity) bool {
 	return workloadPermissionsAllowed(r.Permissions, target.Namespace != "*")
 }
 
+func (r workloadRole) assignable(target scope.WorkloadIdentity) bool {
+	// The reserved primary account role is not a workload grant. An old
+	// supplemental binding can still be reviewed and removed using eligible.
+	return r.Name != assignedServersOnly && r.eligible(target)
+}
+
 // Verify Kubernetes identities before the SQL transaction, then reread live
 // role definitions and binding rows inside it. This order also works when
 // the standalone registration backend uses the panel's single SQLite connection.

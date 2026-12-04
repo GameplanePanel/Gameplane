@@ -3,6 +3,7 @@ import { useMutation,useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { CredentialImpact, type IssuanceEffect } from "@/components/access/CredentialImpact";
 import { accessMessages } from "@/components/access/accessMessages";
+import { DutyPicker } from "@/components/access/DutyPicker";
 import {
   Modal,
   ModalBackdrop,
@@ -16,7 +17,6 @@ import {
   Input,
   Label,
   Description,
-  Checkbox,
 } from "@heroui/react";
 import type { Role, PermissionGroup } from "@/types";
 import { Roles } from "@/lib/endpoints";
@@ -77,26 +77,14 @@ export function RoleEditorModal({
   const legacySecurity=role?.permissions.includes("servers:security")&&!role.selections?.["servers:security"]?.length;
   const submitDisabled = (creating && !nameValid) || save.isPending || targeted.some(k=>!choices[k]?.length&&!(k==="servers:security"&&legacySecurity));
 
-  const togglePermission = (perm: string) => {
-    setSelectedPerms((prev) => {
-      const next = new Set(prev);
-      if (next.has(perm)) {
-        next.delete(perm);
-      } else {
-        next.add(perm);
-      }
-      return next;
-    });
-  };
-
   return (
     <Modal isOpen={open} onOpenChange={onOpenChange} key={role?.name ?? "new"}>
       <ModalBackdrop isDismissable={!save.isPending} isKeyboardDismissDisabled={save.isPending}>
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-full max-w-2xl">
             <ModalHeader>
               <ModalHeading>{role ? intl.formatMessage({ id: "web.components.ui.role_editor_modal.edit_role", defaultMessage: "Edit role: {name}", description: "Role editor modal: heading when editing an existing role; {name} is the role name" }, { name: role.name }) : intl.formatMessage({ id: "web.components.ui.role_editor_modal.new_role", defaultMessage: "New role", description: "Role editor modal: heading when creating a role" })}</ModalHeading>
-              <Description className="text-sm leading-[18px] text-muted">{intl.formatMessage({ id: "web.components.ui.role_editor_modal.grant_a_curated_set_of_permissions", defaultMessage: "Grant a curated set of permissions.", description: "Role editor dialog: explanation under the title saying the role grants a curated set of permissions" })}</Description>
+              <Description className="text-sm leading-[18px] text-muted">{intl.formatMessage({ id: "web.access.picker.role_help", defaultMessage: "Select a group to grant all its permissions, or expand it to choose individual permissions.", description: "How to choose permissions in the panel role editor" })}</Description>
             </ModalHeader>
 
             <ModalBody className="gap-3">
@@ -128,36 +116,8 @@ export function RoleEditorModal({
               />
             </div>
 
-            <div className="border border-border rounded-md p-3 h-72 overflow-y-auto space-y-3">
-              {groups.map((group) => (
-                <div key={group.resource} className="space-y-1">
-                  <div className="text-[11px] leading-[14px] font-semibold text-muted uppercase tracking-[0.55px]">
-                    {group.label}
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    {group.permissions.map((perm) => (
-                      <Checkbox
-                        key={perm.key}
-                        isSelected={selectedPerms.has(perm.key)}
-                        onChange={() => togglePermission(perm.key)}
-                        isDisabled={save.isPending}
-                        className="flex-row items-center gap-2"
-                      >
-                        <Checkbox.Control className="size-4">
-                          <Checkbox.Indicator />
-                        </Checkbox.Control>
-                        <Checkbox.Content>
-                          <span className="font-mono text-xs">{perm.key}</span>
-                          {perm.namespaced && (
-                            <span className="text-[9px] text-muted bg-[#94949426] px-1 rounded">{intl.formatMessage({ id: "web.components.ui.role_editor_modal.ns", defaultMessage: "ns", description: "Role editor dialog: small tag shown next to a permission name to mark it as namespaced; ns is short for namespace; keep it short" })}</span>
-                          )}
-                        </Checkbox.Content>
-                      </Checkbox>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <DutyPicker groups={groups} permissions={permissions} disabled={save.isPending}
+              onChange={keys => setSelectedPerms(new Set(keys))} />
             {options.error&&<p role="alert">{options.error.message}</p>}
             {targeted.map(k=><fieldset key={k} className="space-y-1"><legend className="font-mono text-xs">{k}</legend>
               {legacySecurity&&k==="servers:security"&&!choices[k]?.length&&<p className="text-xs text-muted">{intl.formatMessage({id:"web.access.legacy_security_fields",defaultMessage:"Existing grant covers all security fields.",description:"A historical broad security permission retained by this role"})}</p>}

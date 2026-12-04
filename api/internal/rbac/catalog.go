@@ -1,13 +1,58 @@
 package rbac
 
+import "slices"
+
 // Permission is one entry in the fixed, server-defined catalog. Custom
 // roles may be granted any subset of these; the "*" wildcard is reserved
 // for the built-in admin role and is never grantable through the API.
 type Permission struct {
-	Key        string `json:"key"`
-	Label      string `json:"label"`
-	Namespaced bool   `json:"namespaced"`
+	Key        string   `json:"key"`
+	Label      string   `json:"label"`
+	Namespaced bool     `json:"namespaced"`
+	Broad      bool     `json:"broad"`
+	Overlaps   []string `json:"overlaps,omitempty"`
 }
+
+// EditorCatalog describes overlapping historical grants for role authoring.
+// Overlap can be partial: the original route, scope, target and credential
+// checks still apply. This metadata is never consulted for authorization.
+var EditorCatalog = func() []PermGroup {
+	extra := map[string][]string{
+		"users:read":        {"users:lookup", "bindings:read"},
+		"users:manage":      {"bindings:assign", "bindings:revoke"},
+		"cluster:manage":    {"cluster:registrations:read"},
+		"servers:read":      {"servers:inventory"},
+		"servers:write":     {"servers:create"},
+		"templates:read":    {"templates:use"},
+		"destinations:read": {"destinations:use"},
+	}
+	for _, route := range infrastructureRoutes {
+		if route.broad != "" {
+			extra[route.broad] = append(extra[route.broad], route.key)
+		}
+	}
+	groups := slices.Clone(Catalog)
+	for i, group := range groups {
+		options := slices.Clone(group.Permissions)
+		for j, option := range options {
+			baseline := fleetRegistry[option.Key]
+			if !baseline.Baseline {
+				continue
+			}
+			overlaps := slices.Clone(extra[option.Key])
+			for _, effect := range baseline.Operations {
+				if defined, ok := fleetRegistry[effect.ID]; ok && !defined.Baseline {
+					overlaps = append(overlaps, effect.ID)
+				}
+			}
+			slices.Sort(overlaps)
+			options[j].Broad = len(overlaps) > 0
+			options[j].Overlaps = slices.Compact(slices.DeleteFunc(overlaps, func(key string) bool { return !ValidPermission(key) }))
+		}
+		groups[i].Permissions = options
+	}
+	return groups
+}()
 
 // PermGroup groups permissions by the resource they act on, for the
 // dashboard's permission picker.

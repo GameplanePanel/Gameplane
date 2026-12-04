@@ -84,7 +84,7 @@ describe("SettingsTab", () => {
     });
     const snapshot = gs({ metadata: { name: "mc-survival", annotations: { "gameplane.local/effective-template-revision": "pinned" } }, status: { phase: "Running", templateRevision: { running: "pinned" } } });
     renderWithQuery(<SettingsTab gs={snapshot} name="mc-survival" />);
-    await userEvent.click(await screen.findByRole("tab", { name: "Game configuration" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Game Configuration" }));
     expect(await screen.findByLabelText("MAX_MEMORY")).toBeVisible();
     expect(screen.getByTestId("config-restart-note")).toHaveTextContent(/next container start/i);
   });
@@ -102,7 +102,7 @@ describe("SettingsTab", () => {
       <SettingsTab gs={snapshot} name="mc-survival" />
     </ResourceTargetProvider>;
     const view = baseRenderWithQuery(subject(gs({ status: { phase: "Starting" } })));
-    await userEvent.click(screen.getByRole("tab", { name: "Share links" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Share Links" }));
     await userEvent.click(screen.getAllByRole("button", { name: "Create link" })[0]);
     const createDialog = await screen.findByRole("dialog", { name: "Create share link for mc-survival" });
     await userEvent.click(within(createDialog).getByRole("button", { name: /30 days/ }));
@@ -757,7 +757,7 @@ describe("SettingsTab", () => {
     });
   });
 
-  it("navigates to Share links section between Access and Danger tabs", async () => {
+  it("opens Share Links from Settings and leaves membership management in the server Access tab", async () => {
     stubTemplate();
     renderWithQuery(<SettingsTab gs={gs()} name="mc-survival" />);
 
@@ -773,12 +773,11 @@ describe("SettingsTab", () => {
       expect(screen.getByText(/Let people without a Gameplane account/i)).toBeInTheDocument();
     });
 
-    // Verify it's between Access and Danger by checking tab order
+    // Membership management has its own top-level server tab.
     const tabs = screen.getAllByRole("tab");
-    const accessIdx = tabs.findIndex((t) => t.textContent?.includes("RBAC"));
-    const shareLinksIdx = tabs.findIndex((t) => t.textContent?.includes("Share links"));
+    expect(screen.queryByRole("tab", { name: /access/i })).toBeNull();
+    const shareLinksIdx = tabs.indexOf(shareLinksTab);
     const dangerIdx = tabs.findIndex((t) => t.textContent?.includes("Danger"));
-    expect(accessIdx).toBeLessThan(shareLinksIdx);
     expect(shareLinksIdx).toBeLessThan(dangerIdx);
   });
 });

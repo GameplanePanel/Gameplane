@@ -319,8 +319,8 @@ describe("Settings sub-nav — Network capture position", () => {
       .getAllByRole("tab")
       .map((b) => b.textContent?.trim());
 
-    const backupsIdx = labels.indexOf("Scheduled backups");
-    const captureIdx = labels.indexOf("Network capture");
+    const backupsIdx = labels.indexOf("Scheduled Backups");
+    const captureIdx = labels.indexOf("Network Capture");
     const placementIdx = labels.indexOf("Placement");
 
     expect(backupsIdx).toBeGreaterThanOrEqual(0);

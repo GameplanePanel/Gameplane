@@ -85,17 +85,16 @@ test.describe("server settings sub-tabs", () => {
       "Networking",
       "Environment",
       "Lifecycle",
-      "Scheduled backups",
-      "Network capture",
+      "Scheduled Backups",
+      "Network Capture",
       "Placement",
-      "RBAC & access",
-      "Danger zone",
+      "Security",
+      "Share Links",
+      "Danger Zone",
     ];
     for (const t of subTabs) {
-      // Settings sub-tabs render as buttons inside the Settings panel.
-      // Some may not be present depending on the Settings module shape;
-      // tolerate that gracefully.
-      const btn = page.getByRole("button", { name: new RegExp(`^${t}$`, "i") }).first();
+      // Available sections depend on the server's template.
+      const btn = page.getByRole("tab", { name: t, exact: true });
       if (await btn.isVisible().catch(() => false)) {
         await btn.click();
         await page.waitForTimeout(200);

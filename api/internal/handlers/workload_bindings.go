@@ -328,7 +328,7 @@ func (h *userHandler) prepareBinding(ctx context.Context, tx *sql.Tx, a scopeAct
 		if err != nil {
 			return c, err
 		}
-		if !next.eligible(id) {
+		if !next.assignable(id) {
 			return c, errScopeEligibility
 		}
 		permitted, err := a.canConvey(ctx, tx, id, next)

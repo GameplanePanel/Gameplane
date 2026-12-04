@@ -100,3 +100,14 @@ export function can(
   }
   return false;
 }
+
+/** Older registries omit accessScopes. Use the caller's declared scopes in
+ * that case, including grants attached to the wildcard cluster. */
+export function readableAccessScopes(me: User | undefined, cluster: string, registryScopes?: string[]) {
+  const candidates = registryScopes ?? [...new Set(["*",
+    ...Object.keys(me?.permissionsByCluster?.[cluster] ?? {}),
+    ...Object.keys(me?.permissionsByCluster?.["*"] ?? {}),
+    ...Object.keys(me?.permissionsByCluster ? {} : me?.permissions ?? {}),
+  ])];
+  return candidates.filter(ns => can(me, "scopeRoles:read", ns, cluster) || can(me, "bindings:read", ns, cluster));
+}

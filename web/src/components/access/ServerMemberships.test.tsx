@@ -4,7 +4,7 @@ import {screen,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {server} from "@/test/server";
 import {renderWithQuery} from "@/test/render";
-import {ServerMembers} from "@/components/access/ServerMembers";
+import {ServerMembers} from "./ServerMembers";
 
 const target={name:"survival",cluster:"lab",namespace:"games",uid:"uid-survival"};
 const option={uid:target.uid,roles:[{id:"power-user",name:"Power User"}],grants:[],decisions:[],management:{view:true,invite:true,edit:false,remove:false}};

@@ -93,9 +93,9 @@ test.describe("server detail tabs", () => {
     // styling but are also <button> elements. Match by their text and
     // require visibility before clicking. Slice 2b adds Version, Scheduled backups,
     // Network capture, and Placement tabs.
-    const subTabs = ["General", "Version", "Resources", "Networking", "Environment", "Lifecycle", "Scheduled backups", "Network capture", "Placement", "RBAC & access", "Danger zone"];
+    const subTabs = ["General", "Version", "Resources", "Networking", "Environment", "Lifecycle", "Scheduled Backups", "Network Capture", "Placement", "Security", "Share Links", "Danger Zone"];
     for (const t of subTabs) {
-      const btn = page.getByRole("button", { name: new RegExp(`^${t}$`, "i") }).first();
+      const btn = page.getByRole("tab", { name: t, exact: true });
       // Some sub-tabs may not be present depending on settings module
       // shape; tolerate that gracefully — but if visible, clicking
       // must not throw.

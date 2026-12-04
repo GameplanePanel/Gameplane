@@ -415,6 +415,27 @@ describe("ServerDetailPage", () => {
 });
 
 describe("ServerDetailPage dynamic tabs", () => {
+  it("opens memberships from an Access deep link for a member without settings permissions", async () => {
+    const target = {name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid"};
+    searchParams = {cluster: target.cluster, ns: target.namespace, uid: target.uid, access: "members"};
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({metadata: {namespace: target.namespace, uid: target.uid}}))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target, availableActions: ["server.view", "members.view"], permissions: [],
+      })),
+      http.get("/servers/alpha/access/members/options", () => HttpResponse.json({
+        uid: target.uid, roles: [], grants: [], decisions: [], management: {view: true}, inherited: [],
+      })),
+      http.get("/servers/alpha/access/members", () => HttpResponse.json([])),
+      http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    expect(await screen.findByRole("heading", {name: "Direct memberships"})).toBeVisible();
+    expect(screen.getByRole("tab", {name: "Access"})).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", {name: "Settings"})).toBeNull();
+    expect(screen.queryByRole("button", {name: "Invite member"})).toBeNull();
+  });
+
   it.each([
     { path: "/saves/notes.txt", allowed: true },
     { path: "/saves/other.txt", allowed: false },

@@ -40,10 +40,12 @@ it("previews changes for verified aliases and distinguishes matching servers fro
     }),
   );
   renderWithQuery(<TemplateReview/>);
-  const open=screen.getByRole("button",{name:"Open proposal"});
+  expect(screen.getByText(/A proposal lists the permissions and roles/)).toBeVisible();
+  const open=screen.getByRole("button",{name:"View requested access"});
   expect(open).toBeDisabled();
-  await user.type(screen.getByRole("textbox",{name:"Cluster"}),"eu");
-  await user.type(screen.getByRole("textbox",{name:"Template identity"}),"cs2-league");
+  await user.type(screen.getByRole("combobox",{name:"Cluster"}),"eu");
+  await user.type(screen.getByRole("combobox",{name:"Installed template"}),"cs2-league");
+  await user.click(screen.getByText("Use a running server’s template revision"));
   await user.type(screen.getByRole("textbox",{name:"Running server (optional)"}),"match");
   expect(open).toBeDisabled();
   await user.type(screen.getByRole("textbox",{name:"Namespace"}),"games");
@@ -72,7 +74,7 @@ it("previews changes for verified aliases and distinguishes matching servers fro
   await user.click(await screen.findByRole("button",{name:"Confirm change"}));
   await waitFor(()=>expect(save).toHaveBeenLastCalledWith({operation:"approve",preview:"review-2"}));
   expect(await screen.findByText("Match referee")).toBeInTheDocument();
-  await user.type(screen.getByRole("textbox", {name:"Cluster"}), "-other");
+  await user.type(screen.getByRole("combobox", {name:"Cluster"}), "-other");
   expect(screen.queryByText("Match referee")).not.toBeInTheDocument();
 });
 
@@ -95,9 +97,9 @@ it.each([
     }),
   );
   renderWithQuery(<TemplateReview />);
-  await user.type(screen.getByRole("textbox", {name: "Cluster"}), "eu");
-  await user.type(screen.getByRole("textbox", {name: "Template identity"}), "cs2-league");
-  await user.click(screen.getByRole("button", {name: "Open proposal"}));
+  await user.type(screen.getByRole("combobox", {name: "Cluster"}), "eu");
+  await user.type(screen.getByRole("combobox", {name: "Installed template"}), "cs2-league");
+  await user.click(screen.getByRole("button", {name: "View requested access"}));
   await user.click(await screen.findByRole("button", {name: label}));
   await screen.findByRole("button", {name: "Confirm change"});
   expect(preview).toHaveBeenCalledWith({operation, base});

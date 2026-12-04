@@ -38,6 +38,9 @@ func TestReleaseCatalogAndSeeds(t *testing.T) {
 		if len(a.Operations) == 0 {
 			t.Errorf("%s has no operation mappings", a.ID)
 		}
+		if !slices.Equal(a.Fields, StaticFields(a.ID)) {
+			t.Errorf("%s advertises fields %v, want %v", a.ID, a.Fields, StaticFields(a.ID))
+		}
 		if a.ID != "server.view" && !slices.Contains(a.Required, "server.view") {
 			t.Errorf("%s lacks UID view", a.ID)
 		}

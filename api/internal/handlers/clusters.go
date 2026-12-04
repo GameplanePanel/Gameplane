@@ -28,6 +28,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // MountClusters registers only local discovery when no remote client is supplied.
@@ -111,6 +112,7 @@ type clustersHandler struct {
 
 // clusterRegistryView is the public projection of a remote cluster. Never includes kubeconfig data.
 type clusterRegistryView struct {
+	AccessScopes        []string              `json:"accessScopes"`
 	RegistrationActions []string              `json:"registrationActions"`
 	CanReadSFTP         bool                  `json:"canReadSftp"`
 	RegistrationUID     string                `json:"registrationUID,omitempty"`
@@ -166,6 +168,18 @@ func registrationActions(policy rbac.RegistrationPolicy, uid string, local bool)
 	return allowed
 }
 
+// Advertise only managed scopes in which the caller can actually read roles
+// or assignments. "*" is a separate cluster-wide operation.
+func readableAccessScopes(u *auth.User, cluster string) []string {
+	scopes := []string{}
+	for _, ns := range append([]string{"*"}, scope.AllowedNamespaces...) {
+		if u.Can("scopeRoles:read", true, cluster, ns) || u.Can("bindings:read", true, cluster, ns) {
+			scopes = append(scopes, ns)
+		}
+	}
+	return scopes
+}
+
 func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	u := auth.UserFromContext(req.Context())
 	if u == nil {
@@ -188,7 +202,7 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 		out.CanRegister = u.Can("cluster:manage", false, "", "")
 	}
 	localInventory := u.InventoryOn(local)
-	localView := clusterRegistryView{Name: local, CanViewInventory: localInventory.Nodes, CanViewHealth: localInventory.Health}
+	localView := clusterRegistryView{Name: local, CanViewInventory: localInventory.Nodes, CanViewHealth: localInventory.Health, AccessScopes: readableAccessScopes(u, local)}
 	sftpPolicy, err := rbac.ReadClusterSFTPPolicy(req.Context(), rt, u)
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -241,7 +255,7 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		inventory := u.InventoryOn(id)
-		item := clusterRegistryView{Name: id, CanViewInventory: inventory.Nodes, CanViewHealth: inventory.Health}
+		item := clusterRegistryView{Name: id, CanViewInventory: inventory.Nodes, CanViewHealth: inventory.Health, AccessScopes: readableAccessScopes(u, id)}
 		item.CanReadSFTP = sftpRead
 		item.RegistrationActions = registrationActions(policy, string(registration.GetUID()), false)
 		item.DisplayName, _, _ = unstructured.NestedString(registration.Object, "spec", "displayName")

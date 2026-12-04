@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Tab, Tabs } from "@heroui/react";
@@ -253,6 +253,21 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
 
   // A stale deep link or a role change can hide the selected tab.
   const tab = visibleTabs.some((t) => t.key === requestedTab) ? requestedTab : "overview";
+  const tabListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    // A deep link can select a tab beyond the horizontal viewport on mobile.
+    const revealSelected = () => {
+      if (list.scrollWidth > list.clientWidth) {
+        list.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+    };
+    revealSelected();
+    const observer = new ResizeObserver(revealSelected);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [tab, visibleTabs.length]);
 
   // A freshly-created server is provisioning — land the user on Logs so
   // they can watch the install stream, rather than an empty Overview.
@@ -378,7 +393,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
             onSelectionChange={(key) => selectTab(key as TabKey)}
             className="w-full"
           >
-            <Tabs.List aria-label={intl.formatMessage({ id: "web.routes.server_detail.server_detail_tabs", defaultMessage: "Server detail tabs", description: "Server detail: accessible label of the row of server tabs, read by screen readers; not shown as text" })} className="server-detail-tabs flex w-full gap-1 overflow-x-auto">
+            <Tabs.List ref={tabListRef} aria-label={intl.formatMessage({ id: "web.routes.server_detail.server_detail_tabs", defaultMessage: "Server detail tabs", description: "Server detail: accessible label of the row of server tabs, read by screen readers; not shown as text" })} className="server-detail-tabs flex w-full gap-1 overflow-x-auto">
               {visibleTabs.map((t) => (
                 <Tab key={t.key} id={t.key}>
                   {intl.formatMessage(t.label)}
@@ -421,7 +436,11 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
             setTab("settings");
           }} />}
           {tab === "capture"  && <CaptureWidget name={name} ns={ns} gs={gs} />}
-          {tab==="access" && <div className="p-4"><ServerMembers key={target.uid} target={target}/></div>}
+          {tab === "access" && (
+            <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
+              <ServerMembers target={target} />
+            </div>
+          )}
           {tab === "settings" && (
             <SettingsTab gs={gs} name={name} ns={ns} initialSection={openScheduledBackups ? "backups" : "general"} onDirtyChange={setSettingsDirty} />
           )}

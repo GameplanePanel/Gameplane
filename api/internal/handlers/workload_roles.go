@@ -72,7 +72,7 @@ func (h *userHandler) listScopeRoles(w http.ResponseWriter, req *http.Request) {
 			workloadError(w, req, err)
 			return
 		}
-		if role.eligible(id) {
+		if role.assignable(id) {
 			out = append(out, role)
 		}
 	}

@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Chip, Input } from "@heroui/react";
-import { ClusterSection } from "@/components/clusters/ClusterSection";
+import { ClusterField, ClusterSection } from "@/components/clusters/ClusterSection";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { LoadingCard } from "@/components/ui/LoadingCard";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import {
   serverRoles,
@@ -17,6 +19,7 @@ import {
 import { GrantEditor, GrantList } from "./GrantEditor";
 import { DecisionChanges } from "./ServerMembers";
 import { accessMessages as m } from "./accessMessages";
+import { actionLabel } from "./actionLabels";
 
 export function ServerRoleLibrary() {
   const intl = useOptionalIntl();
@@ -28,8 +31,8 @@ export function ServerRoleLibrary() {
     role?: ServerRole;
     operation: RoleOperation;
   }>();
-  if (query.isError) return <p role="alert">{query.error.message}</p>;
-  if (!query.data) return <p role="status">{intl.formatMessage(m.loading)}</p>;
+  if (query.isError) return <ErrorCard message={query.error.message} onRetry={() => void query.refetch()} />;
+  if (!query.data) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   if (selected)
     return (
       <RoleForm
@@ -43,25 +46,27 @@ export function ServerRoleLibrary() {
   const groups = [
     {
       title: intl.formatMessage({
-        id: "web.access.permanent_server_roles", defaultMessage: "Permanent server roles",
+        id: "web.access.permanent_server_roles", defaultMessage: "Built-in server roles",
         description: "Role library section for permanent built-in server roles",
       }),
-      roles: query.data.roles.filter((role) => permanentRoles.has(role.id)),
+      subtitle: intl.formatMessage({id:"web.access.builtin_roles_hint", defaultMessage:"These roles are available on every server. Expand a role to inspect all its permissions.", description:"Help for the editable built-in server roles"}),
+      roles: Array.from(permanentRoles).flatMap(id => query.data.roles.filter(role => role.id === id)),
     },
     {
       title: intl.formatMessage({
-        id: "web.access.created_server_roles", defaultMessage: "Panel-created and GameTemplate roles",
+        id: "web.access.created_server_roles", defaultMessage: "Custom and template roles",
         description: "Role library section for custom roles and roles published by templates",
       }),
+      subtitle: intl.formatMessage({id:"web.access.custom_roles_hint", defaultMessage:"Administrators can edit custom roles here. Template roles come from an approved game template.", description:"Explains which server roles the administrator can edit"}),
       roles: query.data.roles.filter((role) => !permanentRoles.has(role.id)),
     },
   ];
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="font-semibold">{intl.formatMessage(m.library)}</h2>
-          <p className="text-sm text-muted">
+        <div className="min-w-56 flex-1">
+          <h2 className="text-xl font-semibold">{intl.formatMessage(m.library)}</h2>
+          <p className="mt-1 max-w-prose text-sm text-muted">
             {intl.formatMessage(m.roleLibraryNote)}
           </p>
         </div>
@@ -70,9 +75,10 @@ export function ServerRoleLibrary() {
         </Button>
       </div>
       {groups.filter((group) => group.roles.length > 0).map((group) => (
-        <ClusterSection key={group.title} title={group.title} contentClassName="space-y-0 divide-y divide-border">
+        <ClusterSection key={group.title} title={group.title} subtitle={group.subtitle} headingAs="h3" className="gap-1 space-y-0" contentClassName="space-y-0 divide-y divide-border">
           {group.roles.map((role) => (
-            <RoleRow key={role.id} role={role} onSelect={(operation) => setSelected({role, operation})} />
+            <RoleRow key={role.id} role={role} contributions={query.data.roleTemplateGrants?.[role.id] ?? []}
+              onSelect={(operation) => setSelected({role, operation})} />
           ))}
         </ClusterSection>
       ))}
@@ -86,9 +92,17 @@ export function ServerRoleLibrary() {
   );
 }
 
-function RoleRow({role, onSelect}: {role: ServerRole; onSelect: (operation: RoleOperation) => void}) {
+function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributions: Grant[]; onSelect: (operation: RoleOperation) => void}) {
   const intl = useOptionalIntl();
   const permanent = permanentRoles.has(role.id);
+  const direct = role.grants ?? [];
+  const examples = (direct.length ? direct : contributions).slice(0, 3).map(grant => {
+    const label = grant.templatePermission?.id ?? actionLabel(intl, grant.action);
+    return grant.selectors?.length ? intl.formatMessage({
+      id: "web.access.limited_action", defaultMessage: "{action} (restricted)", description: "The grant applies only to selected paths, fields or commands",
+    }, {action: label}) : label;
+  });
+  const actionCount = new Set([...direct, ...contributions].map(grant => grant.action)).size;
   return (
     <article className="space-y-2 py-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -119,9 +133,25 @@ function RoleRow({role, onSelect}: {role: ServerRole; onSelect: (operation: Role
           </div>
         )}
       </div>
+      <p className="break-words text-sm text-muted">{direct.length ? intl.formatMessage({
+        id: "web.access.role_examples", defaultMessage: "Grants include {actions}.", description: "Examples of the current server permissions in this role",
+      }, {actions: intl.formatList(examples)}) : contributions.length ? intl.formatMessage({
+        id: "web.access.template_role_examples", defaultMessage: "On matching servers, this role grants {actions}.", description: "Examples of conditional permissions in a role supplied by approved game templates",
+      }, {actions: intl.formatList(examples)}) : intl.formatMessage({
+        id: "web.access.empty_role", defaultMessage: "This role has no directly assigned permissions.", description: "Summary of a server role without direct grants",
+      })}</p>
       <details className="space-y-2 text-sm">
-        <summary className="cursor-pointer">{intl.formatMessage(m.actionsCount, {count: role.grants?.length ?? 0})}</summary>
-        <GrantList grants={role.grants} />
+        <summary className="cursor-pointer">{intl.formatMessage(m.actionsCount, {count: actionCount})}</summary>
+        {!!direct.length && <GrantList grants={direct} />}
+        {!!contributions.length && <section className="space-y-1 border-s border-border ps-3">
+          <h4 className="font-medium">{intl.formatMessage({
+            id: "web.access.template_grant_source", defaultMessage: "From approved templates", description: "Heading for the conditional permissions a template supplies to a server role",
+          })}</h4>
+          <p className="text-xs text-muted">{intl.formatMessage({
+            id: "web.access.template_grant_scope", defaultMessage: "Each permission applies on servers running the matching approved template definition.", description: "Clarifies when the template contributions in a server role apply",
+          })}</p>
+          <GrantList grants={contributions} />
+        </section>}
         <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs text-muted">
           <dt>{intl.formatMessage(m.roleId)}</dt><dd className="break-all font-mono">{role.id}</dd>
           {role.templateIdentity && <>
@@ -176,17 +206,24 @@ function RoleForm({
       <h2 className="text-lg font-semibold">
         {role?.name ?? intl.formatMessage(m.newRole)}
       </h2>
+      {operation === "retire" && <p className="text-sm text-muted">{intl.formatMessage({
+        id: "web.access.retire_explanation", defaultMessage: "Retiring this role closes it to new assignments. People who already have it keep their access.", description: "Effect of retiring a reusable server role",
+      })}</p>}
+      {operation === "delete" && <p className="text-sm text-muted">{intl.formatMessage({
+        id: "web.access.delete_explanation", defaultMessage: "Deletion permanently removes this role. First remove any assignments, scoped role definitions or blocks that reference it.", description: "Prerequisites and effect of deleting a server role",
+      })}</p>}
       {!current && changesGrants && (
         <fieldset disabled={preview.isPending} className="space-y-3">
           {operation === "create" && (
-            <label className="block text-sm">
-              {intl.formatMessage(m.roleId)}
+            <ClusterField label={intl.formatMessage(m.roleId)} hint={intl.formatMessage({
+              id:"web.access.role_id_hint", defaultMessage:"Choose a permanent ID, such as backup-crew. Use up to 63 lowercase letters, numbers and internal hyphens.", description:"Allowed format of a custom server role identifier",
+            })}>
               <Input
                 fullWidth
                 value={id}
                 onChange={(e) => setID(e.target.value)}
               />
-            </label>
+            </ClusterField>
           )}
           <label className="block text-sm">
             {intl.formatMessage(m.roleName)}
@@ -276,7 +313,7 @@ function RoleForm({
         ) : (
           <Button
             isDisabled={
-              !id.trim() || (changesGrants && !name.trim()) || preview.isPending
+              (operation === "create" && !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(id)) || (changesGrants && !name.trim()) || preview.isPending
             }
             onPress={() => {
               save.reset();

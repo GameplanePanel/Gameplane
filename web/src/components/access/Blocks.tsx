@@ -123,6 +123,9 @@ export function Blocks({
           })}
         </Button>
       </div>
+      <p className="text-sm text-muted">{intl.formatMessage({
+        id:"web.access.blocks_help", defaultMessage:"A block denies a specific server action for a person or role, even when another role grants that action.", description:"Purpose and effect of a Block rule",
+      })}</p>
       {items?.map((rule) => (
         <article
           key={rule.id}
@@ -288,6 +291,7 @@ function BlockForm({
           {library.data && (
             <div className="sm:col-span-2">
               <GrantEditor
+                single
                 disabled={preview.isPending}
                 actions={library.data.actions}
                 grants={grants}

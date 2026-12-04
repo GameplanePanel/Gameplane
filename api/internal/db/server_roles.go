@@ -118,6 +118,36 @@ func PublishedTemplateGrants(ctx context.Context, q Reader) ([]serveraccess.Gran
 	return grants, rows.Err()
 }
 
+// PublishedRoleGrants lists conditional grants, separately from a role's editable
+// definition. A permission added to the same base by two sources grants it once.
+func PublishedRoleGrants(ctx context.Context, q Reader) (map[string][]serveraccess.Grant, error) {
+	rows, err := q.QueryContext(ctx, `SELECT links.role_id, p.template_identity, p.permission_id, p.definition, p.grant_json
+		FROM (
+			SELECT role_id,template_identity,permission_id FROM access_template_role_permissions
+			UNION
+			SELECT base_id,template_identity,permission_id FROM access_template_contributions
+		) links JOIN access_template_permissions p ON p.template_identity=links.template_identity AND p.permission_id=links.permission_id
+		ORDER BY links.role_id,p.template_identity,p.permission_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list published role grants: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	byRole := map[string][]serveraccess.Grant{}
+	for rows.Next() {
+		var role, raw string
+		var ref serveraccess.PermissionReference
+		if err := rows.Scan(&role, &ref.Template, &ref.ID, &ref.Definition, &raw); err != nil {
+			return nil, fmt.Errorf("read published role grant: %w", err)
+		}
+		grant, err := DecodePublishedGrant(ref, raw)
+		if err != nil {
+			return nil, err
+		}
+		byRole[role] = append(byRole[role], grant)
+	}
+	return byRole, rows.Err()
+}
+
 // DecodePublishedGrant restores the trusted publication identity from SQL.
 func DecodePublishedGrant(ref serveraccess.PermissionReference, raw string) (serveraccess.Grant, error) {
 	var g serveraccess.Grant

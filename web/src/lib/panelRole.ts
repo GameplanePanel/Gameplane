@@ -2,6 +2,10 @@ import { defineMessages, type IntlShape } from "react-intl";
 
 export const ASSIGNED_SERVERS_ONLY = "@assigned-servers-only";
 
+export function isPanelRoleDefinition(role: { name: string }): boolean {
+  return role.name !== ASSIGNED_SERVERS_ONLY;
+}
+
 const messages = defineMessages({
   assigned: {
     id: "web.access.assigned_servers_only",

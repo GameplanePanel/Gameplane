@@ -16,6 +16,7 @@ export interface Grant {
 }
 export interface ServerAction {
   id: string;
+  fields?: string[];
   selectorKind?: "field" | "path" | "action";
   required?: string[];
   check?: string;
@@ -64,7 +65,7 @@ export const permanentRoles = new Set([
 ]);
 export const serverRoles = {
   list: () =>
-    api<{ roles: ServerRole[]; actions: ServerAction[]; templateGrants?: Grant[] }>("/access/roles", {
+    api<{ roles: ServerRole[]; actions: ServerAction[]; templateGrants?: Grant[]; roleTemplateGrants?: Record<string, Grant[]> }>("/access/roles", {
       cluster: "local",
     }),
   preview: (id: string, body: RoleChange) =>

@@ -13,15 +13,15 @@ import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { NodeInventory } from "@/components/nodes/NodeInventory";
 import { ClusterConfiguration } from "@/components/clusters/ClusterConfiguration";
-import {ScopeAccess} from "@/components/access/ScopeAccess";
-import {useMe,can} from "@/lib/auth";
+import { ScopeAccess } from "@/components/access/ScopeAccess";
+import { useMe, readableAccessScopes } from "@/lib/auth";
 import { ClusterSection } from "@/components/clusters/ClusterSection";
 
 const tabs = defineMessages({
   overview: { id: "web.cluster_detail.overview", defaultMessage: "Overview", description: "Cluster detail overview tab" },
   nodes: { id: "web.cluster_detail.nodes", defaultMessage: "Nodes", description: "Cluster detail nodes tab" },
   configuration: { id: "web.cluster_detail.configuration", defaultMessage: "Configuration", description: "Cluster detail configuration tab" },
-  access: { id: "web.access.role_permissions", defaultMessage: "Roles & permissions", description: "Cluster access administration tab" },
+  access: { id: "web.access.role_permissions", defaultMessage: "Roles & Permissions", description: "Cluster access administration tab" },
 });
 type ClusterTab = keyof typeof tabs;
 const unauthorized = (error: unknown) => error instanceof APIError && error.status === 401;
@@ -34,9 +34,7 @@ export function ClusterDetailPage() {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
   const installation = useInstallation();
-  const {data:me}=useMe();
-  const visibleScopes=Object.keys(me?.permissionsByCluster?.[clusterId]??{});
-  const readsAccess=["scopeRoles:read","bindings:read"].some(key=>can(me,key,ns??"*",clusterId)||visibleScopes.some(n=>can(me,key,n,clusterId)));
+  const { data: me } = useMe();
   const registry = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list(), refetchInterval: 30_000 });
   if (installation.isPending || registry.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.cluster_detail.loading", defaultMessage: "Loading cluster…", description: "Cluster detail loading state" })} />;
   const installationFailure = <ErrorCard message={intl.formatMessage({ id: "web.routes.cluster.couldn_t_load_installation_capabilities", defaultMessage: "Couldn't load installation capabilities.", description: "Cluster: error message shown when the installation capabilities cannot be fetched; a retry button appears below it" })} onRetry={() => void installation.refetch()} />;
@@ -46,18 +44,24 @@ export function ClusterDetailPage() {
   const cluster = registry.data?.items.find((item) => item.name === clusterId && (item.name !== "local" || installation.data?.localCluster));
   if (!cluster) return <div className="space-y-4 p-6"><ErrorCard message={intl.formatMessage({ id: "web.cluster_detail.unavailable", defaultMessage: "Cluster unavailable", description: "Cluster detail requested registration is absent or inaccessible" })} /><Button variant="outline" onPress={() => void navigate({ to: "/clusters" })}>{intl.formatMessage({ id: "web.cluster_detail.back_to_clusters", defaultMessage: "Back to clusters", description: "Return to cluster directory" })}</Button></div>;
   const selected = tab in tabs ? tab as ClusterTab : "overview";
+  const readsAccess = readableAccessScopes(me, clusterId, cluster.accessScopes).length > 0;
   const clusterName = cluster.displayName || cluster.name;
   return <div className="min-w-0 space-y-6 p-4 sm:p-6">
     {installation.isError && installationFailure}
     {registry.isError && registryFailure}
     <PageHeader title={clusterName} description={intl.formatMessage({ id: "web.cluster_detail.description", defaultMessage: "Cluster connectivity, nodes and configuration.", description: "Cluster detail page description" })} actions={<Button variant="outline" onPress={() => void navigate({ to: "/servers", search: { cluster: cluster.name } })}>{intl.formatMessage({ id: "web.routes.clusters.view_servers", defaultMessage: "View servers", description: "Clusters: button on a cluster card that opens the server list for that cluster; keep it short; its screen-reader name also includes the cluster name" })}</Button>} />
     <Tabs selectedKey={selected} onSelectionChange={(key) => void navigate({ to: "/clusters/$clusterId", params: { clusterId }, search: { tab: String(key) as ClusterTab, ns } })}>
-      <Tabs.List aria-label={intl.formatMessage({ id: "web.cluster_detail.tabs", defaultMessage: "Cluster detail tabs", description: "Accessible cluster tab navigation label" })}>{(Object.keys(tabs) as ClusterTab[]).filter(key=>key!=="access"||readsAccess).map((key) => <Tab key={key} id={key}>{intl.formatMessage(tabs[key])}</Tab>)}</Tabs.List>
+      <Tabs.List className="max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:rounded-2xl"
+        aria-label={intl.formatMessage({ id: "web.cluster_detail.tabs", defaultMessage: "Cluster detail tabs", description: "Accessible cluster tab navigation label" })}>
+        {(Object.keys(tabs) as ClusterTab[]).filter(key => key !== "access" || readsAccess || selected === key).map(key =>
+          <Tab key={key} id={key}>{intl.formatMessage(tabs[key])}</Tab>
+        )}
+      </Tabs.List>
     </Tabs>
     {selected === "overview" && <ClusterOverview cluster={cluster} />}
     {selected === "nodes" && (cluster.canViewInventory === true ? <div className="space-y-4"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_detail.fixed_cluster", defaultMessage: "Cluster: {name}", description: "Fixed cluster scope label above embedded nodes" }, { name: clusterName })}</p><Button variant="outline" onPress={() => void navigate({ to: "/nodes", search: {} })}>{intl.formatMessage({ id: "web.cluster_detail.all_nodes", defaultMessage: "View all nodes", description: "Link from cluster nodes to fleet nodes" })}</Button></div><NodeInventory key={cluster.name} clusterId={cluster.name} embedded /></div> : <ErrorCard message={intl.formatMessage({ id: "web.cluster_detail.inventory_denied", defaultMessage: "You don't have permission to view node inventory on this cluster.", description: "Cluster node inventory access denied" })} />)}
     {selected === "configuration" && <ClusterConfiguration key={cluster.name} cluster={cluster} destinationNamespace={ns} />}
-    {selected === "access" && <ScopeAccess key={cluster.name+"/"+(ns??"")} cluster={cluster.name} initialNamespace={ns}/>}
+    {selected === "access" && <ScopeAccess key={cluster.name+"/"+(ns??"")} cluster={cluster.name} initialNamespace={ns} accessScopes={cluster.accessScopes}/>}
   </div>;
 }
 

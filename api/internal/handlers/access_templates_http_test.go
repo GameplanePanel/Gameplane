@@ -41,6 +41,7 @@ func publicationClient(t *testing.T, cluster, alias string) (*kube.Client, *unst
 				map[string]any{"id": "field", "action": "settings.game.view", "selector": map[string]any{"field": "message"}},
 			},
 			"baseRoleAdditions": []any{map[string]any{"baseRole": sa.Operator, "permissions": []any{"pause", "field"}}},
+			"roles":             []any{map[string]any{"id": "referee", "displayName": "Referee", "permissions": []any{"pause"}}},
 		},
 	}
 	obj := fleetObject("GameTemplate", "", alias, "tpl-"+cluster)
@@ -260,11 +261,28 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	if read.Candidate.Identity != publicationIdentity || read.Policy.LastDecision != "approve" || len(read.Policy.Permissions) != 2 {
 		t.Fatalf("verified alias did not share publication: %+v", read)
 	}
-	var library struct{ TemplateGrants []sa.Grant }
+	var library struct {
+		TemplateGrants     []sa.Grant
+		RoleTemplateGrants map[string][]sa.Grant
+		Roles              []db.LiveServerRole
+	}
 	call(authorToken, authorCSRF, "GET", "/access/roles", nil, 403, nil)
 	call(adminToken, adminCSRF, "GET", "/access/roles", nil, 200, &library)
 	if len(library.TemplateGrants) != 2 {
 		t.Fatalf("reusable role choices: %+v", library.TemplateGrants)
+	}
+	referee := sa.TemplateRoleID(publicationIdentity, "referee")
+	conditional := library.RoleTemplateGrants[referee]
+	if len(conditional) != 1 || conditional[0].TemplatePermission == nil || conditional[0].TemplatePermission.ID != "pause" ||
+		conditional[0].TemplatePermission.Template != publicationIdentity || len(library.RoleTemplateGrants[sa.Operator]) != 2 {
+		t.Fatalf("role library lost the template role or its additions to a built-in: %+v", library.RoleTemplateGrants)
+	}
+	for _, role := range library.Roles {
+		for _, grant := range role.Grants {
+			if grant.TemplatePermission != nil {
+				t.Fatalf("contributed grant leaked into the editable role definition: %+v", role)
+			}
+		}
 	}
 	pause := library.TemplateGrants[1]
 	if pause.TemplatePermission == nil || pause.TemplatePermission.ID != "pause" ||
@@ -328,9 +346,10 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	call(adminToken, adminCSRF, "POST", "/access/templates/renamed-release/preview?cluster=away", withdraw, 200, &preview)
 	withdraw["preview"] = preview.Preview
 	call(adminToken, adminCSRF, "PUT", alias, withdraw, 204, nil)
+	library.RoleTemplateGrants = nil
 	call(adminToken, adminCSRF, "GET", "/access/roles", nil, 200, &library)
-	if len(library.TemplateGrants) != 0 {
-		t.Fatal("withdrawn definitions offered to new roles")
+	if len(library.TemplateGrants) != 0 || len(library.RoleTemplateGrants) != 0 {
+		t.Fatal("withdrawn definitions still appear as published permissions")
 	}
 	call(adminToken, adminCSRF, "POST", "/access/roles/new-lead/preview", roleChange, 400, nil)
 	roleChange.Operation, roleChange.Name = "edit", "Renamed lead"

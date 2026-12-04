@@ -14,6 +14,7 @@ type Action struct {
 	ID           string      `json:"id"`
 	Operations   []Operation `json:"operations"`
 	SelectorKind string      `json:"selectorKind,omitempty"`
+	Fields       []string    `json:"fields,omitempty"`
 	Required     []string    `json:"required,omitempty"`
 	// ViewField fixes the selector on a networking view for non-field actions.
 	ViewField string `json:"viewField,omitempty"`
@@ -117,6 +118,7 @@ func Catalog() []Action {
 	all := make([]Action, 0, len(registry))
 	for id := range registry {
 		a, _ := Lookup(id)
+		a.Fields = StaticFields(id)
 		all = append(all, a)
 	}
 	slices.SortFunc(all, func(a, b Action) int { return strings.Compare(a.ID, b.ID) })
