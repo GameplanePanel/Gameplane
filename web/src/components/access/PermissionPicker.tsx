@@ -88,10 +88,10 @@ function PermissionBranch<T extends PermissionChoice>({label, ...props}: LevelPr
           ? intl.formatMessage({id:"web.access.picker.select_matching",defaultMessage:"Select matching permissions in {group}",description:"Toggle the visible search results in this permission group"}, {group:label})
           : intl.formatMessage({id:"web.access.picker.select_group",defaultMessage:"Select all in {group}",description:"Toggle every permission offered in this group"}, {group:label})}</span>
       </AccessCheckbox>}
-      <button type="button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}
+      <button type="button" aria-expanded={open} aria-controls={listId} aria-labelledby={listId + "-label " + listId + "-count"} onClick={() => setOpen(!open)}
         className="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 text-start text-sm font-semibold hover:bg-default/40">
-        <span className="flex-1">{label}</span>{" "}
-        <span className="text-xs font-normal tabular-nums text-muted">{intl.formatMessage({id:"web.access.picker.selected_count",defaultMessage:"{selected} of {total}",description:"Number of selected permissions in a group"}, {selected:count,total:props.choices.length})}</span>
+        <span id={listId + "-label"} className="flex-1">{label}</span>
+        <span id={listId + "-count"} className="text-xs font-normal tabular-nums text-muted">{intl.formatMessage({id:"web.access.picker.selected_count",defaultMessage:"{selected} of {total}",description:"Number of selected permissions in a group"}, {selected:count,total:props.choices.length})}</span>
         {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
       </button>
     </div>
