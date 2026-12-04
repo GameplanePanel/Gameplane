@@ -276,3 +276,56 @@ func checkThemeStore(t *testing.T, s *Store, newUser func(t *testing.T, name str
 		t.Fatalf("installs must be removed with the user: %d, %v", n, err)
 	}
 }
+
+// TestMarkThemeCatalogUnverified checks that only the source's valid entries
+// become unverified, and that a store error is returned.
+func TestMarkThemeCatalogUnverified(t *testing.T) {
+	s := newThemeTestStore(t)
+	ctx := context.Background()
+	newSource := func(name string) int64 {
+		t.Helper()
+		src, err := s.CreateThemeSource(ctx, ThemeSource{Name: name, Type: "oci", Spec: "{}", RefreshIntervalS: 3600, Enabled: true})
+		if err != nil {
+			t.Fatalf("create source %s: %v", name, err)
+		}
+		return src.ID
+	}
+	marked, other := newSource("marked"), newSource("other")
+	for _, e := range []struct {
+		source       int64
+		name, status string
+	}{
+		{marked, "valid-one", "valid"},
+		{marked, "invalid-one", "invalid"},
+		{other, "valid-other", "valid"},
+	} {
+		if err := s.UpsertThemeCatalogEntry(ctx, ThemeCatalogEntry{
+			SourceID: e.source, Name: e.name, Version: "1.0.0", Versions: "[]", Digest: "sha256:" + e.name,
+			Metadata: "{}", Tokens: "{}", Status: e.status, Problems: "[]", IndexedAt: "2026-12-04T00:00:00Z",
+		}); err != nil {
+			t.Fatalf("upsert %s: %v", e.name, err)
+		}
+	}
+
+	if err := s.MarkThemeCatalogUnverified(ctx, marked); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	list, err := s.ListThemeCatalog(ctx, ThemeCatalogFilter{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	want := map[string]string{"valid-one": "unverified", "invalid-one": "invalid", "valid-other": "valid"}
+	if len(list) != len(want) {
+		t.Fatalf("list has %d entries, want %d", len(list), len(want))
+	}
+	for _, e := range list {
+		if e.Status != want[e.Name] {
+			t.Fatalf("%s status = %q, want %q", e.Name, e.Status, want[e.Name])
+		}
+	}
+
+	_ = s.Close()
+	if err := s.MarkThemeCatalogUnverified(ctx, marked); err == nil {
+		t.Fatal("mark on a closed store returned nil")
+	}
+}
