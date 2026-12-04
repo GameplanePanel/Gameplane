@@ -110,7 +110,7 @@ it("removes a workload assignment from the person view while preserving panel an
   await waitFor(() => expect(screen.getByRole("heading", {name: "Server access"})).toBeInTheDocument());
   expect(screen.queryByRole("group", {name: "match-lead"})).toBeNull();
   expect(directLink()).toBeInTheDocument();
-  expect(screen.getByText(/files.read.*logs.*subtree/)).toBeInTheDocument();
+  expect(screen.getByText(/Read files.*logs.*subtree/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", {name: "Back to users"}));
   expect(close).toHaveBeenCalledOnce();
 });
