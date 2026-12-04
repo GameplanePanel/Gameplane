@@ -79,4 +79,18 @@ export GAMEPLANE_E2E_CLUSTER="gp-upgrade-$run_id" GAMEPLANE_E2E_REUSE_CLUSTER=1
 export GAMEPLANE_E2E_CONTEXT="kind-$GAMEPLANE_E2E_CLUSTER"
 create_consumer_cluster "$GAMEPLANE_E2E_CLUSTER"
 deploy/kind/upgrade.sh install "$GAMEPLANE_E2E_CLUSTER"
+
+# Only crossing from a legacy chart to an access-reset-aware chart requires
+# the fenced cutover. Both charts' defaults come from the published artifacts.
+export GAMEPLANE_PUBLISHED_ACCESS_RESET_IMAGE=''
+candidate_has_reset=$(yq -r '.api | has("accessMaintenance")' "$GAMEPLANE_PUBLISHED_CHART/values.yaml")
+if [[ $candidate_has_reset == true ]]; then
+  previous_has_reset=$(helm get values gameplane --kube-context "$GAMEPLANE_E2E_CONTEXT" \
+    --namespace gameplane-system --all -o yaml | yq -r '.api | has("accessMaintenance")')
+  if [[ $previous_has_reset == false ]]; then
+    index=$(awk -F '\t' '$1 == "api" {print $3}' "$GAMEPLANE_RELEASE_DIGESTS")
+    [[ $index =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Missing unique verified API digest" >&2; exit 1; }
+    GAMEPLANE_PUBLISHED_ACCESS_RESET_IMAGE="$registry/gameplane/api@$index"
+  fi
+fi
 (cd test/e2e && go test -tags=e2e -timeout 25m -v -run '^TestUpgrade_FromPreviousRelease$' .)

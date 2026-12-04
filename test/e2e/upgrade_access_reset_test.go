@@ -18,7 +18,7 @@ import (
 // Rehearse the documented manual cutover against the published release's
 // actual SQLite PVC. Helm keeps the API down while the new CLI inspects and
 // activates the policy under the API service account. Running games stay up.
-func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, tag, admin, password, server string) {
+func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, admin, password, server string) {
 	t.Helper()
 	ctx := t.Context()
 	const ns = "gameplane-system"
@@ -55,11 +55,11 @@ func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, tag, admin, 
 	if out, err := envInstance.Kubectl(ctx, "wait", "--for=condition=Ready", "pod/"+name, "-n", ns, "--timeout=180s"); err != nil {
 		t.Fatalf("maintenance pod: %v %s", err, out)
 	}
-	// Copy the exact binary from the image loaded into Kind. The stripped
-	// API image has no shell, cp, SQLite client or tar.
-	id, err := exec.CommandContext(ctx, "docker", "create", "gameplane-test/api:"+tag).Output()
+	// The caller supplies the local build or the verified published digest.
+	// The stripped API image has no shell, cp, SQLite client or tar.
+	id, err := exec.CommandContext(ctx, "docker", "create", "--pull=never", apiImage).Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open candidate API image %s: %v", apiImage, err)
 	}
 	imageContainer := strings.TrimSpace(string(id))
 	defer func() { _ = exec.CommandContext(ctx, "docker", "rm", imageContainer).Run() }()
