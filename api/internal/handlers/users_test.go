@@ -324,9 +324,10 @@ func TestUsers_PatchSelfDemoteRejected(t *testing.T) {
 	}
 }
 
-// Role change on someone else clears that user's active sessions so the
-// new trust boundary takes effect immediately.
-func TestUsers_PatchRoleInvalidatesSessions(t *testing.T) {
+// Role change on someone else keeps that user's sessions: only security
+// events sign a user out, and the new role applies on the next request
+// because the session lookup reads the role and permissions every time.
+func TestUsers_PatchRoleKeepsSessions(t *testing.T) {
 	store := newTestStore(t)
 	target := seedUser(t, store, "trish", "operator", "longenoughpw1")
 	sessions := auth.NewSessionStore(store)
@@ -353,8 +354,8 @@ func TestUsers_PatchRoleInvalidatesSessions(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("want 200 got %d", status)
 	}
-	if got := sessionCount(t, store, target); got != 0 {
-		t.Fatalf("expected sessions cleared, got %d", got)
+	if got := sessionCount(t, store, target); got != 1 {
+		t.Fatalf("expected session kept, got %d", got)
 	}
 }
 

@@ -91,7 +91,7 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 		t.Fatalf("add namespace binding: status=%d body=%s", resp.StatusCode, body)
 	}
 
-	// Log in after the binding: binding changes invalidate existing sessions.
+	// Log in after the binding (binding changes keep existing sessions).
 	user := envInstance.APIClient(t, userName, userPW)
 	defer user.Close()
 

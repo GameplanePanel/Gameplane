@@ -320,11 +320,9 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("grant remote template role: status=%d body=%s", resp.StatusCode, body)
 	}
-	// addBinding invalidates the target user's existing sessions (see
-	// userHandler.invalidateSessions) so a bound-in-flight session wouldn't
-	// see the new grant anyway — log in AFTER granting the binding, not
-	// before, so the resulting session is minted post-binding instead of
-	// being torn down by it.
+	// Log in after granting the binding. A binding change keeps existing
+	// sessions and applies on the next request, so the order no longer
+	// matters; logging in afterwards keeps the test independent of that.
 	operatorClient := envInstance.APIClient(t, opUsername, opPassword)
 	defer operatorClient.Close()
 
