@@ -138,9 +138,10 @@ func TestPanel_OfflineRecovery(t *testing.T) {
 	// registry has loaded the client needed to accept the binding.
 	f.waitClusterHealthy(bootstrapAdmin, clusterID)
 	f.request(bootstrapAdmin, http.MethodPost, "/users/"+adminID+"/bindings", map[string]any{"roleName": "admin", "cluster": clusterID, "namespace": "gameplane-games"}, http.StatusCreated)
-	// A binding change revokes the affected user's sessions. The new cookie,
-	// acquired after the grant, must remain live until the backup is taken.
-	f.request(bootstrapAdmin, http.MethodGet, "/users/me", nil, http.StatusUnauthorized)
+	// A binding change keeps the affected user's session (only security
+	// events sign a user out). The new cookie, acquired after the grant,
+	// must remain live until the backup is taken.
+	f.request(bootstrapAdmin, http.MethodGet, "/users/me", nil, http.StatusOK)
 	bootstrapAdmin.Close()
 	admin := f.login("initial", "admin", password)
 	defer admin.Close()

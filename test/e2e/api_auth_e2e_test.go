@@ -165,9 +165,9 @@ func TestAPI_RBAC_ViewerCannotMutate(t *testing.T) {
 // the most-recent events; we just need to find ours by path.
 //
 // We pick a mutation that does NOT invalidate the caller's own session.
-// Reset-password and role-change both delete sessions for the target
-// user (security feature in users.go), so calling them on the admin's
-// own row blanks out the cookie we're using to read /admin/audit.
+// Reset-password deletes sessions for the target user (security feature
+// in users.go), so calling it on the admin's own row blanks out the cookie
+// we're using to read /admin/audit.
 // PATCH /users/{id} with a display-name change avoids that pitfall.
 func TestAPI_AuditEmitsOnMutation(t *testing.T) {
 	t.Parallel()
