@@ -119,9 +119,12 @@ func TestFleetCompatibilityAccountAndDestinationViews(t *testing.T) {
 		} else if err := json.Unmarshal(rr.Body.Bytes(), &row); err != nil {
 			t.Fatal(err)
 		}
-		checkCompatFields(t, row, "name", "url", "hasPassword", "createdAt")
+		checkCompatFields(t, row, "name", "url", "hasPassword", "hasSSHKey", "hasCredentials", "createdAt")
 		if string(row["url"]) != `"rest:https://operator:***@repo.test/weekly"` || string(row["hasPassword"]) != "true" {
 			t.Error("destination did not return the redacted repository URL and credential presence")
+		}
+		if string(row["hasSSHKey"]) != "false" || string(row["hasCredentials"]) != "false" {
+			t.Error("destination reported connection credentials absent from the Secret")
 		}
 	}
 }
