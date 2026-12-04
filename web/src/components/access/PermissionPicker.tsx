@@ -1,7 +1,8 @@
 import { useId, useState, type ReactNode } from "react";
-import { Checkbox, Input } from "@heroui/react";
+import { Input } from "@heroui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { AccessCheckbox } from "./AccessCheckbox";
 
 export interface PermissionChoice {
   id: string;
@@ -80,17 +81,16 @@ function PermissionBranch<T extends PermissionChoice>({label, ...props}: LevelPr
   const mixed = (count > 0 && count < props.choices.length) || props.choices.some(item => props.partial?.has(item.id));
   return <div className="border-b border-border last:border-0">
     <div className="flex items-center gap-2 px-3 py-1">
-      {props.onToggle && (props.canToggleGroup?.(props.choices) ?? true) && <Checkbox
-        aria-label={props.filtered
+      {props.onToggle && (props.canToggleGroup?.(props.choices) ?? true) && <AccessCheckbox
+        selected={count === props.choices.length} mixed={mixed} disabled={props.disabled}
+        onChange={() => props.onToggle?.(props.choices, count < props.choices.length, props.filtered)}>
+        <span className="sr-only">{props.filtered
           ? intl.formatMessage({id:"web.access.picker.select_matching",defaultMessage:"Select matching permissions in {group}",description:"Toggle the visible search results in this permission group"}, {group:label})
-          : intl.formatMessage({id:"web.access.picker.select_group",defaultMessage:"Select all in {group}",description:"Toggle every permission offered in this group"}, {group:label})}
-        isSelected={count === props.choices.length} isIndeterminate={mixed}
-        isDisabled={props.disabled} onChange={() => props.onToggle?.(props.choices, count < props.choices.length, props.filtered)}>
-        <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-      </Checkbox>}
+          : intl.formatMessage({id:"web.access.picker.select_group",defaultMessage:"Select all in {group}",description:"Toggle every permission offered in this group"}, {group:label})}</span>
+      </AccessCheckbox>}
       <button type="button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}
         className="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 text-start text-sm font-semibold hover:bg-default/40">
-        <span className="flex-1">{label}</span>
+        <span className="flex-1">{label}</span>{" "}
         <span className="text-xs font-normal tabular-nums text-muted">{intl.formatMessage({id:"web.access.picker.selected_count",defaultMessage:"{selected} of {total}",description:"Number of selected permissions in a group"}, {selected:count,total:props.choices.length})}</span>
         {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
       </button>

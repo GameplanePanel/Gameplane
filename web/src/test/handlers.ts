@@ -197,6 +197,7 @@ export const handlers = [
   http.get("/users/me/servers", ({ cookies }) => HttpResponse.json({ items: cookies.e2e_shared_server === "1"
     ? [makeServer({ metadata: { name: "team-a-shared", namespace: "team-a" } })]
     : [] })),
+  http.get(/\/servers\/[^/]+:shares$/, () => HttpResponse.json([])),
   http.post("/servers", async ({ request }) => {
     const body = (await request.json().catch(() => null)) as {
       metadata?: { name?: string };
@@ -1628,7 +1629,8 @@ export function buildScreenshotHandlers() {
     http.delete("/users/:id", () => new HttpResponse(null, { status: 204 })),
     http.post("/users/:id/reset-password", () => new HttpResponse(null, { status: 204 })),
 
-    // Roles + permissions
+    // The visual fixture includes a granular operator role and the broader
+    // compatibility grants available to the panel administrator.
     http.get("/roles", () =>
       HttpResponse.json([
         {
@@ -1641,7 +1643,7 @@ export function buildScreenshotHandlers() {
           name: "operator",
           description: "Manage game servers, backups, templates, and schedules.",
           builtin: true,
-          permissions: ["servers:read", "servers:write"],
+          permissions: ["servers:inventory", "servers:create"],
         },
         {
           name: "viewer",
@@ -1658,21 +1660,26 @@ export function buildScreenshotHandlers() {
             resource: "servers",
             label: "Game servers",
             permissions: [
-              { key: "servers:read", label: "View servers", namespaced: true },
-              { key: "servers:write", label: "Manage servers", namespaced: true },
+              { key: "servers:inventory", label: "View server inventory", namespaced: true, broad: false },
+              { key: "servers:create", label: "Create a server from a permitted template", namespaced: true, broad: false },
+              { key: "servers:read", label: "View servers", namespaced: true, broad: true, overlaps: ["servers:inventory"] },
+              { key: "servers:write", label: "Manage servers", namespaced: true, broad: true, overlaps: ["servers:create"] },
             ],
           },
           {
             resource: "captures",
             label: "Network captures",
             permissions: [
-              { key: "captures:manage", label: "Enable, start, stop, download, and delete packet captures", namespaced: true },
+              { key: "captures:manage", label: "Enable, start, stop, download, and delete packet captures", namespaced: true, broad: true },
             ],
           },
           {
             resource: "users",
             label: "Users",
-            permissions: [{ key: "users:manage", label: "Manage users", namespaced: false }],
+            permissions: [
+              { key: "users:lookup", label: "Select an account by exact username", namespaced: false, broad: false },
+              { key: "users:manage", label: "Manage users", namespaced: false, broad: true },
+            ],
           },
         ],
       }),

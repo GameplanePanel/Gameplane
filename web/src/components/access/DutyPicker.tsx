@@ -42,7 +42,8 @@ export function DutyPicker({groups, permissions, disabled, onChange}: {
   const descendants = new Map<string, string[]>();
   const choices = groups.flatMap(group => {
     const labels = new Map(group.permissions.map(p => [p.key, p.label]));
-    for (const {key} of group.permissions) {
+    for (const {key, broad} of group.permissions) {
+      if (broad) continue;
       const children = group.permissions.filter(p => p.key.startsWith(key + ":"));
       if (children.length) descendants.set(key, children.map(p => p.key));
     }
@@ -55,7 +56,7 @@ export function DutyPicker({groups, permissions, disabled, onChange}: {
       return {id: permission.key, label: permission.label, groups: permission.broad
         ? [broadTitle, group.label] : [group.label, ...subgroups], permission};
     });
-  });
+  }).sort((a, b) => Number(!!a.permission.broad) - Number(!!b.permission.broad));
   function toggle(keys: string[], checked: boolean, wholeGroup = false) {
     const affected = new Set(keys);
     for (const [parent, children] of descendants) {

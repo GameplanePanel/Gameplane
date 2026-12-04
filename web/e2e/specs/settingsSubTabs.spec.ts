@@ -2,12 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
 import { ServerDetailPage } from "../pages/ServerDetailPage";
 
-// Settings sub-tab navigation under ServerDetail. Walks every sub-tab
-// (General → Networking → Resources → Environment → Lifecycle → Access
-// → Danger) and asserts no console errors during the traversal. The
-// existing serverDetail.spec covers a subset; this one exercises the
-// full set in isolation so a regression that breaks one sub-tab
-// produces a clearly-named failure.
+// Walk all available Settings sub-tabs for one server and check for console errors.
 
 async function loginIfNeeded(page: Page): Promise<void> {
   await page.goto("/");

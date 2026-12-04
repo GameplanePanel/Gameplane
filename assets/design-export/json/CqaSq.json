@@ -5,403 +5,2061 @@
   "type": "COMPONENT",
   "x": 1176,
   "y": 5341,
-  "width": 480,
-  "height": 513,
+  "width": 672,
+  "height": 656,
   "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
-  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
-  "strokeWeight": 1,
   "effects": [{"type": "DROP_SHADOW", "radius": 0, "visible": true}],
-  "cornerRadius": 10,
-  "layout": {
-    "mode": "VERTICAL",
-    "gap": 0,
-    "padding": [20, 20, 20, 20],
-    "primary": "MIN",
-    "counter": "MIN",
-    "sizing": ["HUG", "FIXED"]
-  },
-  "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+  "cornerRadius": 12,
+  "clips": true,
   "children": [
     {
-      "id": "1:10186",
-      "name": "text",
-      "type": "TEXT",
-      "x": 20,
-      "y": 20,
-      "width": 138,
-      "height": 21,
-      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-      "text": "Edit role: operator",
-      "font": ["Geist", 600, 16],
-      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
-    },
-    {
-      "id": "1:10187",
-      "name": "frame",
+      "name": "Role editor header",
       "type": "FRAME",
       "x": 20,
-      "y": 41,
-      "width": 440,
-      "height": 22,
-      "layout": {
-        "mode": "HORIZONTAL",
-        "gap": 0,
-        "padding": [4, 0, 0, 0],
-        "primary": "MIN",
-        "counter": "MIN",
-        "sizing": ["FIXED", "HUG"]
-      },
-      "layoutAlignSelf": "STRETCH",
+      "y": 20,
+      "width": 632,
+      "height": 46,
       "children": [
         {
-          "id": "1:10188",
-          "name": "text",
-          "type": "TEXT",
+          "name": "modal__heading",
+          "type": "FRAME",
           "x": 0,
-          "y": 4,
-          "width": 440,
+          "y": 0,
+          "width": 632,
+          "height": 24,
+          "children": [
+            {
+              "name": "Edit role: operator",
+              "type": "TEXT",
+              "x": 0,
+              "y": 0,
+              "width": 138,
+              "height": 23,
+              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Edit role: operator",
+              "font": ["Geist", 600, 16],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "description",
+          "type": "FRAME",
+          "x": 0,
+          "y": 28,
+          "width": 632,
           "height": 18,
-          "fills": [{"type": "SOLID", "color": "#6E5262"}],
-          "layoutGrow": 1,
-          "text": "Grant a curated set of permissions.",
-          "font": ["Geist", 400, 14],
-          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+          "children": [
+            {
+              "name": "Select a group to grant all its permissions, or expand it to choose individual permissions.",
+              "type": "TEXT",
+              "x": 0,
+              "y": -1,
+              "width": 561,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Select a group to grant all its permissions, or expand it to choose individual permissions.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
         }
       ]
     },
     {
-      "id": "1:10189",
-      "name": "reBody",
+      "name": "Role definition",
       "type": "FRAME",
       "x": 20,
-      "y": 63,
-      "width": 440,
-      "height": 430,
-      "layout": {
-        "mode": "VERTICAL",
-        "gap": 12,
-        "padding": [16, 0, 0, 0],
-        "primary": "MIN",
-        "counter": "MIN",
-        "sizing": ["HUG", "FIXED"]
-      },
-      "layoutAlignSelf": "STRETCH",
+      "y": 66,
+      "width": 632,
+      "height": 514,
+      "clips": true,
       "children": [
         {
-          "id": "1:10190",
-          "name": "fieldDescription",
+          "name": "flex",
           "type": "FRAME",
           "x": 0,
           "y": 16,
-          "width": 440,
+          "width": 632,
           "height": 58,
-          "layout": {
-            "mode": "VERTICAL",
-            "gap": 6,
-            "padding": [0, 0, 0, 0],
-            "primary": "MIN",
-            "counter": "MIN",
-            "sizing": ["HUG", "FIXED"]
-          },
-          "layoutAlignSelf": "STRETCH",
           "children": [
             {
-              "id": "1:10191",
-              "name": "text",
-              "type": "TEXT",
+              "name": "Field label",
+              "type": "FRAME",
               "x": 0,
               "y": 0,
-              "width": 65,
+              "width": 632,
               "height": 16,
-              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
-              "text": "Description",
-              "font": ["Geist", 500, 12],
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+              "children": [
+                {
+                  "name": "Description",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": -1,
+                  "width": 63,
+                  "height": 17,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Description",
+                  "font": ["Geist", 400, 12],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
             },
             {
-              "id": "1:10192",
-              "name": "Input",
-              "type": "INSTANCE",
+              "name": "input",
+              "type": "FRAME",
               "x": 0,
               "y": 22,
-              "width": 440,
+              "width": 632,
               "height": 36,
-              "component": "Gameplane/Input",
-              "componentId": "1:706",
               "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
               "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
               "strokeWeight": 1,
-              "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
               "cornerRadius": 12,
-              "layout": {
-                "mode": "HORIZONTAL",
-                "gap": 0,
-                "padding": [8, 12, 8, 12],
-                "primary": "MIN",
-                "counter": "CENTER",
-                "sizing": ["FIXED", "FIXED"]
-              },
-              "layoutAlignSelf": "STRETCH",
-              "variables": {
-                "cornerRadius": "radius/xl",
-                "fills/0/color": "field/background",
-                "strokes/0/color": "field/border"
-              },
-              "texts": ["Manage game servers, backups, templates, and schedules."]
+              "clips": true,
+              "children": [
+                {
+                  "name": "Manage game servers, backups, templates, and schedules.",
+                  "type": "TEXT",
+                  "x": 12,
+                  "y": 8.39,
+                  "width": 375,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Manage game servers, backups, templates, and schedules.",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
             }
           ]
         },
         {
-          "id": "1:10193",
-          "name": "permCatalog",
+          "name": "Permissions",
           "type": "FRAME",
           "x": 0,
           "y": 86,
-          "width": 440,
-          "height": 288,
-          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
-          "strokeWeight": 1,
-          "cornerRadius": 6,
-          "layoutAlignSelf": "STRETCH",
-          "clips": true,
-          "variables": {"strokes/0/color": "border/border"},
+          "width": 632,
+          "height": 428,
           "children": [
             {
-              "name": "Checkbox",
-              "type": "RECTANGLE",
-              "x": 12,
-              "y": 12,
-              "width": 15,
-              "height": 15,
-              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
-              "strokeWeight": 1,
-              "cornerRadius": 3
-            },
+              "name": "Permission picker",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 632,
+              "height": 428,
+              "children": [
+                {
+                  "name": "Find a permission",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 632,
+                  "height": 36,
+                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 12,
+                  "clips": true,
+                  "children": [
+                    {
+                      "name": "Find a permission",
+                      "type": "TEXT",
+                      "x": 12,
+                      "y": 8.39,
+                      "width": 113,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#8A6C7B"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Find a permission",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Permission groups",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 44,
+                  "width": 632,
+                  "height": 384,
+                  "fills": [{"type": "SOLID", "color": "#F8DDE9"}],
+                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 10,
+                  "clips": true,
+                  "children": [
+                    {
+                      "name": "border-b",
+                      "type": "FRAME",
+                      "x": 1,
+                      "y": 1,
+                      "width": 630,
+                      "height": 154,
+                      "children": [
+                        {
+                          "name": "Divider",
+                          "type": "RECTANGLE",
+                          "x": 0,
+                          "y": 153,
+                          "width": 630,
+                          "height": 1,
+                          "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                        },
+                        {
+                          "name": "flex",
+                          "type": "FRAME",
+                          "x": 0,
+                          "y": 0,
+                          "width": 630,
+                          "height": 40,
+                          "children": [
+                            {
+                              "name": "checkbox",
+                              "type": "FRAME",
+                              "x": 12,
+                              "y": 8,
+                              "width": 24,
+                              "height": 24,
+                              "children": [
+                                {
+                                  "name": "checkbox__content",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 24,
+                                  "height": 24,
+                                  "children": [
+                                    {
+                                      "name": "checkbox__control",
+                                      "type": "FRAME",
+                                      "x": 0,
+                                      "y": 4,
+                                      "width": 16,
+                                      "height": 16,
+                                      "fills": [{"type": "SOLID", "color": "#DB2777"}],
+                                      "strokes": [{"type": "SOLID", "color": "#DB2777"}],
+                                      "strokeWeight": 1,
+                                      "cornerRadius": 6,
+                                      "clips": true,
+                                      "children": [
+                                        {
+                                          "name": "checkbox__indicator",
+                                          "type": "FRAME",
+                                          "x": 2,
+                                          "y": 2,
+                                          "width": 12,
+                                          "height": 12,
+                                          "children": [
+                                            {
+                                              "name": "presentation",
+                                              "type": "FRAME",
+                                              "x": 1,
+                                              "y": 1,
+                                              "width": 10,
+                                              "height": 10,
+                                              "clips": true,
+                                              "children": [
+                                                {
+                                                  "name": "Selection",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": -1,
+                                                  "width": 9,
+                                                  "height": 15,
+                                                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "✓",
+                                                  "font": ["Geist", 600, 10],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "name": "flex",
+                              "type": "FRAME",
+                              "x": 44,
+                              "y": 4,
+                              "width": 574,
+                              "height": 32,
+                              "cornerRadius": 4,
+                              "children": [
+                                {
+                                  "name": "flex-1",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 510.34,
+                                  "height": 20,
+                                  "children": [
+                                    {
+                                      "name": "Game servers",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 93,
+                                      "height": 20,
+                                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "Game servers",
+                                      "font": ["Geist", 600, 14],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "text-xs",
+                                  "type": "FRAME",
+                                  "x": 518.34,
+                                  "y": 8,
+                                  "width": 31.66,
+                                  "height": 16,
+                                  "children": [
+                                    {
+                                      "name": "2 of 2",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": -1,
+                                      "width": 33,
+                                      "height": 17,
+                                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "2 of 2",
+                                      "font": ["Geist", 400, 12],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "[object",
+                                  "type": "FRAME",
+                                  "x": 558,
+                                  "y": 8,
+                                  "width": 16,
+                                  "height": 16,
+                                  "clips": true,
+                                  "children": [
+                                    {
+                                      "name": "Expand group",
+                                      "type": "TEXT",
+                                      "x": 1,
+                                      "y": -1,
+                                      "width": 12,
+                                      "height": 20,
+                                      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "⌄",
+                                      "font": ["Geist", 600, 14],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "name": "ms-5",
+                          "type": "FRAME",
+                          "x": 20,
+                          "y": 40,
+                          "width": 610,
+                          "height": 113,
+                          "children": [
+                            {
+                              "name": "Divider",
+                              "type": "RECTANGLE",
+                              "x": 0,
+                              "y": 0,
+                              "width": 1,
+                              "height": 113,
+                              "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                            },
+                            {
+                              "name": "Permission picker",
+                              "type": "FRAME",
+                              "x": 13,
+                              "y": 0,
+                              "width": 589,
+                              "height": 57,
+                              "children": [
+                                {
+                                  "name": "Divider",
+                                  "type": "RECTANGLE",
+                                  "x": 0,
+                                  "y": 56,
+                                  "width": 589,
+                                  "height": 1,
+                                  "fills": [{"type": "SOLID", "color": "#EEC3D5", "opacity": 0.6}]
+                                },
+                                {
+                                  "name": "checkbox",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 4,
+                                  "width": 265.2,
+                                  "height": 48,
+                                  "children": [
+                                    {
+                                      "name": "checkbox__content",
+                                      "type": "FRAME",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 265.2,
+                                      "height": 48,
+                                      "children": [
+                                        {
+                                          "name": "checkbox__control",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 16,
+                                          "width": 16,
+                                          "height": 16,
+                                          "fills": [{"type": "SOLID", "color": "#DB2777"}],
+                                          "strokes": [{"type": "SOLID", "color": "#DB2777"}],
+                                          "strokeWeight": 1,
+                                          "cornerRadius": 6,
+                                          "clips": true,
+                                          "children": [
+                                            {
+                                              "name": "checkbox__indicator",
+                                              "type": "FRAME",
+                                              "x": 2,
+                                              "y": 2,
+                                              "width": 12,
+                                              "height": 12,
+                                              "children": [
+                                                {
+                                                  "name": "presentation",
+                                                  "type": "FRAME",
+                                                  "x": 1,
+                                                  "y": 1,
+                                                  "width": 10,
+                                                  "height": 10,
+                                                  "clips": true,
+                                                  "children": [
+                                                    {
+                                                      "name": "Selection",
+                                                      "type": "TEXT",
+                                                      "x": 0,
+                                                      "y": -1,
+                                                      "width": 9,
+                                                      "height": 15,
+                                                      "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                                      "layoutAlignSelf": "STRETCH",
+                                                      "text": "✓",
+                                                      "font": ["Geist", 600, 10],
+                                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                      "variables": {"fontFamily": "typography/font-sans"}
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "break-words",
+                                          "type": "FRAME",
+                                          "x": 24,
+                                          "y": 4,
+                                          "width": 241.2,
+                                          "height": 40,
+                                          "children": [
+                                            {
+                                              "name": "block",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 241.2,
+                                              "height": 20,
+                                              "children": [
+                                                {
+                                                  "name": "View server inventory",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": 0,
+                                                  "width": 138,
+                                                  "height": 20,
+                                                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "View server inventory",
+                                                  "font": ["Geist", 400, 14],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "name": "me-2",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 23,
+                                              "width": 122.41,
+                                              "height": 16,
+                                              "children": [
+                                                {
+                                                  "name": "servers:inventory",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": -1,
+                                                  "width": 123,
+                                                  "height": 17,
+                                                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "servers:inventory",
+                                                  "font": ["JetBrains Mono", 400, 12],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "name": "text-xs",
+                                              "type": "FRAME",
+                                              "x": 130.41,
+                                              "y": 23,
+                                              "width": 110.8,
+                                              "height": 16,
+                                              "children": [
+                                                {
+                                                  "name": "Namespace scoped",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": -1,
+                                                  "width": 109,
+                                                  "height": 17,
+                                                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "Namespace scoped",
+                                                  "font": ["Geist", 400, 12],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "name": "Permission picker",
+                              "type": "FRAME",
+                              "x": 13,
+                              "y": 57,
+                              "width": 589,
+                              "height": 56,
+                              "children": [
+                                {
+                                  "name": "checkbox",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 4,
+                                  "width": 298.14,
+                                  "height": 48,
+                                  "children": [
+                                    {
+                                      "name": "checkbox__content",
+                                      "type": "FRAME",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 298.14,
+                                      "height": 48,
+                                      "children": [
+                                        {
+                                          "name": "checkbox__control",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 16,
+                                          "width": 16,
+                                          "height": 16,
+                                          "fills": [{"type": "SOLID", "color": "#DB2777"}],
+                                          "strokes": [{"type": "SOLID", "color": "#DB2777"}],
+                                          "strokeWeight": 1,
+                                          "cornerRadius": 6,
+                                          "clips": true,
+                                          "children": [
+                                            {
+                                              "name": "checkbox__indicator",
+                                              "type": "FRAME",
+                                              "x": 2,
+                                              "y": 2,
+                                              "width": 12,
+                                              "height": 12,
+                                              "children": [
+                                                {
+                                                  "name": "presentation",
+                                                  "type": "FRAME",
+                                                  "x": 1,
+                                                  "y": 1,
+                                                  "width": 10,
+                                                  "height": 10,
+                                                  "clips": true,
+                                                  "children": [
+                                                    {
+                                                      "name": "Selection",
+                                                      "type": "TEXT",
+                                                      "x": 0,
+                                                      "y": -1,
+                                                      "width": 9,
+                                                      "height": 15,
+                                                      "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                                      "layoutAlignSelf": "STRETCH",
+                                                      "text": "✓",
+                                                      "font": ["Geist", 600, 10],
+                                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                      "variables": {"fontFamily": "typography/font-sans"}
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "break-words",
+                                          "type": "FRAME",
+                                          "x": 24,
+                                          "y": 4,
+                                          "width": 274.14,
+                                          "height": 40,
+                                          "children": [
+                                            {
+                                              "name": "block",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 274.14,
+                                              "height": 20,
+                                              "children": [
+                                                {
+                                                  "name": "Create a server from a permitted template",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": 0,
+                                                  "width": 268,
+                                                  "height": 20,
+                                                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "Create a server from a permitted template",
+                                                  "font": ["Geist", 400, 14],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "name": "me-2",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 23,
+                                              "width": 100.81,
+                                              "height": 16,
+                                              "children": [
+                                                {
+                                                  "name": "servers:create",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": -1,
+                                                  "width": 101,
+                                                  "height": 17,
+                                                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "servers:create",
+                                                  "font": ["JetBrains Mono", 400, 12],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "name": "text-xs",
+                                              "type": "FRAME",
+                                              "x": 108.81,
+                                              "y": 23,
+                                              "width": 110.8,
+                                              "height": 16,
+                                              "children": [
+                                                {
+                                                  "name": "Namespace scoped",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": -1,
+                                                  "width": 109,
+                                                  "height": 17,
+                                                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "Namespace scoped",
+                                                  "font": ["Geist", 400, 12],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "border-b",
+                      "type": "FRAME",
+                      "x": 1,
+                      "y": 155,
+                      "width": 630,
+                      "height": 97,
+                      "children": [
+                        {
+                          "name": "Divider",
+                          "type": "RECTANGLE",
+                          "x": 0,
+                          "y": 96,
+                          "width": 630,
+                          "height": 1,
+                          "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                        },
+                        {
+                          "name": "flex",
+                          "type": "FRAME",
+                          "x": 0,
+                          "y": 0,
+                          "width": 630,
+                          "height": 40,
+                          "children": [
+                            {
+                              "name": "checkbox",
+                              "type": "FRAME",
+                              "x": 12,
+                              "y": 8,
+                              "width": 24,
+                              "height": 24,
+                              "children": [
+                                {
+                                  "name": "checkbox__content",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 24,
+                                  "height": 24,
+                                  "children": [
+                                    {
+                                      "name": "checkbox__control",
+                                      "type": "FRAME",
+                                      "x": 0,
+                                      "y": 4,
+                                      "width": 16,
+                                      "height": 16,
+                                      "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                      "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                                      "strokeWeight": 1,
+                                      "cornerRadius": 6,
+                                      "clips": true
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "name": "flex",
+                              "type": "FRAME",
+                              "x": 44,
+                              "y": 4,
+                              "width": 574,
+                              "height": 32,
+                              "cornerRadius": 4,
+                              "children": [
+                                {
+                                  "name": "flex-1",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 510.34,
+                                  "height": 20,
+                                  "children": [
+                                    {
+                                      "name": "Users",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 39,
+                                      "height": 20,
+                                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "Users",
+                                      "font": ["Geist", 600, 14],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "text-xs",
+                                  "type": "FRAME",
+                                  "x": 518.34,
+                                  "y": 8,
+                                  "width": 31.66,
+                                  "height": 16,
+                                  "children": [
+                                    {
+                                      "name": "0 of 1",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": -1,
+                                      "width": 30,
+                                      "height": 17,
+                                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "0 of 1",
+                                      "font": ["Geist", 400, 12],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "[object",
+                                  "type": "FRAME",
+                                  "x": 558,
+                                  "y": 8,
+                                  "width": 16,
+                                  "height": 16,
+                                  "clips": true,
+                                  "children": [
+                                    {
+                                      "name": "Expand group",
+                                      "type": "TEXT",
+                                      "x": 1,
+                                      "y": -1,
+                                      "width": 12,
+                                      "height": 20,
+                                      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "⌄",
+                                      "font": ["Geist", 600, 14],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "name": "ms-5",
+                          "type": "FRAME",
+                          "x": 20,
+                          "y": 40,
+                          "width": 610,
+                          "height": 56,
+                          "children": [
+                            {
+                              "name": "Divider",
+                              "type": "RECTANGLE",
+                              "x": 0,
+                              "y": 0,
+                              "width": 1,
+                              "height": 56,
+                              "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                            },
+                            {
+                              "name": "Permission picker",
+                              "type": "FRAME",
+                              "x": 13,
+                              "y": 0,
+                              "width": 589,
+                              "height": 56,
+                              "children": [
+                                {
+                                  "name": "checkbox",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 4,
+                                  "width": 269.25,
+                                  "height": 48,
+                                  "children": [
+                                    {
+                                      "name": "checkbox__content",
+                                      "type": "FRAME",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 269.25,
+                                      "height": 48,
+                                      "children": [
+                                        {
+                                          "name": "checkbox__control",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 16,
+                                          "width": 16,
+                                          "height": 16,
+                                          "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                                          "strokeWeight": 1,
+                                          "cornerRadius": 6,
+                                          "clips": true
+                                        },
+                                        {
+                                          "name": "break-words",
+                                          "type": "FRAME",
+                                          "x": 24,
+                                          "y": 4,
+                                          "width": 245.25,
+                                          "height": 40,
+                                          "children": [
+                                            {
+                                              "name": "block",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 245.25,
+                                              "height": 20,
+                                              "children": [
+                                                {
+                                                  "name": "Select an account by exact username",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": 0,
+                                                  "width": 240,
+                                                  "height": 20,
+                                                  "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "Select an account by exact username",
+                                                  "font": ["Geist", 400, 14],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "name": "me-2",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 23,
+                                              "width": 86.41,
+                                              "height": 16,
+                                              "children": [
+                                                {
+                                                  "name": "users:lookup",
+                                                  "type": "TEXT",
+                                                  "x": 0,
+                                                  "y": -1,
+                                                  "width": 87,
+                                                  "height": 17,
+                                                  "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                  "layoutAlignSelf": "STRETCH",
+                                                  "text": "users:lookup",
+                                                  "font": ["JetBrains Mono", 400, 12],
+                                                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                  "variables": {"fontFamily": "typography/font-sans"}
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "border-b",
+                      "type": "FRAME",
+                      "x": 1,
+                      "y": 252,
+                      "width": 630,
+                      "height": 387,
+                      "children": [
+                        {
+                          "name": "flex",
+                          "type": "FRAME",
+                          "x": 0,
+                          "y": 0,
+                          "width": 630,
+                          "height": 40,
+                          "children": [
+                            {
+                              "name": "flex",
+                              "type": "FRAME",
+                              "x": 12,
+                              "y": 4,
+                              "width": 606,
+                              "height": 32,
+                              "cornerRadius": 4,
+                              "children": [
+                                {
+                                  "name": "flex-1",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 542.34,
+                                  "height": 20,
+                                  "children": [
+                                    {
+                                      "name": "Broad permissions",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 125,
+                                      "height": 20,
+                                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "Broad permissions",
+                                      "font": ["Geist", 600, 14],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "text-xs",
+                                  "type": "FRAME",
+                                  "x": 550.34,
+                                  "y": 8,
+                                  "width": 31.66,
+                                  "height": 16,
+                                  "children": [
+                                    {
+                                      "name": "0 of 4",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": -1,
+                                      "width": 33,
+                                      "height": 17,
+                                      "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "0 of 4",
+                                      "font": ["Geist", 400, 12],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "[object",
+                                  "type": "FRAME",
+                                  "x": 590,
+                                  "y": 8,
+                                  "width": 16,
+                                  "height": 16,
+                                  "clips": true,
+                                  "children": [
+                                    {
+                                      "name": "Expand group",
+                                      "type": "TEXT",
+                                      "x": 1,
+                                      "y": -1,
+                                      "width": 12,
+                                      "height": 20,
+                                      "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                      "layoutAlignSelf": "STRETCH",
+                                      "text": "⌄",
+                                      "font": ["Geist", 600, 14],
+                                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "name": "ms-5",
+                          "type": "FRAME",
+                          "x": 20,
+                          "y": 40,
+                          "width": 610,
+                          "height": 347,
+                          "children": [
+                            {
+                              "name": "Divider",
+                              "type": "RECTANGLE",
+                              "x": 0,
+                              "y": 0,
+                              "width": 1,
+                              "height": 347,
+                              "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                            },
+                            {
+                              "name": "border-b",
+                              "type": "FRAME",
+                              "x": 13,
+                              "y": 0,
+                              "width": 589,
+                              "height": 154,
+                              "children": [
+                                {
+                                  "name": "Divider",
+                                  "type": "RECTANGLE",
+                                  "x": 0,
+                                  "y": 153,
+                                  "width": 589,
+                                  "height": 1,
+                                  "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                                },
+                                {
+                                  "name": "flex",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 589,
+                                  "height": 40,
+                                  "children": [
+                                    {
+                                      "name": "flex",
+                                      "type": "FRAME",
+                                      "x": 12,
+                                      "y": 4,
+                                      "width": 565,
+                                      "height": 32,
+                                      "cornerRadius": 4,
+                                      "children": [
+                                        {
+                                          "name": "flex-1",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 6,
+                                          "width": 501.34,
+                                          "height": 20,
+                                          "children": [
+                                            {
+                                              "name": "Game servers",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 93,
+                                              "height": 20,
+                                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "Game servers",
+                                              "font": ["Geist", 600, 14],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans"}
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "text-xs",
+                                          "type": "FRAME",
+                                          "x": 509.34,
+                                          "y": 8,
+                                          "width": 31.66,
+                                          "height": 16,
+                                          "children": [
+                                            {
+                                              "name": "0 of 2",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": -1,
+                                              "width": 33,
+                                              "height": 17,
+                                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "0 of 2",
+                                              "font": ["Geist", 400, 12],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans"}
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "[object",
+                                          "type": "FRAME",
+                                          "x": 549,
+                                          "y": 8,
+                                          "width": 16,
+                                          "height": 16,
+                                          "clips": true,
+                                          "children": [
+                                            {
+                                              "name": "Expand group",
+                                              "type": "TEXT",
+                                              "x": 1,
+                                              "y": -1,
+                                              "width": 12,
+                                              "height": 20,
+                                              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "⌄",
+                                              "font": ["Geist", 600, 14],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "ms-5",
+                                  "type": "FRAME",
+                                  "x": 20,
+                                  "y": 40,
+                                  "width": 569,
+                                  "height": 113,
+                                  "children": [
+                                    {
+                                      "name": "Divider",
+                                      "type": "RECTANGLE",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 1,
+                                      "height": 113,
+                                      "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                                    },
+                                    {
+                                      "name": "Permission picker",
+                                      "type": "FRAME",
+                                      "x": 13,
+                                      "y": 0,
+                                      "width": 548,
+                                      "height": 57,
+                                      "children": [
+                                        {
+                                          "name": "Divider",
+                                          "type": "RECTANGLE",
+                                          "x": 0,
+                                          "y": 56,
+                                          "width": 548,
+                                          "height": 1,
+                                          "fills": [{"type": "SOLID", "color": "#EEC3D5", "opacity": 0.6}]
+                                        },
+                                        {
+                                          "name": "checkbox",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 4,
+                                          "width": 229.2,
+                                          "height": 48,
+                                          "children": [
+                                            {
+                                              "name": "checkbox__content",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 229.2,
+                                              "height": 48,
+                                              "children": [
+                                                {
+                                                  "name": "checkbox__control",
+                                                  "type": "FRAME",
+                                                  "x": 0,
+                                                  "y": 16,
+                                                  "width": 16,
+                                                  "height": 16,
+                                                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                                                  "strokeWeight": 1,
+                                                  "cornerRadius": 6,
+                                                  "clips": true
+                                                },
+                                                {
+                                                  "name": "break-words",
+                                                  "type": "FRAME",
+                                                  "x": 24,
+                                                  "y": 4,
+                                                  "width": 205.2,
+                                                  "height": 40,
+                                                  "children": [
+                                                    {
+                                                      "name": "block",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 0,
+                                                      "width": 205.2,
+                                                      "height": 20,
+                                                      "children": [
+                                                        {
+                                                          "name": "View servers",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": 0,
+                                                          "width": 82,
+                                                          "height": 20,
+                                                          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "View servers",
+                                                          "font": ["Geist", 400, 14],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "name": "me-2",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 23,
+                                                      "width": 86.41,
+                                                      "height": 16,
+                                                      "children": [
+                                                        {
+                                                          "name": "servers:read",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": -1,
+                                                          "width": 87,
+                                                          "height": 17,
+                                                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "servers:read",
+                                                          "font": ["JetBrains Mono", 400, 12],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "name": "text-xs",
+                                                      "type": "FRAME",
+                                                      "x": 94.41,
+                                                      "y": 23,
+                                                      "width": 110.8,
+                                                      "height": 16,
+                                                      "children": [
+                                                        {
+                                                          "name": "Namespace scoped",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": -1,
+                                                          "width": 109,
+                                                          "height": 17,
+                                                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "Namespace scoped",
+                                                          "font": ["Geist", 400, 12],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "name": "Permission picker",
+                                      "type": "FRAME",
+                                      "x": 13,
+                                      "y": 57,
+                                      "width": 548,
+                                      "height": 56,
+                                      "children": [
+                                        {
+                                          "name": "checkbox",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 4,
+                                          "width": 236.41,
+                                          "height": 48,
+                                          "children": [
+                                            {
+                                              "name": "checkbox__content",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 236.41,
+                                              "height": 48,
+                                              "children": [
+                                                {
+                                                  "name": "checkbox__control",
+                                                  "type": "FRAME",
+                                                  "x": 0,
+                                                  "y": 16,
+                                                  "width": 16,
+                                                  "height": 16,
+                                                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                                                  "strokeWeight": 1,
+                                                  "cornerRadius": 6,
+                                                  "clips": true
+                                                },
+                                                {
+                                                  "name": "break-words",
+                                                  "type": "FRAME",
+                                                  "x": 24,
+                                                  "y": 4,
+                                                  "width": 212.41,
+                                                  "height": 40,
+                                                  "children": [
+                                                    {
+                                                      "name": "block",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 0,
+                                                      "width": 212.41,
+                                                      "height": 20,
+                                                      "children": [
+                                                        {
+                                                          "name": "Manage servers",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": 0,
+                                                          "width": 102,
+                                                          "height": 20,
+                                                          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "Manage servers",
+                                                          "font": ["Geist", 400, 14],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "name": "me-2",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 23,
+                                                      "width": 93.61,
+                                                      "height": 16,
+                                                      "children": [
+                                                        {
+                                                          "name": "servers:write",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": -1,
+                                                          "width": 94,
+                                                          "height": 17,
+                                                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "servers:write",
+                                                          "font": ["JetBrains Mono", 400, 12],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "name": "text-xs",
+                                                      "type": "FRAME",
+                                                      "x": 101.61,
+                                                      "y": 23,
+                                                      "width": 110.8,
+                                                      "height": 16,
+                                                      "children": [
+                                                        {
+                                                          "name": "Namespace scoped",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": -1,
+                                                          "width": 109,
+                                                          "height": 17,
+                                                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "Namespace scoped",
+                                                          "font": ["Geist", 400, 12],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "name": "border-b",
+                              "type": "FRAME",
+                              "x": 13,
+                              "y": 154,
+                              "width": 589,
+                              "height": 97,
+                              "children": [
+                                {
+                                  "name": "Divider",
+                                  "type": "RECTANGLE",
+                                  "x": 0,
+                                  "y": 96,
+                                  "width": 589,
+                                  "height": 1,
+                                  "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                                },
+                                {
+                                  "name": "flex",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 589,
+                                  "height": 40,
+                                  "children": [
+                                    {
+                                      "name": "flex",
+                                      "type": "FRAME",
+                                      "x": 12,
+                                      "y": 4,
+                                      "width": 565,
+                                      "height": 32,
+                                      "cornerRadius": 4,
+                                      "children": [
+                                        {
+                                          "name": "flex-1",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 6,
+                                          "width": 501.34,
+                                          "height": 20,
+                                          "children": [
+                                            {
+                                              "name": "Network captures",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 121,
+                                              "height": 20,
+                                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "Network captures",
+                                              "font": ["Geist", 600, 14],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans"}
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "text-xs",
+                                          "type": "FRAME",
+                                          "x": 509.34,
+                                          "y": 8,
+                                          "width": 31.66,
+                                          "height": 16,
+                                          "children": [
+                                            {
+                                              "name": "0 of 1",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": -1,
+                                              "width": 30,
+                                              "height": 17,
+                                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "0 of 1",
+                                              "font": ["Geist", 400, 12],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans"}
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "[object",
+                                          "type": "FRAME",
+                                          "x": 549,
+                                          "y": 8,
+                                          "width": 16,
+                                          "height": 16,
+                                          "clips": true,
+                                          "children": [
+                                            {
+                                              "name": "Expand group",
+                                              "type": "TEXT",
+                                              "x": 1,
+                                              "y": -1,
+                                              "width": 12,
+                                              "height": 20,
+                                              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "⌄",
+                                              "font": ["Geist", 600, 14],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "ms-5",
+                                  "type": "FRAME",
+                                  "x": 20,
+                                  "y": 40,
+                                  "width": 569,
+                                  "height": 56,
+                                  "children": [
+                                    {
+                                      "name": "Divider",
+                                      "type": "RECTANGLE",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 1,
+                                      "height": 56,
+                                      "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                                    },
+                                    {
+                                      "name": "Permission picker",
+                                      "type": "FRAME",
+                                      "x": 13,
+                                      "y": 0,
+                                      "width": 548,
+                                      "height": 56,
+                                      "children": [
+                                        {
+                                          "name": "checkbox",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 4,
+                                          "width": 398.77,
+                                          "height": 48,
+                                          "children": [
+                                            {
+                                              "name": "checkbox__content",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 398.77,
+                                              "height": 48,
+                                              "children": [
+                                                {
+                                                  "name": "checkbox__control",
+                                                  "type": "FRAME",
+                                                  "x": 0,
+                                                  "y": 16,
+                                                  "width": 16,
+                                                  "height": 16,
+                                                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                                                  "strokeWeight": 1,
+                                                  "cornerRadius": 6,
+                                                  "clips": true
+                                                },
+                                                {
+                                                  "name": "break-words",
+                                                  "type": "FRAME",
+                                                  "x": 24,
+                                                  "y": 4,
+                                                  "width": 374.77,
+                                                  "height": 40,
+                                                  "children": [
+                                                    {
+                                                      "name": "block",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 0,
+                                                      "width": 374.77,
+                                                      "height": 20,
+                                                      "children": [
+                                                        {
+                                                          "name": "Enable, start, stop, download, and delete packet captures",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": 0,
+                                                          "width": 366,
+                                                          "height": 20,
+                                                          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "Enable, start, stop, download, and delete packet captures",
+                                                          "font": ["Geist", 400, 14],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "name": "me-2",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 23,
+                                                      "width": 108,
+                                                      "height": 16,
+                                                      "children": [
+                                                        {
+                                                          "name": "captures:manage",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": -1,
+                                                          "width": 109,
+                                                          "height": 17,
+                                                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "captures:manage",
+                                                          "font": ["JetBrains Mono", 400, 12],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "name": "text-xs",
+                                                      "type": "FRAME",
+                                                      "x": 116,
+                                                      "y": 23,
+                                                      "width": 110.8,
+                                                      "height": 16,
+                                                      "children": [
+                                                        {
+                                                          "name": "Namespace scoped",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": -1,
+                                                          "width": 109,
+                                                          "height": 17,
+                                                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "Namespace scoped",
+                                                          "font": ["Geist", 400, 12],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "name": "border-b",
+                              "type": "FRAME",
+                              "x": 13,
+                              "y": 251,
+                              "width": 589,
+                              "height": 96,
+                              "children": [
+                                {
+                                  "name": "flex",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 589,
+                                  "height": 40,
+                                  "children": [
+                                    {
+                                      "name": "flex",
+                                      "type": "FRAME",
+                                      "x": 12,
+                                      "y": 4,
+                                      "width": 565,
+                                      "height": 32,
+                                      "cornerRadius": 4,
+                                      "children": [
+                                        {
+                                          "name": "flex-1",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 6,
+                                          "width": 501.34,
+                                          "height": 20,
+                                          "children": [
+                                            {
+                                              "name": "Users",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 39,
+                                              "height": 20,
+                                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "Users",
+                                              "font": ["Geist", 600, 14],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans"}
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "text-xs",
+                                          "type": "FRAME",
+                                          "x": 509.34,
+                                          "y": 8,
+                                          "width": 31.66,
+                                          "height": 16,
+                                          "children": [
+                                            {
+                                              "name": "0 of 1",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": -1,
+                                              "width": 30,
+                                              "height": 17,
+                                              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "0 of 1",
+                                              "font": ["Geist", 400, 12],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans"}
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "[object",
+                                          "type": "FRAME",
+                                          "x": 549,
+                                          "y": 8,
+                                          "width": 16,
+                                          "height": 16,
+                                          "clips": true,
+                                          "children": [
+                                            {
+                                              "name": "Expand group",
+                                              "type": "TEXT",
+                                              "x": 1,
+                                              "y": -1,
+                                              "width": 12,
+                                              "height": 20,
+                                              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                              "layoutAlignSelf": "STRETCH",
+                                              "text": "⌄",
+                                              "font": ["Geist", 600, 14],
+                                              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "ms-5",
+                                  "type": "FRAME",
+                                  "x": 20,
+                                  "y": 40,
+                                  "width": 569,
+                                  "height": 56,
+                                  "children": [
+                                    {
+                                      "name": "Divider",
+                                      "type": "RECTANGLE",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 1,
+                                      "height": 56,
+                                      "fills": [{"type": "SOLID", "color": "#EFC3D6"}]
+                                    },
+                                    {
+                                      "name": "Permission picker",
+                                      "type": "FRAME",
+                                      "x": 13,
+                                      "y": 0,
+                                      "width": 548,
+                                      "height": 56,
+                                      "children": [
+                                        {
+                                          "name": "checkbox",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 4,
+                                          "width": 118.41,
+                                          "height": 48,
+                                          "children": [
+                                            {
+                                              "name": "checkbox__content",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 118.41,
+                                              "height": 48,
+                                              "children": [
+                                                {
+                                                  "name": "checkbox__control",
+                                                  "type": "FRAME",
+                                                  "x": 0,
+                                                  "y": 16,
+                                                  "width": 16,
+                                                  "height": 16,
+                                                  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+                                                  "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+                                                  "strokeWeight": 1,
+                                                  "cornerRadius": 6,
+                                                  "clips": true
+                                                },
+                                                {
+                                                  "name": "break-words",
+                                                  "type": "FRAME",
+                                                  "x": 24,
+                                                  "y": 4,
+                                                  "width": 94.41,
+                                                  "height": 40,
+                                                  "children": [
+                                                    {
+                                                      "name": "block",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 0,
+                                                      "width": 94.41,
+                                                      "height": 20,
+                                                      "children": [
+                                                        {
+                                                          "name": "Manage users",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": 0,
+                                                          "width": 90,
+                                                          "height": 20,
+                                                          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "Manage users",
+                                                          "font": ["Geist", 400, 14],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "name": "me-2",
+                                                      "type": "FRAME",
+                                                      "x": 0,
+                                                      "y": 23,
+                                                      "width": 86.41,
+                                                      "height": 16,
+                                                      "children": [
+                                                        {
+                                                          "name": "users:manage",
+                                                          "type": "TEXT",
+                                                          "x": 0,
+                                                          "y": -1,
+                                                          "width": 87,
+                                                          "height": 17,
+                                                          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+                                                          "layoutAlignSelf": "STRETCH",
+                                                          "text": "users:manage",
+                                                          "font": ["JetBrains Mono", 400, 12],
+                                                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                                                          "variables": {"fontFamily": "typography/font-sans"}
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Role editor actions",
+      "type": "FRAME",
+      "x": 20,
+      "y": 580,
+      "width": 632,
+      "height": 56,
+      "children": [
+        {
+          "name": "Button",
+          "type": "FRAME",
+          "x": 453.67,
+          "y": 20,
+          "width": 77.56,
+          "height": 36,
+          "cornerRadius": 6,
+          "children": [
             {
-              "name": "Game servers",
+              "name": "Cancel",
               "type": "TEXT",
-              "x": 37,
-              "y": 9,
-              "width": 345,
-              "height": 22,
-              "fills": [{"type": "SOLID", "color": "#6E5262"}],
+              "x": 16,
+              "y": 8,
+              "width": 45,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "Game servers",
+              "text": "Cancel",
               "font": ["Geist", 400, 14],
               "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-            },
-            {
-              "name": "Checkbox",
-              "type": "RECTANGLE",
-              "x": 43,
-              "y": 42,
-              "width": 15,
-              "height": 15,
-              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
-              "strokeWeight": 1,
-              "cornerRadius": 3
-            },
-            {
-              "name": "Read servers",
-              "type": "TEXT",
-              "x": 68,
-              "y": 39,
-              "width": 345,
-              "height": 22,
-              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-              "layoutAlignSelf": "STRETCH",
-              "text": "Read servers",
-              "font": ["Geist", 400, 14],
-              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-            },
-            {
-              "name": "Checkbox",
-              "type": "RECTANGLE",
-              "x": 43,
-              "y": 68,
-              "width": 15,
-              "height": 15,
-              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
-              "strokeWeight": 1,
-              "cornerRadius": 3
-            },
-            {
-              "name": "Change servers",
-              "type": "TEXT",
-              "x": 68,
-              "y": 65,
-              "width": 345,
-              "height": 22,
-              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-              "layoutAlignSelf": "STRETCH",
-              "text": "Change servers",
-              "font": ["Geist", 400, 14],
-              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-            },
-            {
-              "name": "Checkbox",
-              "type": "RECTANGLE",
-              "x": 12,
-              "y": 111,
-              "width": 15,
-              "height": 15,
-              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
-              "strokeWeight": 1,
-              "cornerRadius": 3
-            },
-            {
-              "name": "Network captures",
-              "type": "TEXT",
-              "x": 37,
-              "y": 108,
-              "width": 345,
-              "height": 22,
-              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-              "layoutAlignSelf": "STRETCH",
-              "text": "Network captures",
-              "font": ["Geist", 400, 14],
-              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-            },
-            {
-              "name": "Checkbox",
-              "type": "RECTANGLE",
-              "x": 43,
-              "y": 141,
-              "width": 15,
-              "height": 15,
-              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
-              "strokeWeight": 1,
-              "cornerRadius": 3
-            },
-            {
-              "name": "Manage network captures",
-              "type": "TEXT",
-              "x": 68,
-              "y": 138,
-              "width": 345,
-              "height": 22,
-              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-              "layoutAlignSelf": "STRETCH",
-              "text": "Manage network captures",
-              "font": ["Geist", 400, 14],
-              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-            },
-            {
-              "name": "Checkbox",
-              "type": "RECTANGLE",
-              "x": 12,
-              "y": 184,
-              "width": 15,
-              "height": 15,
-              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
-              "strokeWeight": 1,
-              "cornerRadius": 3
-            },
-            {
-              "name": "Users",
-              "type": "TEXT",
-              "x": 37,
-              "y": 181,
-              "width": 345,
-              "height": 22,
-              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-              "layoutAlignSelf": "STRETCH",
-              "text": "Users",
-              "font": ["Geist", 400, 14],
-              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-            },
-            {
-              "name": "Checkbox",
-              "type": "RECTANGLE",
-              "x": 43,
-              "y": 214,
-              "width": 15,
-              "height": 15,
-              "strokes": [{"type": "SOLID", "color": "#8C8594"}],
-              "strokeWeight": 1,
-              "cornerRadius": 3
-            },
-            {
-              "name": "Manage users",
-              "type": "TEXT",
-              "x": 68,
-              "y": 211,
-              "width": 345,
-              "height": 22,
-              "fills": [{"type": "SOLID", "color": "#6E5262"}],
-              "layoutAlignSelf": "STRETCH",
-              "text": "Manage users",
-              "font": ["Geist", 400, 14],
-              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
-              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+              "variables": {"fontFamily": "typography/font-sans"}
             }
           ]
         },
         {
-          "id": "1:10219",
-          "name": "reFooter",
+          "name": "Button",
           "type": "FRAME",
-          "x": 0,
-          "y": 386,
-          "width": 440,
-          "height": 44,
-          "layout": {
-            "mode": "HORIZONTAL",
-            "gap": 8,
-            "padding": [8, 0, 0, 0],
-            "primary": "MAX",
-            "counter": "CENTER",
-            "sizing": ["FIXED", "HUG"]
-          },
-          "layoutAlignSelf": "STRETCH",
+          "x": 539.23,
+          "y": 20,
+          "width": 92.77,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#DB2777"}],
+          "cornerRadius": 6,
           "children": [
             {
-              "id": "1:10220",
-              "name": "Btn Cancel",
-              "type": "INSTANCE",
-              "x": 261,
+              "name": "Save role",
+              "type": "TEXT",
+              "x": 16,
               "y": 8,
-              "width": 78,
-              "height": 36,
-              "component": "Gameplane/Button/Ghost",
-              "componentId": "1:1516",
-              "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
-              "layout": {
-                "mode": "HORIZONTAL",
-                "gap": 0,
-                "padding": [0, 0, 0, 0],
-                "primary": "CENTER",
-                "counter": "CENTER",
-                "sizing": ["HUG", "HUG"]
-              },
-              "texts": ["Cancel"]
-            },
-            {
-              "id": "1:10221",
-              "name": "Btn Save Role",
-              "type": "INSTANCE",
-              "x": 347,
-              "y": 8,
-              "width": 93,
-              "height": 36,
-              "component": "Gameplane/Button/Default",
-              "componentId": "1:306",
-              "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
-              "layout": {
-                "mode": "HORIZONTAL",
-                "gap": 0,
-                "padding": [0, 0, 0, 0],
-                "primary": "CENTER",
-                "counter": "CENTER",
-                "sizing": ["HUG", "HUG"]
-              },
-              "texts": ["Save role"]
+              "width": 60,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Save role",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
             }
           ]
         }
