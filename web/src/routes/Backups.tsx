@@ -147,7 +147,7 @@ function DestinationsTabPanel({ location, locations, loading }: { location: stri
   return (
     <div className="space-y-4">
       {scopes.map(({ cluster, namespace }) => <BackupDestinationsPanel key={JSON.stringify([cluster, namespace])} clusterId={cluster} namespace={namespace}
-        title={namespace === DESTINATION_NAMESPACE ? cluster : `${cluster} / ${namespace}`} />)}
+        title={namespace === DESTINATION_NAMESPACE ? cluster : targetLabel({ cluster, namespace })} />)}
     </div>
   );
 }
