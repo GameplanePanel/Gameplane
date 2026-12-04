@@ -54,4 +54,7 @@ The dashboard suite passed 4,032 tests in 293 files with 92.95% statement covera
 
 ## Maintainer handoff
 
-The [upgrade procedure](../../docs/upgrades/per-server-access.md) covers dry run, fencing, activation, explicit reassignment, retry and recovery. Companion [SFTP PR #11](https://github.com/GameplanePanel/sftp/pull/11) and [module PR #90](https://github.com/GameplanePanel/module/pull/90) carry the daemon and template changes. The [CI image build](https://github.com/GameplanePanel/Gameplane/actions/runs/47065398006/job/144111814639) pairs Gameplane with the reviewed SFTP candidate `f16995e34`. Their release gitlinks advance after maintainer integration.
+The [upgrade procedure](../../docs/upgrades/per-server-access.md) covers dry run, fencing, activation, explicit reassignment, retry and recovery.
+
+- The `v0.7.0-beta.1` tag pins SFTP at `f16995e34`, the daemon revision used in the [CI image build](https://github.com/GameplanePanel/Gameplane/actions/runs/47065398006/job/144111814639). After the daemon changes reach SFTP's `master`, verify that the pinned commit is on that branch. If the merge changes the commit ID, update the gitlink to the merged revision. [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11)
+- The beta tag pins `modules` at `d33222bbe`, which packages CS2 1.1.0. After the schema and permission declarations reach the module repository's `master`, update the `modules` gitlink so the release workflow publishes the CS2 1.2.0 bundle. [Module #90](https://github.com/GameplanePanel/module/pull/90)

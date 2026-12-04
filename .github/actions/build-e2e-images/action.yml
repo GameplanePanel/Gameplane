@@ -18,18 +18,6 @@ runs:
     - name: init component submodules
       shell: bash
       run: ./hack/submodules.sh init
-    # Remove this temporary PR pairing when the upstream SFTP commit is
-    # available on master and the production gitlink can be advanced.
-    - name: qualify scoped file protocol with SFTP PR 11
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 1237
-      shell: bash
-      env:
-        COMPANION_SHA: f16995e34733ee386c8ec92964a93fee663bdceb
-      run: |
-        git -C sftp fetch --depth=1 origin refs/pull/11/head
-        test "$(git -C sftp rev-parse FETCH_HEAD)" = "$COMPANION_SHA"
-        git -C sftp checkout --detach "$COMPANION_SHA"
-        echo "Pairing Gameplane $(git rev-parse HEAD) with SFTP $(git -C sftp rev-parse HEAD)"
     - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
     - name: bake e2e images (operator/api/agent/sentinel/capture-sidecar/telemetry-receiver/fakeoidc/mcp-server/sftp/audit-syslog-bridge/tunnel-frp/dns-hub/dns-manager)
       uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
@@ -73,16 +61,6 @@ runs:
         set: |
           e2e-gameprobe.cache-from=type=gha,scope=e2e-gameprobe-${{ inputs.arch }}
           e2e-gameprobe.cache-to=type=gha,mode=max,scope=e2e-gameprobe-${{ inputs.arch }}
-    # The default bake action uses the remote Git context and its recorded
-    # gitlinks. Build this one image again using the verified local checkout.
-    - name: load paired SFTP image from the checked-out source
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 1237
-      shell: bash
-      run: |
-        revision=$(git -C sftp rev-parse HEAD)
-        docker buildx bake --file containers/docker-bake.hcl --load \
-          --set "e2e-sftp.labels.org.opencontainers.image.revision=$revision" e2e-sftp
-        test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' gameplane-test/sftp:e2e)" = "$revision"
     - name: save images to a single tar
       shell: bash
       run: |
