@@ -54,7 +54,9 @@ export interface ThemeCardProps {
 
 export function ThemeCard({ item, busy = false, onPreview, onInstall, onUpdate, onRemove }: ThemeCardProps) {
   const intl = useOptionalIntl();
-  const invalid = item.status === "invalid";
+  // Only a valid theme serves its tokens and previews and can be installed
+  // (spec 043 user story 4, scenario 2): an invalid or not verified one gets neither action.
+  const blocked = item.status !== "valid";
   const unverified = item.status === "unverified";
 
   // One "v" per version: the update form names both versions itself.
@@ -112,7 +114,7 @@ export function ThemeCard({ item, busy = false, onPreview, onInstall, onUpdate, 
         </span>
       </CardContent>
       <CardFooter className="flex flex-wrap gap-2">
-        {invalid ? null : (
+        {blocked ? null : (
           <Button variant="outline" size="sm" onPress={() => onPreview(item)}>
             {intl.formatMessage(themeCardMessages.preview)}
           </Button>
@@ -126,7 +128,7 @@ export function ThemeCard({ item, busy = false, onPreview, onInstall, onUpdate, 
             {intl.formatMessage(themeCardMessages.remove)}
           </Button>
         ) : (
-          <Button variant="primary" size="sm" isDisabled={busy || invalid} onPress={() => onInstall(item)}>
+          <Button variant="primary" size="sm" isDisabled={busy || blocked} onPress={() => onInstall(item)}>
             {intl.formatMessage(themeCardMessages.install)}
           </Button>
         )}
