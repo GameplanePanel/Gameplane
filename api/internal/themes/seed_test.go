@@ -342,7 +342,8 @@ func TestSeedOfficialKeyChangeWaitsForRunningRefresh(t *testing.T) {
 	// A re-check under the old key is held inside its signature check, which passes.
 	entered, release := h.verifier.hold()
 	refreshed := make(chan error, 1)
-	go func() { refreshed <- h.svc.refresh(ctx, h.source(OfficialSourceName), true) }()
+	src := h.source(OfficialSourceName)
+	go func() { refreshed <- h.svc.refresh(ctx, src, true) }()
 	<-entered
 
 	// The key rotates while that check runs, and the registry is down for the
