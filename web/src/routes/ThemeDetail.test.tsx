@@ -145,6 +145,23 @@ describe("ThemeDetailPage", () => {
     expect(screen.queryByRole("link", { name: /javascript/ })).toBeNull();
   });
 
+  it("disables Install and Preview for a theme whose signature is not verified", async () => {
+    catalogEntry.mockResolvedValue({
+      ...AURORA,
+      status: "unverified",
+      installed: undefined,
+      updateAvailable: false,
+      problems: [{ rule: "signature", detail: "no matching signatures" }],
+      tokens: undefined,
+    });
+    installed.mockResolvedValue([]);
+    renderWithQuery(<ThemeDetailPage />);
+
+    expect(await screen.findByRole("heading", { name: "Aurora Night" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+  });
+
   it("installs a theme that is not installed yet", async () => {
     const user = userEvent.setup();
     catalogEntry.mockResolvedValue({ ...AURORA, updateAvailable: false, installed: undefined });
