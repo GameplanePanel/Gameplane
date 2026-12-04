@@ -791,15 +791,11 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Invalidate active sessions for the target user when their role
-	// changes, so the new trust boundary takes effect immediately.
-	// Without this a demoted admin keeps acting as admin until session
-	// TTL expires.
-	if body.Role != nil && h.sessions != nil {
-		if err := h.sessions.DeleteForUser(req.Context(), id); err != nil {
-			slog.Warn("invalidate sessions on role change", "err", err, "user", id)
-		}
-	}
+	// A role change keeps the user signed in: the session lookup reads the
+	// role and permissions again on every request, and open streams re-check
+	// them every few seconds (RevalidateStreams), so the new role applies at
+	// once. Only security events (password reset, disable, sign-off) end
+	// sessions.
 
 	out, err := h.fetchByID(req.Context(), id)
 	if err != nil {
@@ -1011,7 +1007,6 @@ func (h *userHandler) addBinding(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	h.invalidateSessions(req, id, "role binding added")
 	writeJSONCreated(w, bindingDTO(body))
 }
 
@@ -1070,7 +1065,6 @@ func (h *userHandler) deleteBinding(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	h.invalidateSessions(req, id, "role binding removed")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1091,18 +1085,6 @@ func hasSSOLink(ctx context.Context, q db.Reader, id int64) (bool, error) {
 		return false, fmt.Errorf("check sso link: %w", err)
 	}
 	return n > 0, nil
-}
-
-// invalidateSessions clears the target user's sessions so a binding change
-// takes effect immediately. Permissions are resolved per request, so this
-// is belt-and-suspenders — it forces a clean re-auth under the new grants.
-func (h *userHandler) invalidateSessions(req *http.Request, id int64, reason string) {
-	if h.sessions == nil {
-		return
-	}
-	if err := h.sessions.DeleteForUser(req.Context(), id); err != nil {
-		slog.Warn("invalidate sessions", "err", err, "user", id, "reason", reason)
-	}
 }
 
 func (h *userHandler) fetchByID(ctx context.Context, id int64) (userDTO, error) {
