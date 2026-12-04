@@ -18,7 +18,10 @@ WORKDIR /src/i18n
 RUN mkdir -p /out && go build -o /tmp/i18n-check ./cmd/i18n-check && { /tmp/i18n-check --manifest /out/languages.json --valid-out /out/valid locales || [ $? -eq 1 ]; } && test -f /out/languages.json
 
 # ---- build the SPA ----
-FROM node:26-bookworm-slim AS build
+# The SPA output (static JS, CSS, wasm) is the same for every target platform,
+# so build it once on the runner's native platform. Running npm under QEMU for
+# linux/arm64 crashed intermittently with "Illegal instruction" (exit 132).
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS build
 WORKDIR /src/web
 
 # Install deps first (cached until the lockfile changes), then build.

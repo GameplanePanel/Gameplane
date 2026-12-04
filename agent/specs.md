@@ -1,6 +1,6 @@
 # agent — Specification
 
-**Status:** pre-v1 (v0.5.0)  
+**Status:** pre-v1 (v0.6.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/agent`
 
 ## Purpose
@@ -82,6 +82,7 @@ agent/
 │   ├── players/             # Player count, names, ban lists, moderation (kick, ban, unban)
 │   ├── quiesce/             # Pause auto-saves and flush state before snapshots
 │   ├── rcon/                # RCON wire protocols (source, telnet, websocket, battleye, satisfactory, palworld, nuclearoption, rest, cli)
+│   ├── sshshim/             # "ssh" helper restic runs for sftp: backup repositories (pinned known_hosts)
 │   ├── recoverybuild/       # Installed game build identity from the primary volume (recovery-build subcommand)
 │   ├── status/              # Live metrics extraction via RCON + regex
 │   ├── target/              # Binds versioned agent routes to an immutable resource UID
@@ -262,6 +263,14 @@ Common flags: `--uid` (required; the worker serves only paths carrying its own U
 - Directory modes from the archive are applied last, deepest first, so a restrictive parent cannot block its children.
 
 **Tests:** `*_test.go` and `*_gaps_test.go` next to each file; the unsafe-archive cases of spec SC-005 are covered by the unpack tests.
+
+### SSH helper for sftp: backup repositories
+
+restic reaches an `sftp:` repository by running `ssh <host> [-p port] [-l user] -s sftp`. OpenSSH's client exits when the process user id has no `/etc/passwd` entry (the restic Jobs run as 65532 or the server's applied user), and the archive worker image has no `ssh`. The operator therefore runs `/agent install-ssh <dir>` in an init container, which copies the agent binary to `<dir>/ssh`, and puts `<dir>` first on `PATH` in every restic container (`operator/internal/controller/backup_repo_ssh.go`). When the binary runs as `ssh`, `cmd/main.go` hands its arguments to `internal/sshshim`:
+
+- Only the command line above is accepted; any other option, or a subsystem other than `sftp`, exits 255. A user is required.
+- It authenticates with `/gameplane-ssh/ssh-privatekey` and accepts only a host key listed for `host:port` in `/gameplane-ssh/known_hosts` (`knownhosts.New`), limiting the negotiated host key algorithms to the pinned key types. There is no trust-on-first-use and no way to skip the check.
+- It pipes the `sftp` subsystem to stdin/stdout and exits 0 when the session ends.
 
 ### Installed game build
 

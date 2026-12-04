@@ -1,6 +1,6 @@
 # api — Specification
 
-**Status:** pre-v1 (v0.5.0)  
+**Status:** pre-v1 (v0.6.0)  
 **Module / package:** github.com/GameplanePanel/gameplane/api
 
 ## Purpose
@@ -166,7 +166,7 @@ The HTTP server listens on `:8000` (configurable) with these route groups. Prome
 - `/backups/{name}:download?format=tar.gz|zip` — GET: download a finished restic backup as an archive (spec 041); see "Backup archives" below
 - `/restores:upload?server=&format=&fileName=[&template=]` — POST: upload an archive and start an upload Restore (spec 041); body is the raw file, `Content-Length` required
 - `/restores/{name}:confirm` — POST: confirm an upload Restore in `AwaitingConfirmation`; body `{"uid":"<restore UID>","generation":N}`, plus `"dropTopFolder": true|false` when the archive has a top folder
-- `/backup-destinations` — GET, POST: list and create restic repo Secrets
+- `/backup-destinations` — GET lists destinations. POST creates or updates a restic repository Secret. Creation takes `{name, url, password}`. An `sftp:` URL requires `sshPrivateKey` and a matching `knownHosts` entry. The Secret stores these as `ssh-privatekey` and `known_hosts`. Cloud repositories take a `credentials` object keyed by restic environment variable. S3 accepts `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` together and an optional `AWS_DEFAULT_REGION`. B2 requires `B2_ACCOUNT_ID` and `B2_ACCOUNT_KEY`. Azure requires `AZURE_ACCOUNT_NAME` and `AZURE_ACCOUNT_KEY`. A full save removes obsolete provider keys. With `destinations:replaceCredential`, posting only `{name, password}` rotates the repository password and preserves the provider credentials. Changing a credentialed repository URL also requires `destinations:edit` and fresh credentials. Destination readers see credential presence flags. Selected-use callers see only names and UIDs.
 - `/backup-destinations/{name}` — GET, DELETE: manage restic repo Secrets (namespaced, cluster-dispatch)
 - `/modules` — GET, POST: list and install Module CRDs
 - `/modules/{name}` — GET, PATCH, DELETE: manage Module CRDs (cluster-scoped)

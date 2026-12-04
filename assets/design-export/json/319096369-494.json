@@ -3,7 +3,7 @@
   "name": "Screen/Cluster Details — Scoped role impact",
   "type": "FRAME",
   "x": 3240,
-  "y": 120366,
+  "y": 120674,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zones · Add zone dialog (Hosted)",
   "type": "FRAME",
   "x": 14760,
-  "y": 106616,
+  "y": 106924,
   "width": 1440,
   "height": 1300,
   "fills": [{"type": "SOLID", "color": "#121114"}],

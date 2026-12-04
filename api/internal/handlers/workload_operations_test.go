@@ -17,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -173,8 +174,18 @@ func TestDestinationCreateAndCredentialRotationAreIndependent(t *testing.T) {
 	public := newDestSecret(ns, "uncredentialed")
 	public.UID = "public-uid"
 	delete(public.StringData, "password")
+	cloud := newDestSecret(ns, "cloud")
+	cloud.StringData = nil
+	cloud.Data = map[string][]byte{
+		"repo": []byte("b2:bucket:/archive"), "B2_ACCOUNT_ID": []byte("id"), "B2_ACCOUNT_KEY": []byte("original-key"),
+	}
+	ssh := newDestSecret(ns, "ssh")
+	ssh.StringData = nil
+	ssh.Data = map[string][]byte{
+		"repo": []byte("sftp:backup@nas:/archive"), destinationSSHKeyKey: []byte("existing-key"), destinationKnownHostsKey: []byte("existing-host"),
+	}
 	k := fakeKubeClient()
-	k.Typed = kubefake.NewClientset(s, public)
+	k.Typed = kubefake.NewClientset(s, public, cloud, ssh)
 	reg := clusterTestRegistry(k)
 	router := rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg}, nil)(mountDestRouter(k))
 	send := func(verb string, body destinationCreate) *httptest.ResponseRecorder {
@@ -202,6 +213,37 @@ func TestDestinationCreateAndCredentialRotationAreIndependent(t *testing.T) {
 	}
 	if rr := send("destinations:replaceCredential", destinationCreate{Name: s.Name, Password: "rotation-test-value"}); rr.Code != 200 || bytes.Contains(rr.Body.Bytes(), []byte("rotation-test-value")) {
 		t.Fatalf("redacted rotation: %d %s", rr.Code, rr.Body)
+	}
+	for _, dest := range []*corev1.Secret{cloud, ssh} {
+		if rr := send("destinations:edit", destinationCreate{Name: dest.Name, URL: "s3:updated"}); rr.Code != 403 {
+			t.Fatalf("redirect of %s with stored provider credentials: %d", dest.Name, rr.Code)
+		}
+		if rr := send("destinations:replaceCredential", destinationCreate{Name: dest.Name, Password: "rotated-password"}); rr.Code != 200 {
+			t.Fatalf("password-only rotation of %s: %d %s", dest.Name, rr.Code, rr.Body)
+		}
+		got, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), dest.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range dest.Data {
+			if !bytes.Equal(got.Data[key], value) {
+				t.Errorf("rotating the password changed %s on %s", key, dest.Name)
+			}
+		}
+		if got.StringData["password"] != "rotated-password" {
+			t.Errorf("password was not rotated on %s", dest.Name)
+		}
+	}
+	body := destinationCreate{Name: cloud.Name, Credentials: map[string]string{"B2_ACCOUNT_ID": "new-id", "B2_ACCOUNT_KEY": "new-key"}}
+	if rr := send("destinations:edit", body); rr.Code != 403 {
+		t.Fatalf("provider credential update with edit permission: %d", rr.Code)
+	}
+	if rr := send("destinations:replaceCredential", body); rr.Code != 200 || bytes.Contains(rr.Body.Bytes(), []byte("new-key")) {
+		t.Fatalf("provider rotation: %d %s", rr.Code, rr.Body)
+	}
+	got, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), cloud.Name, metav1.GetOptions{})
+	if err != nil || got.StringData["B2_ACCOUNT_KEY"] != "new-key" || got.StringData["password"] != "rotated-password" {
+		t.Fatalf("provider-only rotation did not preserve the repository password: %v", err)
 	}
 }
 

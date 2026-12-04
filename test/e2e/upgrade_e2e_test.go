@@ -320,15 +320,21 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	// apply would then conflict with it on reinstall.
 	fromVersion := upgradeFromVersion()
 	upgradeFromChartRef := upgradeFromChartRefFor(fromVersion)
-	showCRDs := exec.CommandContext(ctx, "helm", "show", "crds", upgradeFromChartRef, "--version", fromVersion)
+	// From v0.5.0 the workload chart carries no crds/ directory; the same
+	// CRDs ship in the separately published gameplane-crds chart.
+	crdChartRef := upgradeFromChartRef
+	if !isPre050Release(fromVersion) {
+		crdChartRef = upgradeFromCRDChartRefFor(fromVersion)
+	}
+	showCRDs := exec.CommandContext(ctx, "helm", "show", "crds", crdChartRef, "--version", fromVersion)
 	showCRDs.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))
 	oldCRDs, err := showCRDs.Output()
 	if err != nil {
-		t.Fatalf("helm show crds %s --version %s: %v", upgradeFromChartRef, fromVersion, err)
+		t.Fatalf("helm show crds %s --version %s: %v", crdChartRef, fromVersion, err)
 	}
 	if !strings.Contains(string(oldCRDs), "gameservers.gameplane.local") {
 		t.Fatalf("helm show crds %s --version %s returned no gameservers CRD:\n%s",
-			upgradeFromChartRef, fromVersion, oldCRDs)
+			crdChartRef, fromVersion, oldCRDs)
 	}
 	oldCRDFile := filepath.Join(t.TempDir(), "old-release-crds.yaml")
 	if err := os.WriteFile(oldCRDFile, oldCRDs, 0o600); err != nil {
@@ -767,7 +773,7 @@ func verifyDeferredStartupUpgrade(t *testing.T, ns, gs, tmpl string) {
 // defaultUpgradeFromVersion mirrors FROM_VERSION in deploy/kind/upgrade.sh:
 // the published chart the upgrade cluster was installed from. CI sets
 // GAMEPLANE_UPGRADE_FROM for both.
-const defaultUpgradeFromVersion = "0.4.3"
+const defaultUpgradeFromVersion = "0.5.0"
 
 // upgradeFromChartRefFor mirrors CHART_REF in deploy/kind/upgrade.sh.
 // Releases from v0.4.0 on are published under the GameplanePanel GHCR org;
@@ -777,6 +783,12 @@ func upgradeFromChartRefFor(version string) string {
 		return "oci://ghcr.io/valgulnecron/charts/gameplane"
 	}
 	return "oci://ghcr.io/gameplanepanel/charts/gameplane"
+}
+
+// upgradeFromCRDChartRefFor is the separately published gameplane-crds
+// chart of a release from v0.5.0 on, whose workload chart bundles no CRDs.
+func upgradeFromCRDChartRefFor(version string) string {
+	return strings.TrimSuffix(upgradeFromChartRefFor(version), "/gameplane") + "/gameplane-crds"
 }
 
 // upgradeFromVersion is the published release the upgrade cluster was
@@ -893,4 +905,10 @@ func verifyLegacyTelemetryUpgrade(t *testing.T, client *APIClient) {
 	if cfgAll.Telemetry != nil && cfgAll.Telemetry.SendMetrics {
 		t.Errorf("telemetry sendMetrics is true after an upgrade with no saved choice; body=%s", body)
 	}
+}
+
+// isPre050Release reports whether version predates v0.5.0, the first release
+// whose workload chart installs its CRDs from a hook instead of crds/.
+func isPre050Release(version string) bool {
+	return isPre040Release(version) || strings.HasPrefix(version, "0.4.")
 }

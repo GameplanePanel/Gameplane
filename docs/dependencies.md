@@ -44,7 +44,7 @@ were added and verified on **2026-09-26**.
 | `bundlefetch/` | Go | 11 (oras-go, image-spec, go-digest, x/mod, go-containerregistry, cosign, sigstore-go, go-git, go-billy, x/crypto, go-logr) | Shared OCI client, cosign verifier core and git/HTTP/local/OCI fetch code (no Kubernetes imports) used by the operator's module sources and the API's theme sources (spec 043) |
 | `operator/` | Go | 16 | controller-runtime reconciler for the 10 CRDs (`operator/api/v1alpha1/*_types.go`); module OCI pull/verify, git/OCI fetch, restic-backup scheduling |
 | `api/` | Go | 24 | chi REST + WebSocket gateway: auth (local + OIDC), RBAC, K8s client, SQLite/Postgres persistence, notifications |
-| `agent/` | Go | 6 | In-pod sidecar: RCON/WebRcon console, chi HTTP surface, heartbeat status patch, disk usage stats |
+| `agent/` | Go | 7 | In-pod sidecar: RCON/WebRcon console, chi HTTP surface, heartbeat status patch, disk usage stats; SSH helper for sftp: backup repositories |
 | `audit-syslog-bridge/` (submodule) | Go | 0 (stdlib only) | Standalone HTTP-JSON → syslog relay for the audit webhook sink |
 | `telemetry-receiver/` | Go | 3 | Standalone collector for the API's usage telemetry (daily counts; extended reports add a random install ID and its public key; on by default for new installs; `api.telemetry.enabled=false` turns it off) |
 | `sentinel/` | Go | 2 | Wake-on-connect listener holding ports for sleeping pods |
@@ -262,6 +262,7 @@ and quiesce. Direct deps from `agent/go.mod` (excluding the local
 | `k8s.io/apimachinery` | v0.37.2 | `internal/heartbeat/heartbeat.go` only — `metav1.Now()`/`PatchOptions{}`, `types.MergePatchType` to build the JSON merge-patch that updates `status.agent` | direct-runtime | <!-- doc-versions: dependency -->
 | `k8s.io/client-go` | v0.37.2 | `internal/heartbeat/heartbeat.go` only — `rest.InClusterConfig()` then `dynamic.NewForConfig(...).Resource(gvr).Namespace(...).Patch(...)` to patch the owning GameServer's status every tick; only the `dynamic` + `rest` subpackages are used, no typed clientset | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/main.go` — serves `promhttp.Handler()` at `/metrics`; only the `promhttp` subpackage, no custom collectors | direct-runtime |
+| `golang.org/x/crypto` | v0.59.0 | `internal/sshshim/sshshim.go` — the `ssh` helper restic runs for `sftp:` backup repositories: `ssh.NewClientConn` with the destination's private key, `knownhosts.New` pins the host key, then the `sftp` subsystem is piped to restic | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/sys` | v0.50.0 | `internal/usage/disk.go` — `unix.Statfs`/`unix.Statfs_t` to report the game data volume's disk usage over heartbeat. **Not** used for a PTY: `internal/console/console.go`'s doc comment states the agent's console is RCON-only by design ("no real PTY"); a `GameTemplate.spec.consoleMode: "pty"` game is bridged instead through `api/internal/ws/attach.go` against the Kubernetes pod-attach API, with no agent involvement at all | direct-runtime | <!-- doc-versions: dependency -->
 
 Note `k8s.io/apimachinery`/`k8s.io/client-go` are at v0.37.2 here, as in every other <!-- doc-versions: dependency -->
@@ -386,7 +387,7 @@ package a game module before publishing it. Direct deps from
 ### web
 
 React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
-`0.5.0`, matching the repo version):
+`0.6.0`, matching the repo version):
 
 **Framework / core**
 - `react` `^19.3.1`, `react-dom` `^19.3.1` — base UI framework, rendered via `createRoot` in `src/main.tsx`, used throughout every component.

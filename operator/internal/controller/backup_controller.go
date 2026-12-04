@@ -936,7 +936,8 @@ func (r *BackupReconciler) recordEvent(b *gameplanev1alpha1.Backup, eventType, r
 }
 
 // missingRepoSecretKeys returns the restic Secret keys the backup/restore
-// Jobs require (repo, password) that are absent from s.
+// Jobs require (repo, password, and for an sftp: repo ssh-privatekey and
+// known_hosts) that are absent from s.
 func missingRepoSecretKeys(s *corev1.Secret) []string {
 	var missing []string
 	for _, k := range []string{"repo", "password"} {
@@ -948,7 +949,7 @@ func missingRepoSecretKeys(s *corev1.Secret) []string {
 		}
 		missing = append(missing, k)
 	}
-	return missing
+	return append(missing, missingRepoSSHKeys(s)...)
 }
 
 // The live owner records the process that might have received save-off. Older

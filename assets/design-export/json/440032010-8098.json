@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zone detail (Credentials rejected)",
   "type": "FRAME",
   "x": 3280,
-  "y": 108316,
+  "y": 108624,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

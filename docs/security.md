@@ -1593,7 +1593,16 @@ Secrets Gameplane reads or creates, by convention:
 - `gameplane-agent-ca` — CA bundle the API trusts
 - `gameplane-agent-client` — API's client cert/key
 - `gameplane-oidc` — OIDC client secret (user-supplied)
-- `gameplane-backup-repo` — restic repo URL + password (user-supplied)
+- `gameplane-backup-repo` — restic repo URL + password (user-supplied), plus
+  S3/B2/Azure credentials under restic's variable names (`AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `B2_ACCOUNT_ID`,
+  `B2_ACCOUNT_KEY`, `AZURE_ACCOUNT_NAME`, `AZURE_ACCOUNT_KEY`), passed to the
+  restic containers as env vars from the Secret, never flags. An
+  `sftp:` repository also holds `ssh-privatekey` and `known_hosts`. Restic Job
+  pods mount those two keys read-only and log in through the agent's SSH
+  helper, which accepts only a host key listed in `known_hosts` (no
+  trust-on-first-use, no option to skip the check) and only opens the `sftp`
+  subsystem. The dashboard never returns either value.
 - audit-webhook auth — any Secret you reference via
   `api.audit.webhook.authSecretRef` (user-supplied). The token is injected as an
   env var, never a flag, so it does not appear in the pod spec or `ps` output.

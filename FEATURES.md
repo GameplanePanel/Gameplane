@@ -6,7 +6,7 @@ Default column: **on** (enabled by the chart or the product), **off** (opt-in, s
 
 Notification rows take effect once a notification sink is configured.
 
-Status date: 2026-11-25 (v0.5.0, pre-v1).
+Status date: 2026-12-03 (v0.6.0, pre-v1).
 
 See [docs/roadmap.md](docs/roadmap.md) for what is planned and in progress.
 
@@ -196,7 +196,7 @@ See [docs/roadmap.md](docs/roadmap.md) for what is planned and in progress.
 | Encrypt agent and capture control traffic with mTLS | stable | on | Operator-managed agent and capture-sidecar control connections use mutual TLS 1.2 or newer with a verified client certificate. | [security](docs/security.md#authentication) |
 | Isolate pods with NetworkPolicies | stable | on | Applies NetworkPolicies that restrict ingress to game servers and give the API pod an egress policy that allows private ranges. | [security](docs/security.md#networkpolicies) |
 | Audit OIDC role assignments and mapping overrides | beta | off | Each OIDC role assignment, override and reset writes an audit event naming the provider, matched group and role transition. | [security](docs/security.md#audit-trail-every-assignment-override-and-reset) |
-| Verify release signatures with the current cosign key | beta | n/a | The ECDSA P-256 cosign key verifies releases from the July 2026 rotation onward, and the retired Ed25519 key verifies earlier releases. | [key-rotation](docs/key-rotation.md#verifying-artifacts) |
+| Verify release signatures with the current cosign key | beta | n/a | The current ECDSA P-256 cosign key verifies releases from the December 2026 rotation onward, the ECDSA P-256 key it replaced verifies releases from the July 2026 rotation until then, and the retired Ed25519 key verifies earlier releases. | [key-rotation](docs/key-rotation.md#verifying-artifacts) |
 | Sign the audit chain with a keyed HMAC | planned | n/a | An HMAC-keyed audit chain with the key held outside the database is a candidate future hardening. | [roadmap](docs/roadmap.md) |
 
 ## Notifications

@@ -1,6 +1,6 @@
 # operator — Specification
 
-**Status:** pre-v1 (v0.5.0)  
+**Status:** pre-v1 (v0.6.0)  
 **Module / package:** github.com/GameplanePanel/gameplane/operator  
 **Go version:** 1.27.0
 
@@ -365,6 +365,7 @@ operator/
 │   │   │                                   wipe, version, stop_attach, node, status, extravolumes
 │   │   ├── gametemplate_controller.go      Maintains template.status.inUseCount
 │   │   ├── backup_controller.go            Drives Backup → restic Job + quiesce orchestration
+│   │   ├── backup_repo_access.go           Repository access for every restic pod: S3/B2/Azure credential env vars from the destination Secret; for sftp: the agent SSH helper (init container, PATH, ssh-privatekey/known_hosts mount)
 │   │   ├── backup_volumesnapshot.go        CSI snapshot tracking for backup strategy
 │   │   ├── backupschedule_controller.go    Cron scheduler + retention trimming
 │   │   ├── restore_controller.go           Drives Restore → restic Job with GameServer suspend

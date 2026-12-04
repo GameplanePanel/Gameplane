@@ -33,7 +33,7 @@ Or with cosign:
 
 ```sh
 cosign verify-blob --key signing/2026-12-03-cosign-legacy.pub --insecure-ignore-tlog \
-  --signature signing/2026-12-03-cosign-legacy.pub.legacy-sig signing/2026-12-03-cosign-legacy.pub
+  --signature signing/cosign.pub.legacy-sig signing/cosign.pub
 ```
 
 Installs get the new key with the v0.6.0 chart. A v0.5.0 install keeps <!-- doc-versions: historical -->

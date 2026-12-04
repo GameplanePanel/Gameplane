@@ -61,13 +61,27 @@ type destinationView struct {
 	Name        string `json:"name"`
 	URL         string `json:"url"`
 	HasPassword bool   `json:"hasPassword"`
-	CreatedAt   string `json:"createdAt,omitempty"`
+	// HasSSHKey reports that an sftp: destination holds its SSH private key
+	// and known_hosts; neither value is ever returned.
+	HasSSHKey bool `json:"hasSSHKey"`
+	// HasCredentials reports stored S3, B2 or Azure credentials; their values
+	// are never returned.
+	HasCredentials bool   `json:"hasCredentials"`
+	CreatedAt      string `json:"createdAt,omitempty"`
 }
 
 type destinationCreate struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
 	Password string `json:"password"`
+	// SSHPrivateKey and KnownHosts are required for an sftp: URL and refused
+	// for any other kind (see validateDestinationSSH).
+	SSHPrivateKey string `json:"sshPrivateKey,omitempty"`
+	KnownHosts    string `json:"knownHosts,omitempty"`
+	// Credentials are provider keys named as restic's environment variables
+	// (AWS_ACCESS_KEY_ID, B2_ACCOUNT_KEY, AZURE_ACCOUNT_NAME, …); which ones a
+	// URL accepts is in destinationCredentialKeys.
+	Credentials map[string]string `json:"credentials,omitempty"`
 }
 
 type destinationListResp struct {
@@ -182,29 +196,17 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("url and password are required"))
 		return
 	}
-
-	desired := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      in.Name,
-			Namespace: ns,
-			Labels:    map[string]string{destinationLabel: "true"},
-		},
-		Type: corev1.SecretTypeOpaque,
-		// Key is "repo" (not "url"): the operator's Backup/Restore Jobs read
-		// RESTIC_REPOSITORY from secret key "repo" (see backup_controller.go /
-		// restore_controller.go and test/e2e/fixtures). The API keeps "url"
-		// as its external field name; only the on-Secret key changes.
-		StringData: map[string]string{
-			"repo":     in.URL,
-			"password": in.Password,
-		},
-	}
-
-	// Try create first; on AlreadyExists, fall through to a JSON-merge
-	// patch that preserves any extra keys an admin may have set via
-	// kubectl. This lets users rotate the password without nuking unrelated
-	// fields like a pinned restic version.
 	if can("destinations:create") && in.URL != "" && in.Password != "" {
+		data, err := validatedDestinationData(in)
+		if err != nil {
+			httperr.WriteCode(w, req, http.StatusBadRequest, err)
+			return
+		}
+		desired := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: in.Name, Namespace: ns, Labels: map[string]string{destinationLabel: "true"}},
+			Type:       corev1.SecretTypeOpaque,
+			StringData: data,
+		}
 		created, err := k.Typed.CoreV1().Secrets(ns).Create(req.Context(), desired, metav1.CreateOptions{})
 		if err == nil {
 			writeJSON(w, project(created))
@@ -225,37 +227,51 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("a non-Gameplane secret with that name already exists"))
 		return
 	}
-	current := string(existing.Data["repo"])
-	if current == "" {
-		current = string(existing.Data["url"])
-	}
-	if v, ok := existing.StringData["repo"]; ok {
-		current = v
-	} else if v, ok := existing.StringData["url"]; ok {
-		current = v
+	current := destinationRepo(existing)
+	changedRepo := in.URL != "" && in.URL != current
+	suppliedProvider := in.SSHPrivateKey != "" || in.KnownHosts != "" || in.Credentials != nil
+	if (in.Password != "" || suppliedProvider || in.URL != redactRepoURL(in.URL)) && !can("destinations:replaceCredential") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
 	}
 	fields := map[string]string{}
-	if in.URL != "" && in.URL != current {
-		hasCredential := project(existing).HasPassword || current != redactRepoURL(current)
-		if !can("destinations:edit") || hasCredential && (in.Password == "" || !can("destinations:replaceCredential")) {
+	if changedRepo {
+		hasCredential := hasSecretKey(existing, "password") || hasDestinationCredentials(existing) ||
+			hasSecretKey(existing, destinationSSHKeyKey) || hasSecretKey(existing, destinationKnownHostsKey) || current != redactRepoURL(current)
+		if !can("destinations:edit") || (hasCredential && in.Password == "") {
 			http.Error(w, "changing the repository requires permission to edit it and a replacement credential", http.StatusForbidden)
 			return
 		}
+	}
+	if changedRepo || (in.URL != "" && in.Password != "" && !hasSecretKey(existing, "repo")) {
+		// A full save of a legacy Secret also supplies the operator's repo key.
 		fields["repo"] = in.URL
 	}
 	if in.Password != "" {
-		if !can("destinations:replaceCredential") {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
 		fields["password"] = in.Password
 	}
-	if newCredential := in.URL != "" && in.URL != redactRepoURL(in.URL); newCredential && !can("destinations:replaceCredential") {
-		http.Error(w, "changing embedded repository credentials requires credential replacement permission", http.StatusForbidden)
-		return
+	drop := map[string]any{}
+	// A password-only rotation preserves the connection settings. A full
+	// save or a provider change replaces the complete provider key set.
+	if changedRepo || (in.URL != "" && in.Password != "") || suppliedProvider {
+		if in.URL == "" {
+			in.URL = current
+		}
+		data, err := validatedDestinationData(in)
+		if err != nil {
+			httperr.WriteCode(w, req, http.StatusBadRequest, err)
+			return
+		}
+		for _, key := range managedDestinationKeys() {
+			if value, ok := data[key]; ok {
+				fields[key] = value
+			} else if hasSecretKey(existing, key) {
+				drop[key] = nil
+			}
+		}
 	}
-	if len(fields) == 0 {
-		if !can("destinations:edit") {
+	if len(fields) == 0 && len(drop) == 0 {
+		if !can("destinations:edit") && !suppliedProvider {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -265,6 +281,7 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 	patch := map[string]any{
 		"metadata":   map[string]any{"uid": existing.UID, "resourceVersion": existing.ResourceVersion},
 		"stringData": fields,
+		"data":       drop,
 	}
 	patchBytes, _ := json.Marshal(patch)
 	updated, err := k.Typed.CoreV1().Secrets(ns).Patch(
@@ -306,7 +323,17 @@ func (h destinationHandler) del(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func project(s *corev1.Secret) destinationView {
+func validatedDestinationData(in destinationCreate) (map[string]string, error) {
+	if err := validateDestinationSSH(&in); err != nil {
+		return nil, err
+	}
+	if err := validateDestinationCredentials(&in); err != nil {
+		return nil, err
+	}
+	return destinationSecretData(&in), nil
+}
+
+func destinationRepo(s *corev1.Secret) string {
 	// Prefer the operator key "repo"; fall back to the legacy "url" key so
 	// destinations written before the key rename still display their URL
 	// (re-saving migrates them to "repo").
@@ -319,19 +346,25 @@ func project(s *corev1.Secret) destinationView {
 	} else if v, ok := s.StringData["url"]; ok {
 		url = v
 	}
+	return url
+}
+
+func project(s *corev1.Secret) destinationView {
 	_, hasPwData := s.Data["password"]
 	_, hasPwString := s.StringData["password"]
 	return destinationView{
-		Name:        s.Name,
-		URL:         redactRepoURL(url),
-		HasPassword: hasPwData || hasPwString,
-		CreatedAt:   s.CreationTimestamp.Format("2006-01-02T15:04:05Z"),
+		Name:           s.Name,
+		URL:            redactRepoURL(destinationRepo(s)),
+		HasPassword:    hasPwData || hasPwString,
+		HasSSHKey:      hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey),
+		HasCredentials: hasDestinationCredentials(s),
+		CreatedAt:      s.CreationTimestamp.Format("2006-01-02T15:04:05Z"),
 	}
 }
 
 // redactRepoURL hides the password in a restic repository URL's userinfo
 // (rest:https://user:pass@host/repo), so destinations:read holders never see it.
-// URLs without a userinfo password are returned unchanged.
+// Query strings and fragments can also carry credentials.
 func redactRepoURL(repo string) string {
 	if end := strings.IndexAny(repo, "?#"); end >= 0 {
 		repo = repo[:end]

@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zone detail (Paused)",
   "type": "FRAME",
   "x": 4920,
-  "y": 108316,
+  "y": 108624,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

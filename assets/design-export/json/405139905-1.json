@@ -3,7 +3,7 @@
   "name": "Screen/Admin Settings — DNS zones (Light)",
   "type": "FRAME",
   "x": 1640,
-  "y": 106616,
+  "y": 106924,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#FFFFFF"}],

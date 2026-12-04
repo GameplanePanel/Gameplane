@@ -4,7 +4,7 @@
   "name": "Screen/Admin Settings — Updates",
   "type": "FRAME",
   "x": 0,
-  "y": 112492,
+  "y": 112800,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],
