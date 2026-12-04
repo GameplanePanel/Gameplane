@@ -402,6 +402,14 @@ func (s *Service) UpdateSource(ctx context.Context, name string, in SourceSettin
 	}
 	credChanged := !equalStringPtr(old.CredentialRef, next.CredentialRef)
 	verifyChanged := !equalStringPtr(old.Verify, next.Verify)
+	// A changed policy marks the valid entries unverified before the re-check,
+	// so a re-check that fails to reach the registry leaves none of them valid
+	// under the new policy; later refreshes retry them (spec 043 R4).
+	if verifyChanged {
+		if err := s.store.MarkThemeCatalogUnverified(ctx, old.ID); err != nil {
+			return db.ThemeSource{}, fmt.Errorf("update theme source %q: %w", name, err)
+		}
+	}
 	// A source that stays disabled is not fetched. Re-enabling one indexes it.
 	reenabled := !old.Enabled && next.Enabled
 	if next.Enabled && (verifyChanged || credChanged || old.Spec != next.Spec || old.Type != next.Type || reenabled) {

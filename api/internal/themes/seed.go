@@ -97,9 +97,16 @@ func (s *Service) SeedOfficial(ctx context.Context, cfg OfficialConfig) error {
 	s.logger.InfoContext(ctx, "theme source reconciled", "source", OfficialSourceName)
 	// A new verify policy (a rotated signing key, verification turned on or
 	// off) re-checks every theme, as an admin edit of the policy does, so no
-	// entry keeps a status the old policy gave it.
-	if next.Enabled && !equalStringPtr(current.Verify, next.Verify) {
-		s.startJob(ctx, OfficialSourceName, true)
+	// entry keeps a status the old policy gave it. The entries are marked
+	// unverified first, so a re-check that cannot reach the registry now is
+	// retried by every later refresh until it succeeds.
+	if !equalStringPtr(current.Verify, next.Verify) {
+		if err := s.store.MarkThemeCatalogUnverified(ctx, current.ID); err != nil {
+			return fmt.Errorf("reconcile official theme source: %w", err)
+		}
+		if next.Enabled {
+			s.startJob(ctx, OfficialSourceName, true)
+		}
 	}
 	return nil
 }
