@@ -1,12 +1,31 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, useResourceAccess, resourceCan, type ResourceScope, type ResourceTarget } from "./resourceTarget";
 import { api, APIError } from "./api";
+import { can } from "./auth";
 import { backupReadOptions, isAuthorizationError, useBackupAccessKey } from "./backupReadOptions";
 import { useOptionalIntl } from "./i18n/format";
-import type { BackupDestination } from "@/types";
+import type { BackupDestination, User } from "@/types";
 
 // Cluster Configuration defaults to this workload namespace when opened directly.
 export const DESTINATION_NAMESPACE = "gameplane-games";
+
+export function invalidateBackupDestinations(client: QueryClient, cluster: string, namespace: string) {
+  void client.invalidateQueries({ queryKey: ["backup-destinations", cluster, namespace] });
+  void client.invalidateQueries({ queryKey: resourceKey({ cluster, namespace, name: "" }, "backup-destinations") });
+}
+
+export function destinationPermissions(user: User | undefined, cluster: string, namespace: string) {
+  const read = can(user, "destinations:read", namespace, cluster);
+  const manage = can(user, "destinations:manage", namespace, cluster);
+  const allows = (key: string) => read && (manage || can(user, key, namespace, cluster));
+  return {
+    read,
+    create: allows("destinations:create"),
+    edit: allows("destinations:edit"),
+    replaceCredential: allows("destinations:replaceCredential"),
+    remove: allows("destinations:delete"),
+  };
+}
 
 export function useBackupDestinations(scope?: ResourceScope, explicitPermissions?: readonly string[], server?: ResourceTarget) {
   const intl = useOptionalIntl();

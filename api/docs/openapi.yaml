@@ -1994,6 +1994,62 @@ paths:
         '200':
           description: OK
     post:
+      summary: Create or update a backup destination
+      description: >-
+        Creation requires a repository URL and a restic password. For an existing destination,
+        a password-only update preserves its connection settings. Supplying provider or SSH
+        credentials replaces the complete set for the stored URL. A full save with URL and
+        password also replaces those settings. Changing a repository that holds credentials
+        requires a replacement password and permission to edit the repository and replace credentials.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                url:
+                  type: string
+                  description: Restic repository URL. Omit to keep the existing repository.
+                password:
+                  type: string
+                  writeOnly: true
+                  description: Restic repository encryption password.
+                sshPrivateKey:
+                  type: string
+                  writeOnly: true
+                  description: Unencrypted OpenSSH or PEM private key for an sftp repository. Supply with knownHosts.
+                knownHosts:
+                  type: string
+                  writeOnly: true
+                  description: OpenSSH known_hosts entries for the sftp repository host.
+                credentials:
+                  type: object
+                  writeOnly: true
+                  additionalProperties: false
+                  description: >-
+                    Use the keys for the repository provider. S3 accepts a key pair, a region,
+                    or both. B2 and Azure each require their respective pair when setting
+                    connection credentials. Each value must fit on one line and within 4096 bytes.
+                  properties:
+                    AWS_ACCESS_KEY_ID: { type: string }
+                    AWS_SECRET_ACCESS_KEY: { type: string }
+                    AWS_DEFAULT_REGION: { type: string }
+                    B2_ACCOUNT_ID: { type: string }
+                    B2_ACCOUNT_KEY: { type: string }
+                    AZURE_ACCOUNT_NAME: { type: string }
+                    AZURE_ACCOUNT_KEY: { type: string }
+                  dependentRequired:
+                    AWS_ACCESS_KEY_ID: [AWS_SECRET_ACCESS_KEY]
+                    AWS_SECRET_ACCESS_KEY: [AWS_ACCESS_KEY_ID]
+                    B2_ACCOUNT_ID: [B2_ACCOUNT_KEY]
+                    B2_ACCOUNT_KEY: [B2_ACCOUNT_ID]
+                    AZURE_ACCOUNT_NAME: [AZURE_ACCOUNT_KEY]
+                    AZURE_ACCOUNT_KEY: [AZURE_ACCOUNT_NAME]
       responses:
         '200':
           description: OK

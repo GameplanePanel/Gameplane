@@ -9,8 +9,9 @@ import { ErrorBanner } from "@/components/backups/ErrorBanner";
 import { createResourceClient } from "@/lib/endpoints";
 import { APIError } from "@/lib/api";
 import { retryBackupRead } from "@/lib/backupReadOptions";
-import { useMe, can } from "@/lib/auth";
-import { DESTINATION_NAMESPACE } from "@/lib/destinations";
+import { useMe } from "@/lib/auth";
+import { destinationPermissions, invalidateBackupDestinations, DESTINATION_NAMESPACE } from "@/lib/destinations";
+import type { BackupDestination } from "@/types";
 import { formatRelative } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { ClusterSection, ClusterField } from "./ClusterSection";
@@ -22,31 +23,35 @@ export function BackupDestinationsPanel({ clusterId, namespace = DESTINATION_NAM
   const identity = useMe();
   if (identity.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.cluster_configuration.loading_permissions", defaultMessage: "Loading permissions…", description: "Cluster configuration: identity loading state" })} />;
   if (identity.isError && (!identity.data || (identity.error instanceof APIError && identity.error.status === 401))) return <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />;
-  if (!can(identity.data, "destinations:read", namespace, clusterId)) return <ClusterSection title={title ?? intl.formatMessage({ id: "web.routes.admin_settings.backup_destinations", defaultMessage: "Backup destinations", description: "Admin settings: title of the backup destinations section card for one cluster; keep it short" })}><p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_configuration.destinations_denied", defaultMessage: "You don't have permission to view backup destinations on this cluster.", description: "Cluster configuration: backup destination access denied" })}</p></ClusterSection>;
-  return <>{identity.isError && <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />}<ClusterBackupDestSection key={JSON.stringify([clusterId, namespace])} cluster={clusterId} namespace={namespace} title={title} canManage={can(identity.data, "destinations:manage", namespace, clusterId)} /></>;
+  const access = destinationPermissions(identity.data, clusterId, namespace);
+  if (!access.read) return <ClusterSection title={title ?? intl.formatMessage({ id: "web.routes.admin_settings.backup_destinations", defaultMessage: "Backup destinations", description: "Admin settings: title of the backup destinations section card for one cluster; keep it short" })}><p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_configuration.destinations_denied", defaultMessage: "You don't have permission to view backup destinations on this cluster.", description: "Cluster configuration: backup destination access denied" })}</p></ClusterSection>;
+  return <>{identity.isError && <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />}<ClusterBackupDestSection key={JSON.stringify([clusterId, namespace, identity.data?.id, access])} cluster={clusterId} namespace={namespace} title={title} userId={identity.data?.id} access={access} /></>;
 }
 
-function ClusterBackupDestSection({ cluster, namespace, title, canManage }: { cluster: string; namespace: string; title?: string; canManage: boolean }) {
+function ClusterBackupDestSection({ cluster, namespace, title, userId, access }: { cluster: string; namespace: string; title?: string; userId?: number; access: ReturnType<typeof destinationPermissions> }) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { BackupDestinations } = createResourceClient({ cluster, namespace });
-  const [adding, setAdding] = useState(false);
+  const [formName, setFormName] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const list = useQuery({
-    queryKey: ["backup-destinations", cluster, namespace],
+    queryKey: ["backup-destinations", cluster, namespace, "admin", userId],
     queryFn: ({ signal }) => createResourceClient({ cluster, namespace }, signal).BackupDestinations.list(),
     retry: retryBackupRead,
   });
   const remove = useMutation({
     mutationFn: (name: string) => BackupDestinations.remove(name),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["backup-destinations", cluster, namespace] });
+      invalidateBackupDestinations(qc, cluster, namespace);
       setDeleting(null);
     },
   });
 
   const items = list.isSuccess ? list.data.items : [];
+  const destination = items.find((item) => item.name === formName);
+  const editing = !!destination && (access.edit || access.replaceCredential);
+  const adding = formName === "" && access.create;
 
   return (
     <ClusterSection
@@ -54,8 +59,8 @@ function ClusterBackupDestSection({ cluster, namespace, title, canManage }: { cl
       subtitle={namespace === DESTINATION_NAMESPACE
         ? intl.formatMessage({ id: "web.routes.admin_settings.restic_repositories_for_snapshots", defaultMessage: "Restic repositories for snapshots. Stored as labelled Kubernetes Secrets in the configured namespace.", description: "Admin settings: subtitle under Backup destinations: Restic repositories for snapshots, stored as labelled Kubernetes Secrets (Restic: technical term, usually left untranslated)" })
         : intl.formatMessage({ id: "web.cluster_configuration.scoped_backup_destinations", defaultMessage: "Restic repositories for snapshots. Credentials are stored in the {namespace} namespace.", description: "Backup destinations: identifies the Kubernetes namespace selected by a server link" }, { namespace })}
-      footer={canManage &&
-        <Button onPress={() => setAdding(true)} isDisabled={adding}>
+      footer={access.create &&
+        <Button onPress={() => setFormName("")} isDisabled={adding}>
           <Plus className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.admin_settings.add_destination", defaultMessage: "Add destination", description: "Admin settings: button that opens the form to add a backup destination, and the heading of that form; keep it short" })}</Button>
       }
     >
@@ -64,7 +69,9 @@ function ClusterBackupDestSection({ cluster, namespace, title, canManage }: { cl
       {!list.isLoading && !list.isError && items.length === 0 && !adding && (
         <div className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.no_backup_destinations_configured_add", defaultMessage: "No backup destinations configured. Add one to enable snapshots.", description: "Admin settings: empty-state text in the backup destinations card when none exist, asking the user to add one to enable snapshots" })}</div>
       )}
-      {adding && canManage && <NewDestinationForm cluster={cluster} namespace={namespace} onClose={() => setAdding(false)} />}
+      {(adding || editing) && <DestinationForm key={formName} cluster={cluster} namespace={namespace} destination={destination}
+        editURL={adding || access.edit} replaceCredential={adding || access.replaceCredential}
+        onClose={() => setFormName(current => current === formName ? null : current)} />}
       <ul className="divide-y divide-border">
         {items.map((d) => (
           <li key={d.name} className="flex flex-wrap items-center gap-3 py-3">
@@ -81,7 +88,10 @@ function ClusterBackupDestSection({ cluster, namespace, title, canManage }: { cl
             {d.createdAt && (
               <span className="hidden text-[11px] text-muted sm:inline">{formatRelative(d.createdAt, intl)}</span>
             )}
-            {canManage && <button
+            {(access.edit || access.replaceCredential) && <Button size="sm" variant="outline" onPress={() => setFormName(d.name)}>
+              {intl.formatMessage({ id: "web.backups.edit_destination", defaultMessage: "Edit {name}", description: "Open the permitted settings and credential fields for a backup destination" }, { name: d.name })}
+            </Button>}
+            {access.remove && <button
               type="button"
               aria-label={intl.formatMessage({ id: "web.routes.admin_settings.delete_destination", defaultMessage: "Delete {name}", description: "Admin settings: aria-label of the button that deletes a backup destination; {name} is the destination name" }, { name: d.name })}
               onClick={() => { remove.reset(); setDeleting(d.name); }}
@@ -109,77 +119,88 @@ function ClusterBackupDestSection({ cluster, namespace, title, canManage }: { cl
         confirmLabel={intl.formatMessage({ id: "web.routes.admin_settings.delete", defaultMessage: "Delete", description: "Admin settings: confirm button of the delete backup destination dialog; keep it short" })}
         destructive
         busy={remove.isPending}
-        onConfirm={() => canManage && deleting && remove.mutate(deleting)}
+        onConfirm={() => access.remove && deleting && remove.mutate(deleting)}
       />
     </ClusterSection>
   );
 }
 
-function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; namespace: string; onClose: () => void }) {
+function DestinationForm({ cluster, namespace, destination, editURL, replaceCredential, onClose }: {
+  cluster: string; namespace: string; destination?: BackupDestination; editURL: boolean; replaceCredential: boolean; onClose: () => void;
+}) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { BackupDestinations } = createResourceClient({ cluster, namespace });
-  const [form, setForm] = useState({ name: "", url: "", password: "", sshPrivateKey: "", knownHosts: "" });
+  const [form, setForm] = useState({ name: destination?.name ?? "", url: "", password: "", sshPrivateKey: "", knownHosts: "" });
   const [credentials, setCredentials] = useState<Record<string, string>>({});
-  // restic's sftp: repositories log in over SSH: the key and the pinned host
-  // keys are asked for only then, and sent only then.
-  const sftp = form.url.trim().startsWith("sftp:");
+  // A displayed URL may have lost its query string or embedded password. Only
+  // serialize a URL the user entered; the projection is used to pick fields.
+  const newURL = editURL ? form.url.trim() : "";
+  const repo = newURL || destination?.url || "";
+  const sftp = repo.startsWith("sftp:");
   // s3:, b2: and azure: credentials reach restic only through its
   // environment; the fields shown and sent follow the URL's scheme.
-  const scheme = form.url.trim().split(":", 1)[0] ?? "";
+  const scheme = repo.split(":", 1)[0] ?? "";
   const credentialFields = credentialFieldsFor(scheme, intl);
   const filled = (key: string) => (credentials[key] ?? "").trim().length > 0;
   const sentCredentials = Object.fromEntries(credentialFields.filter((f) => filled(f.key)).map((f) => [f.key, (credentials[f.key] ?? "").trim()]));
+  const password = replaceCredential ? form.password : "";
+  const sendCloud = replaceCredential && Object.keys(sentCredentials).length > 0;
+  const sendSSH = replaceCredential && sftp && !!(form.sshPrivateKey || form.knownHosts);
+  const requireProvider = !destination || !!newURL || sendCloud || sendSSH;
+  const hasStoredCredential = destination?.hasPassword || destination?.hasSSHKey || destination?.hasCredentials || destination?.url.includes(":***@");
   const credentialsValid = credentialFields.filter((f) => f.pair).every((f, _, pair) => pair.every((p) => filled(p.key) === filled(f.key)))
     && credentialFields.filter((f) => f.pair === "required").every((f) => filled(f.key));
-  const create = useMutation({
+  const save = useMutation({
     mutationFn: () => BackupDestinations.upsert({
       name: form.name,
-      url: form.url,
-      password: form.password,
-      ...(sftp ? { sshPrivateKey: form.sshPrivateKey, knownHosts: form.knownHosts } : {}),
-      ...(Object.keys(sentCredentials).length > 0 ? { credentials: sentCredentials } : {}),
+      ...(newURL ? { url: newURL } : {}),
+      ...(password ? { password } : {}),
+      ...(sendSSH ? { sshPrivateKey: form.sshPrivateKey, knownHosts: form.knownHosts } : {}),
+      ...(sendCloud ? { credentials: sentCredentials } : {}),
     }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["backup-destinations", cluster, namespace] });
+      invalidateBackupDestinations(qc, cluster, namespace);
       onClose();
     },
   });
   const valid =
     /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(form.name) &&
-    form.url.length > 0 &&
-    form.password.length > 0 &&
-    (!sftp || (form.sshPrivateKey.trim().length > 0 && form.knownHosts.trim().length > 0)) &&
-    credentialsValid;
+    (destination ? !!(newURL || password || sendSSH || sendCloud) : !!(newURL && password)) &&
+    (!newURL || !hasStoredCredential || !!password) &&
+    (!requireProvider || (credentialsValid && (!sftp || !!(form.sshPrivateKey.trim() && form.knownHosts.trim()))));
   return (
     <div className="space-y-3 rounded-md border border-border bg-surface/30 p-4">
-      <div className="text-sm font-medium">{intl.formatMessage({ id: "web.routes.admin_settings.add_destination", defaultMessage: "Add destination", description: "Admin settings: button that opens the form to add a backup destination, and the heading of that form; keep it short" })}</div>
-      <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.restic_url_hint_sftp", defaultMessage: "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, {sftp}, etc.", description: "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2}, {azure} and {sftp} are example Restic URL formats" }, { secret: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.gameplane_local_backup_destination_true", defaultMessage: "gameplane.local/backup-destination=true", description: "Admin settings: the Secret label example in the backup destination hint" })}</span>, s3: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.s3_host_bucket", defaultMessage: "s3:host/bucket", description: "Admin settings: example Restic URL format for S3" })}</span>, b2: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.b2_bucket", defaultMessage: "b2:bucket:/path", description: "Admin settings: example Restic URL format for Backblaze B2" })}</span>, azure: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.azure_account_container", defaultMessage: "azure:container:/path", description: "Admin settings: example Restic URL format for Azure" })}</span>, sftp: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.sftp_user_host_path", defaultMessage: "sftp:user@host:/path", description: "Admin settings: example Restic URL format for an SFTP server reached over SSH" })}</span> })}</p>
+      <div className="text-sm font-medium">{destination
+        ? intl.formatMessage({ id: "web.backups.edit_destination", defaultMessage: "Edit {name}", description: "Open the permitted settings and credential fields for a backup destination" }, { name: destination.name })
+        : intl.formatMessage({ id: "web.routes.admin_settings.add_destination", defaultMessage: "Add destination", description: "Admin settings: button that opens the form to add a backup destination, and the heading of that form; keep it short" })}</div>
+      {destination && <p className="text-xs text-muted">{intl.formatMessage({ id: "web.backups.destination_edit_hint", defaultMessage: "To rotate only the password, leave the connection fields blank. To replace provider credentials, enter the complete set. Changing a credentialed URL requires a new repository password and credentials for the new endpoint.", description: "Backup destination update form: distinguish a password rotation from changing the repository or its provider credentials" })}</p>}
+      {!destination && <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.restic_url_hint_sftp", defaultMessage: "Stored as a Secret labelled {secret}. Restic URL formats: {s3}, {b2}, {azure}, {sftp}, etc.", description: "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2}, {azure} and {sftp} are example Restic URL formats" }, { secret: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.gameplane_local_backup_destination_true", defaultMessage: "gameplane.local/backup-destination=true", description: "Admin settings: the Secret label example in the backup destination hint" })}</span>, s3: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.s3_host_bucket", defaultMessage: "s3:host/bucket", description: "Admin settings: example Restic URL format for S3" })}</span>, b2: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.b2_bucket", defaultMessage: "b2:bucket:/path", description: "Admin settings: example Restic URL format for Backblaze B2" })}</span>, azure: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.azure_account_container", defaultMessage: "azure:container:/path", description: "Admin settings: example Restic URL format for Azure" })}</span>, sftp: <span className="font-mono">{intl.formatMessage({ id: "web.routes.admin_settings.sftp_user_host_path", defaultMessage: "sftp:user@host:/path", description: "Admin settings: example Restic URL format for an SFTP server reached over SSH" })}</span> })}</p>}
       <div className="grid gap-3 md:grid-cols-2">
-        <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.name_dns_label", defaultMessage: "Name (DNS label)", description: "Admin settings: label of the destination name field, which must be a DNS label of lowercase letters, digits and dashes (DNS label: technical term, usually left untranslated)" })}>
+        {!destination && <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.name_dns_label", defaultMessage: "Name (DNS label)", description: "Admin settings: label of the destination name field, which must be a DNS label of lowercase letters, digits and dashes (DNS label: technical term, usually left untranslated)" })}>
           <HeroInput
             placeholder={intl.formatMessage({ id: "web.routes.admin_settings.gameplane_backup_repo", defaultMessage: "gameplane-backup-repo", description: "Admin settings: grey example name inside the destination name field, shown only while it is empty" })}
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
-        </ClusterField>
-        <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.restic_url", defaultMessage: "Restic URL", description: "Admin settings: label of the field for the Restic repository URL (Restic: technical term, usually left untranslated)" })}>
+        </ClusterField>}
+        {editURL && <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.restic_url", defaultMessage: "Restic URL", description: "Admin settings: label of the field for the Restic repository URL (Restic: technical term, usually left untranslated)" })}>
           <HeroInput
             placeholder={intl.formatMessage({ id: "web.routes.admin_settings.s3_s3_example_com_gameplane_bucket", defaultMessage: "s3:s3.example.com/gameplane-bucket", description: "Admin settings: grey example Restic URL inside the URL field, pointing at an S3 bucket (S3: technical term, usually left untranslated)" })}
             value={form.url}
             onChange={(e) => setForm({ ...form, url: e.target.value })}
           />
-        </ClusterField>
-        <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.repository_password", defaultMessage: "Repository password", description: "Admin settings: label of the password field for the Restic backup repository" })}>
+        </ClusterField>}
+        {replaceCredential && <ClusterField label={intl.formatMessage({ id: "web.routes.admin_settings.repository_password", defaultMessage: "Repository password", description: "Admin settings: label of the password field for the Restic backup repository" })}>
           <HeroInput
             type="password"
             placeholder={intl.formatMessage({ id: "web.routes.admin_settings.strong_unique_passphrase", defaultMessage: "Strong, unique passphrase", description: "Admin settings: grey hint inside the repository password field, suggesting a strong unique passphrase; shown only while it is empty" })}
             value={form.password}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
           />
-        </ClusterField>
+        </ClusterField>}
       </div>
-      {sftp && (
+      {replaceCredential && sftp && (
         <div className="space-y-3">
           <div className="text-sm font-medium">{intl.formatMessage({ id: "web.routes.admin_settings.ssh_connection", defaultMessage: "SSH connection", description: "Admin settings: heading of the SSH fields shown in the backup destination form when the Restic URL is an sftp: address" })}</div>
           <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.ssh_connection_hint", defaultMessage: "sftp: repositories log in with an SSH key. Gameplane only connects to a server whose host key is listed under Known hosts.", description: "Admin settings: text under the SSH connection heading of the backup destination form; sftp: is part of a URL and not translated" })}</p>
@@ -209,10 +230,10 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
           </ClusterField>
         </div>
       )}
-      {credentialFields.length > 0 && (
+      {replaceCredential && credentialFields.length > 0 && (
         <div className="space-y-3">
           <div className="text-sm font-medium">{credentialHeading(scheme, intl)}</div>
-          <p className="text-xs text-muted">{credentialHint(scheme, intl)}</p>
+          {!destination && <p className="text-xs text-muted">{credentialHint(scheme, intl)}</p>}
           <div className="grid gap-3 md:grid-cols-2">
             {credentialFields.map((f) => (
               <ClusterField key={f.key} label={f.label}>
@@ -227,14 +248,14 @@ function NewDestinationForm({ cluster, namespace, onClose }: { cluster: string; 
           </div>
         </div>
       )}
-      {create.error && <ErrorBanner err={create.error} />}
+      {save.error && <ErrorBanner err={save.error} />}
       <div className="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onPress={onClose}>{intl.formatMessage({ id: "web.routes.admin_settings.cancel", defaultMessage: "Cancel", description: "Admin settings: button that closes an add or set form without saving; keep it short" })}</Button>
         <Button
-          onPress={() => create.mutate()}
-          isDisabled={!valid || create.isPending}
+          onPress={() => save.mutate()}
+          isDisabled={!valid || save.isPending}
         >
-          {create.isPending ? intl.formatMessage({ id: "web.routes.admin_settings.saving_destination", defaultMessage: "Saving…", description: "Admin settings: button label while a backup destination is being saved" }) : intl.formatMessage({ id: "web.routes.admin_settings.save_destination", defaultMessage: "Save destination", description: "Admin settings: button label that saves a new backup destination" })}
+          {save.isPending ? intl.formatMessage({ id: "web.routes.admin_settings.saving_destination", defaultMessage: "Saving…", description: "Admin settings: button label while a backup destination is being saved" }) : intl.formatMessage({ id: "web.routes.admin_settings.save_destination", defaultMessage: "Save destination", description: "Admin settings: button label that saves a new backup destination" })}
         </Button>
       </div>
     </div>

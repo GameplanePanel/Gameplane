@@ -1,5 +1,6 @@
 import { APIError, api, csrfHeaders, withClusterParam, createRequestClient, Captures, Shares, type ResourceScope } from "@/lib/api";
 import type { KeyedRegistryProvider } from "@/lib/config";
+import type { paths } from "@/api/types";
 import type {
   AuditEvent,
   AuditVerifyResult,
@@ -205,17 +206,8 @@ export interface RestoreCreate {
 
 
 
-export interface BackupDestinationCreate {
-  name: string;
-  url: string;
-  password: string;
-  // Required for sftp: URLs, refused for others.
-  sshPrivateKey?: string;
-  knownHosts?: string;
-  // S3, B2 or Azure keys named as restic's environment variables; the URL's
-  // scheme decides which are accepted.
-  credentials?: Record<string, string>;
-}
+type BackupDestinationUpsert = paths["/backup-destinations"]["post"]["requestBody"]["content"]["application/json"];
+export type BackupDestinationCreate = BackupDestinationUpsert & { url: string; password: string };
 
 
 
@@ -1088,7 +1080,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     list: () => api<List<BackupDestination>>("/backup-destinations"),
     // POST is also used to rotate the password of an existing destination —
     // the server treats {name} as the upsert key.
-    upsert: (body: BackupDestinationCreate) =>
+    upsert: (body: BackupDestinationUpsert) =>
       api<BackupDestination>("/backup-destinations", { method: "POST", body }),
     remove: (name: string) =>
       api<void>(`/backup-destinations/${name}`, { method: "DELETE" }),

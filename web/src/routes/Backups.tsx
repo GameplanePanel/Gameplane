@@ -3,6 +3,8 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { createResourceClient } from "@/lib/endpoints";
+import { can, useMe } from "@/lib/auth";
+import { DESTINATION_NAMESPACE } from "@/lib/destinations";
 import { retryBackupRead } from "@/lib/backupReadOptions";
 import { useFleetLocation, Fleet, located, targetKey, targetLabel, type Located } from "@/lib/fleet";
 import { FleetCoverage } from "@/components/FleetScope";
@@ -119,21 +121,33 @@ export function BackupsPage() {
 
 type LocationFilterProps = { location: string; onLocationChange: (location: string) => void; locations: string[] };
 
-// One destinations card per cluster the fleet queries reached, or only the
-// cluster picked in the shared cluster filter. Destinations stay per cluster
-// (Clusters → cluster → Configuration); this tab is a shortcut to them.
+// A destination-only namespace grant may have no servers or recovery objects.
 function DestinationsTabPanel({ location, locations, loading }: { location: string; locations: string[]; loading: boolean }) {
   const intl = useOptionalIntl();
-  const clusters = location ? [location] : [...new Set(locations)].sort((a, b) => a.localeCompare(b));
-  if (clusters.length === 0 && loading) {
+  const identity = useMe();
+  const grants = identity.data?.permissionsByCluster ?? {};
+  const reads = (permissions: string[]) => permissions.includes("destinations:read") || permissions.includes("*");
+  const grantedClusters = Object.keys(grants).filter((cluster) => cluster !== "*" && Object.values(grants[cluster]).some(reads));
+  const clusters = location ? [location] : [...new Set([...locations, ...grantedClusters])].sort();
+  const scopes = clusters.flatMap((cluster) => {
+    const namespaces = new Set([DESTINATION_NAMESPACE]);
+    for (const grant of [grants[cluster], grants["*"]]) {
+      for (const [ns, permissions] of Object.entries(grant ?? {})) {
+        if (ns !== "*" && reads(permissions)) namespaces.add(ns);
+      }
+    }
+    return [...namespaces].sort().filter(ns => can(identity.data, "destinations:read", ns, cluster)).map(namespace => ({ cluster, namespace }));
+  });
+  if (scopes.length === 0 && (loading || identity.isPending)) {
     return <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.backups.loading_clusters_for_destinations", defaultMessage: "Loading clusters…", description: "Backups: destinations tab text shown while the list of clusters is fetched" })}</p>;
   }
-  if (clusters.length === 0) {
+  if (scopes.length === 0) {
     return <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.backups.no_clusters_for_destinations", defaultMessage: "No clusters available.", description: "Backups: destinations tab text shown when no cluster could be listed" })}</p>;
   }
   return (
     <div className="space-y-4">
-      {clusters.map((cluster) => <BackupDestinationsPanel key={cluster} clusterId={cluster} title={cluster} />)}
+      {scopes.map(({ cluster, namespace }) => <BackupDestinationsPanel key={JSON.stringify([cluster, namespace])} clusterId={cluster} namespace={namespace}
+        title={namespace === DESTINATION_NAMESPACE ? cluster : `${cluster} / ${namespace}`} />)}
     </div>
   );
 }

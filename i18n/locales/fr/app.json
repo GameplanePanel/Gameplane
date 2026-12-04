@@ -1659,6 +1659,14 @@
     "defaultMessage": "·",
     "description": "Visual separator between two items"
   },
+  "web.backups.destination_edit_hint": {
+    "defaultMessage": "Pour changer uniquement le mot de passe, laissez les champs de connexion vides. Pour remplacer les identifiants du fournisseur, saisissez-les tous. Pour modifier une URL associée à des identifiants, saisissez un nouveau mot de passe pour le dépôt et les identifiants du nouveau point de terminaison.",
+    "description": "Backup destination update form: distinguish a password rotation from changing the repository or its provider credentials"
+  },
+  "web.backups.edit_destination": {
+    "defaultMessage": "Modifier {name}",
+    "description": "Open the permitted settings and credential fields for a backup destination"
+  },
   "web.backups.manage_destinations": {
     "defaultMessage": "Gérer les destinations",
     "description": "Link from backups to the selected cluster's destination configuration"

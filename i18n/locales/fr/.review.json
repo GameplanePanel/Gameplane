@@ -423,6 +423,8 @@
   "web.admin_settings.sink.language_label": "a4fe65264ef7",
   "web.admin_settings.sink.language_select": "b2fb5dcaa181",
   "web.admin_settings.sink.language_text": "a4fe65264ef7",
+  "web.backups.destination_edit_hint": "7b3c6aa37081",
+  "web.backups.edit_destination": "2313fe21ea84",
   "web.backups.manage_destinations": "a8ca1f09c99d",
   "web.cluster_configuration.scoped_backup_destinations": "9eb490946ae3",
   "web.clusters.security_restart_impact": "624240012095",

@@ -2247,6 +2247,14 @@
     "defaultMessage": "{size} added",
     "description": "Packed data added to the backup repository by this run. The size includes its unit."
   },
+  "web.backups.destination_edit_hint": {
+    "defaultMessage": "To rotate only the password, leave the connection fields blank. To replace provider credentials, enter the complete set. Changing a credentialed URL requires a new repository password and credentials for the new endpoint.",
+    "description": "Backup destination update form: distinguish a password rotation from changing the repository or its provider credentials"
+  },
+  "web.backups.edit_destination": {
+    "defaultMessage": "Edit {name}",
+    "description": "Open the permitted settings and credential fields for a backup destination"
+  },
   "web.backups.manage_destinations": {
     "defaultMessage": "Manage destinations",
     "description": "Link from backups to the selected cluster's destination configuration"

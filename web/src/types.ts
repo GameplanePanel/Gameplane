@@ -945,7 +945,7 @@ export interface Restore {
 // BackupDestination is a labelled Kubernetes Secret holding restic repo
 // credentials. The API only ever returns a redacted projection — the
 // password is never shipped to the browser; `hasPassword` confirms it
-// is stored. Mutating the password requires re-POSTing both fields.
+// is stored. Posting just the name and password preserves the connection settings.
 export interface BackupDestination {
   name: string;
   url: string;
