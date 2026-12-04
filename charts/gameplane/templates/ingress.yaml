@@ -61,6 +61,39 @@ spec:
     - hosts: [{{ .Values.ingress.host }}]
       secretName: gameplane-tls
   {{- end }}
+---
+# Backup archive uploads (spec 041) send one whole archive as the POST body of
+# /restores:upload. This Ingress carries only that route so its body-size
+# limit can follow backups.maxUploadSize, and the body streams to the API
+# unbuffered, without raising the limit for any other route. The path is
+# ImplementationSpecific because ingress-nginx's path validation refuses the
+# ":" in an Exact or Prefix path; with use-regex (set by the
+# gameplane-files-stream Ingress for this host) it is anchored at the start.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gameplane-backups-upload
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-body-size" (include "gameplane.backupsQuantityBytes" ((.Values.backups | default dict).maxUploadSize | default "20Gi")) "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" "nginx.ingress.kubernetes.io/use-regex" "true") (omit .Values.ingress.annotations "nginx.ingress.kubernetes.io/proxy-body-size")) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /restores:upload
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: {{ if .Values.web.enabled }}gameplane-web{{ else }}gameplane-api{{ end }}
+                port: { name: http }
+  {{- if .Values.ingress.tls }}
+  tls:
+    - hosts: [{{ .Values.ingress.host }}]
+      secretName: gameplane-tls
+  {{- end }}
 {{- /* dig: values reused from a release before shareLinks existed lack the key. */}}
 {{- if dig "shareLinks" "disableAccessLog" true .Values.ingress }}
 ---

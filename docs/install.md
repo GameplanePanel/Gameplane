@@ -378,8 +378,11 @@ Top-level knobs (see `values.yaml` for the full list):
   their equivalent body-size setting. Dashboard file uploads
   (`/servers/<name>/files/stream`) follow `files.maxUploadSize` instead: the
   dashboard nginx and a separate `gameplane-files-stream` Ingress raise the
-  limit for that route only. Other ingress controllers need an equivalent
-  per-route body-size setting.
+  limit for that route only. Backup archive uploads (`/restores:upload`)
+  likewise follow `backups.maxUploadSize`, through the dashboard nginx and a
+  separate `gameplane-backups-upload` Ingress; both stream the body to the
+  API without buffering it. Other ingress controllers need an equivalent
+  per-route body-size setting, with request buffering off.
 - `ingress.shareLinks.disableAccessLog` — default `true`. Share links carry
   their token in the URL path (`/share/<token>`, `/shares/<token>`), so an
   ingress access log would hold working tokens. The chart routes those two
