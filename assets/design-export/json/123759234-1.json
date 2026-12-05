@@ -1,0 +1,407 @@
+{
+  "file": "123759234-1",
+  "name": "Screen/Users & RBAC — Installed game templates",
+  "type": "FRAME",
+  "x": 180,
+  "y": 126203,
+  "width": 1440,
+  "height": 900,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "HORIZONTAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["FIXED", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "App Sidebar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 260,
+      "height": 900,
+      "component": "Gameplane/App Sidebar",
+      "componentId": "1:234",
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+      "texts": [
+        "gameplane",
+        "homelab-01",
+        "GENERAL",
+        "Dashboard",
+        "Servers",
+        "Modules",
+        "Backups",
+        "ADMIN",
+        "Clusters",
+        "Nodes",
+        "Users & RBAC",
+        "Audit log",
+        "System logs",
+        "Settings",
+        "AD",
+        "admin",
+        "admin"
+      ]
+    },
+    {
+      "name": "Main",
+      "type": "FRAME",
+      "x": 260,
+      "y": 0,
+      "width": 1180,
+      "height": 900,
+      "fills": [{"type": "SOLID", "color": "#121114"}],
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutGrow": 1,
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "background/background"},
+      "children": [
+        {
+          "name": "Top Bar",
+          "type": "INSTANCE",
+          "x": 0,
+          "y": 0,
+          "width": 1180,
+          "height": 64,
+          "component": "Gameplane/Top Bar",
+          "componentId": "1:281",
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 32, 0, 32],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
+          "texts": ["gameplane", "Users & RBAC", "Search servers…", "AD"]
+        },
+        {
+          "name": "Body",
+          "type": "FRAME",
+          "x": 0,
+          "y": 64,
+          "width": 1180,
+          "height": 836,
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background"},
+          "children": [
+            {
+              "name": "Server Role Library",
+              "type": "TEXT",
+              "x": 24,
+              "y": 17,
+              "width": 1084,
+              "height": 35,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Server Role Library",
+              "font": ["Geist", 600, 23],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Server Roles",
+              "type": "FRAME",
+              "x": 24,
+              "y": 62,
+              "width": 120,
+              "height": 31,
+              "cornerRadius": 14,
+              "children": [
+                {
+                  "name": "Server Roles",
+                  "type": "TEXT",
+                  "x": 4,
+                  "y": 5,
+                  "width": 112,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Server Roles",
+                  "font": ["Geist", 400, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Game Template Roles",
+              "type": "FRAME",
+              "x": 150,
+              "y": 62,
+              "width": 177,
+              "height": 31,
+              "fills": [{"type": "SOLID", "color": "#26222A"}],
+              "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+              "strokeWeight": 1,
+              "cornerRadius": 14,
+              "children": [
+                {
+                  "name": "Game Template Roles",
+                  "type": "TEXT",
+                  "x": 4,
+                  "y": 5,
+                  "width": 169,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Game Template Roles",
+                  "font": ["Geist", 600, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Blocks",
+              "type": "FRAME",
+              "x": 335,
+              "y": 62,
+              "width": 80,
+              "height": 31,
+              "cornerRadius": 14,
+              "children": [
+                {
+                  "name": "Blocks",
+                  "type": "TEXT",
+                  "x": 4,
+                  "y": 5,
+                  "width": 72,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Blocks",
+                  "font": ["Geist", 400, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Divider",
+              "type": "FRAME",
+              "x": 24,
+              "y": 103,
+              "width": 1132,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#3C3741"}]
+            },
+            {
+              "name": "Game Template Roles",
+              "type": "TEXT",
+              "x": 24,
+              "y": 125,
+              "width": 827,
+              "height": 32,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Game Template Roles",
+              "font": ["Geist", 600, 21],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Choose a game to see the roles and permissions its template offers. Some templates do not offer any.",
+              "type": "TEXT",
+              "x": 24,
+              "y": 159,
+              "width": 827,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Choose a game to see the roles and permissions its template offers. Some templates do not offer any.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Cluster",
+              "type": "TEXT",
+              "x": 899,
+              "y": 124,
+              "width": 257,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Cluster",
+              "font": ["Geist", 400, 12],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Cluster · Chicago 1",
+              "type": "FRAME",
+              "x": 899,
+              "y": 144,
+              "width": 257,
+              "height": 36,
+              "fills": [{"type": "SOLID", "color": "#26222A"}],
+              "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+              "strokeWeight": 1,
+              "cornerRadius": 8,
+              "children": [
+                {
+                  "name": "Chicago 1",
+                  "type": "TEXT",
+                  "x": 12,
+                  "y": 7,
+                  "width": 207,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Chicago 1",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Choose cluster",
+                  "type": "VECTOR",
+                  "x": 230,
+                  "y": 16,
+                  "width": 10,
+                  "height": 5,
+                  "strokes": [{"type": "SOLID", "color": "#B9B1BD"}],
+                  "strokeWeight": 1.6
+                }
+              ]
+            },
+            {
+              "name": "Installed game templates",
+              "type": "FRAME",
+              "x": 24,
+              "y": 211,
+              "width": 1132,
+              "height": 134,
+              "fills": [{"type": "SOLID", "color": "#1D1B22"}],
+              "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+              "strokeWeight": 1,
+              "cornerRadius": 10,
+              "children": [
+                {
+                  "name": "Installed game templates",
+                  "type": "TEXT",
+                  "x": 16,
+                  "y": 13,
+                  "width": 1100,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Installed game templates",
+                  "font": ["Geist", 600, 16],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Divider",
+                  "type": "FRAME",
+                  "x": 16,
+                  "y": 47,
+                  "width": 1100,
+                  "height": 1,
+                  "fills": [{"type": "SOLID", "color": "#3C3741"}]
+                },
+                {
+                  "name": "Game template",
+                  "type": "VECTOR",
+                  "x": 24,
+                  "y": 76,
+                  "width": 17,
+                  "height": 13,
+                  "strokes": [{"type": "SOLID", "color": "#B9B1BD"}],
+                  "strokeWeight": 1.6
+                },
+                {
+                  "name": "Lakefront Survival",
+                  "type": "TEXT",
+                  "x": 66,
+                  "y": 60,
+                  "width": 845,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Lakefront Survival",
+                  "font": ["Geist", 600, 16],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Offers the Survival moderator role",
+                  "type": "TEXT",
+                  "x": 66,
+                  "y": 89,
+                  "width": 802,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Offers the Survival moderator role",
+                  "font": ["Geist", 400, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "View roles",
+                  "type": "TEXT",
+                  "x": 1020,
+                  "y": 72,
+                  "width": 77,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "View roles",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Open game roles",
+                  "type": "VECTOR",
+                  "x": 1100,
+                  "y": 76,
+                  "width": 5,
+                  "height": 10,
+                  "strokes": [{"type": "SOLID", "color": "#B9B1BD"}],
+                  "strokeWeight": 1.6
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

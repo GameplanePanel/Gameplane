@@ -221,7 +221,7 @@
     "name": "Screen/Server Detail — Membership preview",
     "width": 1440,
     "height": 900,
-    "hash": "c4fa9eeca2df4703795b15b3a1a8af9c866ff2f0b8f72c940ebf8d2cd0c5bd67"
+    "hash": "a45c19ff1d96071fcaddd8c6b0bdf5cc716ed4778501ad5dff5ecae231fbeea0"
   },
   {
     "file": "i8wib",
@@ -789,7 +789,7 @@
     "name": "Screen/Server Detail — Access and members",
     "width": 1440,
     "height": 900,
-    "hash": "2d585d9aee1abb280830f2b1ad187f4522406a779047e1f255671e70eec8e177"
+    "hash": "facfd941fafaaffad8f968a1168554a280f5e8c956c1a3a1e28aa6feddaaa51d"
   },
   {
     "file": "XR0f9",
@@ -973,7 +973,7 @@
     "name": "Screen/Server Detail — Access (read-only)",
     "width": 1440,
     "height": 900,
-    "hash": "fa02d53a7af702a9a866db3afc61d4b806ec82ec01c9d2603f26308cecb02621"
+    "hash": "8d3a5b942cf59a322f005cdc64ac4c25a0eb9e2cc93df0aaee9a632a38947591"
   },
   {
     "file": "UCNBm",
@@ -2788,8 +2788,8 @@
     "figId": "319096369:1",
     "name": "Screen/Users & RBAC — Person access",
     "width": 1440,
-    "height": 900,
-    "hash": "d34882debd2875f22e1732dd8cb1935bf5d690486290eb012f5b0c3638a73137"
+    "height": 963,
+    "hash": "1805d021c3a4a633eae660d65582280da1ad3f529b20459ed663031b1aac7b24"
   },
   {
     "file": "700123220-8",
@@ -2805,7 +2805,7 @@
     "name": "Screen/Cluster Details — Roles & Permissions",
     "width": 1440,
     "height": 900,
-    "hash": "6bbd47c1fb365e98c508a6dfaeae6a9fb79ca7375c9d64fe73df55f21569baec"
+    "hash": "bcaa4d4935993f3a01b5939c079ede148bdcdd811a454d652addc70795cc2a71"
   },
   {
     "file": "736324820-1",
@@ -2837,7 +2837,7 @@
     "name": "Screen/Users & RBAC — Server Role Library",
     "width": 1440,
     "height": 900,
-    "hash": "4f0ab9a5e1a82cad7a7d0a65a2a9bbe7decb3f8342e74cdb76068d8cba7fe1df"
+    "hash": "1f9a287387cb7ebc3a89682994b12e8dc76d619ca441fc66f9821c3ef6a092c4"
   },
   {
     "file": "328960456-253",
@@ -2866,10 +2866,10 @@
   {
     "file": "319096369-1368",
     "figId": "319096369:1368",
-    "name": "Screen/Users & RBAC — GameTemplate proposal impact",
+    "name": "Screen/Users & RBAC — Game Template Roles",
     "width": 1440,
-    "height": 900,
-    "hash": "8776618fee13bcb4215be1e7784a8a3047622da6eed0968e8f2593932129c54e"
+    "height": 1030,
+    "hash": "d5b602b668cf0ea858dabfff6b59ef8b646a3ea1697df79ed4033c6de9d3ad29"
   },
   {
     "file": "319096369-1632",
@@ -2910,5 +2910,45 @@
     "width": 820,
     "height": 562,
     "hash": "3cb1c97098acfe40e5bc8ea3854012a23665e53adb63394c6c7c19cb34ca7878"
+  },
+  {
+    "file": "123759232-1",
+    "figId": "123759232:1",
+    "name": "Gameplane/Cluster Roles — Inherited server roles",
+    "width": 850,
+    "height": 648,
+    "hash": "b1131763794302a3587d0d89d98ce054baddf3a9ec8c59d3db47d5244d5f047e"
+  },
+  {
+    "file": "123759233-1",
+    "figId": "123759233:1",
+    "name": "Gameplane/Person Access — Mobile profile and activity",
+    "width": 390,
+    "height": 459,
+    "hash": "a8a3a675569ed1584e602006e87c1a50fa224534dcbd0d75736329f30c31b437"
+  },
+  {
+    "file": "123759234-1",
+    "figId": "123759234:1",
+    "name": "Screen/Users & RBAC — Installed game templates",
+    "width": 1440,
+    "height": 900,
+    "hash": "1803eefcdbd0b2cca701d62e7dbe22aa9b884850feb5916e6097697b0e733645"
+  },
+  {
+    "file": "123759235-1",
+    "figId": "123759235:1",
+    "name": "Screen/Users & RBAC — Game template role review",
+    "width": 1440,
+    "height": 1030,
+    "hash": "5a675f1af6dba157248b186bf578dbc4b59fa85664ae2aaec0e2ec4cfdad1ce0"
+  },
+  {
+    "file": "123759236-1",
+    "figId": "123759236:1",
+    "name": "Gameplane/Game Template Roles — Ready to assign",
+    "width": 910,
+    "height": 375,
+    "hash": "9c49f061275fefce4417ad00ea4d48db30c5f6a1efc0591301926ebe7fd0f907"
   }
 ]

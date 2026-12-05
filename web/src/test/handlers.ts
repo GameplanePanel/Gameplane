@@ -881,8 +881,13 @@ export function buildScreenshotHandlers() {
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
     http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
       uid: survivalUID,
-      management:{view:true,invite:true,edit:true,remove:true}, grants:[{action:"server.view"}], roles:survivalRoles,
-      inherited:[{username:"Morgan",role:"Viewer",scope:"local / gameplane-games"}],owner:{username:"Baylem",scope:"local / gameplane-games"},
+      management:{view:true,invite:true,edit:true,remove:true,createRole:true}, grants:[{action:"server.view"}], roles:survivalRoles,
+      inherited:[
+        {username:"admin", role:"admin", kind:"panel", scope:"local/*", bindingRole:"admin"},
+        {username:"morgan", role:"Viewer", kind:"cluster", scope:"local/*", bindingRole:"local-observers"},
+        {username:"casey", role:"Maintenance editor", kind:"namespace", scope:"local/gameplane-games", bindingRole:"local-maintenance"},
+      ],
+      owner:{username:"Baylem",scope:"local / gameplane-games"},
     })),
     http.get("/servers/mc-survival/access/members",()=>HttpResponse.json([{userId:2,username:"Alex",assignment:{roleIds:["power-user"],grants:[]}}])),
     http.post("/servers/mc-survival/access/members/preview", async ({request}) => {
