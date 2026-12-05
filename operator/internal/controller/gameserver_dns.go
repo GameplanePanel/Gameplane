@@ -351,6 +351,11 @@ func (r *GameServerReconciler) reconcileDNSRecordSet(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, svc *corev1.Service,
 ) error {
 	if !r.DNSEnabled {
+		// A server reconciled while DNS was on keeps its status.dns and
+		// DNSPublished condition after DNS is turned off; nothing publishes
+		// any more, so both are cleared (status.dns stays empty without DNS).
+		gs.Status.DNS = nil
+		gs.Status.Conditions = removeCondition(gs.Status.Conditions, gameplanev1alpha1.GameServerConditionDNSPublished)
 		return nil
 	}
 
