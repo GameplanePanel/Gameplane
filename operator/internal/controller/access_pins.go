@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -54,43 +55,46 @@ func matchesAccessPin(annotations map[string]string, key string, obj metav1.Obje
 }
 
 // verifyRestoreSource checks the specific source authorized by the API before
-// the worker first pins a copy. Older restores still use their admission flow.
-func verifyRestoreSource(ctx context.Context, reader client.Reader, rs *gp.Restore, src *gp.Backup) error {
+// the worker first pins a copy. A reason is terminal; read errors are retried.
+func verifyRestoreSource(ctx context.Context, reader client.Reader, rs *gp.Restore, src *gp.Backup) (string, error) {
 	if !matchesAccessPin(rs.Annotations, accessBackupUID, src) {
-		return fmt.Errorf("authorized source backup was replaced")
+		return "authorized source backup was replaced", nil
 	}
 	uid, provided := rs.Annotations[accessSourceServerUID]
 	if !provided {
-		return nil
+		return "", nil
 	}
 	if uid == "" {
-		return fmt.Errorf("authorized source server has no UID")
+		return "authorized source server has no UID", nil
 	}
 	if source, pinned := src.Annotations[accessServerUID]; pinned && source != uid {
-		return fmt.Errorf("authorized backup belongs to another server UID")
+		return "authorized backup belongs to another server UID", nil
 	}
 	hasCaptureIdentity := false
 	if manifest := src.Status.CaptureManifest; manifest != nil && manifest.ServerUID != "" {
 		if manifest.ServerUID != uid {
-			return fmt.Errorf("capture belongs to another server UID")
+			return "capture belongs to another server UID", nil
 		}
 		hasCaptureIdentity = true
 	}
 	if origin := src.Spec.Origin; origin != nil && origin.ServerUID != "" {
 		if origin.ServerUID != uid {
-			return fmt.Errorf("backup origin belongs to another server UID")
+			return "backup origin belongs to another server UID", nil
 		}
 		hasCaptureIdentity = true
 	}
 	if hasCaptureIdentity {
-		return nil
+		return "", nil
 	}
 	var gs gp.GameServer
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: src.Namespace, Name: src.Spec.ServerRef.Name}, &gs); err != nil {
-		return err
+		if apierrors.IsNotFound(err) {
+			return "authorized source server no longer exists", nil
+		}
+		return "", fmt.Errorf("read authorized restore source server: %w", err)
 	}
 	if !matchesAccessPin(rs.Annotations, accessSourceServerUID, &gs) {
-		return fmt.Errorf("authorized source server was replaced")
+		return "authorized source server was replaced", nil
 	}
-	return nil
+	return "", nil
 }

@@ -121,11 +121,12 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 			return ctrl.Result{}, err
 		}
-		if err := verifyRestoreSource(ctx, r.apiReader(), &rs, &src); err != nil {
-			if apierrors.IsTimeout(err) || apierrors.IsServiceUnavailable(err) {
-				return ctrl.Result{}, err
-			}
-			return r.fail(ctx, &rs, err.Error())
+		reason, err := verifyRestoreSource(ctx, r.apiReader(), &rs, &src)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if reason != "" {
+			return r.fail(ctx, &rs, reason)
 		}
 		if src.Status.Phase == gameplanev1alpha1.BackupPhaseFailed || src.Annotations[backupSnapshotAbortAnnotation] == "true" || src.Annotations[backupCopyAbortAnnotation] != "" {
 			// Terminal: a Failed backup will never grow a snapshotID, so

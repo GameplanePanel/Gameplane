@@ -1,16 +1,20 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestReviewedRestoreTracksConfigurationNotStatus(t *testing.T) {
@@ -91,8 +95,8 @@ func TestRestoreSourceBoundToCaptureAndLiveIdentities(t *testing.T) {
 	rs := &gp.Restore{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{accessBackupUID: "backup", accessSourceServerUID: "source"}}}
 	check := func(want bool) {
 		t.Helper()
-		if err := verifyRestoreSource(ctx, reader, rs, src); (err == nil) != want {
-			t.Fatalf("restore source %v: %v", rs.Annotations, err)
+		if reason, err := verifyRestoreSource(ctx, reader, rs, src); err != nil || (reason == "") != want {
+			t.Fatalf("restore source %v: reason=%q err=%v", rs.Annotations, reason, err)
 		}
 	}
 	check(true)
@@ -115,6 +119,37 @@ func TestRestoreSourceBoundToCaptureAndLiveIdentities(t *testing.T) {
 	check(false)
 	rs.Annotations = nil
 	check(true)
+}
+
+func TestRestoreRetriesThrottledSourceCheck(t *testing.T) {
+	ctx := t.Context()
+	server := &gp.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "source", Namespace: "games", UID: "server-uid"}}
+	backup := &gp.Backup{ObjectMeta: metav1.ObjectMeta{Name: "snapshot", Namespace: server.Namespace, UID: "backup-uid"},
+		Spec: gp.BackupSpec{ServerRef: gp.LocalObjectRef{Name: server.Name}}}
+	rs := &gp.Restore{ObjectMeta: metav1.ObjectMeta{Name: "restore", Namespace: server.Namespace,
+		Annotations: map[string]string{accessBackupUID: string(backup.UID), accessSourceServerUID: string(server.UID)}},
+		Spec: gp.RestoreSpec{BackupRef: &gp.LocalObjectRef{Name: backup.Name}}}
+	c := fake.NewClientBuilder().WithScheme(scrapeScheme(t)).WithObjects(server, backup, rs).WithStatusSubresource(rs).Build()
+	throttled := apierrors.NewTooManyRequests("temporary read limit", 1)
+	r := &RestoreReconciler{Client: c, APIReader: interceptor.NewClient(c, interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*gp.GameServer); ok {
+				return throttled
+			}
+			return cl.Get(ctx, key, obj, opts...)
+		},
+	})}
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(rs)}
+	if _, err := r.Reconcile(ctx, req); !errors.Is(err, throttled) {
+		t.Fatalf("expected throttled source lookup to retry, got %v", err)
+	}
+	r.APIReader = c
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, req.NamespacedName, rs); err != nil || rs.Status.Phase != gp.RestorePhasePending {
+		t.Fatalf("expected restore to resume waiting for the backup, phase=%q err=%v", rs.Status.Phase, err)
+	}
 }
 
 func TestScheduleRejectsNamesakeBeforeFiringOrPruning(t *testing.T) {
