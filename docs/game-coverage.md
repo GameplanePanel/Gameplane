@@ -37,7 +37,7 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 
 ## Covered (in CI)
 
-These modules have a real protocol-join test that runs in the `bot-fast` bucket on every PR. The server is booted and the protocol client completes a login handshake, observing server-originated evidence of acceptance (e.g., Minecraft Login Success packet). Depth is JOINED.
+These modules have a real protocol-join test that runs in the `bot-fast` bucket whenever CI selects it for a PR (selection follows the changed paths; a full-scope change runs all of them). The server is booted and the protocol client completes a login handshake, observing server-originated evidence of acceptance (e.g., Minecraft Login Success packet). Depth is JOINED.
 
 - **minecraft-java**: Login state machine via Encryption Request rejection (offline-mode). Runs ~3 minutes.
 - **terraria**: TCP message frames with per-player handshake and WorldData packet. Runs ~2 minutes.

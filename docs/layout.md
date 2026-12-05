@@ -92,11 +92,11 @@ makes.
 | Module | Kind | Target | Gap today |
 | --- | --- | --- | --- |
 | `agent` | Service | `cmd/main.go` + `internal/<concern>/` | matches |
-| `api` | Service | `cmd/main.go` + `internal/<concern>/` | `cmd/` holds 10 non-test files (body_deadline, bootstrap, gateway, health, main, management, memlimit, metrics, panel_key, workers) → keep wiring in `cmd/`, move behavior to `internal/<concern>/`; second binary `cmd/messages-export/` matches; `internal/handlers/` is one flat package of 257 `.go` files, 75 of them non-test (spec 028 splits it) |
+| `api` | Service | `cmd/main.go` + `internal/<concern>/` | `cmd/` holds 10 non-test files (body_deadline, bootstrap, gateway, health, main, management, memlimit, metrics, panel_key, workers) → keep wiring in `cmd/`, move behavior to `internal/<concern>/`; second binary `cmd/messages-export/` matches; `internal/handlers/` is one flat package of 262 `.go` files, 77 of them non-test (spec 028 splits it) |
 | `audit-syslog-bridge` | Service | `cmd/main.go` + `internal/<concern>/` | 3 files in root `package main` (`main.go` 507 lines) → `cmd/main.go` + `internal/<concern>/`. Lives in the `GameplanePanel/audit-syslog-bridge` submodule. |
 | `capture-sidecar` | Service | `cmd/main.go` + `internal/<concern>/` | matches. Lives in the `GameplanePanel/capture-sidecar` submodule. |
 | `mcp-server` | Service | `cmd/main.go` + `internal/<concern>/` | root `package main` (`main.go`, `tools.go`, `fixadvice.go`) → `cmd/main.go` + `internal/<concern>/`; `internal/kube/` matches. Lives in the `GameplanePanel/mcp` submodule; the layout is tracked there. |
-| `operator` | Service | `cmd/main.go` + `internal/<concern>/` | matches; `internal/controller/` is one flat package of 315 `.go` files, 88 of them non-test (spec 028 splits it); `api/v1alpha1/` see §3 |
+| `operator` | Service | `cmd/main.go` + `internal/<concern>/` | matches; `internal/controller/` is one flat package of 319 `.go` files, 89 of them non-test (spec 028 splits it); `api/v1alpha1/` see §3 |
 | `sentinel` | Service | `cmd/main.go` + `internal/<concern>/` | `main.go` 1,079 lines at root → `cmd/main.go` + `internal/<concern>/` |
 | `telemetry-receiver` | Service | `cmd/main.go` + `internal/<concern>/` | 14 source files in root `package main` → `cmd/main.go` + `internal/<concern>/`; `web/` and `design-export/` assets stay |
 | `tunnel` | Service | `cmd/main.go` + `internal/<concern>/` | `main.go` 677 and `playit_reporter.go` 525 lines at root → `cmd/main.go` + `internal/<concern>/`; `frpc/` (separate build module, not in `go.work`) stays. Lives in the `GameplanePanel/tunnel` submodule. |
@@ -109,7 +109,7 @@ makes.
 | `themepkg` | Library | flat root package | matches |
 | `bundlefetch` | Library | `oci/`, `verify/`, `source/` packages | matches |
 | `test/e2e` | Test suite | root package + `internal/<game>/` | matches (see §3) |
-| `web` | Web app | `src/pages/` + route definitions in `src/routes/` | `src/pages/` has started (`ClusterDetail.tsx`, `Nodes.tsx`); most screens still live in `src/routes/` → move each to `src/pages/<Screen>.tsx`; screens over 500 lines to split: `AdminSettings.tsx` 2,098, `CreateServer.tsx` 1,488, `tabs/Mods.tsx` 1,291, `tabs/settings/Networking.tsx` 1,059, `ThemeSettings.tsx` 886, `Users.tsx` 1,045, `Servers.tsx` 695, `tabs/settings/ShareLinks.tsx` 705, `tabs/Files.tsx` 767, `Backups.tsx` 670, `Dashboard.tsx` 599 |
+| `web` | Web app | `src/pages/` + route definitions in `src/routes/` | `src/pages/` has started (`ClusterDetail.tsx`, `Nodes.tsx`); most screens still live in `src/routes/` → move each to `src/pages/<Screen>.tsx`; screens over 500 lines to split: `AdminSettings.tsx` 2,108, `CreateServer.tsx` 1,488, `tabs/Mods.tsx` 1,291, `tabs/settings/Networking.tsx` 1,093, `ThemeSettings.tsx` 1,094, `Users.tsx` 1,045, `Servers.tsx` 695, `tabs/settings/ShareLinks.tsx` 705, `tabs/Files.tsx` 767, `Backups.tsx` 679, `Dashboard.tsx` 599 |
 
 ## 3. Exceptions
 
