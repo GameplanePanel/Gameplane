@@ -308,8 +308,10 @@ describe("DashboardPage", () => {
     );
     renderWithQuery(<DashboardPage />);
     await screen.findByText("Cluster resources");
-    // Nodes KPI tile falls back to "no node data" and the node list is omitted.
-    expect(screen.getByText("no node data")).toBeInTheDocument();
+    const card = screen.getByText("Nodes ready").closest("div.card");
+    expect(card).toBeInstanceOf(HTMLElement);
+    expect(within(card as HTMLElement).getByText("inventory unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /view nodes/i })).not.toBeInTheDocument();
   });
 
   it("renders gracefully when cluster and backup endpoints fail", async () => {
@@ -372,9 +374,10 @@ describe("DashboardPage", () => {
   });
 
   it("renders nodes section only when nodes exist", async () => {
-    server.use(http.get("/cluster", () => HttpResponse.json(makeClusterView({ nodes: [] }))));
+    server.use(http.get("/cluster", () => HttpResponse.json(makeClusterView({ nodes: [], total: 0, ready: 0 }))));
     renderWithQuery(<DashboardPage />);
     await screen.findByText("Cluster resources");
+    expect(screen.getByText("no node data")).toBeInTheDocument();
     expect(screen.queryByText("Nodes")).not.toBeInTheDocument();
   });
 

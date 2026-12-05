@@ -11,6 +11,9 @@ import (
 // binds a NetworkCapture to a dedicated diagnostic artifact service.
 const NodeCaptureNamespaceAnnotation = "gameplane.local/capture-node-namespace"
 
+// CaptureBackendAnnotation pins a narrow caller to the backend they may start.
+const CaptureBackendAnnotation = "gameplane.local/allowed-capture-backend"
+
 var nodeCaptureUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // NodeCaptureService derives a fixed in-cluster service from the immutable

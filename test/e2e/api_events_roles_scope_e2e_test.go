@@ -47,7 +47,7 @@ func TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions(t *testing.T) {
 	resp, body, err := admin.Post("/roles", map[string]any{
 		"name":        roleName,
 		"description": "e2e: server reads plus user and role management",
-		"permissions": []string{"servers:read", "users:manage", "roles:manage"},
+		"permissions": []string{"servers:read", "users:manage", "roles:read", "roles:manage"},
 	})
 	if err != nil {
 		t.Fatalf("create role: %v", err)
@@ -110,14 +110,15 @@ func TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions(t *testing.T) {
 
 	t.Run("role edit may not remove the caller's own user management", func(t *testing.T) {
 		resp, body, err := user.Patch("/roles/"+roleName, map[string]any{
-			"permissions": []string{"servers:read", "roles:manage"},
+			"permissions": []string{"servers:read", "roles:read", "roles:manage"},
 		})
 		if err != nil {
 			t.Fatalf("PATCH own role: %v", err)
 		}
 		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("PATCH own role dropping users:manage: status=%d want=400 body=%s", resp.StatusCode, string(body))
+		// Editing a primary role containing protected management grants requires a primary administrator.
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("PATCH own protected role dropping users:manage: status=%d want=403 body=%s", resp.StatusCode, string(body))
 		}
 
 		lr, lb, err := admin.Get("/roles")

@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 
 export function ClusterSection({
   title,
+  headingAs: Heading = "div",
   subtitle,
   footer,
   children,
@@ -15,6 +16,7 @@ export function ClusterSection({
   footerClassName,
 }: {
   title: string;
+  headingAs?: "div" | "h2" | "h3" | "h4";
   subtitle?: string;
   footer?: ReactNode;
   children: ReactNode;
@@ -28,7 +30,7 @@ export function ClusterSection({
   return (
     <Card role="region" aria-label={title} className={cn("space-y-4", className)}>
       <Card.Header className={cn("space-y-2 pb-2", headerClassName)}>
-        <div className={cn("font-medium text-base", titleClassName)}>{title}</div>
+        <Heading className={cn("font-medium text-base", titleClassName)}>{title}</Heading>
         {subtitle && <div className={cn("text-xs text-muted", subtitleClassName)}>{subtitle}</div>}
       </Card.Header>
       <Card.Content className={cn("space-y-4", contentClassName)}>{children}</Card.Content>

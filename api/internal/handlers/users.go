@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -28,38 +29,52 @@ import (
 var languageListed = catalog.IsListed
 
 // MountUsers registers the user management API handlers.
-func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clusters scope.ClusterLister) {
-	h := &userHandler{db: store, sessions: sessions, clusters: clusters}
+func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clusters scope.ClusterLister, auditors ...*audit.Auditor) {
+	var aud *audit.Auditor
+	if len(auditors) > 0 {
+		aud = auditors[0]
+	} else {
+		aud = audit.New(store)
+	}
+	h := &userHandler{db: store, sessions: sessions, clusters: clusters, auditor: aud}
 	r.Route("/users", func(r chi.Router) {
 		r.Get("/", h.list)
 		r.Post("/", h.create)
+		r.Get("/lookup", h.exactAccount)
 		r.Get("/me", h.me)
 		r.Get("/me/preferences", h.getPreferences)
 		r.Put("/me/preferences", h.putPreferences)
 		r.Post("/me/preferences/reset", h.resetPreferences)
 		r.Put("/me/language", h.putLanguage)
 		r.Delete("/{id}", h.del)
+		r.Post("/{id}/disable", h.setSuspended(true))
+		r.Get("/{id}/profile", h.profile)
+		r.Post("/{id}/enable", h.setSuspended(false))
 		r.Patch("/{id}", h.update)
 		r.Post("/{id}/reset-password", h.resetPassword)
 		// Supplemental namespace and restricted remote-wide grants. The local
 		// cluster-wide binding remains the primary role, set via PATCH above.
 		r.Get("/{id}/bindings", h.listBindings)
 		r.Post("/{id}/bindings", h.addBinding)
+		r.Post("/{id}/bindings/preview", h.previewBinding)
 		r.Delete("/{id}/bindings/{role}/{namespace}", h.deleteBinding)
 		// Personal MCP tokens: /me/* for the caller, /{id}/* for admins.
-		mountMCPTokenRoutes(r, sessions)
+		mountMCPTokenRoutes(r, sessions, store)
 		// Personal SFTP credentials (spec 040): /me/sftp/* for the caller only.
 		mountSFTPRoutes(r, sessions, store)
 	})
+	h.mountScopeRoles(r)
 }
 
 type userHandler struct {
+	auditor  *audit.Auditor
 	db       *db.Store
 	sessions *auth.SessionStore
 	clusters scope.ClusterLister
 }
 
 type userDTO struct {
+	Editable    *bool  `json:"editable,omitempty"`
 	ID          int64  `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"displayName"`
@@ -89,13 +104,22 @@ type userDTO struct {
 }
 
 func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
+	actor := auth.UserFromContext(req.Context())
+	if !panelCan(actor, "users:read") || req.URL.Query().Has("usernamePrefix") {
+		if panelCan(actor, "users:list", "users:read") {
+			h.directory(w, req)
+		} else {
+			accountDenied(w, req)
+		}
+		return
+	}
 	rows, err := h.db.DB.QueryContext(req.Context(), `
 		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.created_at,
 		       CASE
 		         WHEN EXISTS (SELECT 1 FROM oidc_links l WHERE l.user_id = u.id) THEN 'oidc'
 		         WHEN u.pw_hash IS NOT NULL AND u.pw_hash <> ''               THEN 'local'
 		         ELSE 'pending'
-		       END AS provider
+		       END AS provider, `+privilegedPrimaryRole+`
 		FROM users u
 		ORDER BY u.id`)
 	if err != nil {
@@ -106,9 +130,14 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	out := []userDTO{}
 	for rows.Next() {
 		var u userDTO
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider); err != nil {
+		var protected bool
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider, &protected); err != nil {
 			httperr.Write(w, req, err)
 			return
+		}
+		if accountMutationDuty(actor) {
+			editable := targetEditable(actor, u.ID, protected)
+			u.Editable = &editable
 		}
 		u.CreatedAt = db.NormalizeTimestamp(u.CreatedAt)
 		out = append(out, u)
@@ -126,38 +155,13 @@ type createUserReq struct {
 
 func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 	var body createUserReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !decodeManualAccount(req.Body, &body) {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
-	if !identifierRE.MatchString(body.Username) {
-		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
+	hash, ok := validateManualAccount(w, req, body)
+	if !ok {
 		return
-	}
-	if body.Email != "" {
-		if _, err := mail.ParseAddress(body.Email); err != nil {
-			httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
-			return
-		}
-	}
-	if body.Role == "" {
-		body.Role = "viewer"
-	}
-	var hash string
-	if body.Password != "" {
-		if len(body.Password) < auth.MinPasswordLen {
-			httperr.WriteMessage(w, req, messages.New("server.users.password_too_short", nil))
-			return
-		}
-		h2, err := auth.HashPassword(req.Context(), body.Password)
-		if err != nil {
-			if auth.WriteIfPasswordBusy(w, req, err) {
-				return
-			}
-			httperr.Write(w, req, err)
-			return
-		}
-		hash = h2
 	}
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
@@ -165,48 +169,111 @@ func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	if ok, err := (db.Roles{Reader: tx}).RoleExists(req.Context(), body.Role); err != nil {
+	if !authorizeManualAccount(w, req, tx, body) {
+		return
+	}
+	account, err := h.insertManualAccount(req.Context(), tx, body, hash)
+	if err == nil {
+		var after *primaryAssignment
+		after, err = readPrimaryAssignment(req.Context(), tx, account.ID)
+		if err == nil {
+			err = h.commitPrimary(req, tx, auth.UserFromContext(req.Context()), account.ID, http.StatusOK, "primary:create", nil, after)
+		}
+	}
+	if err != nil {
 		httperr.Write(w, req, err)
 		return
+	}
+	writeJSON(w, account)
+}
+
+func validateManualAccount(w http.ResponseWriter, req *http.Request, body createUserReq) (string, bool) {
+	if !identifierRE.MatchString(body.Username) {
+		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
+		return "", false
+	}
+	if body.Email != "" {
+		if _, err := mail.ParseAddress(body.Email); err != nil {
+			httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
+			return "", false
+		}
+	}
+	var hash string
+	if body.Password != "" {
+		if len(body.Password) < auth.MinPasswordLen {
+			httperr.WriteMessage(w, req, messages.New("server.users.password_too_short", nil))
+			return "", false
+		}
+		h2, err := auth.HashPassword(req.Context(), body.Password)
+		if err != nil {
+			if auth.WriteIfPasswordBusy(w, req, err) {
+				return "", false
+			}
+			httperr.Write(w, req, err)
+			return "", false
+		}
+		hash = h2
+	}
+	return hash, true
+}
+
+func authorizeManualAccount(w http.ResponseWriter, req *http.Request, tx *sql.Tx, body createUserReq) bool {
+	actor, allowed := primaryActor(w, req, tx)
+	if !allowed {
+		return false
+	}
+	duty := "users:invite"
+	if body.Password != "" {
+		duty = "users:create"
+	}
+	if !panelCan(actor, duty, "users:manage") || !panelCan(actor, "users:lookup", "users:read") {
+		accountDenied(w, req)
+		return false
+	}
+	if body.Role != assignedServersOnly && (!panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read")) {
+		accountDenied(w, req)
+		return false
+	}
+	if ok, err := (db.Roles{Reader: tx}).PanelRoleExists(req.Context(), body.Role); err != nil {
+		httperr.Write(w, req, err)
+		return false
 	} else if !ok {
 		httperr.WriteMessage(w, req, messages.New("server.users.invalid_role", nil))
-		return
+		return false
 	}
-	if !allowRoleGrant(w, req, tx, body.Role) {
-		return
+	if !panelRoleWithinCeiling(w, req, tx, body.Role, actor) {
+		return false
 	}
+	return true
+}
+
+func (h *userHandler) insertManualAccount(ctx context.Context, tx *sql.Tx, body createUserReq, hash string) (userDTO, error) {
 	// RETURNING id instead of LastInsertId: pgx's database/sql driver has
 	// no LastInsertId, and both SQLite and Postgres support RETURNING.
 	var id int64
 	var createdAt string
-	if err := tx.QueryRowContext(req.Context(),
+	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at`,
 		body.Username, body.DisplayName, body.Email, body.Role, nullable(hash),
 	).Scan(&id, &createdAt); err != nil {
-		httperr.Write(w, req, err)
-		return
+		return userDTO{}, err
 	}
 	// Mirror the primary role into a cluster-wide ("*") role binding so
 	// RBAC resolves the new user's permissions. Without this the user has
 	// no effective permissions at all.
-	if err := h.db.SetClusterRoleBinding(req.Context(), tx, id, scope.DefaultCluster, body.Role); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httperr.Write(w, req, err)
-		return
+	if err := h.db.SetClusterRoleBinding(ctx, tx, id, scope.DefaultCluster, body.Role); err != nil {
+		return userDTO{}, err
 	}
 	provider := "pending"
 	if hash != "" {
 		provider = "local"
 	}
-	writeJSON(w, userDTO{
+	return userDTO{
 		ID: id, Username: body.Username, DisplayName: body.DisplayName,
 		Email: body.Email, Role: body.Role, Provider: provider,
 		RoleSource: db.RoleSourceManual,
 		CreatedAt:  db.NormalizeTimestamp(createdAt),
-	})
+	}, nil
 }
 
 func (h *userHandler) me(w http.ResponseWriter, req *http.Request) {
@@ -587,7 +654,15 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	roles := db.Roles{Reader: tx}
-	if !allowTargetChange(w, req, tx, id) {
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:manage", "users:delete") || !panelCan(actor, "users:read", "users:profile:read") {
+		accountDenied(w, req)
+		return
+	}
+	if !allowTargetChangeAs(w, req, tx, id, actor) {
 		return
 	}
 	// Don't delete the last user who can manage users.
@@ -608,11 +683,28 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 	// One transaction removes the account and every row tied to it (SSO
 	// links, preferences, sessions, bindings) and revokes its share links:
 	// sqlite runs without FK cascade, so nothing else would.
+	before, err := h.db.UsablePrimaryAdminCount(req.Context(), tx)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	prior, err := readPrimaryAssignment(req.Context(), tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	if err := h.db.DeleteUserTx(req.Context(), tx, id); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	if err := tx.Commit(); err != nil {
+	if !h.preserveAdmin(w, req, tx, before) {
+		return
+	}
+	if err := h.commitPrimary(req, tx, actor, id, http.StatusNoContent, "primary:remove", prior, nil); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -666,8 +758,43 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	roles := db.Roles{Reader: tx}
+	// Authorize role changes under the same writer lock as the update.
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:profile:read", "users:read") {
+		accountDenied(w, req)
+		return
+	}
+	var prior *primaryAssignment
+	if body.Role != nil || body.RoleSource != nil {
+		if !panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read") {
+			accountDenied(w, req)
+			return
+		}
+		if (body.DisplayName != nil || body.Email != nil) && !panelCan(actor, "users:edit", "users:manage") {
+			accountDenied(w, req)
+			return
+		}
+		prior, err = readPrimaryAssignment(req.Context(), tx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+			return
+		}
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		if !panelRoleWithinCeiling(w, req, tx, prior.Role, actor) {
+			return
+		}
+	} else if !panelCan(actor, "users:edit", "users:manage") {
+		accountDenied(w, req)
+		return
+	}
 	if body.Role != nil {
-		if ok, err := roles.RoleExists(req.Context(), *body.Role); err != nil {
+		if ok, err := roles.PanelRoleExists(req.Context(), *body.Role); err != nil {
 			httperr.Write(w, req, err)
 			return
 		} else if !ok {
@@ -675,10 +802,10 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if !allowTargetChange(w, req, tx, id) {
+	if !allowTargetChangeAs(w, req, tx, id, actor) {
 		return
 	}
-	if body.Role != nil && !allowRoleGrant(w, req, tx, *body.Role) {
+	if body.Role != nil && !panelRoleWithinCeiling(w, req, tx, *body.Role, actor) {
 		return
 	}
 	caller := auth.UserFromContext(req.Context())
@@ -753,6 +880,11 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if body.Role != nil {
+		before, err := h.db.UsablePrimaryAdminCount(req.Context(), tx)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
 		res, err := tx.ExecContext(req.Context(),
 			`UPDATE users SET role = ?, updated_at = ? WHERE id = ?`,
 			*body.Role, db.NowTimestamp(), id)
@@ -777,6 +909,13 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, err)
 			return
 		}
+		if !h.preserveAdmin(w, req, tx, before) {
+			return
+		}
+		if err := h.sessions.DeleteForUserWith(req.Context(), tx, id); err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
 	}
 	if body.RoleSource != nil {
 		// Back to SSO control: the role stays until the next sign-in
@@ -786,19 +925,18 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if prior != nil {
+		var after *primaryAssignment
+		after, err = readPrimaryAssignment(req.Context(), tx, id)
+		if err == nil {
+			err = h.commitPrimary(req, tx, actor, id, http.StatusOK, "primary:assign", prior, after)
+		}
+	} else {
+		err = tx.Commit()
+	}
+	if err != nil {
 		httperr.Write(w, req, err)
 		return
-	}
-
-	// Invalidate active sessions for the target user when their role
-	// changes, so the new trust boundary takes effect immediately.
-	// Without this a demoted admin keeps acting as admin until session
-	// TTL expires.
-	if body.Role != nil && h.sessions != nil {
-		if err := h.sessions.DeleteForUser(req.Context(), id); err != nil {
-			slog.Warn("invalidate sessions on role change", "err", err, "user", id)
-		}
 	}
 
 	out, err := h.fetchByID(req.Context(), id)
@@ -808,6 +946,10 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		httperr.Write(w, req, err)
+		return
+	}
+	if !panelCan(actor, "users:read") {
+		writeJSON(w, map[string]any{"id": out.ID, "username": out.Username, "displayName": out.DisplayName, "email": out.Email})
 		return
 	}
 	writeJSON(w, out)
@@ -832,7 +974,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.users.password_too_short", nil))
 		return
 	}
-	if !allowTargetChange(w, req, h.db.DB, id) {
+	if refuseTokenCaller(w, req) {
 		return
 	}
 	hash, err := auth.HashPassword(req.Context(), body.Password)
@@ -853,7 +995,29 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	if !allowTargetChange(w, req, tx, id) {
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:manage", "users:resetPassword") || !panelCan(actor, "users:read", "users:profile:read") {
+		accountDenied(w, req)
+		return
+	}
+	if !allowTargetChangeAs(w, req, tx, id, actor) {
+		return
+	}
+	var local int
+	err = tx.QueryRowContext(req.Context(), "SELECT CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END FROM users WHERE id=?", id).Scan(&local)
+	if errors.Is(err, sql.ErrNoRows) {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if local == 0 {
+		accountDenied(w, req)
 		return
 	}
 	res, err := tx.ExecContext(req.Context(),
@@ -879,201 +1043,6 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type bindingDTO struct {
-	RoleName  string `json:"roleName"`
-	Namespace string `json:"namespace"`
-	Cluster   string `json:"cluster"`
-}
-
-func (h *userHandler) listBindings(w http.ResponseWriter, req *http.Request) {
-	id, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
-	if err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.users.bad_id", nil))
-		return
-	}
-	rows, err := h.db.DB.QueryContext(req.Context(),
-		`SELECT role_name, namespace, cluster FROM user_role_bindings WHERE user_id = ? ORDER BY cluster, namespace, role_name`, id)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-	out := []bindingDTO{}
-	for rows.Next() {
-		var b bindingDTO
-		if err := rows.Scan(&b.RoleName, &b.Namespace, &b.Cluster); err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		out = append(out, b)
-	}
-	if err := rows.Err(); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	writeJSON(w, out)
-}
-
-type addBindingReq struct {
-	RoleName  string `json:"roleName"`
-	Namespace string `json:"namespace"`
-	Cluster   string `json:"cluster"`
-}
-
-func (h *userHandler) addBinding(w http.ResponseWriter, req *http.Request) {
-	id, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
-	if err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.users.bad_id", nil))
-		return
-	}
-	var body addBindingReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
-		return
-	}
-	// Default the cluster to the default cluster.
-	if body.Cluster == "" {
-		body.Cluster = scope.DefaultCluster
-	}
-	// The local cluster-wide role is still managed through the primary role.
-	// An explicit remote-wide grant may carry only inventory/namespaced access.
-	remoteWide := body.Namespace == "*" && body.Cluster != scope.DefaultCluster
-	if !remoteWide && (body.Namespace == "*" || !scope.Allowed(body.Namespace)) {
-		httperr.WriteMessage(w, req, messages.New("server.common.namespace_not_permitted", nil))
-		return
-	}
-	// Validate the cluster.
-	if body.Cluster == "*" {
-		httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))
-		return
-	}
-	known := false
-	for _, id := range h.clusters.IDs() {
-		if id == body.Cluster {
-			known = true
-			break
-		}
-	}
-	if !known {
-		httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))
-		return
-	}
-	tx, err := h.db.BeginUserManagement(req.Context())
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-	if ok, err := (db.Roles{Reader: tx}).RoleExists(req.Context(), body.RoleName); err != nil {
-		httperr.Write(w, req, err)
-		return
-	} else if !ok {
-		httperr.WriteMessage(w, req, messages.New("server.users.invalid_role", nil))
-		return
-	}
-	if !allowRoleGrant(w, req, tx, body.RoleName) || !allowTargetChange(w, req, tx, id) {
-		return
-	}
-	if remoteWide {
-		if allowed, err := remoteWideRoleAllowed(req.Context(), tx, body.RoleName); err != nil {
-			httperr.Write(w, req, err)
-			return
-		} else if !allowed {
-			httperr.WriteMessage(w, req, messages.New("server.users.remote_role_scope_limited", nil))
-			return
-		}
-	}
-	if ok, err := userExists(req.Context(), tx, id); err != nil {
-		httperr.Write(w, req, err)
-		return
-	} else if !ok {
-		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
-		return
-	}
-	var dup int
-	if err := tx.QueryRowContext(req.Context(),
-		`SELECT COUNT(*) FROM user_role_bindings WHERE user_id = ? AND role_name = ? AND cluster = ? AND namespace = ?`,
-		id, body.RoleName, body.Cluster, body.Namespace).Scan(&dup); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if dup > 0 {
-		httperr.WriteMessage(w, req, messages.New("server.users.binding_already_exists", nil))
-		return
-	}
-	if _, err := tx.ExecContext(req.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, ?)`,
-		id, body.RoleName, body.Cluster, body.Namespace); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	h.invalidateSessions(req, id, "role binding added")
-	writeJSONCreated(w, bindingDTO(body))
-}
-
-func (h *userHandler) deleteBinding(w http.ResponseWriter, req *http.Request) {
-	id, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
-	if err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.users.bad_id", nil))
-		return
-	}
-	role := chi.URLParam(req, "role")
-	namespace := chi.URLParam(req, "namespace")
-	cluster := req.URL.Query().Get("cluster")
-	if cluster == "" {
-		cluster = scope.DefaultCluster
-	}
-	if namespace == "*" && cluster == scope.DefaultCluster {
-		httperr.WriteMessage(w, req, messages.New("server.users.cluster_role_is_primary", nil))
-		return
-	}
-	if cluster == "*" {
-		httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))
-		return
-	}
-	tx, err := h.db.BeginUserManagement(req.Context())
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-	if !allowTargetChange(w, req, tx, id) {
-		return
-	}
-	if namespace == "*" {
-		// Legacy externally provisioned global grants are not supplemental
-		// remote readers; retain their previous removal protection.
-		if allowed, err := remoteWideRoleAllowed(req.Context(), tx, role); err != nil {
-			httperr.Write(w, req, err)
-			return
-		} else if !allowed {
-			httperr.WriteMessage(w, req, messages.New("server.users.remote_binding_not_removable", nil))
-			return
-		}
-	}
-	res, err := tx.ExecContext(req.Context(),
-		`DELETE FROM user_role_bindings WHERE user_id = ? AND role_name = ? AND cluster = ? AND namespace = ?`,
-		id, role, cluster, namespace)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httperr.WriteMessage(w, req, messages.New("server.users.binding_not_found", nil))
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	h.invalidateSessions(req, id, "role binding removed")
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func userExists(ctx context.Context, q db.Reader, id int64) (bool, error) {
 	var x int
 	err := q.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, id).Scan(&x)
@@ -1091,18 +1060,6 @@ func hasSSOLink(ctx context.Context, q db.Reader, id int64) (bool, error) {
 		return false, fmt.Errorf("check sso link: %w", err)
 	}
 	return n > 0, nil
-}
-
-// invalidateSessions clears the target user's sessions so a binding change
-// takes effect immediately. Permissions are resolved per request, so this
-// is belt-and-suspenders — it forces a clean re-auth under the new grants.
-func (h *userHandler) invalidateSessions(req *http.Request, id int64, reason string) {
-	if h.sessions == nil {
-		return
-	}
-	if err := h.sessions.DeleteForUser(req.Context(), id); err != nil {
-		slog.Warn("invalidate sessions", "err", err, "user", id, "reason", reason)
-	}
 }
 
 func (h *userHandler) fetchByID(ctx context.Context, id int64) (userDTO, error) {

@@ -42,11 +42,26 @@ type sftpAdminView struct {
 
 // sftpAdminRouter mounts the SFTP routes for a caller who holds users:manage. sftpCaller marks the
 // caller as an SFTP session, which every admin route must refuse.
-func sftpAdminRouter(sessions *auth.SessionStore, store *db.Store, sftpCaller bool) http.Handler {
+func sftpDutyActor(t *testing.T, store *db.Store, keys ...string) *auth.User {
+	t.Helper()
+	name := fmt.Sprintf("sftp-manager-%d", sftpSeq.Add(1))
+	seedRole(t, store, name, keys...)
+	id := seedUser(t, store, name, name, "")
+	if err := store.SetClusterRoleBinding(t.Context(), nil, id, scope.DefaultCluster, name); err != nil {
+		t.Fatal(err)
+	}
+	perms, err := auth.NewSessionStore(store).LoadPerms(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &auth.User{ID: id, Username: name, Role: name, Perms: perms}
+}
+
+func sftpAdminRouter(actor *auth.User, sessions *auth.SessionStore, store *db.Store, sftpCaller bool) http.Handler {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			ctx := auth.WithUser(req.Context(), &auth.User{ID: 1, Username: "admin", Role: "admin"})
+			ctx := auth.WithUser(req.Context(), actor)
 			if sftpCaller {
 				ctx = auth.WithSFTPCaller(ctx, auth.SFTPCaller{Cluster: scope.DefaultCluster, SessionID: 9})
 			}
@@ -81,7 +96,7 @@ func sftpAdminLive(t *testing.T, env sftpLoginEnv, uid int64, credential string)
 func TestSFTPAdmin_GetListsKeysAndPasswordWithoutSecrets(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	name, uid := env.seedUser(t, "x")
-	h := sftpAdminRouter(env.sessions, env.store, false)
+	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 
 	// A user with nothing registered has empty lists and no password.
 	rr := sftpSelfDo(t, h, http.MethodGet, fmt.Sprintf("/%d/sftp", uid), "")
@@ -136,7 +151,7 @@ func TestSFTPAdmin_GetListsKeysAndPasswordWithoutSecrets(t *testing.T) {
 
 func TestSFTPAdmin_UnknownUserIsNotFound(t *testing.T) {
 	env := newSFTPLoginEnv(t)
-	h := sftpAdminRouter(env.sessions, env.store, false)
+	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 	base := fmt.Sprintf("/%d", sftpAdminMissingUser)
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodGet, base + "/sftp"},
@@ -154,7 +169,7 @@ func TestSFTPAdmin_KeyAndPasswordLookupsAreScopedToTheUser(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	_, aliceID := env.seedUser(t, "x")
 	_, bobID := env.seedUser(t, "x")
-	h := sftpAdminRouter(env.sessions, env.store, false)
+	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 
 	bobKey, err := env.sessions.AddSFTPKey(t.Context(), bobID, "bob-laptop", sftpTestEd25519Line(t))
 	if err != nil {
@@ -185,7 +200,7 @@ func TestSFTPAdmin_KeyAndPasswordLookupsAreScopedToTheUser(t *testing.T) {
 func TestSFTPAdmin_RevokeKeyRevokesItsSessionsOnly(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	_, uid := env.seedUser(t, "x")
-	h := sftpAdminRouter(env.sessions, env.store, false)
+	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 
 	key, err := env.sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
 	if err != nil {
@@ -217,7 +232,7 @@ func TestSFTPAdmin_RevokeKeyRevokesItsSessionsOnly(t *testing.T) {
 func TestSFTPAdmin_RevokePasswordRevokesItsSessionsOnly(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	_, uid := env.seedUser(t, "x")
-	h := sftpAdminRouter(env.sessions, env.store, false)
+	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 
 	key, err := env.sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
 	if err != nil {
@@ -263,7 +278,7 @@ func TestSFTPAdmin_SFTPSessionCallerRefused(t *testing.T) {
 	if _, err := env.sessions.GenerateAndStoreSFTPPassword(t.Context(), uid, 24); err != nil {
 		t.Fatalf("password: %v", err)
 	}
-	h := sftpAdminRouter(env.sessions, env.store, true)
+	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, true)
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodGet, fmt.Sprintf("/%d/sftp", uid)},
 		{http.MethodDelete, fmt.Sprintf("/%d/sftp/keys/%d", uid, key.ID)},
@@ -286,7 +301,7 @@ func TestSFTPAdmin_StoreFailuresAreServerErrors(t *testing.T) {
 	if err := deadStore.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}
-	h := sftpAdminRouter(sessions, deadStore, false)
+	h := sftpAdminRouter(&auth.User{ID: 1, Perms: map[string]map[string]map[string]struct{}{"local": {"*": {"users:manage": {}}}}}, sessions, deadStore, false)
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodGet, "/3/sftp"},
 		{http.MethodDelete, "/3/sftp/keys/5"},

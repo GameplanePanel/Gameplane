@@ -40,6 +40,9 @@ var migrations embed.FS
 type Store struct {
 	DB     *sql.DB
 	Driver string
+	// HelmOIDCIssuer is the verified install-time issuer, when enabled.
+	// Set once during startup before concurrent user-management transactions.
+	HelmOIDCIssuer string
 	// AllowNewerSchema lets Migrate proceed when schema_migrations records a
 	// version this binary does not ship (see ErrNewerSchema). Set only from
 	// the --allow-newer-schema flag, for emergency rollbacks.
@@ -171,6 +174,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err := applyMigration(ctx, tx, f.name, string(content)); err != nil {
 			return fmt.Errorf("migration %s: %w", f.name, err)
 		}
+		if f.name == "029_server_access.sql" {
+			if err := initializeServerAccess(ctx, tx, fresh); err != nil {
+				return fmt.Errorf("initialize server access: %w", err)
+			}
+		}
 	}
 	// Refuse to run on a schema this binary does not understand (a rollback
 	// across a schema change). Returning the error rolls back the transaction,
@@ -273,6 +281,11 @@ func migrationApplied(ctx context.Context, q Reader, name string) (bool, error) 
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// HasMigration reads a migration marker in the same snapshot as inspection.
+func HasMigration(ctx context.Context, q Reader, name string) (bool, error) {
+	return migrationApplied(ctx, q, name)
 }
 
 // checkNoNewerSchema returns an error wrapping ErrNewerSchema, naming each

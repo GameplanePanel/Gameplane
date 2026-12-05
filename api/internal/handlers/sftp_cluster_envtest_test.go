@@ -86,7 +86,7 @@ func sftpClusterEnvtestDo(t *testing.T, h http.Handler, method, path, body strin
 	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/problem+json")
-	ctx := auth.WithUser(req.Context(), &auth.User{ID: 1, Username: "admin", Role: "admin"})
+	ctx := auth.WithUser(req.Context(), &auth.User{ID: 1, Perms: map[string]map[string]map[string]struct{}{"local": {"*": {"cluster:manage": {}}}}})
 	if sftpCaller {
 		ctx = auth.WithSFTPCaller(ctx, auth.SFTPCaller{Cluster: scope.DefaultCluster, SessionID: 9})
 	}

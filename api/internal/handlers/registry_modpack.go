@@ -16,10 +16,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Spec 035: GameServer.spec.modpack is the only place the API records a pack;
@@ -115,7 +117,10 @@ func (h *registryHandler) getModpack(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	gs := h.adoptLegacy(req.Context(), target)
+	gs := target.server
+	if _, scoped := access.ServerFrom(req.Context()); !scoped {
+		gs = h.adoptLegacy(req.Context(), target)
+	}
 	writeJSON(w, h.modpackViewFor(req, target, gs, true))
 }
 
@@ -136,6 +141,9 @@ func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, g
 		view.Active = activeFrom(applied, true)
 	}
 	view.Phase = modpackPhase(gs)
+	if b, scoped := access.ServerFrom(req.Context()); scoped && (!b.Snapshot.FullBaselineRead() || !b.Snapshot.HasFleet("backups:read")) {
+		return view
+	}
 	view.Message, _, _ = unstructured.NestedString(st, "message")
 	view.BackupName, _, _ = unstructured.NestedString(st, "backupName")
 	view.KeyShared, _, _ = unstructured.NestedBool(st, "keyShared")
@@ -334,6 +342,12 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		}
 		backupFirst = v
 	}
+	_, scoped := access.ServerFrom(req.Context())
+	destination, admitted := h.admitPack(req, target, "content.packRemove", backupFirst, sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}/modpack"})
+	if !admitted {
+		http.Error(w, "modpack removal forbidden", http.StatusForbidden)
+		return
+	}
 	gs := target.server
 	spec, hasSpec, _ := unstructured.NestedMap(gs.Object, "spec", "modpack")
 	applied, hasApplied, _ := unstructured.NestedMap(gs.Object, "status", "modpack", "applied")
@@ -341,7 +355,7 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		httperr.WriteMessage(w, req, messages.New("server.modpack.not_found", nil))
 		return
 	}
-	if backupFirst && h.backupDestinationName(req, target) == "" {
+	if !scoped && backupFirst && h.backupDestinationName(req, target) == "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.backup_unavailable", nil))
 		return
 	}
@@ -367,6 +381,9 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		return
 	}
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
+		if scoped {
+			destination.stamp(current)
+		}
 		unstructured.RemoveNestedField(current.Object, "spec", "modpack")
 		ann := current.GetAnnotations()
 		if ann == nil {

@@ -1,0 +1,337 @@
+package rbac
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+)
+
+// MiddlewareWithServerAccess uses the live UID policy for server dispatch.
+// Handlers for projected collections authorize each returned UID.
+func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors ...*audit.Auditor) func(http.Handler) http.Handler {
+	var auditor *audit.Auditor
+	if len(auditors) > 0 {
+		auditor = auditors[0]
+	} else if rt != nil && rt.Store != nil {
+		auditor = audit.New(rt.Store)
+	}
+	return func(next http.Handler) http.Handler {
+		fleet := MiddlewareWithFiles(rt.Registry, files)(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := access.WithRuntime(r.Context(), rt)
+			r = r.WithContext(ctx)
+			u := auth.UserFromContext(ctx)
+			if u == nil {
+				httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
+				return
+			}
+			if matched, allowed := settingsRoute(u, r); matched {
+				if !allowed {
+					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			if cluster, read, required := sftpManagementRoute(r.Method, r.URL.Path); cluster != "" {
+				dispatchSFTPManagement(w, r, next, rt, u, cluster, read, required)
+				return
+			}
+			if key, registration := registrationRoute(r.Method, r.URL.Path); key != "" {
+				dispatchRegistration(w, r, next, rt, u, key, registration)
+				return
+			}
+			if matched, allowed := InfrastructureRoute(u, r); matched {
+				if !allowed {
+					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					return
+				}
+				attributeInfrastructure(r, rt)
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Method == "GET" && (r.URL.Path == "/servers" || r.URL.Path == "/servers/" || r.URL.Path == "/events") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if recoveryRoute(r.Method, r.URL.Path) {
+				if r.URL.Path == "/restores:upload" || strings.HasSuffix(r.URL.Path, ":download") {
+					binding, err := archiveBinding(r, rt, u.ID)
+					if err != nil {
+						if errors.Is(err, errArchiveForbidden) {
+							http.Error(w, "forbidden", http.StatusForbidden)
+						} else {
+							http.NotFound(w, r)
+						}
+						return
+					}
+					r = r.WithContext(access.WithBinding(ctx, binding))
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			name, _, _, named := parseServerPath(r.URL.Path)
+			if !named {
+				fleet.ServeHTTP(w, r)
+				return
+			}
+			ns, err := scope.Resolve(r)
+			if err != nil {
+				httperr.Write(w, r, err)
+				return
+			}
+			cl := scope.RequestedCluster(r)
+			duty, capture := captureDuty(r, u, name, cl, ns)
+			recordDenial := func(reason string, status int) bool {
+				return !capture || recordCaptureDenial(w, r, auditor, name, reason, status)
+			}
+			server, err := rt.Resolve(ctx, cl, ns, name)
+			if err != nil {
+				if recordDenial("server_not_found", http.StatusNotFound) {
+					writeHidden(w, r, name)
+				}
+				return
+			}
+			load := func(ctx context.Context, s access.Server, id int64) (access.Snapshot, error) {
+				return access.Load(ctx, rt.Store, id, s.Target)
+			}
+			snap, err := load(ctx, server, u.ID)
+			if err != nil {
+				httperr.WriteMessage(w, r, messages.New("server.generic.503", nil))
+				return
+			}
+			view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
+			gates := server.Gates(ctx)
+			captureView := capture && (InfrastructureAllowed(u, cl, ns, "captures:server:read", "captures:manage") || InfrastructureAllowed(u, cl, ns, "captures:node:read", "captures:manage"))
+			visible := func(s access.Snapshot, g access.Gates) bool {
+				if captureView {
+					return s.CaptureView(g)
+				}
+				return s.Decide(view, g).Status == access.Permitted
+			}
+			if !visible(snap, gates) {
+				if recordDenial("server_unavailable", http.StatusNotFound) {
+					writeHidden(w, r, name)
+				}
+				return
+			}
+			if expected := r.Header.Values("X-Gameplane-Server-UID"); len(expected) != 0 && (len(expected) != 1 || expected[0] != server.Target.UID) {
+				http.Error(w, "server identity changed", http.StatusConflict)
+				return
+			}
+			ops, dispatch := serverRoute(r, name)
+			permitted := func(s access.Snapshot, srv access.Server, check context.Context) bool {
+				g := srv.Gates(check)
+				if !visible(s, g) {
+					return false
+				}
+				switch dispatch {
+				case "owner", "retired":
+					if !s.OwnerAuthority(g) {
+						return false
+					}
+				case "full-write":
+					if !s.HasFleet("servers:write") {
+						return false
+					}
+				case "deny":
+					return false
+				}
+				for _, op := range ops {
+					if s.Decide(op, g).Status != access.Permitted {
+						return false
+					}
+				}
+				return true
+			}
+			if !permitted(snap, server, ctx) {
+				if recordDenial("forbidden", http.StatusForbidden) {
+					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+				}
+				return
+			}
+			if dispatch == "retired" {
+				w.Header().Set("Link", "</servers/"+name+"/access/members>; rel=\"successor-version\"")
+				http.Error(w, "Collaborator assignments have been retired. Use this server's access members endpoint.", http.StatusGone)
+				return
+			}
+			binding := access.Binding{Server: server, Snapshot: snap, Revalidate: func(check context.Context, id int64) bool {
+				live, err := rt.Resolve(check, cl, ns, name)
+				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
+					return false
+				}
+				current, err := load(check, live, id)
+				return err == nil && permitted(current, live, check)
+			}}
+			ctx = access.WithBinding(ctx, binding)
+			r = r.WithContext(ctx)
+			if capture {
+				if !duty.Server && !duty.Node {
+					if recordDenial("forbidden", http.StatusForbidden) {
+						httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					}
+					return
+				}
+				if r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file" {
+					pinned, ok := bindCaptureDownload(ctx, binding, rt, duty, r.URL.Query().Get("id"))
+					if !ok {
+						if recordDenial("not_found", http.StatusNotFound) {
+							writeHidden(w, r, name)
+						}
+						return
+					}
+					ctx = access.WithBinding(ctx, pinned)
+				}
+				audit.Attribute(ctx, scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: server.Target.RegistrationUID, NamespaceUID: server.Target.NamespaceUID}, "capture"+strings.TrimPrefix(r.URL.Path, "/servers/"+name+":capture"), name)
+				next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, captureKey{}, duty)))
+				return
+			}
+			// These actions address only the resolved server. Indirect actions,
+			// generic writes and membership changes may have other subjects.
+			if len(ops) == 1 {
+				switch ops[0].Action {
+				case "power.start", "power.stop", "power.restart", "power.wake", "logs.download":
+					audit.AttributeServer(ctx, scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: server.Target.RegistrationUID, NamespaceUID: server.Target.NamespaceUID}, ops[0].Action, name, server.Target.UID)
+				}
+			}
+			if dispatch == "fleet" {
+				fleet.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// Body-dependent child mutations are checked after decoding. Limit this
+// path to the exact resource handlers that perform UID authorization.
+func recoveryRoute(method, path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	if path == "/restores:upload" {
+		return method == "POST"
+	}
+	kind, name, detail := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if access.RecoveryKind(kind) != kind || kind == "" {
+		return false
+	}
+	if !detail {
+		return method == "GET" || method == "POST"
+	}
+	if name == "" || strings.Contains(name, "/") {
+		return false
+	}
+	if strings.Contains(name, ":") {
+		return kind == "backups" && method == "GET" && strings.HasSuffix(name, ":download") || kind == "restores" && method == "POST" && strings.HasSuffix(name, ":confirm")
+	}
+	return method == "GET" || method == "PUT" || method == "DELETE"
+}
+
+func writeHidden(w http.ResponseWriter, r *http.Request, name string) {
+	httperr.Write(w, r, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
+}
+
+// serverRoute returns checks that can be made before reading the request
+// body. Typed handlers check every selected field/action before dispatch.
+func serverRoute(r *http.Request, name string) ([]access.Request, string) {
+	path := r.URL.Path
+	ws := strings.HasPrefix(path, "/ws/")
+	path = strings.TrimPrefix(path, "/ws")
+	tail := strings.TrimPrefix(path, "/servers/"+name)
+	method := r.Method
+	if tail == "" {
+		switch method {
+		case "GET", "HEAD":
+			return nil, "dispatch"
+		case "DELETE":
+			return nil, "owner"
+		case "PUT":
+			return nil, "full-write"
+		}
+	}
+	if method == "POST" && (tail == ":wipe-data" || tail == ":transfer") {
+		return nil, "owner"
+	}
+	if method == "PUT" && tail == ":collaborators" {
+		return nil, "retired"
+	}
+	if method == "POST" && (tail == ":start" || tail == ":stop" || tail == ":restart" || tail == ":wake") {
+		return []access.Request{{Action: "power." + tail[1:], Operation: sa.Operation{Transport: "HTTP", Name: "POST /servers/{name}" + tail}}}, "dispatch"
+	}
+	if tail == "/access/members" || strings.HasPrefix(tail, "/access/members/") {
+		return []access.Request{{Action: "members.view", Operation: access.Projection("members.view")}}, "typed"
+	}
+	if (method == "GET" && tail == "/template") || tail == "/access" || strings.HasPrefix(tail, "/access/") || strings.HasPrefix(tail, "/settings/") {
+		return nil, "typed"
+	}
+	op := sa.Operation{Transport: "HTTP", Name: method + " /servers/{name}" + tail}
+	if ws {
+		op = sa.Operation{Transport: "WebSocket", Name: "/ws/servers/{name}" + tail}
+	}
+	switch {
+	case ws && (tail == "/console" || tail == "/console-pty"):
+		return []access.Request{{Action: "console.send", Operation: op}}, "dispatch"
+	case ws && (tail == "/logs" || tail == "/logs/pod"):
+		return []access.Request{{Action: "logs.live", Operation: op}}, "dispatch"
+	case method == "GET" && tail == "/logs/download":
+		return []access.Request{{Action: "logs.download", Operation: op}}, "dispatch"
+	case method == "GET" && (tail == "/logs/history" || tail == "/logs/pod/history" || tail == "/logs/pod/tail"):
+		return []access.Request{{Action: "logs.history", Operation: op}}, "dispatch"
+	case (method == "GET" && (tail == "/players" || tail == "/players/" || tail == "/players/banned" || tail == "/players/operators" || tail == "/players/whitelist" || tail == "/status")) ||
+		(method == "POST" && (tail == "/actions/run" || tail == "/players/kick" || tail == "/players/ban" || tail == "/players/unban" || tail == "/players/whitelist/add" || tail == "/players/whitelist/remove")):
+		return nil, "typed"
+	case tail == ":tunnel-credentials":
+		if method == "GET" {
+			return []access.Request{{Action: "settings.networking.view", Selector: sa.Selector{Field: "tunnel.credentials"}, Operation: op}}, "dispatch"
+		}
+		if method == "PUT" {
+			return []access.Request{{Action: "tunnelCredentials.replace", Operation: op}}, "dispatch"
+		}
+		if method == "DELETE" {
+			return []access.Request{{Action: "tunnelCredentials.remove", Operation: op}}, "dispatch"
+		}
+	case method == "GET" && (tail == "/mods" || tail == "/mods/ids" || tail == "/modpack"):
+		return []access.Request{{Action: "content.view", Operation: op}}, "dispatch"
+	case method == "GET" && tail == "/mods/updates":
+		return []access.Request{{Action: "content.view", Operation: access.Projection("content.view")}, {Action: "content.browse", Operation: op}}, "dispatch"
+	case method == "GET" && (tail == "/mods/registry/providers" || tail == "/mods/registry/search"):
+		return []access.Request{{Action: "content.browse", Operation: op}}, "dispatch"
+	case method == "GET" && strings.HasPrefix(tail, "/mods/registry/projects/"):
+		pieces := strings.Split(strings.TrimPrefix(tail, "/mods/registry/projects/"), "/")
+		if len(pieces) == 2 && pieces[0] != "" && (pieces[1] == "versions" || pieces[1] == "modpack") {
+			op.Name = "GET /servers/{name}/mods/registry/projects/{project}/" + pieces[1]
+			return []access.Request{{Action: "content.browse", Operation: op}}, "dispatch"
+		}
+	case method == "POST" && tail == "/mods/upload":
+		return []access.Request{{Action: "content.upload", Operation: op}}, "dispatch"
+	case method == "DELETE" && tail == "/mods":
+		return []access.Request{{Action: "content.remove", Operation: op}}, "dispatch"
+	case method == "POST" && (tail == "/mods/install" || tail == "/modpack") || method == "DELETE" && tail == "/modpack" || method == "PUT" && tail == "/mods/ids":
+		return nil, "typed"
+	case method == "GET" && tail == "/activity":
+		return []access.Request{{Action: "activity.view", Operation: op}}, "dispatch"
+	case method == "GET" && tail == "/pods":
+		return []access.Request{{Action: "server.view", Operation: op}}, "dispatch"
+	case method == "GET" && tail == "/events":
+		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
+	case method == http.MethodPost && tail == ":clone":
+		return nil, "typed"
+	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/"):
+		return nil, "fleet"
+	case strings.HasPrefix(tail, "/files/"):
+		return nil, "fleet"
+	case method == "GET" && tail == "/capabilities":
+		return nil, "typed"
+	}
+	return nil, "deny"
+}

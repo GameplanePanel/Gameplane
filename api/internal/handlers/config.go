@@ -20,6 +20,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 	"github.com/GameplanePanel/gameplane/netguard"
@@ -79,6 +80,7 @@ type configHandler struct {
 }
 
 func (h *configHandler) getAll(w http.ResponseWriter, req *http.Request) {
+	u := auth.UserFromContext(req.Context())
 	rows, err := h.db.DB.QueryContext(req.Context(),
 		`SELECT key, value FROM config`)
 	if err != nil {
@@ -97,16 +99,25 @@ func (h *configHandler) getAll(w http.ResponseWriter, req *http.Request) {
 		// Skip rows for sections we no longer recognize; the table
 		// allows arbitrary keys at the schema level but the API
 		// surface only ever exposes the validated set.
-		if _, ok := h.validators[key]; !ok {
+		if _, ok := h.validators[key]; !ok || !rbac.SectionAllowed(u, key, "read") {
 			continue
 		}
-		out[key] = json.RawMessage(value)
+		projected, err := sectionProjection(u, key, json.RawMessage(value))
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		out[key] = projected
+	}
+	if err := rows.Err(); err != nil {
+		httperr.Write(w, req, err)
+		return
 	}
 
 	// Add installTimeSettings: a read-only snapshot of install-time configuration.
 	// Present if gameDataStorageClass is set or helmPolicy is configured.
 	installSettings := h.buildInstallTimeSettings()
-	if installSettings != nil {
+	if installSettings != nil && u.Can("config:read", false, "", "") {
 		out["installTimeSettings"] = installSettings
 	}
 
@@ -120,6 +131,11 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.config.unknown_section", nil))
 		return
 	}
+	u := auth.UserFromContext(req.Context())
+	if !rbac.SectionAllowed(u, section, "manage") {
+		accountDenied(w, req)
+		return
+	}
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		httperr.WriteMessage(w, req, messages.New("server.config.read_body", nil))
@@ -127,6 +143,33 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 	if len(body) == 0 {
 		httperr.WriteMessage(w, req, messages.New("server.empty_body", nil))
+		return
+	}
+	if section == "notifications" || section == "modRegistries" {
+		canon, err := h.saveCredentialSection(req.Context(), u, section, body)
+		var m *httperr.Message
+		var invalid invalidSection
+		switch {
+		case errors.Is(err, errSectionCredential):
+			accountDenied(w, req)
+		case errors.As(err, &m):
+			httperr.WriteMessage(w, req, m)
+		case errors.As(err, &invalid):
+			httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
+		case err != nil:
+			httperr.Write(w, req, err)
+		default:
+			value, err := sectionProjection(u, section, canon)
+			if err != nil {
+				httperr.Write(w, req, err)
+				return
+			}
+			writeJSON(w, map[string]any{"section": section, "value": value})
+		}
+		return
+	}
+	if err := checkSectionShape(section, body); err != nil {
+		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 		return
 	}
 	canon, err := validate(body)
@@ -148,6 +191,10 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	if section == "auth" {
 		auditEvents = h.detectAuthAuditEvents(req.Context(), canon)
 		if err := h.saveAuth(req.Context(), canon); err != nil {
+			if errors.Is(err, db.ErrLastPrimaryAdmin) {
+				httperr.WriteCode(w, req, http.StatusConflict, err)
+				return
+			}
 			var m *httperr.Message
 			if errors.As(err, &m) {
 				httperr.WriteMessage(w, req, m)
@@ -222,8 +269,14 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 	}
 
 	// Fetch the current auth config row.
+	tx, err := h.db.BeginUserManagement(req.Context())
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
 	var authJSON string
-	err := h.db.DB.QueryRowContext(req.Context(),
+	err = tx.QueryRowContext(req.Context(),
 		`SELECT value FROM config WHERE key = 'auth'`).Scan(&authJSON)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httperr.Write(w, req, err)
@@ -283,7 +336,7 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 	}
 
 	// Persist the updated config (even if unchanged, for idempotency).
-	if _, err := h.db.DB.ExecContext(req.Context(),
+	if _, err := tx.ExecContext(req.Context(),
 		`INSERT INTO config(key, value, updated_at)
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET
@@ -296,6 +349,10 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 	}
 
 	// Emit audit event only if there was an actual change.
+	if err := tx.Commit(); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	if hadOverride {
 		reason := fmt.Sprintf("oidc role mapping override reset: role=%s", roleParam)
 		// The configuration is committed. WriteSync reports any missing audit row.
@@ -435,6 +492,10 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) err
 	if err := h.checkAuthRoles(ctx, tx, canon); err != nil {
 		return err
 	}
+	before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO config(key, value, updated_at)
 		 VALUES (?, ?, ?)
@@ -444,6 +505,9 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) err
 		"auth", string(canon), db.NowTimestamp(),
 	); err != nil {
 		return fmt.Errorf("write auth config: %w", err)
+	}
+	if err := h.db.PreservePrimaryAdmin(ctx, tx, before); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit auth config: %w", err)
@@ -492,7 +556,7 @@ func (h *configHandler) checkAuthRoles(ctx context.Context, q db.Reader, canon j
 			continue
 		}
 		checked[name] = true
-		ok, err := (db.Roles{Reader: q}).RoleExists(ctx, name)
+		ok, err := (db.Roles{Reader: q}).PanelRoleExists(ctx, name)
 		if err != nil {
 			return fmt.Errorf("check role %q: %w", name, err)
 		}

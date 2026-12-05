@@ -9,6 +9,21 @@ import { makeClusterInfo, makeUser } from "@/test/factories";
 import { NodeEnrollment } from "./NodeEnrollment";
 
 describe("NodeEnrollment", () => {
+  it("enrolls on a selected registration without requesting cluster health", async () => {
+    const info = vi.fn(() => HttpResponse.json(makeClusterInfo()));
+    const join = vi.fn(() => HttpResponse.json({ command: "selected-join" }));
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer" }))),
+      http.get("/clusters", () => HttpResponse.json({ items: [{ name: "local", registrationActions: ["cluster:joinNode"], canViewHealth: false }] })),
+      http.get("/cluster/info", info),
+      http.post("/cluster/nodes:join", join),
+    );
+    renderWithQuery(<NodeEnrollment clusterId="local" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add node" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Add node" }));
+    expect(await screen.findByText("selected-join")).toBeInTheDocument();
+    expect(info).not.toHaveBeenCalled();
+  });
   it("requires explicit cluster selection before creating a join command from All clusters", async () => {
     const join = vi.fn(() => HttpResponse.json({ command: "local-command", expiresAt: "later" }));
     server.use(http.post("/cluster/nodes:join", join));

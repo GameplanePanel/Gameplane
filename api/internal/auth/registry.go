@@ -202,7 +202,8 @@ type Registry struct {
 
 	// auditWriteSync is attached to every provider build creates, so their
 	// OIDC role assignments are audited (FR-014). Guarded by mu.
-	auditWriteSync func(ctx context.Context, method, path, target, reason string, status int) error
+	auditWriteSync     func(ctx context.Context, method, path, target, reason string, status int) error
+	commitRoleDecision RoleDecisionCommitter
 
 	now func() time.Time // test seam
 }
@@ -244,6 +245,15 @@ func (r *Registry) AttachAuditWriteSyncFunc(fn func(ctx context.Context, method,
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.auditWriteSync = fn
+	r.built = map[string]builtEntry{}
+}
+
+// AttachRoleDecisionCommitter applies the atomic role/audit writer to every
+// dashboard provider, including providers resolved before the configuration.
+func (r *Registry) AttachRoleDecisionCommitter(fn RoleDecisionCommitter) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.commitRoleDecision = fn
 	r.built = map[string]builtEntry{}
 }
 
@@ -476,9 +486,10 @@ func (r *Registry) build(ctx context.Context, p Provider, input providerInputs) 
 	}
 	o.AttachStore(r.store)
 	r.mu.Lock()
-	auditFn := r.auditWriteSync
+	auditFn, commitDecision := r.auditWriteSync, r.commitRoleDecision
 	r.mu.Unlock()
 	o.AttachAuditWriteSyncFunc(auditFn)
+	o.AttachRoleDecisionCommitter(commitDecision)
 	// The provider's own name labels its audit events; validateAuth keeps
 	// dashboard providers from using the reserved Helm name.
 	o.SetProviderName(p.Name)

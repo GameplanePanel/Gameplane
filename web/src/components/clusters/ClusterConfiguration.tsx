@@ -40,11 +40,13 @@ function ConfigurationTarget({ cluster, destinationNamespace }: ConfigurationPro
   const [removeOpen, setRemoveOpen] = useState(false);
   const isLocal = cluster.name === "local" && installation.data?.localCluster === true;
   const canManage = can(identity.data, "cluster:manage");
+  const canDownload = cluster.registrationActions?.includes("cluster:issueKubeconfig") ?? canManage;
+  const canRemove = cluster.registrationActions?.includes("cluster:remove") ?? canManage;
   const canReadConfig = isLocal && can(identity.data, "config:read");
-  const info = useQuery({ queryKey: ["cluster-info", cluster.name], queryFn: ({ signal }) => Cluster.info(cluster.name, signal), enabled: isLocal && cluster.canViewInventory === true });
+  const info = useQuery({ queryKey: ["cluster-info", cluster.name], queryFn: ({ signal }) => Cluster.info(cluster.name, signal), enabled: isLocal && (cluster.canViewHealth ?? cluster.canViewInventory) === true });
   const config = useQuery({ queryKey: ["config"], queryFn: ({ signal }) => api<AllConfig>("/admin/config", { signal }), enabled: canReadConfig });
   // Older APIs omit clusterOps. Preserve server-side 501 as the backstop.
-  const opsDisabled = !isLocal || !canManage || info.isLoading || info.data?.clusterOps === false;
+  const opsDisabled = !isLocal || !canDownload || info.isLoading || info.data?.clusterOps === false;
   const download = useMutation({
     mutationFn: () => Cluster.kubeconfig(cluster.name),
     onSuccess: (blob) => {
@@ -77,6 +79,11 @@ function ConfigurationTarget({ cluster, destinationNamespace }: ConfigurationPro
   if (installation.isError && (!installation.data || (installation.error instanceof APIError && installation.error.status === 401))) return installationFailure;
   if (identity.isError && (!identity.data || (identity.error instanceof APIError && identity.error.status === 401))) return <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />;
 
+  const rootPolicy=can(identity.data,"security:rootOverrides:read","*",cluster.name);
+  const seesDestinations=can(identity.data,"destinations:read",destinationNamespace,cluster.name);
+  if (rootPolicy && !canDownload && !canRemove && !can(identity.data,"config:read") && !seesDestinations) {
+    return <SecuritySettingsPanel clusterId={cluster.name}/>;
+  }
   const errorText = download.error instanceof APIError && download.error.status === 501
     ? intl.formatMessage({ id: "web.routes.cluster.op_not_enabled", defaultMessage: "Cluster operations aren't enabled on this install (set clusterOps.enabled).", description: "Cluster: error shown when the operator has cluster operations turned off (HTTP 501)" })
     : download.error instanceof APIError && download.error.status === 403
@@ -88,7 +95,7 @@ function ConfigurationTarget({ cluster, destinationNamespace }: ConfigurationPro
     <ClusterSection title={intl.formatMessage({ id: "web.cluster_configuration.access", defaultMessage: "Access", description: "Cluster configuration access section" })} subtitle={intl.formatMessage({ id: "web.cluster_configuration.access_description", defaultMessage: "Download credentials for Kubernetes access when this cluster supports it.", description: "Cluster access section description" })}>
       <Button variant="outline" isDisabled={opsDisabled || download.isPending} onPress={() => download.mutate()}><Download className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.cluster.download_kubeconfig", defaultMessage: "Download kubeconfig", description: "Cluster: button that downloads the cluster's kubeconfig file; keep it short; kubeconfig is a technical term, usually left untranslated" })}</Button>
       {!isLocal ? <p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_configuration.remote_access", defaultMessage: "Kubeconfig downloads and install-time storage settings are managed at this remote cluster.", description: "Cluster configuration: unsupported remote access and storage guidance" })}</p>
-        : !canManage ? <p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_configuration.access_permission", defaultMessage: "Cluster management permission is required to download a kubeconfig.", description: "Cluster access permission hint" })}</p>
+        : !canDownload ? <p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_configuration.access_permission", defaultMessage: "You don't have permission to download this kubeconfig.", description: "Cluster access permission hint" })}</p>
           : info.data?.clusterOps === false && <p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_configuration.enable_ops", defaultMessage: "Enable {setting} in the Helm values to download kubeconfigs.", description: "Disabled local kubeconfig capability hint" }, { setting: <code>{CLUSTER_OPS_KEY}</code> })}</p>}
       {download.error && <p role="alert" className="text-sm text-danger">{errorText}</p>}
     </ClusterSection>
@@ -96,13 +103,13 @@ function ConfigurationTarget({ cluster, destinationNamespace }: ConfigurationPro
     {canReadConfig && config.isError && <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.storage_error", defaultMessage: "Couldn't load storage settings.", description: "Cluster storage read failure" })} onRetry={() => void config.refetch()} />}
     {canReadConfig && config.data?.installTimeSettings && <StorageSection settings={config.data.installTimeSettings} />}
     <BackupDestinationsPanel clusterId={cluster.name} namespace={destinationNamespace} />
-    <SecuritySettingsPanel clusterId={cluster.name} />
-    {cluster.name !== "local" && canManage && <ClusterSection className="border border-danger/30" title={intl.formatMessage({ id: "web.cluster_configuration.remove_registration", defaultMessage: "Remove registration", description: "Cluster removal section title" })} subtitle={intl.formatMessage({ id: "web.routes.clusters.removes_this_panel_s_connection_to_the", defaultMessage: "Removes this panel's connection to the cluster. Running workloads remain on the cluster.", description: "Clusters: text in the remove-cluster confirmation dialog saying the panel's connection is removed while running workloads stay on the cluster" })}>
+    {(can(identity.data,"config:read") || can(identity.data,"security:rootOverrides:read","*",cluster.name)) && <SecuritySettingsPanel clusterId={cluster.name} />}
+    {cluster.name !== "local" && canRemove && <ClusterSection className="border border-danger/30" title={intl.formatMessage({ id: "web.cluster_configuration.remove_registration", defaultMessage: "Remove registration", description: "Cluster removal section title" })} subtitle={intl.formatMessage({ id: "web.routes.clusters.removes_this_panel_s_connection_to_the", defaultMessage: "Removes this panel's connection to the cluster. Running workloads remain on the cluster.", description: "Clusters: text in the remove-cluster confirmation dialog saying the panel's connection is removed while running workloads stay on the cluster" })}>
       <Button variant="danger" onPress={() => { remove.reset(); setRemoveOpen(true); }} aria-label={intl.formatMessage({ id: "web.routes.clusters.remove_cluster_named", defaultMessage: "Remove cluster {name}", description: "Clusters: accessible label of the Remove button; {name} is the cluster display name" }, { name: cluster.displayName || cluster.name })}>{intl.formatMessage({ id: "web.cluster_configuration.remove_registration", defaultMessage: "Remove registration", description: "Cluster removal section title" })}</Button>
     </ClusterSection>}
     <ConfirmDialog open={removeOpen} onOpenChange={(open) => { if (!open && !remove.isPending) { setRemoveOpen(false); remove.reset(); } }} title={intl.formatMessage({ id: "web.routes.clusters.remove_title", defaultMessage: "Remove {name}?", description: "Clusters: title of the remove-cluster confirmation; {name} is the cluster name" }, { name: cluster.displayName || cluster.name })}
       description={<div className="space-y-3"><p>{intl.formatMessage({ id: "web.routes.clusters.removes_this_panel_s_connection_to_the", defaultMessage: "Removes this panel's connection to the cluster. Running workloads remain on the cluster.", description: "Clusters: text in the remove-cluster confirmation dialog saying the panel's connection is removed while running workloads stay on the cluster" })}</p>{remove.error && <p role="alert" className="text-danger">{intl.formatMessage({ id: "web.routes.clusters.couldn_t_remove_the_cluster", defaultMessage: "Couldn't remove the cluster registration. Try again.", description: "Clusters: error message in the remove-cluster dialog shown when removing the registration fails; the user can try again" })}</p>}</div>}
-      confirmLabel={intl.formatMessage({ id: "web.routes.clusters.remove_cluster", defaultMessage: "Remove cluster", description: "Clusters: confirm button in the remove-cluster dialog, shown in a destructive style; keep it short" })} destructive busy={remove.isPending} onConfirm={() => cluster.name !== "local" && canManage && remove.mutate()} />
+      confirmLabel={intl.formatMessage({ id: "web.routes.clusters.remove_cluster", defaultMessage: "Remove cluster", description: "Clusters: confirm button in the remove-cluster dialog, shown in a destructive style; keep it short" })} destructive busy={remove.isPending} onConfirm={() => cluster.name !== "local" && canRemove && remove.mutate()} />
   </div>;
 }
 

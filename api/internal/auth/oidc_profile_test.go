@@ -31,6 +31,50 @@ func TestOIDCProfile_BaseUsername(t *testing.T) {
 	}
 }
 
+func TestOIDCOptionalClaimsPreserveSignInAndRestrictPicturesToVerifiedIssuer(t *testing.T) {
+	var p oidcProfile
+	if err := json.Unmarshal([]byte(`{"sub":"s","email":"e@x","given_name":["not a name"],"picture":42}`), &p); err != nil || p.Email != "e@x" || p.GivenName != "" || p.Picture != "" {
+		t.Fatalf("optional claims changed sign-in identity: %+v %v", p, err)
+	}
+	const issuer = "https://issuer.test:443/realm"
+	const allowed = "https://issuer.test/avatar/me.png"
+	if TrustedProfilePicture(issuer, allowed) != allowed {
+		t.Fatal("same-origin HTTPS image rejected")
+	}
+	for _, candidate := range []string{"//issuer.test/avatar", "https://issuer.test.evil.test/x", "http://issuer.test/x",
+		"https://issuer.test:8443/x", "https://user@issuer.test/x", "https://issuer.test/x#fragment",
+		"https://other.test/avatar", "data:image/png;base64,abcd", "https://issuer.test\\@other.test/x"} {
+		if got := TrustedProfilePicture(issuer, candidate); got != "" {
+			t.Fatalf("accepted untrusted picture %q", got)
+		}
+	}
+	ctx := t.Context()
+	s := newAuthDB(t)
+	o := &OIDC{}
+	o.AttachStore(s)
+	p = oidcProfile{Sub: "profile", Name: "Full Display Name", GivenName: "A", FamilyName: "B", Picture: allowed}
+	u, _, err := o.resolveOrLinkUserProfile(ctx, issuer, p, "viewer", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStored := func(given, family, picture string) {
+		t.Helper()
+		var g, f, pic string
+		if err := s.DB.QueryRowContext(ctx, `SELECT given_name,family_name,picture_url FROM oidc_links WHERE user_id=?`, u.ID).Scan(&g, &f, &pic); err != nil {
+			t.Fatal(err)
+		}
+		if g != given || f != family || pic != picture {
+			t.Fatalf("unexpected stored claims %q %q %q", g, f, pic)
+		}
+	}
+	assertStored("A", "B", allowed)
+	p.GivenName, p.FamilyName, p.Picture = "", "Changed", "https://untrusted.test/avatar"
+	if _, _, err := o.resolveOrLinkUserProfile(ctx, issuer, p, "viewer", "", false); err != nil {
+		t.Fatal(err)
+	}
+	assertStored("A", "Changed", "")
+}
+
 func TestOIDCProfile_MissingProfile(t *testing.T) {
 	full := oidcProfile{Sub: "s", Email: "e@x", Name: "N", PreferredUsername: "u"}
 	if full.missingProfile() {
@@ -80,14 +124,14 @@ func newUserInfoProvider(t *testing.T, status int, body string) *oidc.Provider {
 
 func TestFillFromUserInfo_FillsOnlyEmptyClaims(t *testing.T) {
 	o := &OIDC{provider: newUserInfoProvider(t, http.StatusOK,
-		`{"sub":"sub-1","email":"info@x","name":"Info Name","preferred_username":"info-user"}`)}
-	p := oidcProfile{Sub: "sub-1", Name: "Token Name"}
+		`{"sub":"sub-1","email":"info@x","name":"Info Name","preferred_username":"info-user","given_name":"Info","family_name":"Family","picture":"https://idp.test/profile"}`)}
+	p := oidcProfile{Sub: "sub-1", Name: "Token Name", GivenName: "Token"}
 	o.fillFromUserInfo(context.Background(), &oauth2.Token{AccessToken: "at"}, &p)
 	if p.Email != "info@x" || p.PreferredUsername != "info-user" {
 		t.Fatalf("empty claims not filled: %+v", p)
 	}
-	if p.Name != "Token Name" {
-		t.Fatalf("ID token name overwritten: %q", p.Name)
+	if p.Name != "Token Name" || p.GivenName != "Token" || p.FamilyName != "Family" || p.Picture != "https://idp.test/profile" {
+		t.Fatalf("unexpected merged profile: %+v", p)
 	}
 }
 

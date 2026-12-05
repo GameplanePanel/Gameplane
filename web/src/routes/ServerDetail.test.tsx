@@ -415,6 +415,67 @@ describe("ServerDetailPage", () => {
 });
 
 describe("ServerDetailPage dynamic tabs", () => {
+  it("opens memberships from an Access deep link for a member without settings permissions", async () => {
+    const target = {name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid"};
+    searchParams = {cluster: target.cluster, ns: target.namespace, uid: target.uid, access: "members"};
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({metadata: {namespace: target.namespace, uid: target.uid}}))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target, availableActions: ["server.view", "members.view"], permissions: [],
+      })),
+      http.get("/servers/alpha/access/members/options", () => HttpResponse.json({
+        uid: target.uid, roles: [], grants: [], decisions: [], management: {view: true}, inherited: [],
+      })),
+      http.get("/servers/alpha/access/members", () => HttpResponse.json([])),
+      http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    expect(await screen.findByRole("heading", {name: "Direct memberships"})).toBeVisible();
+    expect(screen.getByRole("tab", {name: "Access"})).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", {name: "Settings"})).toBeNull();
+    expect(screen.queryByRole("button", {name: "Invite member"})).toBeNull();
+  });
+
+  it.each([
+    { path: "/saves/notes.txt", allowed: true },
+    { path: "/saves/other.txt", allowed: false },
+  ])("requires file read on the exact deep link $path without catalog or directory read", async ({ path, allowed }) => {
+    searchParams = { cluster: "remote", ns: "games", file: path };
+    const target = { name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid" };
+    const catalog = vi.fn(() => HttpResponse.json({ items: [] }));
+    const template = vi.fn(() => HttpResponse.json(makeTemplate()));
+    const previews: string[] = [];
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { namespace: target.namespace, uid: target.uid } }))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target, availableActions: ["server.view", "files.read", "players.count"], canControl:false, canWrite:false,
+        canDelete:false, canConsole:false, isOwner:false, isCollaborator:false, permissions:[],
+      })),
+      http.get("/templates", catalog),
+      http.get("/servers/alpha/template", template),
+      http.post("/servers/alpha/access/preview", async ({ request }) => {
+        const { expectedUid, requests } = await request.json() as { expectedUid: string; requests: {action:string; selector:{path:string}}[] };
+        expect(expectedUid).toBe(target.uid);
+        previews.push(requests[0].selector.path);
+        return HttpResponse.json(requests.map((r) => ({ status: r.action === "files.read" && r.selector.path === "saves/notes.txt" ? "permitted" : "denied" })));
+      }),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    expect(await screen.findByRole("tab", {name:"Players"})).toBeInTheDocument();
+    await waitFor(() => {
+      expect(template).toHaveBeenCalled();
+      expect(previews).toContain(path.slice(1));
+    });
+    if (allowed) {
+      expect(await screen.findByText("files-tab")).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole("tab", {name:"Files"})).not.toBeInTheDocument();
+      expect(screen.getByText("overview-tab")).toBeInTheDocument();
+    }
+    expect(catalog).not.toHaveBeenCalled();
+    expect(screen.queryByRole("tab", {name:"Console"})).not.toBeInTheDocument();
+  });
+
   it("hides the Console tab and button when the template has no console", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
@@ -536,7 +597,7 @@ describe("ServerDetailPage clone action", () => {
     await openMenu(user);
     const item = screen.getByText("Clone server").closest("[role='menuitem']");
     await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "true"));
-    expect(item?.querySelector("[title]")).toHaveAttribute("title", "Requires operator role");
+    expect(item?.querySelector("[title]")).toHaveAttribute("title", "Your role does not allow cloning servers.");
   });
 
   it("opens the dialog prefilled and validates the name", async () => {

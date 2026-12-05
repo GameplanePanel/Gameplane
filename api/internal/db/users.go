@@ -39,6 +39,10 @@ func (s *Store) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID int64) erro
 		revokedAt, userID); err != nil {
 		return fmt.Errorf("delete user: revoke share links: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM member_account_invitations WHERE user_id = ? OR issuer_id = ?`, userID, userID); err != nil {
+		return fmt.Errorf("delete user: remove member invitations: %w", err)
+	}
 	for _, stmt := range []string{
 		`DELETE FROM oidc_links WHERE user_id = ?`,
 		`DELETE FROM user_preferences WHERE user_id = ?`,
@@ -49,6 +53,8 @@ func (s *Store) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID int64) erro
 		`DELETE FROM sftp_passwords WHERE user_id = ?`,
 		`DELETE FROM sftp_sessions WHERE user_id = ?`,
 		`DELETE FROM user_installed_themes WHERE user_id = ?`,
+		`DELETE FROM server_access_member_roles WHERE user_id = ?`,
+		`DELETE FROM server_access_memberships WHERE user_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
 			return fmt.Errorf("delete user: %s: %w", stmt, err)

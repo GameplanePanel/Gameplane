@@ -1,3 +1,4 @@
+import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { useQuery } from "@tanstack/react-query";
 import "@xterm/xterm/css/xterm.css";
 
@@ -28,6 +29,14 @@ export function ConsoleTab({ name, ns }: { name: string; ns?: string }) {
     enabled: !!templateName,
   });
   const mode = resolveConsoleMode(tmpl);
+  const channel=mode==="pty"?"/ws/servers/{name}/console-pty":"/ws/servers/{name}/console";
+  const allows=useServerActionDecisions(target,{
+    terminal:{action:"console.send",operation:{transport:"WebSocket",name:channel}},
+    history:httpAction("logs.history","GET /servers/{name}/logs/pod/history"),
+    download:httpAction("logs.download","GET /servers/{name}/logs/download"),
+  });
+  const terminal=allows("terminal",true);
+  const download=allows("download",true);
 
   if (!gs || !tmpl) {
     return (
@@ -47,17 +56,17 @@ export function ConsoleTab({ name, ns }: { name: string; ns?: string }) {
     );
   }
   return <div className="flex h-full min-h-0 flex-col">
-    <div className="min-h-0 flex-1">
-      {mode === "pty" ? <PtyConsole key={JSON.stringify(target)} name={name} ns={ns} /> : <RconConsole key={JSON.stringify(target)} name={name} ns={ns} />}
-    </div>
-    <LogHistory name={name} ns={ns} source="pod" console />
+    {terminal && <div className="min-h-0 flex-1">
+      {mode === "pty" ? <PtyConsole key={JSON.stringify(target)} name={name} ns={ns} download={download}/> : <RconConsole key={JSON.stringify(target)} name={name} ns={ns} download={download}/>}
+    </div>}
+    {allows("history",true) && <LogHistory name={name} ns={ns} source="pod" console />}
   </div>;
 }
 
 // RconConsole speaks the existing line-based RCON protocol — text is
 // buffered until Enter, then sent as {kind:"cmd"}. Server replies arrive
 // as {kind:"out"|"err"} with a string body.
-function RconConsole({ name, ns }: { name: string; ns?: string }) {
+function RconConsole({ name, ns,download }: { name: string; ns?: string;download:boolean }) {
   const intl = useOptionalIntl();
   const target = useResourceTarget({ name, namespace: ns });
   const wsPath = createRequestClient(target).url(`/ws/servers/${encodeURIComponent(name)}/console`);
@@ -113,7 +122,7 @@ function RconConsole({ name, ns }: { name: string; ns?: string }) {
       };
     },
   });
-  return <ConsoleShell handle={handle} />;
+  return <ConsoleShell handle={handle} canDownload={download}/>;
 }
 
 // PtyConsole speaks the streaming envelope used by api/internal/ws/attach.go.
@@ -121,7 +130,7 @@ function RconConsole({ name, ns }: { name: string; ns?: string }) {
 // terminal resizes ship as {kind:"resize", cols, rows}. Server frames
 // arrive as {kind:"stdout", body:base64} (stderr merged into stdout under
 // TTY) or {kind:"err", body:string} on a teardown.
-function PtyConsole({ name, ns }: { name: string; ns?: string }) {
+function PtyConsole({ name, ns,download }: { name: string; ns?: string;download:boolean }) {
   const intl = useOptionalIntl();
   const target = useResourceTarget({ name, namespace: ns });
   const wsPath = createRequestClient(target).url(`/ws/servers/${encodeURIComponent(name)}/console-pty`);
@@ -154,7 +163,7 @@ function PtyConsole({ name, ns }: { name: string; ns?: string }) {
       };
     },
   });
-  return <ConsoleShell handle={handle} />;
+  return <ConsoleShell handle={handle} canDownload={download}/>;
 }
 
 // Browser-safe base64 helpers that round-trip arbitrary UTF-8 / binary

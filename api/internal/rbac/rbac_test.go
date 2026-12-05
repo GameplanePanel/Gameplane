@@ -16,11 +16,15 @@ import (
 // of it.
 func userForRole(t *testing.T, store *db.Store, role string) *auth.User {
 	t.Helper()
-	return &auth.User{Role: role, Perms: map[string]map[string]map[string]struct{}{
+	u := &auth.User{Role: role, Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {
 			"*": loadRolePerms(t, store, role),
 		},
 	}}
+	if role == RoleAdmin {
+		u.Perms["*"] = u.Perms[scope.DefaultCluster]
+	}
+	return u
 }
 
 func loadRolePerms(t *testing.T, store *db.Store, role string) map[string]struct{} {

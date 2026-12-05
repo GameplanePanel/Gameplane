@@ -40,11 +40,12 @@ function EnrollmentScope({ clusterId }: { clusterId: string }) {
   const intl = useOptionalIntl();
   const { data: me, isPending: identityPending } = useMe();
   const installation = useInstallation();
-  const allowed = can(me, "cluster:manage");
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState(clusterId);
-  const registry = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list(), enabled: !clusterId && open && allowed });
+  const registry = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list() });
   const targets = (registry.data?.items ?? []).filter((cluster) => cluster.name !== "local" || installation.data?.localCluster === true);
+  const local = targets.find((cluster) => cluster.name === "local");
+  const allowed = local?.registrationActions?.includes("cluster:joinNode") ?? can(me, "cluster:manage");
   const activeTarget = clusterId || target;
   return <div className="flex w-full min-w-0 flex-col items-start gap-2 sm:items-end">
     {!clusterId && <Button isDisabled={identityPending || !allowed || installation.isPending || installation.isError} onPress={() => setOpen(!open)}><Plus className="h-4 w-4" />{intl.formatMessage(messages.add)}</Button>}
@@ -58,22 +59,21 @@ function EnrollmentScope({ clusterId }: { clusterId: string }) {
       {registry.isSuccess && !targets.length && <p className="text-sm text-muted">{intl.formatMessage(messages.empty)}</p>}
       <Button size="sm" variant="outline" onPress={() => { setOpen(false); setTarget(""); }}>{intl.formatMessage(messages.dismiss)}</Button>
     </CardContent></Card>}
-    {(clusterId || open && activeTarget) && <EnrollmentTarget key={activeTarget} clusterId={activeTarget} choosing={!clusterId} registered={!!clusterId || targets.some((cluster) => cluster.name === activeTarget)} />}
+    {(clusterId || open && activeTarget) && <EnrollmentTarget key={activeTarget} clusterId={activeTarget} choosing={!clusterId} registered={targets.some((cluster) => cluster.name === activeTarget)} allowed={allowed} canReadInfo={local?.canViewHealth ?? can(me, "cluster:manage")} />}
     {!clusterId && !allowed && !identityPending && <p className="text-xs text-muted">{intl.formatMessage(messages.forbidden)}</p>}
     {!clusterId && installation.isError && <p role="alert" className="text-xs text-danger">{intl.formatMessage(messages.capabilities)}</p>}
   </div>;
 }
 
-function EnrollmentTarget({ clusterId, choosing, registered }: { clusterId: string; choosing: boolean; registered: boolean }) {
+function EnrollmentTarget({ clusterId, choosing, registered, allowed, canReadInfo }: { clusterId: string; choosing: boolean; registered: boolean; allowed: boolean; canReadInfo: boolean }) {
   const intl = useOptionalIntl();
-  const { data: me, isPending: identityPending } = useMe();
+  const { isPending: identityPending } = useMe();
   const installation = useInstallation();
-  const allowed = can(me, "cluster:manage");
   const local = clusterId === "local" && installation.data?.localCluster === true;
-  const info = useQuery({ queryKey: ["cluster-info", clusterId], queryFn: ({ signal }) => Cluster.info(clusterId, signal), enabled: local && allowed });
+  const info = useQuery({ queryKey: ["cluster-info", clusterId], queryFn: ({ signal }) => Cluster.info(clusterId, signal), enabled: local && allowed && canReadInfo });
   const [copyFailed, setCopyFailed] = useState(false);
   const add = useMutation({ mutationFn: (capturedCluster: string) => Cluster.addNode(capturedCluster) });
-  const disabled = !registered || !allowed || !local || info.isPending || info.data?.clusterOps === false || add.isPending;
+  const disabled = !registered || !allowed || !local || info.isLoading || info.data?.clusterOps === false || add.isPending;
   const reason = !identityPending && !allowed ? messages.forbidden : clusterId !== "local" ? messages.remote
     : installation.isError ? messages.capabilities : installation.isSuccess && !local ? messages.noLocal
       : info.data?.clusterOps === false ? messages.disabled : undefined;

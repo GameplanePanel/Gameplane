@@ -68,6 +68,9 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 	err := r.apiReader().Get(ctx, newKey, &newGS)
 	switch {
 	case err == nil:
+		if !matchesAccessPin(rs.Annotations, accessServerUID, &newGS) {
+			return r.fail(ctx, rs, "authorized destination server was replaced")
+		}
 		// A server with the target name exists. If we created it, wait for
 		// it to come up; otherwise it's a collision — volume-snapshot
 		// restores must create a fresh server, never overwrite one.
@@ -120,13 +123,16 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 
 	// Target doesn't exist yet — build it from the original server's spec.
 	var orig gameplanev1alpha1.GameServer
-	if err := r.Get(ctx, types.NamespacedName{Name: src.Spec.ServerRef.Name, Namespace: rs.Namespace}, &orig); err != nil {
+	if err := r.apiReader().Get(ctx, types.NamespacedName{Name: src.Spec.ServerRef.Name, Namespace: rs.Namespace}, &orig); err != nil {
 		if apierrors.IsNotFound(err) {
 			return r.fail(ctx, rs, fmt.Sprintf(
 				"original server %q not found; cannot derive spec for a volume-snapshot restore",
 				src.Spec.ServerRef.Name))
 		}
 		return ctrl.Result{}, err
+	}
+	if !matchesAccessPin(rs.Annotations, accessSourceServerUID, &orig) {
+		return r.fail(ctx, rs, "authorized CSI source server was replaced")
 	}
 
 	created := &gameplanev1alpha1.GameServer{
@@ -176,6 +182,9 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 	// durable Restore-owned copy survives source adoption/deletion and retries;
 	// the target receives its own immutable copy before InitialStartup.
 	if err := r.planRestoredTemplate(ctx, rs, &orig, created); err != nil {
+		if errors.Is(err, errLifecycleGenerationChanged) {
+			return r.fail(ctx, rs, err.Error())
+		}
 		return r.failOrRequeue(ctx, rs, err)
 	}
 
@@ -316,8 +325,11 @@ func (r *RestoreReconciler) awaitRestoredServer(
 	// could run past the documented limit.
 	var refsErr error
 	orig := &gameplanev1alpha1.GameServer{}
-	err := r.Get(ctx, types.NamespacedName{Name: src.Spec.ServerRef.Name, Namespace: rs.Namespace}, orig)
+	err := r.apiReader().Get(ctx, types.NamespacedName{Name: src.Spec.ServerRef.Name, Namespace: rs.Namespace}, orig)
 	if err == nil {
+		if !matchesAccessPin(rs.Annotations, accessSourceServerUID, orig) {
+			return r.fail(ctx, rs, "authorized CSI reference source was replaced")
+		}
 		// Original server exists: re-ensure only the persisted copy plan,
 		// not the original's current spec (which may have changed).
 		// A missing or replaced copy is recreated only if its source still exists

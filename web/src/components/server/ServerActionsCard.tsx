@@ -1,4 +1,5 @@
-import { useResourceClient, useResourceTarget, resourceKey, useResourceAccess } from "@/lib/resourceTarget";
+import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, useResourceAccess } from "@/lib/resourceTarget";
+import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -148,6 +149,10 @@ export function ServerActionsCard({
   const [status, setStatus] = useState<RunStatus | null>(null);
 
   const actions = tmpl?.spec.capabilities?.actions ?? [];
+  const actionDecisions = useServerActionDecisions(resourceTarget, Object.fromEntries(actions.map((action) => [
+    action.id, {...httpAction("actions.run", "POST /servers/{name}/actions/run"), selector:{actionId:action.id}},
+  ])));
+  const mayRun = (id: string) => actionDecisions(id, canRun);
   const hasRcon = rconAvailable(tmpl);
   // stdin-transport actions are written to the game container over pod
   // attach (the API's runStdinAction), so they only need an attachable
@@ -160,9 +165,9 @@ export function ServerActionsCard({
   // ServerStatusCard, so both share one cache entry and one poll.
   const wantsStatus = actions.some((a) => a.params?.some((p) => p.currentFrom));
   const { data: readings } = useQuery({
-    queryKey: resourceKey(resourceTarget, "server-status", name, ns),
+    queryKey: resourceKey(resourceTarget, "server-status", name, ns, access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.status(name, ns),
-    enabled: wantsStatus && hasRcon,
+    enabled: wantsStatus && hasRcon && hasServerAction(access, "metrics.view", true),
     staleTime: 10_000,
     retry: false,
   });
@@ -228,20 +233,20 @@ export function ServerActionsCard({
             icon={RotateCw}
             label={intl.formatMessage({ id: "web.components.server.server_actions_card.restart", defaultMessage: "Restart", description: "Server actions card: button that restarts the server; keep it short" })}
             onClick={() => lifecycle.mutate("restart")}
-            disabled={!canRun || !running || lifecycle.isPending}
+            disabled={!hasServerAction(access, "power.restart", canRun) || !running || lifecycle.isPending}
           />
           <LifecycleButton
             icon={Square}
             label={intl.formatMessage({ id: "web.components.server.server_actions_card.stop", defaultMessage: "Stop", description: "Server actions card: button that stops the running server; keep it short" })}
             onClick={() => lifecycle.mutate("stop")}
-            disabled={!canRun || !canStop || lifecycle.isPending}
+            disabled={!hasServerAction(access, "power.stop", canRun) || !canStop || lifecycle.isPending}
           />
           {asleep && (
             <LifecycleButton
               icon={Sunrise}
               label={intl.formatMessage({ id: "web.components.server.server_actions_card.wake", defaultMessage: "Wake", description: "Server actions card: button that wakes a sleeping server; keep it short" })}
               onClick={() => lifecycle.mutate("wake")}
-              disabled={!canRun || lifecycle.isPending}
+              disabled={!hasServerAction(access, "power.wake", canRun) || lifecycle.isPending}
             />
           )}
           {canStart && (
@@ -249,10 +254,10 @@ export function ServerActionsCard({
               icon={Play}
               label={intl.formatMessage({ id: "web.components.server.server_actions_card.start", defaultMessage: "Start", description: "Server actions card: button that starts a stopped server; keep it short" })}
               onClick={() => lifecycle.mutate("start")}
-              disabled={!canRun || lifecycle.isPending}
+              disabled={!hasServerAction(access, "power.start", canRun) || lifecycle.isPending}
             />
           )}
-          {onOpenConsole && (
+          {onOpenConsole && hasServerAction(access, "console.send", true) && (
             <LifecycleButton icon={Terminal} label={intl.formatMessage({ id: "web.components.server.server_actions_card.open_console", defaultMessage: "Open console", description: "Server actions card: button that opens the server's console; keep it short" })} onClick={onOpenConsole} />
           )}
         </CardContent>
@@ -281,12 +286,13 @@ export function ServerActionsCard({
   const renderActionButton = (a: ServerActionDecl) => {
     const Icon = actionIcon(a.icon);
     const needsDialog = (a.params?.length ?? 0) > 0 || a.confirm;
-    const disabled = !canRun || !transportReady(a) || run.isPending;
+    const allowed = mayRun(a.id);
+    const disabled = !allowed || !transportReady(a) || run.isPending;
     return (
       <button
         key={a.id}
         disabled={disabled}
-        title={!canRun ? intl.formatMessage({ id: "web.components.server.server_actions_card.requires_operator_role", defaultMessage: "Requires operator role", description: "Server actions card: tooltip when the user lacks the operator role" }) : a.description}
+        title={!allowed && access?.availableActions === undefined ? intl.formatMessage({ id: "web.components.server.server_actions_card.requires_operator_role", defaultMessage: "Requires operator role", description: "Server actions card: tooltip when the user lacks the operator role" }) : a.description}
         onClick={() =>
           needsDialog ? setActive(a) : run.mutate({ action: a })
         }
@@ -371,7 +377,7 @@ export function ServerActionsCard({
         )}
       </CardContent>
 
-      {active && (
+      {active && mayRun(active.id) && (
         <ActionDialog
           action={active}
           readings={readings}

@@ -1,0 +1,314 @@
+package access
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// Runtime resolves authorization inputs from the selected workload and panel.
+type Runtime struct {
+	Registry          *kube.Registry
+	Store             *db.Store
+	OperatorNamespace string
+}
+
+// Server pairs a live object with the verified runtime inputs for decisions.
+// An unavailable template disables only decisions that depend on it.
+type Server struct {
+	Candidate       sa.Candidate
+	Target          Target
+	Object          *unstructured.Unstructured
+	templateSpec    map[string]any
+	image, dataRoot string
+}
+
+// Resolve brackets the live UID lookup with registration/namespace verification.
+func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) (Server, error) {
+	id, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
+	if err != nil {
+		return Server{}, fmt.Errorf("verify server scope: %w", err)
+	}
+	k, ok := rt.Registry.Get(cluster)
+	if !ok {
+		return Server{}, fmt.Errorf("unavailable registered cluster")
+	}
+	obj, err := k.GetServer(ctx, namespace, name)
+	if err != nil {
+		return Server{}, fmt.Errorf("read live server: %w", err)
+	}
+	if obj.GetName() != name || obj.GetNamespace() != namespace || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil {
+		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+	}
+	s := rt.resolveObject(ctx, k, id, obj)
+	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
+	if err != nil || again != id {
+		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+	}
+	return s, nil
+}
+
+// resolveObject derives policy inputs from an object obtained from the verified
+// workload client. The caller verifies its identity and brackets the lookup.
+func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj *unstructured.Unstructured) Server {
+	s := Server{Target: Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}, Object: obj}
+	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
+	if err == nil && owner > 0 {
+		s.Target.OwnerID = owner
+	}
+	tmpl, err := k.EffectiveGameTemplate(ctx, obj)
+	if err == nil && tmpl.GetDeletionTimestamp() == nil {
+		s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
+		s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)
+		if s.image != "" && s.dataRoot != "" {
+			def, verifyErr := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, id.RegistrationUID, tmpl, s.image, s.dataRoot)
+			if verifyErr == nil {
+				markers, unverified, err := k.AccessDepartures(ctx, obj, string(tmpl.GetUID()), def.Definitions)
+				if err == nil {
+					if def.Reviewable && len(unverified) == 0 {
+						s.Candidate = def.Candidate
+					}
+					s.Target.Template, s.Target.Definitions, s.Target.TemplateRoles = def.Identity, def.Definitions, def.TemplateRoles
+					s.Target.Departures = markers
+					s.Target.Unverified = unverified
+				}
+			}
+		}
+	}
+	return s
+}
+
+// ReviewCandidate resolves installed declarations without requiring a running
+// server. A specific server selects its effective snapshot and runtime image.
+func (rt Runtime) ReviewCandidate(ctx context.Context, cluster, namespace, template, server string) (sa.Candidate, error) {
+	if server != "" {
+		s, err := rt.Resolve(ctx, cluster, namespace, server)
+		if err != nil {
+			return sa.Candidate{}, err
+		}
+		name, _, _ := unstructured.NestedString(s.Object.Object, "spec", "templateRef", "name")
+		if name != template || s.Candidate.Identity == "" {
+			return sa.Candidate{}, db.ErrAccessConflict
+		}
+		return s.Candidate, nil
+	}
+	def, err := rt.InstalledTemplate(ctx, cluster, template, "")
+	if err != nil {
+		return sa.Candidate{}, err
+	}
+	if !def.Reviewable {
+		return sa.Candidate{}, db.ErrAccessConflict
+	}
+	return def.Candidate, nil
+}
+
+// InstalledTemplate resolves verified origins even for installations with no
+// running servers. A list caller pins the UID it enumerated across the lookup.
+func (rt Runtime) InstalledTemplate(ctx context.Context, cluster, template, expectedUID string) (kube.AccessTemplate, error) {
+	scope, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
+	if err != nil {
+		return kube.AccessTemplate{}, err
+	}
+	k, ok := rt.Registry.Get(cluster)
+	if !ok || k.Dynamic == nil {
+		return kube.AccessTemplate{}, db.ErrAccessConflict
+	}
+	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
+	if err != nil {
+		return kube.AccessTemplate{}, err
+	}
+	if tmpl.GetUID() == "" || tmpl.GetName() != template || tmpl.GetDeletionTimestamp() != nil || expectedUID != "" && string(tmpl.GetUID()) != expectedUID {
+		return kube.AccessTemplate{}, db.ErrAccessConflict
+	}
+	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
+	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
+	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, scope.RegistrationUID, tmpl, image, path)
+	if err != nil {
+		return kube.AccessTemplate{}, err
+	}
+	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
+	if err != nil || again != scope {
+		return kube.AccessTemplate{}, db.ErrAccessConflict
+	}
+	return def, nil
+}
+
+// Inspect rejects a stale inventory item instead of authorizing its replacement.
+func (rt Runtime) Inspect(ctx context.Context, cluster, namespace string, obj *unstructured.Unstructured) (Server, error) {
+	s, err := rt.CurrentInventory(ctx, cluster, namespace, obj)
+	if err == nil && s.Object.GetResourceVersion() != obj.GetResourceVersion() {
+		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), obj.GetName())
+	}
+	return s, err
+}
+
+// CurrentInventory resolves an inventory UID to its current version. Project
+// the returned object so policy and values describe the same server revision.
+func (rt Runtime) CurrentInventory(ctx context.Context, cluster, namespace string, obj *unstructured.Unstructured) (Server, error) {
+	if obj == nil || obj.GetNamespace() != namespace || obj.GetUID() == "" {
+		return Server{}, fmt.Errorf("unverified inventory identity")
+	}
+	s, err := rt.Resolve(ctx, cluster, namespace, obj.GetName())
+	if err == nil && s.Target.UID != string(obj.GetUID()) {
+		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), obj.GetName())
+	}
+	return s, err
+}
+
+// VisibleServerInNamespace scans a consistent, paginated LIST. Only a
+// candidate that would disclose the namespace needs a fresh server GET.
+func (rt Runtime) VisibleServerInNamespace(ctx context.Context, actor int64, cluster, namespace string) bool {
+	if rt.Registry == nil || rt.Store == nil {
+		return false
+	}
+	id, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
+	if err != nil {
+		return false
+	}
+	k, ok := rt.Registry.Get(cluster)
+	if !ok || k == nil || k.Dynamic == nil {
+		return false
+	}
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(namespace)
+	opts := metav1.ListOptions{Limit: 200}
+	for {
+		list, err := servers.List(ctx, opts)
+		if err != nil {
+			return false
+		}
+		again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
+		if err != nil || again != id {
+			return false
+		}
+		for i := range list.Items {
+			obj := &list.Items[i]
+			if obj.GetName() == "" || obj.GetUID() == "" || obj.GetNamespace() != namespace || obj.GetDeletionTimestamp() != nil {
+				continue
+			}
+			listed := rt.resolveObject(ctx, k, id, obj)
+			snap, err := readSnapshot(ctx, rt.Store, actor, listed.Target)
+			if err != nil || !snap.canViewServer(ctx, listed) {
+				continue
+			}
+			// Ownership, template or the entire UID may have changed since LIST.
+			current, err := rt.CurrentInventory(ctx, cluster, namespace, obj)
+			if err != nil || current.Target.RegistrationUID != id.RegistrationUID || current.Target.NamespaceUID != id.NamespaceUID {
+				continue
+			}
+			if _, visible := rt.ServerView(ctx, actor, current); visible {
+				return true
+			}
+		}
+		next := list.GetContinue()
+		if next == "" || next == opts.Continue {
+			return false
+		}
+		opts.Continue = next
+	}
+}
+
+func effectiveRuntime(obj *unstructured.Unstructured, spec map[string]any) (string, string) {
+	dataRoot, _, _ := unstructured.NestedString(obj.Object, "spec", "storage", "mountPath")
+	if dataRoot == "" {
+		dataRoot, _, _ = unstructured.NestedString(spec, "storage", "mountPath")
+	}
+	if dataRoot == "" {
+		dataRoot = "/data"
+	}
+	image, _, _ := unstructured.NestedString(obj.Object, "spec", "image")
+	chosen, _, _ := unstructured.NestedString(obj.Object, "spec", "version")
+	version, valid := versionEntry(spec, chosen)
+	if !valid {
+		return "", ""
+	}
+	if image == "" && version != nil {
+		image, _ = version["image"].(string)
+	}
+	if image == "" {
+		image, _ = spec["image"].(string)
+	}
+	return image, dataRoot
+}
+
+// Request qualifies a canonical selector from this server's verified runtime.
+// Clients cannot override provenance or supply their own definition digest.
+func (s Server) Request(action string, selector sa.Selector, operation sa.Operation) Request {
+	selector.Template, selector.Definition = "", ""
+	a, _ := sa.Lookup(action)
+	if s.Target.Template != "" && a.SelectorKind != sa.NoSelector {
+		digest, err := sa.BundledDefinition(s.templateSpec, s.image, s.dataRoot, action, selector)
+		if err == nil {
+			selector.Template = s.Target.Template
+			selector.Definition = digest
+		}
+	}
+	return Request{Action: action, Selector: selector, Operation: operation}
+}
+
+// Gates supplies credential restrictions and the normal action checks that
+// can be decided from this verified server alone. Compound transports add
+// their exact destination/path/other-resource checks through Gates.Resolve.
+func (s Server) Gates(ctx context.Context) Gates {
+	return Gates{
+		filePreview: func(snapshot Snapshot) (sa.FilePolicy, bool) {
+			return snapshot.FilePolicy(ctx, s, false)
+		},
+		server: &s,
+		Credential: func(r Request) bool {
+			if caller, ok := auth.SFTPCallerFromContext(ctx); ok {
+				return caller.SessionID != 0 && caller.Cluster == s.Target.Cluster &&
+					(r.Action == "server.view" || r.Action == "sftp.connect" || strings.HasPrefix(r.Action, "files."))
+			}
+			if _, ok := auth.MCPTokenFromContext(ctx); ok {
+				if r.Operation.Transport == "MCP" {
+					return true
+				}
+				if r.Operation.Transport != "HTTP" || !strings.HasPrefix(r.Operation.Name, "GET ") {
+					return false
+				}
+				path := strings.ReplaceAll(strings.TrimPrefix(r.Operation.Name, "GET "), "{name}", s.Target.Name)
+				return auth.MCPReadRoute(path)
+			}
+			return auth.UserFromContext(ctx) != nil
+		},
+		Resolve: func(r Request, a sa.Action) ([]Request, bool) {
+			switch a.Check {
+			case "module-content-policy":
+				return nil, s.contentAvailable(r.Action)
+			case "redacted-uid-projection", "redacted-field", "credential-recipient":
+				return nil, true
+			case "wake-enabled":
+				enabled, _, _ := unstructured.NestedBool(s.Object.Object, "spec", "idle", "enabled")
+				return nil, enabled
+			case "console-transport":
+				if s.templateSpec == nil {
+					return nil, false
+				}
+				mode := s.consoleMode()
+				if strings.HasSuffix(r.Operation.Name, "/console-pty") {
+					return nil, mode == "pty"
+				}
+				return nil, mode == "rcon"
+			case "effective-module-metric", "module-player-projection", "visible-player-projection", "supported-kick", "supported-ban-and-roster-if-live", "supported-unban", "module-allowlist", "reviewed-command-and-effects":
+				return s.gameGate(r)
+			case "all-changed-fields-and-effects":
+				// These typed fields only change the resource named in the
+				// projection. Other fields require the adapter's effect plan.
+				return nil, (r.Action == "settings.general.edit" && r.Selector.Field == "description") ||
+					(r.Action == "settings.networking.edit" && r.Selector.Field == "hostname")
+			default:
+				return nil, false
+			}
+		},
+	}
+}

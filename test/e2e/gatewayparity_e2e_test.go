@@ -86,6 +86,7 @@ func TestMultiCluster_GatewayParity(t *testing.T) {
 	p.install(t)
 	p.register(t)
 	p.fixtures(t)
+	t.Run("remote-ssh-sftp", p.remoteSSH)
 	t.Run("files-mods-and-selected-CRs", p.operations)
 	t.Run("capture-files-and-identity", p.capture)
 	t.Run("real-Minecraft-RCON-players-and-status", p.minecraft)
@@ -360,8 +361,9 @@ func (p *gatewayParity) register(t *testing.T) {
 			response.Body.Close()
 		}
 	})
-	p.expect(t, p.admin, http.MethodPost, "/users/"+id+"/bindings", map[string]string{
-		"roleName": "admin", "cluster": p.cluster, "namespace": "gameplane-games"}, http.StatusCreated)
+	role := "gateway-" + p.name
+	createE2EWorkloadRole(t, p.admin, role, p.cluster, "gameplane-games", []string{"servers:read", "servers:write", "servers:console", "captures:manage"}, "administrator")
+	assignE2EWorkloadRole(t, p.admin, id, role, p.cluster, "gameplane-games")
 	p.client = envInstance.APIClient(t, user, password)
 	t.Cleanup(p.client.Close)
 }
@@ -486,13 +488,69 @@ func (p *gatewayParity) raw(t *testing.T, method, path, contentType string, body
 	return raw
 }
 
+func (p *gatewayParity) pinnedRead(t *testing.T, client *APIClient, suffix, uid string, want int) []byte {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, client.BaseURL+p.route(suffix), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Gameplane-Server-UID", uid)
+	resp, err := client.HTTP.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != want {
+		t.Fatalf("remote GET %s: %d %s %v", suffix, resp.StatusCode, raw, err)
+	}
+	return raw
+}
+
+func (p *gatewayParity) directoryReview(t *testing.T) {
+	t.Helper()
+	p.expect(t, p.client, http.MethodPost, p.route("/files/mkdir?path=/selected-folder"), nil, http.StatusNoContent)
+	p.raw(t, http.MethodPost, p.route("/files/write?path=/selected-folder/one.txt"), "application/octet-stream", []byte("review"), http.StatusNoContent)
+	const path = "/files/review?path=/selected-folder"
+	p.pinnedRead(t, p.client, path, p.localUID, http.StatusConflict)
+	raw := p.pinnedRead(t, p.client, path, p.remoteUID, http.StatusOK)
+	var review struct {
+		Actions   map[string]bool
+		PolicyTag string
+	}
+	if json.Unmarshal(raw, &review) != nil || review.PolicyTag == "" || !review.Actions["archiveDownload"] || !review.Actions["delete"] || bytes.Contains(raw, []byte("one.txt")) {
+		t.Fatalf("unexpected remote review: %s", raw)
+	}
+}
+
+func (p *gatewayParity) memberReads(t *testing.T) {
+	t.Helper()
+	const path = "/access/members"
+	p.pinnedRead(t, p.admin, path, p.localUID, http.StatusConflict)
+	p.pinnedRead(t, p.admin, path+"/options", p.localUID, http.StatusConflict)
+	raw := p.pinnedRead(t, p.admin, path+"/options", p.remoteUID, http.StatusOK)
+	var options struct{ UID string }
+	if err := json.Unmarshal(raw, &options); err != nil || options.UID != p.remoteUID {
+		t.Fatalf("remote member options returned a different server: %s", raw)
+	}
+	p.pinnedRead(t, p.admin, path, p.remoteUID, http.StatusOK)
+}
+
 func (p *gatewayParity) operations(t *testing.T) {
+	p.memberReads(t)
+	p.directoryReview(t)
 	remoteFile := p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusOK)
 	if string(remoteFile) != "SITE:remote\n" {
 		t.Fatalf("remote read reached wrong site: %q", remoteFile)
 	}
 	marker := []byte("REMOTE-MUTATION:" + p.remoteUID + "\n")
 	p.raw(t, http.MethodPost, p.route("/files/write?path=/gateway-parity.txt"), "application/octet-stream", marker, http.StatusNoContent)
+	p.raw(t, http.MethodPost, p.route("/files/write?path=/gateway-replacement.txt"), "application/octet-stream", []byte("old"), http.StatusNoContent)
+	p.expect(t, p.client, http.MethodPost, p.route("/files/rename"), map[string]any{"from": "/gateway-parity.txt", "to": "/gateway-replacement.txt", "overwrite": true}, http.StatusNoContent)
+	if got := p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/gateway-replacement.txt"), nil, http.StatusOK); !bytes.Equal(got, marker) {
+		t.Fatalf("gateway overwrite did not install the selected source: %q", got)
+	}
+	p.expect(t, p.client, http.MethodPost, p.route("/files/rename"), map[string]any{"from": "/gateway-replacement.txt", "to": "/gateway-parity.txt"}, http.StatusNoContent)
 	if got := p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/gateway-parity.txt"), nil, http.StatusOK); !bytes.Equal(got, marker) {
 		t.Fatalf("remote file round trip: %q", got)
 	}
@@ -551,7 +609,7 @@ func (p *gatewayParity) operations(t *testing.T) {
 		t.Fatalf("remote template provider: %+v", providers)
 	}
 	p.expect(t, p.client, http.MethodPost, p.route("/modpack?provider=modrinth"),
-		map[string]string{"provider": "modrinth", "project": "gateway-parity-pack", "version": "v1"}, http.StatusAccepted)
+		map[string]string{"provider": "modrinth", "project": mrPackSlug, "version": mrPackVersion}, http.StatusAccepted)
 	p.expect(t, p.client, http.MethodPut, p.route("/mods/ids"), []map[string]string{{"id": "remote-parity-id", "name": "Remote parity"}}, http.StatusOK)
 	ids := p.expect(t, p.client, http.MethodGet, p.route("/mods/ids"), nil, http.StatusOK)
 	if !bytes.Contains(ids, []byte("remote-parity-id")) {
@@ -567,7 +625,7 @@ func (p *gatewayParity) operations(t *testing.T) {
 		}
 		gotPack, _, _ := unstructured.NestedString(gs.Object, "spec", "modpack", "project")
 		modIDs, _, _ := unstructured.NestedSlice(gs.Object, "spec", "mods", "ids")
-		if (gotPack == "gateway-parity-pack") != site.remote || (len(modIDs) == 1) != site.remote {
+		if (gotPack == mrPackSlug) != site.remote || (len(modIDs) == 1) != site.remote {
 			t.Fatal("modpack/ID-list update reached the wrong Kubernetes cluster")
 		}
 	}
@@ -863,6 +921,7 @@ func (p *gatewayParity) minecraft(t *testing.T) {
 		"capabilities": map[string]any{"actions": []any{map[string]any{"id": "save-world", "displayName": "Save world", "command": "save-all flush"}},
 			"status":  map[string]any{"metrics": []any{map[string]any{"id": "online", "displayName": "Online players", "command": "list", "regex": `There are (?P<value>\d+) of a max`}}},
 			"players": map[string]any{"whitelist": map[string]any{"list": "whitelist list", "add": "whitelist add {{.Player}}", "remove": "whitelist remove {{.Player}}", "listRegex": `:\s*(?P<names>.*)`}}}}
+	spec["serverAccess"] = fixtureCommandDeclaration("save-world")
 	p.createFixture(t, p.remote, name, template, spec)
 	// Cleanup is LIFO: classify failures while the fixture's agent still exists.
 	t.Cleanup(func() {
@@ -871,6 +930,7 @@ func (p *gatewayParity) minecraft(t *testing.T) {
 		}
 	})
 	p.ready(t, name, 10*time.Minute)
+	approveFixtureCommand(t, p.admin, p.cluster, "gameplane-games", name, template)
 	route := func(path string) string {
 		return "/servers/" + name + path + "?cluster=" + p.cluster + "&namespace=gameplane-games"
 	}
@@ -1018,8 +1078,9 @@ func (p *gatewayParity) privatePath(uid, operation string) string {
 }
 
 func (p *gatewayParity) denials(t *testing.T) {
-	// The central admin's primary local role confers no remote namespaced grant.
-	p.expect(t, p.admin, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusForbidden)
+	// The primary administrator can reach this registration. The scope-bound writer
+	// still cannot mutate the matching name on the home registration.
+	p.expect(t, p.admin, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusOK)
 	p.expect(t, p.client, http.MethodPost, "/servers/"+p.name+"/modpack", map[string]string{"ref": "must-not-apply"}, http.StatusForbidden)
 	good := p.directClient(t, p.clientLeaf, p.nodeIP)
 	defer good.CloseIdleConnections()

@@ -1,3 +1,4 @@
+import {httpAction, useServerActionDecisions} from "@/lib/useServerActionDecisions";
 import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -49,12 +50,15 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
   // brand-new server seeded from the CSI snapshot. So the dialog collects a
   // NEW (unused) server name instead of an overwrite target.
   const isVolumeSnapshot = backup?.spec.strategy === "volume-snapshot";
-  const { data: servers } = useQuery({
+  const serverList = useQuery({
     queryKey: resourceKey(resourceTarget, "servers"),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.list(),
     enabled: open,
+    refetchInterval: open ? 5000 : false,
   });
+  const servers = serverList.isError ? undefined : serverList.data;
   const [target, setTarget] = useState("");
+  const [reviewedUID, setReviewedUID] = useState<string>();
   const [popoverOpen, setPopoverOpen] = useState(false);
   // Tracks which backup `target` was last initialized for, so the reset
   // below (adjusted directly during render, not in an effect) fires exactly
@@ -62,20 +66,32 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
   // server; volume-snapshot restores suggest a fresh "<original>-restored"
   // name.
   const [initializedFor, setInitializedFor] = useState<Backup | null>(null);
-  if (backup && backup !== initializedFor) {
+  if (backup !== initializedFor) {
     setInitializedFor(backup);
-    setTarget(
-      backup.spec.strategy === "volume-snapshot"
-        ? `${backup.spec.serverRef.name}-restored`
-        : (defaultServer ?? ""),
-    );
+    setTarget(isVolumeSnapshot ? `${backup?.spec.serverRef.name}-restored` : defaultServer ?? "");
+    setReviewedUID(defaultServer && explicitTarget?.name === defaultServer ? explicitTarget.uid : undefined);
   }
 
-  const nameTaken =
-    isVolumeSnapshot &&
-    (servers?.items ?? []).some((s) => s.metadata.name === target);
-  const invalid = !target || nameTaken;
-
+  const authorityName = isVolumeSnapshot ? backup?.spec.serverRef.name : target;
+  const currentServer = servers?.items.find(s => s.metadata.name === authorityName);
+  const currentUID = currentServer?.metadata.uid;
+  // Bind the first observed UID for a default. A later refresh cannot select
+  // a different server on the user's behalf, even if it has the same name.
+  if (backup === initializedFor && authorityName && currentUID && !reviewedUID) setReviewedUID(currentUID);
+  if (backup === initializedFor && !isVolumeSnapshot && target && reviewedUID && servers && reviewedUID !== currentUID) {
+    setTarget("");
+    setReviewedUID(undefined);
+  }
+  const selectedServer = currentUID && reviewedUID === currentUID ? currentServer : undefined;
+  const nameTaken = isVolumeSnapshot && (servers?.items ?? []).some(s => s.metadata.name === target);
+  const invalid = !target || !selectedServer || !backup?.metadata.uid || nameTaken;
+  const actionTarget = {...resourceTarget, name: authorityName ?? "", uid: selectedServer?.metadata.uid};
+  const spec = {backupRef: {name: backup?.metadata.name ?? ""}, serverRef: {name: target}};
+  const allowed = useServerActionDecisions(actionTarget, backup?.metadata.uid && target ? {restore: {
+    ...httpAction(isVolumeSnapshot ? "restores.createNew" : "restores.applyExisting", "POST /restores"),
+    resource: {name: backup.metadata.name, uid: backup.metadata.uid, generation: backup.metadata.generation},
+    value: {apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: {generateName: "restore-"}, spec},
+  }} : {}, !!backup?.metadata.uid);
   const create = useMutation({
     mutationFn: () =>
       Restores.create(
@@ -84,6 +100,8 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
           serverRef: { name: target },
         },
         ns,
+        reviewedUID,
+        backup!.metadata.uid,
       ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
@@ -91,8 +109,6 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
       onClose();
     },
   });
-
-  const selectedServer = servers?.items?.find((s) => s.metadata.name === target);
 
   return (
     <Modal isOpen={open} onOpenChange={(o) => !o && onClose()}>
@@ -157,12 +173,16 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
                         selectionMode="single"
                         onSelectionChange={(selected) => {
                           const [id] = selected;
-                          if (id !== undefined) setTarget(String(id));
+                          const chosen = servers?.items.find(s => s.metadata.uid === id);
+                          if (chosen?.metadata.uid) {
+                            setTarget(chosen.metadata.name);
+                            setReviewedUID(chosen.metadata.uid);
+                          }
                           setPopoverOpen(false);
                         }}
                       >
-                        {(servers?.items ?? []).map((s) => (
-                          <ListBoxItem key={s.metadata.name} id={s.metadata.name}>
+                        {(servers?.items ?? []).filter(s => s.metadata.uid).map((s) => (
+                          <ListBoxItem key={s.metadata.uid} id={s.metadata.uid}>
                             {s.metadata.name}
                           </ListBoxItem>
                         ))}
@@ -203,7 +223,7 @@ export function RestoreDialog({ backup, defaultServer, ns, onClose, target: expl
               size="sm"
               variant={isVolumeSnapshot ? "primary" : "danger"}
               className="text-xs"
-              isDisabled={invalid || create.isPending || !resourceCan(permissions, "backups:restore")}
+              isDisabled={invalid || create.isPending || !allowed("restore", resourceCan(permissions, "backups:restore"))}
               onPress={() => create.mutate()}
             >
               {create.isPending

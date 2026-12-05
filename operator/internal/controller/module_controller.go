@@ -22,6 +22,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 	"sigs.k8s.io/yaml"
 
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
+	bfverify "github.com/GameplanePanel/gameplane/bundlefetch/verify"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/internal/modsrc"
 	"github.com/GameplanePanel/gameplane/operator/internal/verify"
@@ -108,6 +110,9 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if err != nil {
 		return r.markFailed(ctx, &mod, "SourceNotFound", err)
 	}
+	if uid := mod.Annotations["gameplane.local/approved-source-uid"]; uid != "" && string(src.UID) != uid {
+		return r.markFailed(ctx, &mod, "SourceIdentityChanged", fmt.Errorf("approved module source was replaced"))
+	}
 	entry := byCatalogName(src.Status.Modules, mod.Spec.Name)
 	if entry == nil {
 		return r.markPending(ctx, &mod, "WaitingForCatalog",
@@ -154,10 +159,10 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		// returning here.
 		var tmpl gameplanev1alpha1.GameTemplate
 		err := r.Get(ctx, types.NamespacedName{Name: mod.Status.AppliedTemplate}, &tmpl)
-		if err == nil {
+		if err == nil && (src.Spec.Verify == nil || tmpl.Annotations[provenance.ProofAnnotation] != "") {
 			return ctrl.Result{}, nil
 		}
-		if !apierrors.IsNotFound(err) {
+		if err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
 		log.FromContext(ctx).Info("owned GameTemplate missing for a converged Module; recreating",
@@ -209,6 +214,11 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	tmpl, err := r.applyTemplate(ctx, &mod, bundle, desiredVersion, src.Name)
 	if err != nil {
 		return r.markFailed(ctx, &mod, "ApplyTemplate", err)
+	}
+	if publisher := bfverify.Publisher(verifier); publisher != "" {
+		if err := r.recordAccessProof(ctx, &mod, tmpl, "oci:"+entry.Reference+"#"+publisher, bundle.Digest); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	// Translation problems never fail the install (FR-034). A failed
 	// ConfigMap write is retried a minute later.
@@ -331,6 +341,8 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
 	existing.Annotations = mergeAnnotations(existing.Annotations, desired.Annotations)
+	// An unverified replacement cannot keep a previous verified origin.
+	delete(existing.Annotations, provenance.ProofAnnotation)
 	if err := r.Update(ctx, &existing); err != nil {
 		return nil, err
 	}

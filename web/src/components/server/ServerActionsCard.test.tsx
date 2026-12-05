@@ -66,6 +66,27 @@ function tmpl(actions: ServerActionDecl[]): GameTemplate {
 }
 
 describe("ServerActionsCard", () => {
+  it("checks the selected named action independently from server control", async () => {
+    const runs: RunCall[]=[];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit)=>{
+      if(url.includes("/access/preview")){
+        const body=JSON.parse(String(init?.body)) as {expectedUid:string;requests:{selector:{actionId:string}}[]};
+        expect(body.expectedUid).toBe("uid-1");
+        return jsonRes(body.requests.map(({selector})=>({status:selector.actionId==="save-world"?"permitted":"denied"})));
+      }
+      if(url.includes("/actions/run")) {runs.push(JSON.parse(String(init?.body)));return jsonRes({ok:true});}
+      throw new Error("unexpected request "+url);
+    });
+    baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",namespace:"games",cluster:"remote"}} access={{
+      availableActions:["actions.run"],canControl:false,canWrite:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+    }}><ServerActionsCard name="s1" tmpl={tmpl([{id:"save-world",displayName:"Save world"},{id:"broadcast",displayName:"Broadcast"}])}/></ResourceTargetProvider>);
+    const save=await screen.findByRole("button",{name:/save world/i});
+    await waitFor(()=>expect(save).toBeEnabled());
+    expect(screen.getByRole("button",{name:/broadcast/i})).toBeDisabled();
+    fireEvent.click(save);
+    await waitFor(()=>expect(runs).toEqual([{id:"save-world"}]));
+  });
+
   it("renders nothing when no actions are declared", () => {
     const { container } = renderWithQuery(<ServerActionsCard name="s1" tmpl={tmpl([])} />);
     expect(container).toBeEmptyDOMElement();

@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	serverpolicy "github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -61,12 +62,14 @@ type fleetTarget struct {
 }
 
 type fleetServerAccess struct {
-	CanWrite       bool `json:"canWrite"`
-	CanControl     bool `json:"canControl"`
-	CanConsole     bool `json:"canConsole"`
-	CanDelete      bool `json:"canDelete"`
-	IsOwner        bool `json:"isOwner"`
-	IsCollaborator bool `json:"isCollaborator"`
+	Power          *[]string `json:"power,omitempty"`
+	CanWrite       bool      `json:"canWrite"`
+	CanControl     bool      `json:"canControl"`
+	CanConsole     bool      `json:"canConsole"`
+	CanViewMembers bool      `json:"canViewMembers"`
+	CanDelete      bool      `json:"canDelete"`
+	IsOwner        bool      `json:"isOwner"`
+	IsCollaborator bool      `json:"isCollaborator"`
 }
 
 type fleetResource struct {
@@ -245,22 +248,12 @@ func fleetReadPermission(kind string) string {
 
 func serverFleetAccess(u *auth.User, cl, ns string, obj *unstructured.Unstructured) fleetServerAccess {
 	owner := isServerOwner(obj, u.ID)
-	collaborator := false
-	if !owner {
-		for _, raw := range strings.Split(obj.GetAnnotations()[collaboratorsAnnotation], ",") {
-			id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-			if err == nil && id == u.ID {
-				collaborator = true
-				break
-			}
-		}
-	}
 	write := u.Can("servers:write", true, cl, ns)
 	return fleetServerAccess{
-		CanWrite: write, CanControl: write || owner || collaborator,
-		CanConsole: u.Can("servers:console", true, cl, ns) || owner || collaborator,
+		CanWrite: write, CanControl: write || owner,
+		CanConsole: u.Can("servers:console", true, cl, ns) || owner,
 		CanDelete:  u.Can("*", true, cl, ns) || owner,
-		IsOwner:    owner, IsCollaborator: collaborator,
+		IsOwner:    owner,
 	}
 }
 
@@ -296,12 +289,15 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 					continue
 				}
 				granted := u.Can(fleetReadPermission(kind), true, c.id, ns)
+				if kind == "servers" && serverpolicy.RuntimeFrom(ctx) != nil && u.Can("servers:inventory", true, c.id, ns) {
+					granted = true
+				}
 				if granted {
 					out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id, Namespace: ns})
 				}
 				// Ownership is a per-server read fallback, never a backup,
 				// schedule or restore grant. Scan only configured namespaces.
-				if kind == "servers" || granted {
+				if kind == "servers" || granted || serverpolicy.RuntimeFrom(ctx) != nil && serverpolicy.RecoveryKind(kind) != "" {
 					scopes = append(scopes, fleetScope{cluster: c, namespace: ns, granted: granted})
 				}
 			}
@@ -425,12 +421,27 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 			var access *fleetServerAccess
 			if kind == "servers" {
 				permissions := serverFleetAccess(u, s.cluster.id, s.namespace, &obj)
-				if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
+				if rt := serverpolicy.RuntimeFrom(ctx); rt != nil {
+					b, visible := evaluateServer(ctx, rt, u.ID, s.cluster.id, s.namespace, &obj)
+					if !visible {
+						continue
+					}
+					permissions = effectiveFleetAccess(ctx, b)
+					obj = *projectCurrentServer(ctx, b, cfgRules)
+				} else if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
 					continue
+				} else {
+					gateStaleAgent(&obj)
+					cfgRules.redact(ctx, &obj)
 				}
 				access = &permissions
-				gateStaleAgent(&obj)
-				cfgRules.redact(ctx, &obj)
+			}
+			if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && serverpolicy.RecoveryKind(kind) != "" {
+				projected, ok := projectRecovery(ctx, rt, u.ID, s.cluster.id, s.namespace, kind, &obj, recoveryOp("GET", "/fleet/"+kind))
+				if !ok {
+					continue
+				}
+				obj = *projected
 			}
 			out.items = append(out.items, fleetResource{Target: fleetTarget{
 				Cluster: s.cluster.id, Namespace: s.namespace, Name: obj.GetName(), UID: string(obj.GetUID()),
@@ -522,11 +533,11 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 	clusters, issues := h.candidates(ctx, f.cluster)
 	allowed := make([]fleetCluster, 0)
 	for _, c := range clusters {
-		if u.Can("cluster:read", true, c.id, "") {
+		if u.InventoryOn(c.id).Allows("/fleet/inventory") {
 			allowed = append(allowed, c)
 		}
 	}
-	out := fleetResult[fleetInventory]{Items: make([]fleetInventory, 0), Issues: issues, Partial: len(issues) > 0}
+	out := fleetResult[any]{Items: []any{}, Issues: issues, Partial: len(issues) > 0}
 	for _, c := range allowed {
 		out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id})
 	}
@@ -537,14 +548,38 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		out.Issues = append(out.Issues, fleetIssue{Code: "limit", Message: "Inventory scope limit reached; narrow the cluster filter"})
 	}
 	type result struct {
-		item  *fleetInventory
+		item  any
 		issue *fleetIssue
 	}
 	results := make([]result, len(allowed))
-	fleetParallel(len(allowed), func(i int) { results[i].item, results[i].issue = h.readInventory(ctx, allowed[i]) })
+	fleetParallel(len(allowed), func(i int) {
+		c := allowed[i]
+		policy := u.InventoryOn(c.id)
+		if policy.Full {
+			item, issue := h.readInventory(ctx, c)
+			results[i].issue = issue
+			if item != nil {
+				results[i].item = item
+			}
+			return
+		}
+		if c.k == nil || c.k.Typed == nil {
+			results[i].issue = fleetSafeIssue(c.id, "", "unavailable")
+			return
+		}
+		read, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
+		defer cancel()
+		selected := clusterHandler{reg: h.reg, k: c.k, clusterID: c.id, store: h.store}
+		projected, err := selected.inventorySections(read, policy, "/fleet/inventory", fleetMaxItems)
+		if err != nil {
+			results[i].issue = fleetSafeIssue(c.id, "", fleetErrorCode(err))
+			return
+		}
+		results[i].item = map[string]any{"cluster": c.id, "name": c.name, "view": projected.View, "stats": projected.Stats}
+	})
 	for _, r := range results {
 		if r.item != nil {
-			out.Items = append(out.Items, *r.item)
+			out.Items = append(out.Items, r.item)
 		}
 		if r.issue != nil {
 			out.Partial = true
@@ -627,6 +662,18 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	}
 	cl := scope.RequestedCluster(req)
 	name := chi.URLParam(req, "name")
+	if b, bound := serverpolicy.ServerFrom(req.Context()); bound {
+		writeJSON(w, struct {
+			fleetServerAccess
+			Target           fleetTarget     `json:"target"`
+			Permissions      []string        `json:"permissions"`
+			AvailableActions []string        `json:"availableActions"`
+			FullSettings     bool            `json:"fullSettings"`
+			Capture          captureControls `json:"capture"`
+		}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(u, cl, ns),
+			detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"), workloadCaptureControls(req.Context(), k, u, b)})
+		return
+	}
 	obj, err := k.GetServer(req.Context(), ns, name)
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -673,12 +720,9 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 	}
 	allowed := make([]eligible, 0)
 	for _, c := range clusters {
-		if !u.Can("templates:read", false, c.id, "") {
-			continue
-		}
 		namespaces := make([]string, 0)
 		for _, ns := range scope.AllowedNamespaces {
-			if (f.namespace == "" || ns == f.namespace) && u.Can("servers:write", true, c.id, ns) {
+			if (f.namespace == "" || ns == f.namespace) && rbac.InfrastructureAllowed(u, c.id, ns, "servers:create", "servers:write") {
 				namespaces = append(namespaces, ns)
 			}
 		}
@@ -716,6 +760,25 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		for _, ns := range placement.namespaces {
+			templates := result.templates
+			if !u.Can("templates:read", true, placement.cluster.id, "") {
+				ids, err := selectedUIDs(ctx, serverpolicy.RuntimeFrom(ctx), u, placement.cluster.id, ns, "templates:use")
+				if err != nil {
+					out.Partial = true
+					out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "unavailable"))
+					continue
+				}
+				visible := []unstructured.Unstructured{}
+				for _, obj := range templates {
+					if ids[string(obj.GetUID())] && obj.GetDeletionTimestamp() == nil {
+						visible = append(visible, placementTemplate(obj))
+					}
+				}
+				templates = visible
+				if len(templates) == 0 {
+					continue
+				}
+			}
 			if len(out.Items) >= f.limit || remaining == 0 {
 				out.Partial = true
 				out.Issues = append(out.Issues, *fleetSafeIssue("", "", "limit"))
@@ -723,7 +786,6 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 				writeJSON(w, out)
 				return
 			}
-			templates := result.templates
 			if len(templates) > remaining {
 				templates = templates[:remaining]
 				out.Partial = true

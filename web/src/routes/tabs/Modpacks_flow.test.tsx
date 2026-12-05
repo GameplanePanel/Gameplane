@@ -135,6 +135,34 @@ function renderWithQuery(ui: ReactElement) {
 }
 
 describe("Modpacks install flow (env-mode)", () => {
+  it("allows removal without replacement and omits the backup effect when it is not approved", async () => {
+    const deletes:string[]=[];
+    route({deletes,view:baseView({active:installed,phase:"Applied",backupAvailable:true})});
+    const original=fetchMock.getMockImplementation()!;
+    const values:unknown[]=[];
+    fetchMock.mockImplementation((url:string,opts?:{method?:string;body?:string})=>{
+      if(!url.includes("/access/preview")) return original(url,opts);
+      const body=JSON.parse(opts!.body!) as {expectedUid:string;requests:{action:string;operation:{name:string};value:{backupFirst:boolean}}[]};
+      expect(body.expectedUid).toBe("server-uid");
+      return Promise.resolve(jsonRes(body.requests.map(req=>{
+        values.push(req.value);
+        const permitted=req.action==="content.packRemove" && req.operation.name==="DELETE /servers/{name}/modpack" && !req.value.backupFirst;
+        return {status:permitted?"permitted":"denied"};
+      })));
+    });
+    baseRenderWithQuery(<ResourceTargetProvider target={{cluster:"west",namespace:"games",name:"s1",uid:"server-uid"}} access={{
+      availableActions:["content.view","content.packRemove"],canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+    }}><ModpacksTab name="s1" ns="games" tmpl={curseforgeTmpl()}/></ResourceTargetProvider>);
+    expect(await screen.findByRole("button",{name:"Change version"})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"Remove"}));
+    const confirm=await screen.findByRole("button",{name:"Remove modpack"});
+    await waitFor(()=>expect(confirm).toBeEnabled());
+    expect(values).toEqual(expect.arrayContaining([{backupFirst:false},{backupFirst:true}]));
+    fireEvent.click(confirm);
+    await waitFor(()=>expect(deletes).toHaveLength(1));
+    expect(deletes[0]).toContain("backupFirst=false");
+  });
+
   it("installs a CurseForge pack: Install, picker, confirm, then POST with backup", async () => {
     const posts: unknown[] = [];
     route({ posts, versions: [version("3", "3.0.0"), version("2", "2.0.0")] });

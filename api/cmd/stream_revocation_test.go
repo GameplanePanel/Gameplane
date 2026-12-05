@@ -49,6 +49,13 @@ func (f *streamTestServers) GetServer(_ context.Context, cluster, ns, name strin
 
 func (*streamTestServers) IDs() []string { return []string{scope.DefaultCluster, "remote"} }
 
+func (*streamTestServers) ResolveWorkloadScope(_ context.Context, cl, ns string) (scope.WorkloadIdentity, error) {
+	if cl == "remote" && ns == "*" {
+		return scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: "registered"}, nil
+	}
+	return scope.WorkloadIdentity{}, errors.New("unknown test scope")
+}
+
 // streamTestPanel is one API process: the protected middleware chain in front
 // of a console socket that records every message it is sent.
 type streamTestPanel struct {
@@ -67,11 +74,12 @@ func newStreamTestPanel(t *testing.T, store *db.Store, interval time.Duration, s
 		received: make(chan string, 16),
 		closed:   make(chan struct{}, sockets),
 	}
+	p.sessions.SetWorkloadPolicy(p.servers, rbac.WorkloadPermissionAllowed)
 	game := &unstructured.Unstructured{}
 	game.SetName("game")
 	game.SetNamespace(scope.DefaultNamespace)
 	game.SetUID("original")
-	game.SetAnnotations(map[string]string{"gameplane.local/collaborators": "42"})
+	game.SetAnnotations(map[string]string{"gameplane.local/owner-id": "42"})
 	p.servers.current.Store(game)
 
 	console := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +175,7 @@ func runStreamRevocation(t *testing.T, streamStore, revokeStore *db.Store) {
 		{name: "password reset", revoke: func(t *testing.T, _ *streamTestPanel, _, _ string) {
 			streamTestExec(t, revokeStore, `UPDATE users SET session_epoch = session_epoch + 1 WHERE id = 42`)
 		}},
-		{name: "collaborator removed", revoke: func(_ *testing.T, p *streamTestPanel, _, _ string) {
+		{name: "ownership removed", revoke: func(_ *testing.T, p *streamTestPanel, _, _ string) {
 			next := p.servers.current.Load().DeepCopy()
 			next.SetAnnotations(nil)
 			p.servers.current.Store(next)
@@ -185,7 +193,9 @@ func runStreamRevocation(t *testing.T, streamStore, revokeStore *db.Store) {
 				plain := p.servers.current.Load().DeepCopy()
 				plain.SetAnnotations(nil)
 				p.servers.current.Store(plain)
-				streamTestExec(t, revokeStore, `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (42, 'admin', 'remote', '*')`)
+				streamTestExec(t, revokeStore, "INSERT INTO roles(name) VALUES ('stream-operator')")
+				streamTestExec(t, revokeStore, "INSERT INTO role_permissions(role_name,permission) VALUES ('stream-operator','servers:console')")
+				streamTestExec(t, revokeStore, "INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,registration_uid,binding_kind) VALUES (42,'stream-operator','remote','*','registered','workload')")
 			}
 			session, csrf, err := p.sessions.Create(t.Context(), 42)
 			if err != nil {

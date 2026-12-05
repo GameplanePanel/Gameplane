@@ -344,7 +344,7 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// GameServer that doesn't exist would produce a pod waiting forever
 	// on a missing PVC instead of a clean Failed phase.
 	var gs gameplanev1alpha1.GameServer
-	if err := r.Get(ctx, types.NamespacedName{
+	if err := r.backupAPIReader().Get(ctx, types.NamespacedName{
 		Namespace: b.Namespace, Name: b.Spec.ServerRef.Name,
 	}, &gs); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -354,6 +354,9 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 	// A scheduled Backup records the UID of the server its schedule fired for.
+	if !matchesAccessPin(b.Annotations, accessServerUID, &gs) {
+		return r.fail(ctx, &b, "authorized source server was replaced")
+	}
 	// If that server was replaced by a new one under the same name before the
 	// capture started, fail instead of capturing the replacement's data under
 	// the predecessor's provenance (#960). A cached mismatch is confirmed
@@ -392,7 +395,7 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// Same for the restic repo Secret: a missing repoRef leaves the Job
 	// pod stuck in CreateContainerConfigError instead of failing.
 	var repoSecret corev1.Secret
-	if err := r.Get(ctx, types.NamespacedName{
+	if err := r.backupAPIReader().Get(ctx, types.NamespacedName{
 		Namespace: b.Namespace, Name: b.Spec.RepoRef.Name,
 	}, &repoSecret); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -402,6 +405,9 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 	// The Job mounts RESTIC_REPOSITORY / RESTIC_PASSWORD from keys "repo"
+	if !matchesAccessPin(b.Annotations, accessDestinationUID, &repoSecret) {
+		return r.fail(ctx, &b, "authorized backup destination was replaced")
+	}
 	// and "password". If either is missing the pod hits
 	// CreateContainerConfigError and the Backup stalls Pending forever;
 	// fail fast with a clear message instead.

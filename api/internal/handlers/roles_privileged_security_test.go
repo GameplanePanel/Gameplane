@@ -9,7 +9,7 @@ import (
 
 // The wildcard is never grantable to a custom role, whoever asks.
 func TestRolesPriv_CreateWildcardRejected(t *testing.T) {
-	srv, _ := newRolesServerAs(t, pgUser(700, "roles:manage"))
+	srv, _, _ := testRoleAuthor(t, "roles:manage")
 	status, body := doReq(t, "POST", srv.URL+"/roles/", map[string]any{
 		"name": "rp-wildcard", "permissions": []string{"*"},
 	})
@@ -21,8 +21,7 @@ func TestRolesPriv_CreateWildcardRejected(t *testing.T) {
 // A delegated role manager can create roles with ordinary permissions but
 // not with users:manage, roles:manage, config:manage or cluster:manage.
 func TestRolesPriv_CreatePrivilegedPermissionGate(t *testing.T) {
-	caller := pgUser(701, "roles:manage")
-	srv, store := newRolesServerAs(t, caller)
+	srv, store, caller := testRoleAuthor(t, "roles:manage", "servers:read", "servers:write")
 
 	status, body := doReq(t, "POST", srv.URL+"/roles/", map[string]any{
 		"name": "rp-create-priv", "permissions": []string{"servers:read", "users:manage"},
@@ -41,8 +40,7 @@ func TestRolesPriv_CreatePrivilegedPermissionGate(t *testing.T) {
 		t.Fatalf("delegated create with ordinary permission: want 201 got %d body=%s", status, body)
 	}
 
-	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	bindAccountActor(t, store, caller, rbac.RoleAdmin)
 	status, body = doReq(t, "POST", srv.URL+"/roles/", map[string]any{
 		"name": "rp-create-admin", "permissions": []string{"users:manage"},
 	})
@@ -54,8 +52,7 @@ func TestRolesPriv_CreatePrivilegedPermissionGate(t *testing.T) {
 // An edit that adds a privileged permission is refused for a delegated role
 // manager; ordinary edits pass; a full admin may add it.
 func TestRolesPriv_UpdateAddingPrivilegedPermissionGate(t *testing.T) {
-	caller := pgUser(702, "roles:manage")
-	srv, store := newRolesServerAs(t, caller)
+	srv, store, caller := testRoleAuthor(t, "roles:manage", "servers:read", "servers:write")
 	seedRole(t, store, "rp-edit-target", "servers:read")
 
 	status, body := doReq(t, "PATCH", srv.URL+"/roles/rp-edit-target", map[string]any{
@@ -75,8 +72,7 @@ func TestRolesPriv_UpdateAddingPrivilegedPermissionGate(t *testing.T) {
 		t.Fatalf("delegated ordinary edit: want 200 got %d body=%s", status, body)
 	}
 
-	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	bindAccountActor(t, store, caller, rbac.RoleAdmin)
 	status, body = doReq(t, "PATCH", srv.URL+"/roles/rp-edit-target", map[string]any{
 		"permissions": []string{"servers:read", "users:manage"},
 	})

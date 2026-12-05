@@ -108,12 +108,12 @@ func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 		"kubeconfig": standaloneKubeconfig(t, "https://kubernetes.default.svc", first, false),
 	}, http.StatusCreated)
 	p.waitHealthy(admin)
+	// The primary administrator's existing session reaches this registration
+	// immediately, with zero remote binding rows.
 	adminID := extractIntField(string(p.expect(admin, http.MethodGet, "/users/me", nil, http.StatusOK)), "id")
-	p.expect(admin, http.MethodPost, "/users/"+adminID+"/bindings", map[string]any{"roleName": "admin", "cluster": standaloneCluster, "namespace": standaloneGames}, http.StatusCreated)
-	// A binding change revokes the user's sessions: log in again.
-	admin.Close()
-	admin = p.login()
-	defer admin.Close()
+	if bindings := p.expect(admin, http.MethodGet, "/users/"+adminID+"/bindings", nil, http.StatusOK); strings.Contains(string(bindings), standaloneCluster) {
+		t.Fatal("registration added an administrator binding")
+	}
 
 	// Step 4: create a GameServer through the panel; the remote operator
 	// reconciles it.

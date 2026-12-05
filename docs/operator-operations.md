@@ -368,8 +368,9 @@ written straight into the server, not saved as a backup.
 captured volume under its own folder and a `gameplane-backup.json` manifest
 (server, namespace, template and revision, game version, capture time, restic
 snapshot ID, Gameplane version). The archive is a plain, unencrypted file and
-holds every server file, including configs that may contain passwords. Anyone
-who can view backups can download them (`backups:read`). Snapshot (CSI) backups
+holds every server file, including configs that may contain passwords.
+Download requires `backups.view` and `backups.download` on the source server UID.
+The historical `backups:read` grant retains its covered archive access. Snapshot (CSI) backups
 cannot be downloaded; they stay inside the storage system.
 
 The download streams from a worker Pod that the operator starts for each
@@ -380,7 +381,8 @@ download, or the worker fails, the browser gets a broken transfer rather than a
 file that looks complete.
 
 **Upload and restore.** On the Backups tab choose **Upload backup** and pick a
-`.tar.gz` or `.zip` file (`backups:restore`). A Gameplane archive is checked
+`.tar.gz` or `.zip` file. Staging requires `restores.view` and `restores.upload` on
+the destination server UID. A Gameplane archive is checked
 against the server: the game and template must match, and every volume the
 server uses must be present. A plain archive (for example a world copied from
 another host) needs you to confirm the game, and Gameplane then cannot check its
@@ -391,7 +393,9 @@ only its contents. Nothing is chosen for you. Warnings (an older game version, o
 permissions reset to the server's defaults) appear before you confirm.
 
 The file is received onto a temporary staging volume and unpacked there. Nothing
-on the server changes until the checks pass and you confirm. Confirmation must
+on the server changes until the checks pass and a user with `restores.view`
+and `restores.applyExisting` confirms the reviewed Restore UID and generation.
+A different operator can perform this step. Confirmation must
 come within 30 minutes of the upload, or the restore fails. Only then is the
 server stopped and its data replaced from the staging volume. The staging volume
 is deleted when the restore ends, on success or failure.

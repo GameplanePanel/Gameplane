@@ -1,0 +1,73 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+func checkScopedCSIRecovery(t *testing.T, store *db.Store, k *kube.Client, user int64, source *unstructured.Unstructured, post func(string, any, int) *httptest.ResponseRecorder, protected bool) {
+	t.Helper()
+	ctx := t.Context()
+	ns := source.GetNamespace()
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,grants)
+		VALUES(?,'remote','remote-generation',?,?,?,?,?)`, user, ns, "uid-"+ns, source.GetName(), string(source.GetUID()), `[{"action":"server.view"},{"action":"backups.view"},{"action":"restores.view"},{"action":"restores.createNew"}]`); err != nil {
+		t.Fatal(err)
+	}
+	backup := newBackupFixture(source.GetName()+"-backup", "Succeeded", "volume-snapshot")
+	backup.SetUID(source.GetUID() + "-backup")
+	backup.SetNamespace(ns)
+	backup.SetAnnotations(map[string]string{access.RecoveryServerUID: string(source.GetUID())})
+	if err := unstructured.SetNestedField(backup.Object, source.GetName(), "spec", "serverRef", "name"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Create(ctx, backup, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	propose := func(name, destination string) *unstructured.Unstructured {
+		obj := fleetObject("Restore", ns, name, "")
+		obj.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": destination}, "backupRef": map[string]any{"name": backup.GetName()}}
+		return obj
+	}
+	preview := func(obj *unstructured.Unstructured, action, want string) {
+		t.Helper()
+		item := previewRequest{Action: action, Operation: recoveryOp("POST", "/restores"), Resource: &previewResource{Name: backup.GetName(), UID: string(backup.GetUID())}, Value: obj.Object}
+		out := post("/servers/"+source.GetName()+"/access/preview", map[string]any{"requests": []previewRequest{item}}, http.StatusOK)
+		var decisions []access.Decision
+		if err := json.Unmarshal(out.Body.Bytes(), &decisions); err != nil || len(decisions) != 1 || decisions[0].Status != want {
+			t.Fatalf("CSI preview %s: %s (want %s)", action, out.Body, want)
+		}
+	}
+	recovery := propose(source.GetName()+"-recover", source.GetName()+"-new")
+	want := http.StatusCreated
+	status := access.Permitted
+	if protected {
+		want = http.StatusForbidden
+		status = access.Unavailable
+	}
+	preview(recovery, "restores.createNew", status)
+	post("/restores", recovery, want)
+	if !protected {
+		created, err := k.Dynamic.Resource(kube.GVRs["restores"]).Namespace(ns).Get(ctx, recovery.GetName(), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pins := created.GetAnnotations()
+		if pins[access.RecoverySourceUID] != string(source.GetUID()) || pins[access.RecoveryBackupUID] != string(backup.GetUID()) || pins["gameplane.local/access-source-generation"] != "4" || pins["gameplane.local/access-template-uid"] != "selected-uid" || pins["gameplane.local/access-template-generation"] != "7" {
+			t.Fatalf("CSI pins: %v", pins)
+		}
+		if value, present := pins["gameplane.local/access-template-revision"]; !present || value != "" {
+			t.Fatalf("unpinned revision: %v", pins)
+		}
+	}
+	overwrite := propose(source.GetName()+"-overwrite", source.GetName())
+	preview(overwrite, "restores.applyExisting", access.Denied)
+	post("/restores", overwrite, http.StatusForbidden)
+}

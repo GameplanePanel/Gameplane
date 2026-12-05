@@ -551,7 +551,7 @@ func TestUserPreferences_MeEmbedsPreferences(t *testing.T) {
 
 // The list/create responses must not carry the per-user preferences object.
 func TestUserPreferences_NotEmbeddedInListResponses(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	seedUser(t, store, "listed", "viewer", "")
 
 	status, body := doReq(t, "GET", srv.URL+"/users", nil)

@@ -53,7 +53,7 @@ func TestInstallationNameRefreshesAfterConfigSave(t *testing.T) {
 	for _, name := range []string{"First name", "Renamed instance"} {
 		saved := httptest.NewRecorder()
 		body := `{"instanceName":"` + name + `","defaultNamespace":"games"}`
-		router.ServeHTTP(saved, httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/config/general", strings.NewReader(body)))
+		router.ServeHTTP(saved, httptest.NewRequestWithContext(settingsAdminContext(t.Context()), http.MethodPut, "/admin/config/general", strings.NewReader(body)))
 		if saved.Code != http.StatusOK {
 			t.Fatalf("save status=%d body=%s", saved.Code, saved.Body.String())
 		}

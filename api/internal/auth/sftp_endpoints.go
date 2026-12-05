@@ -18,12 +18,16 @@ type SFTPClusterEndpoint struct {
 
 // GetSFTPClusterEndpoint returns the registered endpoint of cluster. found is false when none is set.
 func (s *SessionStore) GetSFTPClusterEndpoint(ctx context.Context, cluster string) (SFTPClusterEndpoint, bool, error) {
+	uid, err := s.sftpGeneration(ctx, cluster)
+	if err != nil {
+		return SFTPClusterEndpoint{}, false, err
+	}
 	var (
 		ep        = SFTPClusterEndpoint{Cluster: cluster}
 		updatedAt string
 	)
-	err := s.db.DB.QueryRowContext(ctx,
-		`SELECT address, host_key_fingerprint, updated_at FROM sftp_cluster_endpoints WHERE cluster = ?`, cluster,
+	err = s.db.DB.QueryRowContext(ctx,
+		`SELECT address, host_key_fingerprint, updated_at FROM sftp_cluster_endpoints WHERE cluster = ? AND registration_uid=?`, cluster, uid,
 	).Scan(&ep.Address, &ep.HostKeyFingerprint, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SFTPClusterEndpoint{}, false, nil
@@ -40,6 +44,10 @@ func (s *SessionStore) GetSFTPClusterEndpoint(ctx context.Context, cluster strin
 
 // SetSFTPClusterEndpoint stores the endpoint of ep.Cluster, replacing any earlier one, in one transaction.
 func (s *SessionStore) SetSFTPClusterEndpoint(ctx context.Context, ep SFTPClusterEndpoint) (SFTPClusterEndpoint, error) {
+	uid, err := s.sftpGeneration(ctx, ep.Cluster)
+	if err != nil {
+		return SFTPClusterEndpoint{}, err
+	}
 	tx, err := s.db.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: begin: %w", err)
@@ -47,8 +55,8 @@ func (s *SessionStore) SetSFTPClusterEndpoint(ctx context.Context, ep SFTPCluste
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC().Truncate(time.Second)
 	res, err := tx.ExecContext(ctx,
-		`UPDATE sftp_cluster_endpoints SET address = ?, host_key_fingerprint = ?, updated_at = ? WHERE cluster = ?`,
-		ep.Address, ep.HostKeyFingerprint, now.Format(time.RFC3339), ep.Cluster)
+		`UPDATE sftp_cluster_endpoints SET registration_uid=?,address = ?, host_key_fingerprint = ?, updated_at = ? WHERE cluster = ?`,
+		uid, ep.Address, ep.HostKeyFingerprint, now.Format(time.RFC3339), ep.Cluster)
 	if err != nil {
 		return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: update: %w", err)
 	}
@@ -56,8 +64,8 @@ func (s *SessionStore) SetSFTPClusterEndpoint(ctx context.Context, ep SFTPCluste
 		return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: rows: %w", err)
 	} else if n == 0 {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sftp_cluster_endpoints(cluster, address, host_key_fingerprint, updated_at) VALUES (?, ?, ?, ?)`,
-			ep.Cluster, ep.Address, ep.HostKeyFingerprint, now.Format(time.RFC3339)); err != nil {
+			`INSERT INTO sftp_cluster_endpoints(cluster, address, host_key_fingerprint, updated_at,registration_uid) VALUES (?, ?, ?, ?, ?)`,
+			ep.Cluster, ep.Address, ep.HostKeyFingerprint, now.Format(time.RFC3339), uid); err != nil {
 			return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: insert: %w", err)
 		}
 	}

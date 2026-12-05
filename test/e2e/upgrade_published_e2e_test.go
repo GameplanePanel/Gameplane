@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -19,14 +20,18 @@ import (
 
 // The previous published chart was installed by deploy/kind/upgrade.sh. Use
 // the downloaded candidate and let it choose its own registry and image tags.
-func upgradePublishedChart(t *testing.T, chart string) {
+func upgradePublishedChart(t *testing.T, chart, admin, password, server string) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "helm", "upgrade", "gameplane", chart,
+	args := []string{"upgrade", "gameplane", chart,
 		"--kube-context", envInstance.Context, "--namespace", "gameplane-system",
 		"--set", "web.enabled=true", "--set", "ingress.enabled=false",
 		"--set", "api.resources.limits.memory=1Gi", "--set", "defaultModuleSource.enabled=false",
 		// The seeded legacy template uses the original busybox security profile.
-		"--set", "podSecurity.enforceRestricted=false", "--wait", "--timeout", "6m")
+		"--set", "podSecurity.enforceRestricted=false", "--wait", "--timeout", "6m"}
+	if image := os.Getenv("GAMEPLANE_PUBLISHED_ACCESS_RESET_IMAGE"); image != "" {
+		rehearseUpgradeAccessReset(t, args, image, admin, password, server)
+	}
+	cmd := exec.CommandContext(t.Context(), "helm", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("upgrade to published chart: %v\n%s", err, out)
 	}

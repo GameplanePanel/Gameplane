@@ -22,6 +22,7 @@ import type {
 } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { panelRoleLabel } from "@/lib/panelRole";
 
 // Spec 034: ordered SSO group → role rules (first match wins) with a
 // fallback role, edited in the add-provider form and the Helm override card
@@ -185,7 +186,7 @@ export function rulesInvalid(rules: AuthRoleRule[], fallback: string, names: str
 /** Display text of a fallback value: "" reads as viewer, deny as "Refuse sign-in". */
 export function fallbackLabel(intl: IntlShape, fallback: string): string {
   if (fallback === DENY_FALLBACK) return intl.formatMessage(messages.refuse);
-  return fallback || "viewer";
+  return panelRoleLabel(intl, fallback || "viewer");
 }
 
 export function fallbackRoleLabel(intl: IntlShape): string {
@@ -193,6 +194,7 @@ export function fallbackRoleLabel(intl: IntlShape): string {
 }
 
 export function RolePill({ role }: { role: string }) {
+  const intl = useOptionalIntl();
   return (
     <span
       className={cn(
@@ -200,7 +202,7 @@ export function RolePill({ role }: { role: string }) {
         role === "admin" ? "bg-warning-soft text-warning-soft-foreground" : "bg-default text-default-foreground",
       )}
     >
-      {role}
+      {panelRoleLabel(intl, role)}
     </span>
   );
 }
@@ -322,7 +324,7 @@ export function RoleRulesEditor({
                     <Select.Popover className="rounded border border-border">
                       <ListBox aria-label={intl.formatMessage({ id: "web.components.ui.admin.role_rules_editor.rule_role", defaultMessage: "Rule {index} role", description: "Role rules editor: accessible name of the role dropdown of one rule; {index} is the rule's position, starting at 1" }, { index: n })}>
                         {options.map((name) => (
-                          <ListBoxItem key={name} id={name}>{name}</ListBoxItem>
+                          <ListBoxItem key={name} id={name}>{panelRoleLabel(intl, name)}</ListBoxItem>
                         ))}
                       </ListBox>
                     </Select.Popover>
@@ -346,7 +348,7 @@ export function RoleRulesEditor({
                 {missing && (
                   <p className="flex items-center gap-1.5 pl-8 text-[11px] text-danger">
                     <CircleAlert className="h-3 w-3 shrink-0" />
-                    {intl.formatMessage({ id: "web.components.ui.admin.role_rules_editor.role_missing_rule", defaultMessage: "Role {role} no longer exists. Pick another role or remove this rule.", description: "Role rules editor: error under a rule whose role was deleted; {role} is the role name" }, { role: rule.role })}
+                    {intl.formatMessage({ id: "web.components.ui.admin.role_rules_editor.role_missing_rule", defaultMessage: "Role {role} no longer exists. Pick another role or remove this rule.", description: "Role rules editor: error under a rule whose role was deleted; {role} is the role name" }, { role: panelRoleLabel(intl, rule.role) })}
                   </p>
                 )}
               </li>
@@ -376,7 +378,7 @@ export function RoleRulesEditor({
             <ListBox aria-label={intl.formatMessage(messages.fallback)}>
               {[
                 ...fallbackOptions.map((name) => (
-                  <ListBoxItem key={name} id={name}>{name}</ListBoxItem>
+                  <ListBoxItem key={name} id={name}>{panelRoleLabel(intl, name)}</ListBoxItem>
                 )),
                 <ListBoxItem key={DENY_FALLBACK} id={DENY_FALLBACK}>{intl.formatMessage(messages.refuse)}</ListBoxItem>,
               ]}
@@ -386,7 +388,7 @@ export function RoleRulesEditor({
         {fallbackMissing(fallback, roleNames, rolesLoaded) && (
           <p className="flex items-center gap-1.5 text-[11px] text-danger">
             <CircleAlert className="h-3 w-3 shrink-0" />
-            {intl.formatMessage({ id: "web.components.ui.admin.role_rules_editor.role_missing_fallback", defaultMessage: "Role {role} no longer exists. Pick another role.", description: "Role rules editor: error under the fallback dropdown when its role was deleted; {role} is the role name" }, { role: fallback })}
+            {intl.formatMessage({ id: "web.components.ui.admin.role_rules_editor.role_missing_fallback", defaultMessage: "Role {role} no longer exists. Pick another role.", description: "Role rules editor: error under the fallback dropdown when its role was deleted; {role} is the role name" }, { role: panelRoleLabel(intl, fallback) })}
           </p>
         )}
         <p className="text-[11px] text-muted">{intl.formatMessage(messages.fallbackHint)}</p>

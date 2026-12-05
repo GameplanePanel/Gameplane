@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { useInstallation } from "@/lib/useInstallation";
+import { Blocks } from "@/components/access/Blocks";
+import {useInstallation} from "@/lib/useInstallation";
+import { TemplateReview, gameTemplateRolesLabel, type TemplateBrowseLocation } from "@/components/access/TemplateReview";
+import { ScopeAccess } from "@/components/access/ScopeAccess";
+import { ServerMembers } from "@/components/access/ServerMembers";
+import { AccountInvitation } from "@/components/access/AccountInvitation";
 import {
   useMutation,
   useQuery,
@@ -31,9 +36,7 @@ import {
   AlertDialogBackdrop,
   AlertDialogContainer,
   Alert,
-  Select,
-  ListBox,
-  ListBoxItem,
+
 } from "@heroui/react";
 import {
   Link as LinkIcon,
@@ -52,12 +55,18 @@ import {
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
-import { InviteUserDialog } from "@/components/ui/admin/InviteUserDialog";
+import { ASSIGNED_SERVERS_ONLY, isPanelRoleDefinition, panelRoleLabel } from "@/lib/panelRole";
+import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
+import {PersonAccess} from "@/components/access/PersonAccess";
+import { KnownResourceField } from "@/components/access/KnownResourceField";
+import {AccountSupport,type AccountIdentity} from "@/components/access/AccountSupport";
+import {AccessReview,type ReviewItem} from "@/components/access/AccessReview";
+import {accessMessages} from "@/components/access/accessMessages";
 import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
 import { APIError, listUserMcpTokens, revokeUserMcpToken, type McpToken } from "@/lib/api";
-import { useMe, can } from "@/lib/auth";
+import { useMe, can, canTransferPanelRole } from "@/lib/auth";
 import {
   Users as UsersAPI,
   Roles as RolesAPI,
@@ -65,11 +74,12 @@ import {
   type UserUpdate,
 } from "@/lib/endpoints";
 import { formatRelative } from "@/lib/utils";
-import type { ExtendedUser, Role, RoleBinding } from "@/types";
+import type { ExtendedUser, Role } from "@/types";
 import { englishIntl, useFormat, useOptionalIntl } from "@/lib/i18n/format";
 import type { IntlShape } from "react-intl";
 
-type TabKey = "users" | "roles" | "service" | "idp";
+type TabKey = "users" | "roles" | "service" | "idp" | "library";
+export type UsersLocation = TemplateBrowseLocation & {tab?: TabKey | "template-roles" | "blocks"};
 
 const roleColor: Record<string, string> = {
   admin: "bg-warning/15 text-warning",
@@ -89,8 +99,8 @@ function roleGrantsUserManagement(roles: Role[], name: string): boolean {
   return !!r && (r.permissions.includes("*") || r.permissions.includes("users:manage"));
 }
 
-function useRolesQuery() {
-  return useQuery({ queryKey: ["roles"], queryFn: () => RolesAPI.list() });
+function useRolesQuery(enabled = true) {
+  return useQuery({ queryKey: ["roles"], queryFn: () => RolesAPI.list(), enabled });
 }
 
 // Spec 034: where a user's role comes from is shown only for users who do not
@@ -127,31 +137,48 @@ function RoleSourceBadge({ user }: { user: ExtendedUser }) {
   );
 }
 
-export function UsersPage() {
+export function UsersPage({location, onNavigate}: {location?: UsersLocation; onNavigate?: (next: UsersLocation) => void} = {}) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { data: me } = useMe();
   const canAudit = can(me, "audit:read");
-  const [tab, setTab] = useState<TabKey>("users");
+  const canLookup = can(me, "users:lookup") || can(me, "users:read");
+  const manages = can(me, "users:manage");
+  const fullDirectory=can(me,"users:read");
+  const canEditProfile=manages||can(me,"users:edit");
+  const canDeleteAccount=manages||can(me,"users:delete");
+  const canInvite = canLookup && (manages || can(me, "users:invite"));
+  const canCreate = canLookup && (manages || can(me, "users:create"));
+  const canAssignRole = can(me, "roles:read") && (manages || can(me, "users:assignRole"));
+  const [localLocation,setLocalLocation] = useState<UsersLocation>({});
+  const current = location ?? localLocation;
+  const choose = onNavigate ?? setLocalLocation;
+  const isLibrary = current.tab === "template-roles" || current.tab === "blocks" || current.tab === "library";
+  const tab = isLibrary ? (can(me,"*") ? "library" : "users") : current.tab ?? "users";
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
+  const [person, setPerson] = useState<{id:number;name?:string}>();
+  const [replacement,setReplacement]=useState<ReviewItem>();
   const [editing, setEditing] = useState<ExtendedUser | null>(null);
-  const [resetting, setResetting] = useState<ExtendedUser | null>(null);
-  const [deleting, setDeleting] = useState<ExtendedUser | null>(null);
+  const [resetting, setResetting] = useState<AccountIdentity | null>(null);
+  const [deleting, setDeleting] = useState<AccountIdentity | null>(null);
   const [returning, setReturning] = useState<ExtendedUser | null>(null);
-  const [sftpUser, setSftpUser] = useState<ExtendedUser | null>(null);
-  const [tokensOf, setTokensOf] = useState<ExtendedUser | null>(null);
+  const [sftpUser, setSftpUser] = useState<AccountIdentity | null>(null);
+  const [tokensOf, setTokensOf] = useState<AccountIdentity | null>(null);
 
-  const { data: users = [], error } = useQuery({
-    queryKey: ["users"],
+  const readDirectory = fullDirectory || can(me,"users:list");
+  const { data: directory, error } = useQuery({
+    queryKey: ["users",fullDirectory ? "full":"directory"],
     queryFn: () => UsersAPI.list(),
+    enabled: readDirectory,
   });
-  const { data: roles = [] } = useRolesQuery();
+  const users = readDirectory && !error ? directory ?? [] : [];
+  const { data: roles = [] } = useRolesQuery(can(me, "roles:read"));
 
   const counts = useMemo(
     () => ({
       users: users.length,
-      roles: roles.length,
+      roles: roles.filter(isPanelRoleDefinition).length,
     }),
     [users, roles],
   );
@@ -204,6 +231,7 @@ export function UsersPage() {
 
   return (
     <div className="space-y-6 p-6">
+      {person ? <PersonAccess id={person.id} name={person.name} onClose={()=>setPerson(undefined)}/> : <>
       <PageHeader
         title={intl.formatMessage({ id: "web.routes.users.users_rbac", defaultMessage: "Users & RBAC", description: "Users: page title, Users & RBAC, at the top of the users screen; keep it short" })}
         description={intl.formatMessage({ id: "web.routes.users.manage_access_to_the_gameplane_control", defaultMessage: "Manage access to the Gameplane control plane.", description: "Users: description under the title saying the page manages access to the Gameplane control plane" })}
@@ -216,18 +244,34 @@ export function UsersPage() {
               >
                 <ScrollText className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.audit_log", defaultMessage: "Audit log", description: "Users: link button to the audit log screen, shown only to users allowed to audit; keep it short" })}</Link>
             )}
-            <Button onPress={() => setInviting(true)} variant="primary">
-              <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.invite_user", defaultMessage: "Invite user", description: "Users: button that opens the invite-user dialog; keep it short" })}</Button>
+            {(canInvite || canCreate) && <Button onPress={() => setInviting(true)} variant="primary">
+              <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.invite_user", defaultMessage: "Invite user", description: "Users: button that opens the invite-user dialog; keep it short" })}</Button>}
           </div>
         }
       />
 
+      {can(me, "*") && <AccessReview onReplace={setReplacement} />}
+      {can(me, "*") && replacement && (
+        <section className="space-y-3">
+          <Button variant="ghost" size="sm" onPress={() => setReplacement(undefined)}>{intl.formatMessage(accessMessages.cancel)}</Button>
+          {replacement.source === "collaborator" && replacement.server && replacement.serverUid && (
+            <ServerMembers key={replacement.id} initialUser={replacement.subjectId} reviewId={replacement.id}
+              target={{ cluster: replacement.cluster, namespace: replacement.namespace, name: replacement.server, uid: replacement.serverUid }}
+              onSaved={() => setReplacement(undefined)} />
+          )}
+          {replacement.source === "supplemental" && (
+            <ScopeAccess key={replacement.id} cluster={replacement.cluster} initialNamespace={replacement.namespace}
+              initialUser={replacement.subjectId} reviewId={replacement.id} />
+          )}
+        </section>
+      )}
+
       <Tabs
         selectedKey={tab}
-        onSelectionChange={(key) => setTab(key as TabKey)}
+        onSelectionChange={(key) => {if (key !== tab) choose({tab:key as TabKey});}}
         variant="secondary"
       >
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Tabs.List className="users-rbac-tabs min-w-0">
             <TabComponent id="users">
               <div className="flex items-center gap-2">
@@ -237,28 +281,28 @@ export function UsersPage() {
             </TabComponent>
             <TabComponent id="roles">
               <div className="flex items-center gap-2">
-                <span>{intl.formatMessage({ id: "web.routes.users.roles", defaultMessage: "Roles", description: "Users: name of the Roles tab, followed by a count in brackets; keep it short" })}</span>
+                <span>{intl.formatMessage({ id: "web.routes.users.roles", defaultMessage: "Panel Roles", description: "Users: name of the Roles tab, followed by a count in brackets; keep it short" })}</span>
                 <span className="text-xs text-foreground/60">{intl.formatMessage({ id: "web.routes.users.tab_count", defaultMessage: "({count})", description: "Users: item count shown after a tab name; {count} is the number of items" }, { count: counts.roles })}</span>
               </div>
             </TabComponent>
-            <TabComponent id="service">{intl.formatMessage({ id: "web.routes.users.service_accounts", defaultMessage: "Service accounts", description: "Users: name of the Service accounts tab; keep it short" })}</TabComponent>
-            <TabComponent id="idp">{intl.formatMessage({ id: "web.routes.users.identity_providers", defaultMessage: "Identity providers", description: "Users: name of the Identity providers tab; keep it short" })}</TabComponent>
+            <TabComponent id="service">{intl.formatMessage({ id: "web.routes.users.service_accounts", defaultMessage: "Service Accounts", description: "Users: name of the Service accounts tab; keep it short" })}</TabComponent>
+            <TabComponent id="idp">{intl.formatMessage({ id: "web.routes.users.identity_providers", defaultMessage: "Identity Providers", description: "Users: name of the Identity providers tab; keep it short" })}</TabComponent>
+            {can(me, "*") && <TabComponent id="library">{intl.formatMessage(accessMessages.library)}</TabComponent>}
           </Tabs.List>
-          <div className="relative ml-auto w-64 shrink-0">
+          {tab === "users" && readDirectory && <div className="relative w-full sm:ml-auto sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground/60" />
             <Input
               className="pl-9"
-              placeholder={tab === "users"
-                ? intl.formatMessage({ id: "web.routes.users.search_users_placeholder", defaultMessage: "Search users…", description: "Users: placeholder of the search box on the users tab" })
-                : intl.formatMessage({ id: "web.routes.users.search_placeholder", defaultMessage: "Search…", description: "Users: placeholder of the search box on the other tabs" })}
+              placeholder={intl.formatMessage({ id: "web.routes.users.search_users_placeholder", defaultMessage: "Search users…", description: "Users: placeholder of the search box on the users tab" })}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label={intl.formatMessage({ id: "web.routes.users.search_users", defaultMessage: "Search users", description: "Users: accessible name of the search field that filters the list in the open tab" })}
             />
-          </div>
+          </div>}
         </div>
 
         <Tabs.Panel id="users">
+            {(!fullDirectory||can(me,"users:disable")||can(me,"users:enable")) && <AccountSupport directory={fullDirectory?[]:visible} onDelete={setDeleting} onPassword={setResetting} onTokens={setTokensOf} onSftp={setSftpUser}/>}
             {error instanceof APIError && (
               <Alert status="danger">
                 <Alert.Indicator />
@@ -267,7 +311,7 @@ export function UsersPage() {
               </Alert>
             )}
 
-            <Table.Root>
+            {fullDirectory && <Table.Root>
               <Table.ScrollContainer>
                 <Table.Content aria-label={intl.formatMessage({ id: "web.routes.users.users_list", defaultMessage: "Users list", description: "Users: accessible name of the users table" })} keyboardNavigationBehavior="arrow">
                   <Table.Header>
@@ -289,7 +333,7 @@ export function UsersPage() {
                         </div>
                         <div className="min-w-0">
                           <div className="truncate font-mono text-sm text-foreground">
-                            {u.username}
+                            {can(me,"*")?<button type="button" className="text-accent hover:underline" onClick={()=>setPerson({id:u.id,name:u.username})}>{u.username}</button>:u.username}
                             {me && me.id === u.id && (
                               <span className="ml-2 rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] text-foreground/70">{intl.formatMessage({ id: "web.routes.users.you", defaultMessage: "you", description: "Users: small badge next to your own user name; keep it short" })}</span>
                             )}
@@ -306,7 +350,7 @@ export function UsersPage() {
                     <Table.Cell>
                       <div className="flex flex-col items-start gap-1">
                         <span className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase ${roleColor[u.role] ?? "bg-muted/20 text-muted"}`}>
-                          {u.role}
+                          {panelRoleLabel(intl, u.role)}
                         </span>
                         <RoleSourceBadge user={u} />
                       </div>
@@ -335,6 +379,7 @@ export function UsersPage() {
                           <DropdownMenu aria-label={intl.formatMessage({ id: "web.routes.users.actions_for_user", defaultMessage: "Actions for {name}", description: "Users: aria-label of the row actions menu; {name} is the username" }, { name: u.username })}>
                             <DropdownItem
                               key="edit"
+                              isDisabled={u.editable === false || !canEditProfile&&!canAssignRole}
                               onPress={() => setEditing(u)}
                             >
                               <div className="flex items-center gap-2">
@@ -347,7 +392,7 @@ export function UsersPage() {
                               <div className="flex items-center gap-2">
                                 <LinkIcon className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.mcp_tokens", defaultMessage: "MCP tokens", description: "Users: row menu item that opens the dialog listing a user's MCP tokens; keep it short" })}</div>
                             </DropdownItem>
-                            {canReturnToSso(u) && (
+                            {u.editable !== false && canAssignRole && canReturnToSso(u) && (
                               <DropdownItem
                                 key="return-sso"
                                 onPress={() => setReturning(u)}
@@ -358,6 +403,7 @@ export function UsersPage() {
                             )}
                             <DropdownItem
                               key="sftp"
+                              isDisabled={!manages&&!can(me,"userSftp:read")}
                               onPress={() => setSftpUser(u)}
                             >
                               <div className="flex items-center gap-2">
@@ -365,7 +411,7 @@ export function UsersPage() {
                             </DropdownItem>
                             <DropdownItem
                               key="reset"
-                              isDisabled={u.provider === "oidc"}
+                              isDisabled={u.editable === false || u.provider==="oidc"||u.provider==="pending"||!manages&&!can(me,"users:resetPassword")}
                               onPress={() => setResetting(u)}
                               aria-label={u.provider === "oidc"
                                 ? intl.formatMessage({ id: "web.routes.users.reset_password_oidc_label", defaultMessage: "Reset password: Account is OIDC-managed", description: "Users: aria-label of the disabled reset-password item on an OIDC account" })
@@ -378,7 +424,7 @@ export function UsersPage() {
                               <DropdownItem
                                 key="delete"
                                 variant="danger"
-                                isDisabled={Boolean(me && me.id === u.id)}
+                                isDisabled={u.editable === false || !canDeleteAccount||Boolean(me && me.id === u.id)}
                                 onPress={() => setDeleting(u)}
                               >
                                 <div className="flex items-center gap-2">
@@ -394,9 +440,10 @@ export function UsersPage() {
                   </Table.Body>
                 </Table.Content>
               </Table.ScrollContainer>
-            </Table.Root>
+            </Table.Root>}
           </Tabs.Panel>
 
+          {can(me, "*") && <Tabs.Panel id="library"><LibraryTools current={current} choose={choose}/></Tabs.Panel>}
           <Tabs.Panel id="roles">
             <RolesTab />
           </Tabs.Panel>
@@ -410,7 +457,8 @@ export function UsersPage() {
           </Tabs.Panel>
       </Tabs>
 
-      <InviteUserDialog
+      </>}
+      <AccountInvitation
         open={inviting}
         onOpenChange={(open) => {
           if (!open) {
@@ -418,25 +466,31 @@ export function UsersPage() {
             create.reset();
           }
         }}
-        roles={roles.map((r) => r.name)}
+        key={String(inviting)}
+        roles={[ASSIGNED_SERVERS_ONLY, ...roles.filter(r => r.name !== ASSIGNED_SERVERS_ONLY && canAssignRole && canTransferPanelRole(me,r)).map(r=>r.name)]}
+        canInvitePending={canInvite}
+        canSetInitialPassword={canCreate}
         contactFieldsOptional
         disableSubmitUntilValid
         isLoading={create.isPending}
         apiError={apiErrorText(create.error, intl)}
         submitLabel={intl.formatMessage({ id: "web.routes.users.create_user", defaultMessage: "Create user", description: "Users: submit button label in the invite-user dialog" })}
         onInvite={(username, displayName, email, password, role) => {
+          if (!role) return;
           create.mutate({
             username,
             displayName: displayName || undefined,
             email: email || undefined,
             password: password || undefined,
-            role: role ?? "viewer",
+            role,
           });
         }}
       />
       {editing && (
         <EditUserDialog
           key={editing.id}
+          canEditProfile={canEditProfile}
+          canEditRole={canAssignRole}
           open
           onOpenChange={(open) => {
             if (!open) {
@@ -448,7 +502,7 @@ export function UsersPage() {
           displayName={editing.displayName ?? ""}
           email={editing.email ?? ""}
           role={editing.role}
-          roles={roles.map((r) => r.name)}
+          roles={roles.filter(r => r.name === editing.role || canTransferPanelRole(me,r)).map(r => r.name)}
           isMe={!!me && me.id === editing.id}
           roleGrantsUserManagement={(r) => roleGrantsUserManagement(roles, r)}
           isLoading={save.isPending}
@@ -461,7 +515,7 @@ export function UsersPage() {
                 <RoleSourceBadge user={editing} />
               </div>
               <p className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.users.role_source_helper", defaultMessage: "Changing the role here marks it as set by hand. Sign-in will no longer change it.", description: "Users: helper under the role dropdown of an SSO user in the edit-user dialog" })}</p>
-              {canReturnToSso(editing) && (
+              {canAssignRole && canReturnToSso(editing) && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -472,7 +526,7 @@ export function UsersPage() {
               )}
             </div>
           ) : undefined}
-          extraContent={<NamespaceGrants userId={editing.id} roles={roles} />}
+          extraContent={can(me,"bindings:read","*","local") && <PersonScopes userId={editing.id} />}
           onSave={(displayName, email, role) => {
             const dirty: UserUpdate = {};
             if (displayName !== (editing.displayName ?? "")) dirty.displayName = displayName;
@@ -486,6 +540,8 @@ export function UsersPage() {
       {sftpUser && (
         <SftpAccessDrawer
           userId={sftpUser.id}
+          canRemoveKey={sftpUser.editable !== false && (manages||can(me,"userSftp:revokeKey"))}
+          canRevokePassword={sftpUser.editable !== false && (manages||can(me,"userSftp:revokePassword"))}
           username={sftpUser.username}
           onClose={() => setSftpUser(null)}
         />
@@ -510,7 +566,7 @@ export function UsersPage() {
       {tokensOf && (
         <UserMcpTokensDialog
           user={tokensOf}
-          canRevoke={can(me, "users:manage")}
+          canRevoke={tokensOf.editable !== false && (manages||can(me,"userTokens:revoke"))}
           onClose={() => setTokensOf(null)}
         />
       )}
@@ -526,7 +582,7 @@ export function UsersPage() {
           title={intl.formatMessage({ id: "web.routes.users.return_to_sso_title", defaultMessage: "Return {username} to SSO control?", description: "Users: title of the dialog confirming that a user's role goes back to the SSO rules; {username} is the user name" }, { username: returning.username })}
           description={
             <>
-              {intl.formatMessage({ id: "web.routes.users.return_to_sso_body", defaultMessage: "Their role will follow your SSO rules again from their next sign-in. Until then they keep {role}.", description: "Users: text of the Return to SSO control dialog; {role} is the user's current role name" }, { role: returning.role })}
+              {intl.formatMessage({ id: "web.routes.users.return_to_sso_body", defaultMessage: "Their role will follow your SSO rules again from their next sign-in. Until then they keep {role}.", description: "Users: text of the Return to SSO control dialog; {role} is the user's current role name" }, { role: panelRoleLabel(intl, returning.role) })}
               <ErrorLine error={returnToSso.error} />
             </>
           }
@@ -554,7 +610,7 @@ const MCP_DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "
 
 // UserMcpTokensDialog lists another user's personal MCP tokens (no secrets).
 // Revoke needs users:manage; the list itself needs users:read.
-function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: ExtendedUser; canRevoke: boolean; onClose: () => void }) {
+function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdentity; canRevoke: boolean; onClose: () => void }) {
   const intl = useOptionalIntl();
   const fmt = useFormat();
   const qc = useQueryClient();
@@ -569,7 +625,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: ExtendedUser;
       void qc.invalidateQueries({ queryKey });
     },
   });
-  const tokens = data?.items ?? [];
+  const tokens = error ? [] : data?.items ?? [];
   // Advances once a minute so a token that expires while the dialog is open turns Expired.
   // Lazy init and the interval callback keep render pure (react-hooks/purity).
   const [now, setNow] = useState(() => Date.now());
@@ -588,7 +644,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: ExtendedUser;
             </ModalHeader>
             <ModalBody className="space-y-1">
               <ErrorLine error={error} />
-              {!isPending && tokens.length === 0 && (
+              {!error && !isPending && tokens.length === 0 && (
                 <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.users.mcp_tokens_none", defaultMessage: "No MCP tokens.", description: "Users: text in the MCP tokens dialog when the user has no tokens" })}</p>
               )}
               {tokens.map((t: McpToken) => {
@@ -607,7 +663,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: ExtendedUser;
                       <div>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_last_used", defaultMessage: "Last used {when}", description: "Users: MCP tokens dialog, last-used line of a token; {when} is a relative time or Never" }, { when: t.lastUsedAt ? formatRelative(t.lastUsedAt, intl) : intl.formatMessage({ id: "web.routes.users.mcp_tokens_never", defaultMessage: "never", description: "Users: MCP tokens dialog, shown after Last used when the token was never used; lower case" }) })}</div>
                     </div>
                     <div>
-                      {active && canRevoke && (
+                      {active && canRevoke && data?.editable !== false && (
                         <Button size="sm" variant="ghost" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
                           {intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoke", defaultMessage: "Revoke", description: "Users: MCP tokens dialog, button that revokes one token; keep it short" })}
                         </Button>
@@ -657,7 +713,7 @@ function DeleteUserDialog({
   onClose,
   onDeleted,
 }: {
-  user: ExtendedUser;
+  user: AccountIdentity;
   isMe: boolean;
   onClose: () => void;
   onDeleted: () => void;
@@ -713,6 +769,25 @@ function DeleteUserDialog({
   );
 }
 
+function LibraryTools({current, choose}: {current: UsersLocation; choose: (next: UsersLocation) => void}) {
+  const intl = useOptionalIntl();
+  const selected = current.tab === "template-roles" ? "templates" : current.tab === "blocks" ? "blocks" : "definitions";
+  return (
+    <Tabs selectedKey={selected} onSelectionChange={key => {
+      if (key !== selected) choose({tab:key === "templates" ? "template-roles" : key === "blocks" ? "blocks" : "library"});
+    }} variant="secondary" className="space-y-4">
+      <Tabs.List aria-label={intl.formatMessage(accessMessages.library)} className="users-rbac-tabs min-w-0">
+        <TabComponent id="definitions">{intl.formatMessage({id:"web.access.role_definitions_tab", defaultMessage:"Server Roles", description:"Library tab for reusable server roles"})}</TabComponent>
+        <TabComponent id="templates">{intl.formatMessage(gameTemplateRolesLabel)}</TabComponent>
+        <TabComponent id="blocks">{intl.formatMessage({id:"web.access.blocks", defaultMessage:"Blocks", description:"Protected exceptions that deny specific server effects"})}</TabComponent>
+      </Tabs.List>
+      <Tabs.Panel id="definitions"><ServerRoleLibrary onBrowseGames={() => choose({tab:"template-roles"})}/></Tabs.Panel>
+      <Tabs.Panel id="templates"><TemplateReview location={current} onNavigate={next => choose({...next,tab:"template-roles"})}/></Tabs.Panel>
+      <Tabs.Panel id="blocks"><Blocks /></Tabs.Panel>
+    </Tabs>
+  );
+}
+
 function RolesTab() {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
@@ -723,26 +798,28 @@ function RolesTab() {
     queryFn: () => RolesAPI.catalog(),
   });
   const canManage = can(me, "roles:manage");
+  const canAuthor = (duty: string) => can(me, "roles:read") && (canManage || can(me, duty));
   const [editing, setEditing] = useState<Role | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Role | null>(null);
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ["roles"] });
-  const groups = catalog?.groups ?? [];
+  const canConvey = (key: string) => can(me, "*") || (can(me, key) && !["*", "users:manage", "roles:manage", "config:manage", "cluster:manage"].includes(key));
+  const groups = (catalog?.groups ?? []).map(group => ({...group, permissions: group.permissions.filter(permission => canConvey(permission.key))})).filter(group => group.permissions.length>0);
 
   return (
     <div className="space-y-4">
       <div className="flex justify-end">
-        {canManage && (
+        {canAuthor("roles:create") && (
           <Button onPress={() => setCreating(true)} variant="primary">
             <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.new_role", defaultMessage: "New role", description: "Users: button that opens the dialog to create a new role; keep it short" })}</Button>
         )}
       </div>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {roles.map((r) => (
+        {roles.filter(isPanelRoleDefinition).map((r) => (
           <Card key={r.name} className="flex flex-col gap-2 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-sm">{r.name}</span>
+              <span className="font-mono text-sm">{panelRoleLabel(intl, r.name)}</span>
               {r.builtin && (
                 <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] uppercase text-foreground/70">{intl.formatMessage({ id: "web.routes.users.built_in", defaultMessage: "built-in", description: "Users: small badge marking a built-in role; keep it short" })}</span>
               )}
@@ -753,13 +830,13 @@ function RolesTab() {
                 ? intl.formatMessage({ id: "web.routes.users.all_permissions", defaultMessage: "all permissions", description: "Users: role card summary when the role grants every permission" })
                 : intl.formatMessage({ id: "web.routes.users.permission_count", defaultMessage: "{count, plural, one {{count} permission} other {{count} permissions}}", description: "Users: role card summary of the number of permissions; {count} is the number of permissions" }, { count: r.permissions.length })}
             </div>
-            {canManage && (
+            {canTransferPanelRole(me,r) && (canAuthor("roles:edit") || canAuthor("roles:delete")) && (
               <div className="flex gap-2 pt-1">
-                {r.name !== "admin" && (
+                {canAuthor("roles:edit") && (!r.builtin || canManage) && r.name !== "admin" && (
                   <Button variant="ghost" className="h-7 px-2 text-xs" onPress={() => setEditing(r)}>
                     <Pencil className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.routes.users.edit", defaultMessage: "Edit", description: "Users: button that opens the edit dialog for a role other than admin; keep it short" })}</Button>
                 )}
-                {!r.builtin && (
+                {!r.builtin && canAuthor("roles:delete") && (
                   <Button
                     variant="ghost"
                     className="h-7 px-2 text-xs text-danger"
@@ -857,177 +934,19 @@ function DeleteRoleDialog({
   );
 }
 
-function NamespaceGrants({ userId, roles }: { userId: number; roles: Role[] }) {
-  const intl = useOptionalIntl();
-  const installation = useInstallation();
-  if (installation.isPending) return <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.users.loading_installation", defaultMessage: "Loading installation…", description: "Users: loading text in the namespace grants area while installation details are fetched" })}</p>;
-  if (installation.isError) return <p className="text-xs text-danger">{intl.formatMessage({ id: "web.routes.users.couldn_t_load_installation_capabilities", defaultMessage: "Couldn't load installation capabilities.", description: "Users: error text in the namespace grants area when installation details fail to load" })}</p>;
-  return <NamespaceGrantsForm userId={userId} roles={roles} standalone={installation.data.standalone} />;
-}
-
-function NamespaceGrantsForm({ userId, roles, standalone }: { userId: number; roles: Role[]; standalone: boolean }) {
-  const intl = useOptionalIntl();
-  const qc = useQueryClient();
-  const [roleName, setRoleName] = useState(
-    roles.find((r) => r.name === "operator")?.name ?? roles[0]?.name ?? "",
-  );
-  const [cluster, setCluster] = useState(standalone ? "" : "local");
-  const [namespace, setNamespace] = useState("");
-
-  const { data: bindings = [], error: bindingsError } = useQuery({
-    queryKey: ["user-bindings", userId],
-    queryFn: () => UsersAPI.bindings(userId),
-  });
-  const { data: clusters, error: clustersError } = useQuery({
-    queryKey: ["clusters"],
-    queryFn: () => Clusters.list(),
-  });
-  const { data: catalog, error: catalogError } = useQuery({
-    queryKey: ["permission-catalog"],
-    queryFn: () => RolesAPI.catalog(),
-  });
-  const namespacedPermissions = new Set(
-    catalog?.groups.flatMap((group) => group.permissions.filter((p) => p.namespaced).map((p) => p.key)) ?? [],
-  );
-  const allowsRemoteWideGrant = (name: string) => {
-    const role = roles.find((r) => r.name === name);
-    return !!role && !!catalog &&
-      role.permissions.every((p) => ["cluster:read", "modules:read", "modules:manage", "templates:read", "templates:write"].includes(p) || namespacedPermissions.has(p));
-  };
-  const allNamespacesAllowed = !!cluster && cluster !== "local" && cluster !== "*" && allowsRemoteWideGrant(roleName);
-  const scopeError = namespace.trim() === "*" && !allNamespacesAllowed
-    ? cluster === "local"
-      ? intl.formatMessage({ id: "web.routes.users.local_primary_role_managed_above", defaultMessage: "The local primary role is managed above. Choose a namespace for an additional local grant.", description: "Users: grant error when all namespaces is entered for the local cluster" })
-      : intl.formatMessage({ id: "web.routes.users.all_namespaces_requires_workload", defaultMessage: "All namespaces requires a role containing only workload cluster permissions. Central administration permissions are not allowed.", description: "Users: grant error when all namespaces is entered for a role with central administration permissions" })
-    : undefined;
-  const refresh = () => void qc.invalidateQueries({ queryKey: ["user-bindings", userId] });
-
-  const add = useMutation({
-    mutationFn: (b: RoleBinding) => UsersAPI.addBinding(userId, b),
-    onSuccess: () => {
-      setNamespace("");
-      refresh();
-    },
-  });
-  const remove = useMutation({
-    mutationFn: (b: RoleBinding) => UsersAPI.removeBinding(userId, b.roleName, b.namespace, b.cluster ?? "local"),
-    onSuccess: refresh,
-  });
-
-  return (
-    <div className="space-y-2">
-      <div className="text-[11px] leading-[14px] font-semibold uppercase tracking-wider text-muted">{intl.formatMessage({ id: "web.routes.users.cluster_namespace_grants", defaultMessage: "Cluster & namespace grants", description: "Users: small heading of the cluster and namespace grants section for a user" })}</div>
-      <p className="text-xs text-foreground/60">
-        {standalone
-          ? intl.formatMessage({ id: "web.routes.users.primary_role_manages_panel_access", defaultMessage: "The primary role above manages panel access.", description: "Users: note under the grants heading on standalone installs" })
-          : intl.formatMessage({ id: "web.routes.users.primary_role_manages_local_access", defaultMessage: "The primary role above manages local access.", description: "Users: note under the grants heading on cluster installs" })} {intl.formatMessage({ id: "web.routes.users.additional_grants_apply_only_to_their", defaultMessage: "Additional grants apply only to their named cluster and namespace.", description: "Users: hint after the primary role note: additional grants apply only to their named cluster and namespace" })}</p>
-      {bindings.length > 0 && (
-        <ul className="space-y-1">
-          {bindings.map((b) => {
-            const bindingCluster = b.cluster ?? "local";
-            const primary = bindingCluster === "local" && b.namespace === "*";
-            const managed = primary || bindingCluster === "*" ||
-              (b.namespace === "*" && !allowsRemoteWideGrant(b.roleName));
-            return (
-              <li key={`${bindingCluster}/${b.roleName}/${b.namespace}`} className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-mono">{b.roleName}</span>
-                <span className="text-foreground/60">{intl.formatMessage({ id: "web.routes.users.in", defaultMessage: "in", description: "Users: small connecting word in a grant row, between the role and the namespace" })}</span>
-                <span className="font-mono">{b.namespace === "*" ? intl.formatMessage({ id: "web.routes.users.all_namespaces", defaultMessage: "all namespaces", description: "Users: grant namespace shown when the grant covers every namespace" }) : b.namespace}</span>
-                <span className="text-foreground/60">{intl.formatMessage({ id: "web.routes.users.on", defaultMessage: "on", description: "Users: small connecting word in a grant row, between the namespace and the cluster" })}</span>
-                <span className="font-mono">{standalone && primary ? intl.formatMessage({ id: "web.routes.users.grant_panel", defaultMessage: "panel", description: "Users: grant cluster shown for a standalone panel grant" }) : bindingCluster}</span>
-                {managed ? (
-                  <span className="ml-auto text-foreground/60">{primary
-                    ? intl.formatMessage({ id: "web.routes.users.primary_role_managed_above", defaultMessage: "Primary role (managed above)", description: "Users: grant row label for the primary role, which is edited above" })
-                    : intl.formatMessage({ id: "web.routes.users.managed_outside_this_editor", defaultMessage: "Managed outside this editor", description: "Users: grant row label for a binding this editor cannot change" })}</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="ml-auto rounded p-1 text-foreground/60 hover:text-danger disabled:opacity-50"
-                    aria-label={intl.formatMessage({ id: "web.routes.users.remove_binding", defaultMessage: "Remove {role} in {namespace} on {cluster}", description: "Users: aria-label of the remove button on a grant; {role} is the role name, {namespace} the namespace, {cluster} the cluster" }, { role: b.roleName, namespace: b.namespace, cluster: bindingCluster })}
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(b)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Select
-          aria-label={intl.formatMessage({ id: "web.routes.users.grant_cluster", defaultMessage: "Grant cluster", description: "Users: accessible name of the cluster dropdown for adding a grant" })}
-          placeholder={intl.formatMessage({ id: "web.routes.users.select_a_workload_cluster", defaultMessage: "Select a workload cluster", description: "Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster" })}
-          value={cluster}
-          onChange={(v) => {
-            setCluster(String(v));
-            if (String(v) === "local" && namespace.trim() === "*") setNamespace("");
-          }}
-        >
-          <Select.Trigger className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80">
-            <Select.Value className="text-[var(--field-placeholder)]" />
-            <Select.Indicator className="ml-auto h-4 w-4" />
-          </Select.Trigger>
-          <Select.Popover className="rounded border border-border">
-            <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.routes.users.grant_cluster", defaultMessage: "Grant cluster", description: "Users: accessible name of the cluster dropdown for adding a grant" })}>
-              {!standalone && <ListBoxItem id="local">{intl.formatMessage({ id: "web.routes.users.local_cluster", defaultMessage: "Local cluster", description: "Users: option in the grant cluster dropdown for the local cluster; keep it short" })}</ListBoxItem>}
-              {(clusters?.items ?? []).filter((c) => c.name !== "local").map((c) => (
-                <ListBoxItem key={c.name} id={c.name}>
-                  {c.displayName ? intl.formatMessage({ id: "web.routes.users.cluster_option", defaultMessage: "{displayName} ({name})", description: "Users: cluster picker option; {displayName} is the cluster's display name, {name} its id" }, { displayName: c.displayName, name: c.name }) : c.name}
-                </ListBoxItem>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
-        <div data-grant-role>
-          <Select
-            aria-label={intl.formatMessage({ id: "web.routes.users.grant_role", defaultMessage: "Grant role", description: "Users: accessible name of the role dropdown for a new grant" })}
-            value={roleName}
-            onChange={(v) => setRoleName(String(v))}
-          >
-            <Select.Trigger className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80">
-              <Select.Value className="text-[var(--field-placeholder)]" />
-              <Select.Indicator className="ml-auto h-4 w-4" />
-            </Select.Trigger>
-            <Select.Popover className="rounded border border-border">
-              <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.routes.users.grant_role", defaultMessage: "Grant role", description: "Users: accessible name of the role dropdown for a new grant" })}>
-                {roles.map((r) => (
-                  <ListBoxItem key={r.name} id={r.name}>{r.name}</ListBoxItem>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          className="min-w-0 flex-1"
-          style={{ height: 32 }}
-          value={namespace}
-          onChange={(e) => setNamespace(e.target.value)}
-          placeholder={intl.formatMessage({ id: "web.routes.users.namespace", defaultMessage: "namespace", description: "Users: grey placeholder of the namespace field in the grants form, showing the expected entry" })}
-          aria-label={intl.formatMessage({ id: "web.routes.users.grant_namespace", defaultMessage: "Grant namespace", description: "Users: accessible name of the namespace field for a new grant" })}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          isDisabled={!allNamespacesAllowed}
-          onPress={() => setNamespace("*")}
-        >{intl.formatMessage({ id: "web.routes.users.all_namespaces_button", defaultMessage: "All namespaces", description: "Users: button that fills the namespace field with all namespaces; keep it short" })}</Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-[13px]"
-          isDisabled={!cluster || (standalone && !clusters?.items.some((item) => item.name === cluster)) || !roleName || !namespace.trim() || !!scopeError || !!clustersError || add.isPending}
-          onPress={() => add.mutate({ roleName, namespace: namespace.trim(), cluster })}
-        >{intl.formatMessage({ id: "web.routes.users.add", defaultMessage: "Add", description: "Users: button that adds the grant to the user; keep it short" })}</Button>
-      </div>
-      <p className="text-xs text-foreground/60">{intl.formatMessage({ id: "web.routes.users.for_remote_node_inventory_create_a_role", defaultMessage: "For remote node inventory, create a role in the Roles tab with “View nodes, version, and storage”, then grant it to all namespaces on that cluster.", description: "Users: hint under the grant form on remote node inventory: create a role with View nodes, version, and storage, then grant it to all namespaces on that cluster" })}</p>
-      {scopeError && <p role="alert" className="text-xs text-danger">{scopeError}</p>}
-      <ErrorLine error={bindingsError || clustersError || catalogError || add.error || remove.error} />
-    </div>
-  );
+function PersonScopes({userId}:{userId:number}) {
+  const intl=useOptionalIntl();
+  const installation=useInstallation();
+  const [cluster,setCluster]=useState("");
+  const clusters=useQuery({queryKey:["clusters"],queryFn:()=>Clusters.list()});
+  return <section className="space-y-2">
+    <KnownResourceField label={intl.formatMessage({id:"web.routes.users.grant_cluster",defaultMessage:"Grant cluster",description:"Users: accessible name of the cluster dropdown for adding a grant"})}
+      value={cluster} onChange={setCluster} placeholder={intl.formatMessage({id:"web.routes.users.select_a_workload_cluster",defaultMessage:"Select a workload cluster",description:"Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster"})}
+      options={(clusters.data?.items ?? []).filter(c => c.name !== "local" || installation.data?.localCluster === true).map(c => ({
+        id:c.name, name:c.displayName && c.displayName !== c.name ? [c.displayName,c.name].join(" / ") : c.name,
+      }))} />
+    {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId} accessScopes={clusters.data?.items.find(c=>c.name===cluster)?.accessScopes}/>}
+  </section>;
 }
 
 function IdpTab() {

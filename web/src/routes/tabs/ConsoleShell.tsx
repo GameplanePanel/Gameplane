@@ -31,7 +31,7 @@ const HISTORY_LIMIT = 100;
 // toolbar (connection indicator + Clear/Download/Fullscreen) bracketing the
 // xterm host, and a dedicated command-input bar. All behavior comes from the
 // useConsoleTerminal handle; this component is presentation + local input.
-export function ConsoleShell({ handle }: { handle: ConsoleHandle }) {
+export function ConsoleShell({ handle,canDownload=true }: { handle: ConsoleHandle;canDownload?:boolean }) {
   const intl = useOptionalIntl();
   const { hostRef, status, clear, download, toggleFullscreen, sendCommand } = handle;
   const [cmd, setCmd] = useState("");
@@ -82,7 +82,7 @@ export function ConsoleShell({ handle }: { handle: ConsoleHandle }) {
           >
             <Eraser className="h-4 w-4" />
           </Button>
-          <Button
+          {canDownload && <Button
             isIconOnly
             variant="ghost"
             size="sm"
@@ -90,7 +90,7 @@ export function ConsoleShell({ handle }: { handle: ConsoleHandle }) {
             aria-label={intl.formatMessage({ id: "web.routes.tabs.console_shell.download_terminal_buffer", defaultMessage: "Download terminal buffer", description: "Console shell: icon-only button that downloads the console output as a file; read by screen readers; keep it short" })}
           >
             <Download className="h-4 w-4" />
-          </Button>
+          </Button>}
           <Button
             isIconOnly
             variant="ghost"

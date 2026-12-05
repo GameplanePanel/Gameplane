@@ -121,7 +121,7 @@ describe("confirmRestore", () => {
       seen = { url: new URL(request.url).search, body: await request.json() };
       return new HttpResponse(null, { status: 204 });
     }));
-    await confirmRestore("east", "games", "restore-up-1", 3);
-    expect(seen).toEqual({ url: "?namespace=games&cluster=east", body: { generation: 3 } });
+    await confirmRestore("east", "games", "restore-up-1", "uid-restore-1", 3);
+    expect(seen).toEqual({ url: "?namespace=games&cluster=east", body: { generation: 3, uid: "uid-restore-1" } });
   });
 });

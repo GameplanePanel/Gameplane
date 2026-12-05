@@ -23,6 +23,7 @@ import { Auth } from "@/lib/endpoints";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
 import { SAFE_MODE_SESSION_KEY } from "@/lib/useThemePreferences";
 import { CompactLanguagePicker } from "@/components/settings/CompactLanguagePicker";
+import { AcceptMemberInvitation } from "@/components/access/AcceptMemberInvitation";
 import type { LoginProvider } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
@@ -38,6 +39,10 @@ export function LoginPage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [invitation, setInvitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite"));
+  useEffect(() => {
+    if (invitation) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }, [invitation]);
   // Enabled login methods, fetched pre-auth. null = not loaded (failed or
   // pending) — the password form stays visible then, so a failed/slow
   // fetch never blocks sign-in.
@@ -102,6 +107,8 @@ export function LoginPage() {
   // the server explicitly reports local login disabled.
   const sso = providers?.filter((x) => x.kind !== "local") ?? [];
   const localEnabled = providers === null || providers.some((x) => x.kind === "local");
+
+  if (invitation) return <AcceptMemberInvitation token={invitation} onSignIn={() => setInvitation(null)} />;
 
   return (
     <div className="grid h-full grid-cols-1 md:grid-cols-2">

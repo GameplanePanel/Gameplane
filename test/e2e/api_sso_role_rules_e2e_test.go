@@ -511,4 +511,41 @@ func TestAPI_SSORoleRules(t *testing.T) {
 			t.Fatalf("after sign-in user = %+v, want role %s from sso", u, roleA)
 		}
 	})
+
+	t.Run("committed role decisions", func(t *testing.T) {
+		resp, raw, err := admin.Get("/admin/audit?limit=500")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		var events []struct {
+			Path, Target, Actor, Reason string
+			Status                      int
+		}
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &events) != nil {
+			t.Fatalf("read audit events: HTTP %d", resp.StatusCode)
+		}
+		seen := map[string]bool{}
+		matches := map[string]int{}
+		for _, event := range events {
+			if event.Path != "/auth/oidc/"+provider+"/callback" || event.Target != email2 {
+				continue
+			}
+			description, data, ok := strings.Cut(event.Reason, " provenance=")
+			var p struct {
+				OperationID, BeforeRole, AfterRole string
+				SubjectID                          int64
+			}
+			if !ok || json.Unmarshal([]byte(data), &p) != nil || p.SubjectID != user2 || p.OperationID == "" || seen[p.OperationID] || event.Actor == "" || event.Actor == "anonymous" || !strings.Contains(description, "provider="+provider+" ") {
+				t.Fatalf("incorrect OIDC audit row for subject %d: %+v", user2, event)
+			}
+			seen[p.OperationID] = true
+			matches[fmt.Sprintf("%s/%s/%d", p.BeforeRole, p.AfterRole, event.Status)]++
+		}
+		for _, transition := range []string{"new_user/" + roleA + "/200", roleA + "/" + roleB + "/200", roleB + "/" + roleB + "/403"} {
+			if matches[transition] != 1 {
+				t.Fatalf("signed-provider audit %s: got %d records", transition, matches[transition])
+			}
+		}
+	})
 }

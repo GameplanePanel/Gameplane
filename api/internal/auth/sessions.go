@@ -17,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 const (
@@ -55,11 +56,14 @@ type User struct {
 	// sessionEpoch is users.session_epoch as read together with the
 	// password hash at login, so the session is bound to that credential.
 	sessionEpoch int64
+	suspended    bool
 }
 
 // SessionStore manages session lifecycle for authenticated users.
 type SessionStore struct {
-	db *db.Store
+	db               *db.Store
+	workloads        scope.WorkloadResolver
+	workloadEligible WorkloadEligibility
 
 	// mcpAuditFn records MCP token events; nil until AttachMCPAudit runs.
 	mcpAuditFn func(ctx context.Context, method, path, target, reason string, status int) error
@@ -95,17 +99,31 @@ func (s *SessionStore) Create(ctx context.Context, userID int64) (session, csrf 
 	return
 }
 
-// createAtEpoch is Create for a password login: the session carries the
-// session_epoch read together with the verified password hash, so a reset
-// that lands while the login is running invalidates it.
+// createAtEpoch issues a local or SSO browser session bound to the epoch seen
+// at authentication. The recorded sign-in survives expiry and logout.
 func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64) (session, csrf string, err error) {
+	tx, err := s.db.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("begin browser sign-in: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	signedIn := db.NowTimestamp()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET last_sign_in_at = ? WHERE id = ? AND session_epoch = ? AND suspended = 0
+		 AND (last_sign_in_at IS NULL OR last_sign_in_at < ?)`,
+		signedIn, userID, epoch, signedIn); err != nil {
+		return "", "", fmt.Errorf("record browser sign-in: %w", err)
+	}
 	session = randomToken()
 	csrf = randomToken()
-	_, err = s.db.DB.ExecContext(ctx,
+	_, err = tx.ExecContext(ctx,
 		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch) VALUES (?, ?, ?, ?, ?)`,
 		sessionDigest(session), userID, csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), epoch,
 	)
-	return
+	if err != nil {
+		return "", "", fmt.Errorf("create browser session: %w", err)
+	}
+	return session, csrf, tx.Commit()
 }
 
 // StartGC launches a background goroutine that deletes expired session
@@ -284,6 +302,16 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 // revocation, expiry and the owner's session epoch all reach. ok is false when the request carries
 // neither credential.
 func (s *SessionStore) streamRecheck(req *http.Request) (func(context.Context) (*User, bool), bool) {
+	if id, isMCP := MCPTokenFromContext(req.Context()); isMCP {
+		raw, ok := bearerMCPToken(req)
+		if !ok {
+			return nil, false
+		}
+		return func(ctx context.Context) (*User, bool) {
+			u, current, err := s.lookupMCPToken(ctx, raw)
+			return u, err == nil && current == id
+		}, true
+	}
 	if caller, isSFTP := SFTPCallerFromContext(req.Context()); isSFTP && caller.SessionID != 0 {
 		raw, ok := bearerSFTPSession(req)
 		if !ok {
@@ -319,9 +347,9 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		expires string
 	)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, s.csrf_token, s.expires_at
+		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token = ? AND s.session_epoch = u.session_epoch`, digest,
+		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND u.suspended = 0`, digest,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires)
 	if err != nil {
 		return nil, "", err

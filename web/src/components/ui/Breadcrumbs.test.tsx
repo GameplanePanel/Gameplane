@@ -28,9 +28,9 @@ describe("buildCrumbs", () => {
     ]);
   });
 
-  it.each(["nodes", "configuration"])("includes the active cluster %s tab", (tab) => {
+  it.each([["nodes", "Nodes"], ["configuration", "Configuration"], ["access", "Roles & Permissions"]])("includes the active cluster %s tab", (tab, label) => {
     const crumbs = buildCrumbs("/clusters/east", undefined, tab);
-    expect(crumbs.at(-1)?.label).toBe(tab === "nodes" ? "Nodes" : "Configuration");
+    expect(crumbs.at(-1)?.label).toBe(label);
     expect(crumbs.at(-2)).toEqual({ label: "east", to: "/clusters/east" });
   });
   it("returns home and dashboard crumb for root path", () => {

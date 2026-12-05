@@ -106,7 +106,7 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 			claim += uint64(contentLength)
 		}
 	}
-	res, err := h.reserve(dirFD, claim)
+	res, err := h.volume().reserve(dirFD, claim)
 	if err != nil {
 		return err
 	}

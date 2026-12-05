@@ -88,6 +88,11 @@ func TestPostgresWaitingDemotionCannotRemoveLastManager(t *testing.T) {
 		(101, 'manager-a', '', '', 'admin'), (102, 'manager-b', '', '', 'admin')`); err != nil {
 		t.Fatal(err)
 	}
+	for _, id := range []int64{101, 102} {
+		if err := stores[0].SetClusterRoleBinding(ctx, nil, id, "local", "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var waiterPID int
 	if err := stores[1].DB.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&waiterPID); err != nil {
 		t.Fatal(err)
@@ -142,7 +147,7 @@ func TestPostgresWaitingDemotionCannotRemoveLastManager(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "server.users.cannot_demote_last_manager") || count != 1 {
+	if resp.Code != http.StatusForbidden || count != 1 {
 		t.Fatalf("waiting demotion: HTTP %d, body %s, remaining managers %d", resp.Code, resp.Body.String(), count)
 	}
 }

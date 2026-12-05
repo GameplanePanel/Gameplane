@@ -99,6 +99,48 @@ func TestDeleteUser_UnknownIDIsNoOp(t *testing.T) {
 	}
 }
 
+func TestDeleteUser_RemovesReceivedAndIssuedMemberInvitations(t *testing.T) {
+	ctx := t.Context()
+	s := newShareLinksStore(t)
+	gone := insertTestUser(t, s, "deleted-member")
+	recipient := insertTestUser(t, s, "recipient")
+	issuer := insertTestUser(t, s, "issuer")
+	unrelated := insertTestUser(t, s, "unrelated-member")
+
+	invitations := []struct{ recipient, issuer int64 }{
+		{recipient: gone, issuer: issuer},
+		{recipient: recipient, issuer: gone},
+		{recipient: unrelated, issuer: issuer},
+	}
+	for _, invite := range invitations {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO member_account_invitations
+			(user_id, issuer_id, registration_uid, namespace_uid, server_uid, email, session_epoch)
+			VALUES (?, ?, 'registration', 'namespace', 'server', '', 0)`, invite.recipient, invite.issuer); err != nil {
+			t.Fatalf("seed invitation: %v", err)
+		}
+	}
+	if err := s.DeleteUser(ctx, gone); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+
+	var affected int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE user_id = ? OR issuer_id = ?`, gone, gone).Scan(&affected); err != nil {
+		t.Fatalf("count invitations linked to deleted user: %v", err)
+	}
+	if affected != 0 {
+		t.Errorf("invitations linked to deleted user = %d, want 0", affected)
+	}
+	var kept int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE user_id = ? AND issuer_id = ?`, unrelated, issuer).Scan(&kept); err != nil {
+		t.Fatalf("count unrelated invitation: %v", err)
+	}
+	if kept != 1 {
+		t.Errorf("unrelated invitations = %d, want 1", kept)
+	}
+}
+
 func TestMigrate_AccountCleanupClearsRowsOfRemovedUsers(t *testing.T) {
 	s := newShareLinksStore(t)
 	ctx := context.Background()

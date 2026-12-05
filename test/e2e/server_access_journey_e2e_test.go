@@ -1,0 +1,170 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// Run against the deployed API using the browser session and a personal MCP
+// token. Kubernetes confirms which server was restarted and which fields changed.
+func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64, ns, survival, tmpl string) {
+	ctx := t.Context()
+	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
+	suffix := strings.TrimPrefix(survival, "e2e-access-survival-")
+	staging := "e2e-access-staging-" + suffix
+	production := "e2e-access-production-" + suffix
+	for _, name := range []string{staging, production} {
+		createGameServerViaAPI(t, admin, ns, name, tmpl)
+	}
+	simple := func(action string) any { return map[string]any{"action": action} }
+	field := func(action string) any {
+		return map[string]any{"action": action, "selectors": []any{map[string]any{"field": "hostname"}}}
+	}
+	changeDirectMember(t, admin, staging, ns, subject, "invite", nil, simple("server.view"), field("settings.networking.view"), field("settings.networking.edit"))
+	q := "?namespace=" + ns
+	call := func(method, path string, payload any) (int, string) {
+		t.Helper()
+		resp, body, err := alex.Do(method, path+q, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(body)
+	}
+	for _, path := range []string{"/servers", "/users/me/servers", "/fleet/servers"} {
+		code, body := call(http.MethodGet, path, nil)
+		if code != 200 || strings.Contains(body, production) || !strings.Contains(body, survival) || !strings.Contains(body, staging) {
+			t.Fatalf("browser discovery %s: %d %s", path, code, body)
+		}
+	}
+	_, token := mcpTokenReadsCreate(t, alex, "alex-journey-"+suffix)
+	for _, path := range []string{"/servers", "/users/me/servers"} {
+		code, body := mcpTokenReadsCall(t, alex.BaseURL, token, http.MethodGet, path+q)
+		if code != 200 || strings.Contains(string(body), production) || !strings.Contains(string(body), survival) || !strings.Contains(string(body), staging) {
+			t.Fatalf("MCP discovery %s: %d %s", path, code, body)
+		}
+	}
+	for _, path := range []string{"/servers/" + production, "/servers/" + production + "/events", "/servers/" + production + "/pods"} {
+		code, body := mcpTokenReadsCall(t, alex.BaseURL, token, http.MethodGet, path+q)
+		if code != http.StatusNotFound {
+			t.Fatalf("MCP hidden detail %s: %d %s", path, code, body)
+		}
+		if code, body := call("GET", path, nil); code != http.StatusNotFound {
+			t.Fatalf("browser hidden detail %s: %d %s", path, code, body)
+		}
+	}
+	logPath := "/ws/servers/" + production + "/logs/pod" + q
+	ws, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(alex.BaseURL, "http")+logPath, &websocket.DialOptions{HTTPClient: alex.HTTP, HTTPHeader: http.Header{"X-Gameplane-CSRF": {alex.CSRF}}})
+	if ws != nil {
+		_ = ws.CloseNow()
+	}
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("private log stream was discoverable: %v, %v", resp, err)
+	}
+
+	if code, body := call("POST", "/servers/"+staging+":restart", nil); code != 403 {
+		t.Fatalf("staging power: %d %s", code, body)
+	}
+	requireAgentReady(t, ns, survival)
+	pod, err := envInstance.K8s.CoreV1().Pods(ns).Get(ctx, survival+"-0", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		code, body := call("POST", "/servers/"+survival+":restart", nil)
+		if code == 409 {
+			return false, "concurrent status update"
+		}
+		if code != 202 {
+			t.Fatalf("restart: %d %s", code, body)
+		}
+		return true, ""
+	})
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		next, err := envInstance.K8s.CoreV1().Pods(ns).Get(ctx, pod.Name, metav1.GetOptions{})
+		return err == nil && next.UID != pod.UID, "waiting for a new Survival pod UID"
+	})
+	hostname := "staging-" + suffix + ".example.test"
+	settings := func(name string, fields map[string]any, want int) {
+		envInstance.Eventually(t, time.Minute, func() (bool, string) {
+			gs, err := servers.Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, body := call("PUT", "/servers/"+name+"/settings/networking", map[string]any{"uid": gs.GetUID(), "resourceVersion": gs.GetResourceVersion(), "fields": fields})
+			if code == 409 {
+				return false, "concurrent status update"
+			}
+			if code != want {
+				t.Fatalf("settings %s: %d %s", name, code, body)
+			}
+			return true, ""
+		})
+	}
+	settings(staging, map[string]any{"hostname": hostname, "expose": "LoadBalancer"}, 403)
+	settings(survival, map[string]any{"hostname": hostname}, 403)
+	settings(staging, map[string]any{"hostname": hostname}, 200)
+	gs, err := servers.Get(ctx, staging, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := unstructured.NestedString(gs.Object, "spec", "networking", "hostname")
+	if got != hostname {
+		t.Fatalf("stored Staging hostname %q", got)
+	}
+	expose, _, _ := unstructured.NestedString(gs.Object, "spec", "networking", "expose")
+	if expose == "LoadBalancer" {
+		t.Fatal("mixed unauthorized edit changed exposure")
+	}
+
+	// Change the assignment through its preview. Backups must record the
+	// selected immutable game UID and reject the same effect on Production.
+	changeDirectMember(t, admin, survival, ns, subject, "edit", nil, simple("server.view"), simple("backups.view"), simple("backups.create"))
+	backups := envInstance.Dyn.Resource(backupGVR).Namespace(ns)
+	for _, test := range []struct {
+		server string
+		code   int
+	}{{survival, 201}, {production, 403}} {
+		name := "e2e-backup-" + strings.TrimPrefix(test.server, "e2e-access-")
+		t.Cleanup(func() { _ = backups.Delete(context.Background(), name, metav1.DeleteOptions{}) })
+		code, body := call("POST", "/backups", map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "Backup", "metadata": map[string]any{"name": name, "namespace": ns}, "spec": map[string]any{"serverRef": map[string]string{"name": test.server}, "strategy": "volume-snapshot"}})
+		if code != test.code {
+			t.Fatalf("backup %s: %d %s", test.server, code, body)
+		}
+		bk, err := backups.Get(ctx, name, metav1.GetOptions{})
+		if code == 403 {
+			if !apierrors.IsNotFound(err) {
+				t.Fatalf("denied Backup persisted: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := servers.Get(ctx, test.server, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bk.GetAnnotations()["gameplane.local/access-server-uid"] != string(source.GetUID()) {
+			t.Fatal("Backup source UID did not match its game")
+		}
+		status, data := mcpTokenReadsCall(t, alex.BaseURL, token, "GET", "/backups/"+name+q)
+		if status != 200 || !strings.Contains(string(data), fmt.Sprintf("%q", name)) {
+			t.Fatalf("MCP backup projection: %d %s", status, data)
+		}
+	}
+}

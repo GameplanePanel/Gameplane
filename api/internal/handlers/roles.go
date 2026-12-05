@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -20,8 +21,7 @@ import (
 )
 
 // MountRoles wires the role-management surface: the permission catalog
-// plus CRUD over custom roles. RBAC gates GET on roles:read and writes
-// on roles:manage. It is MountRolesWithHelm with no Helm OIDC provider.
+// plus CRUD over custom roles. Writes require role visibility and the corresponding authoring duty.
 func MountRoles(r chi.Router, store *db.Store) {
 	MountRolesWithHelm(r, store, nil)
 }
@@ -29,13 +29,24 @@ func MountRoles(r chi.Router, store *db.Store) {
 // MountRolesWithHelm is MountRoles for an install with a Helm-configured OIDC
 // provider: helmPolicy is the policy loaded at startup, so deleting a role the
 // Helm rules or fallback name is refused (spec 034). nil means no Helm provider.
-func MountRolesWithHelm(r chi.Router, store *db.Store, helmPolicy *auth.ProviderPolicy) {
-	h := &roleHandler{db: store, helmPolicy: helmPolicy}
+func MountRolesWithHelm(r chi.Router, store *db.Store, helmPolicy *auth.ProviderPolicy, workloads ...scope.ClusterLister) {
+	var clusters scope.ClusterLister
+	if len(workloads) > 0 {
+		clusters = workloads[0]
+	}
+	MountAuditedRoles(r, store, helmPolicy, clusters, audit.New(store))
+}
+
+// MountAuditedRoles connects role definition changes to the configured audit sinks.
+func MountAuditedRoles(r chi.Router, store *db.Store, helmPolicy *auth.ProviderPolicy, clusters scope.ClusterLister, auditor *audit.Auditor) {
+	h := &roleHandler{db: store, helmPolicy: helmPolicy, clusters: clusters, auditor: auditor}
 	r.Route("/roles", func(r chi.Router) {
 		r.Get("/", h.list)
 		// Register the literal path before the {name} param so it isn't
 		// captured as a role named "permissions".
 		r.Get("/permissions", h.catalog)
+		r.Get("/permissions/options", h.selectionOptions)
+		r.Post("/permissions/issuance-preview", h.previewIssuance)
 		r.Post("/", h.create)
 		r.Patch("/{name}", h.update)
 		r.Delete("/{name}", h.del)
@@ -43,19 +54,23 @@ func MountRolesWithHelm(r chi.Router, store *db.Store, helmPolicy *auth.Provider
 }
 
 type roleHandler struct {
+	auditor    *audit.Auditor
 	db         *db.Store
 	helmPolicy *auth.ProviderPolicy
+	clusters   scope.ClusterLister
 }
 
 type roleDTO struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Builtin     bool     `json:"builtin"`
-	Permissions []string `json:"permissions"`
+	Transferable *bool          `json:"transferable,omitempty"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description"`
+	Builtin      bool           `json:"builtin"`
+	Permissions  []string       `json:"permissions"`
+	Selections   panelChoiceSet `json:"selections,omitempty"`
 }
 
 func (h *roleHandler) catalog(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"groups": rbac.Catalog})
+	writeJSON(w, map[string]any{"groups": rbac.EditorCatalog})
 }
 
 func (h *roleHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -69,8 +84,27 @@ func (h *roleHandler) list(w http.ResponseWriter, req *http.Request) {
 
 // loadRoles returns every role with its permission set, in name order.
 func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
-	rows, err := h.db.DB.QueryContext(req.Context(),
-		`SELECT name, description, builtin FROM roles ORDER BY name`)
+	ctx := req.Context()
+	opts := &sql.TxOptions{ReadOnly: true}
+	if h.db.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := h.db.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var actor *auth.User
+	if user := auth.UserFromContext(ctx); user != nil {
+		perms, err := auth.LoadPrimaryPerms(ctx, tx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		actor = &auth.User{ID: user.ID, Perms: perms}
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT name, description, builtin FROM roles r WHERE NOT EXISTS (
+			SELECT 1 FROM workload_role_scopes s WHERE s.role_name=r.name) ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +128,7 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 		byName[out[i].Name] = &out[i]
 	}
 
-	pRows, err := h.db.DB.QueryContext(req.Context(),
+	pRows, err := tx.QueryContext(ctx,
 		`SELECT role_name, permission FROM role_permissions`)
 	if err != nil {
 		return nil, err
@@ -114,14 +148,66 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 	}
 	for i := range out {
 		sort.Strings(out[i].Permissions)
+		out[i].Selections, err = readTargetSelections(ctx, tx, out[i].Name)
+		if err != nil {
+			return nil, err
+		}
+		if actor != nil {
+			ok, err := canConveyPanelGrants(ctx, tx, actor, out[i].Permissions, out[i].Selections)
+			if err != nil {
+				return nil, err
+			}
+			out[i].Transferable = &ok
+		}
 	}
 	return out, nil
 }
 
+// Authorize the actor's current primary assignment inside the same transaction as the definition.
+func roleWriter(w http.ResponseWriter, req *http.Request, tx *sql.Tx, duty, name string, next []string) (*auth.User, bool) {
+	actor, ok := primaryActor(w, req, tx)
+	if !ok {
+		return nil, false
+	}
+	if !panelCan(actor, "roles:read") || !panelCan(actor, "roles:manage", duty) {
+		return nil, accountDenied(w, req)
+	}
+	if actor.IsPrimaryAdmin() {
+		return actor, true
+	}
+	if name != "" {
+		if !panelRoleWithinCeiling(w, req, tx, name, actor) {
+			return nil, false
+		}
+		// A shared definition changes every current assignee, including those holding a different primary role.
+		affected, err := roleColumn(req.Context(), tx, `SELECT DISTINCT u.role FROM user_role_bindings active JOIN users u ON u.id=active.user_id
+ JOIN user_role_bindings primary_binding ON primary_binding.user_id=u.id AND primary_binding.role_name=u.role
+ AND primary_binding.binding_kind='primary' AND primary_binding.cluster='local' AND primary_binding.namespace='*'
+ WHERE active.role_name=? AND active.binding_kind='workload' ORDER BY u.role`, name)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return nil, false
+		}
+		for _, role := range affected {
+			if !panelRoleWithinCeiling(w, req, tx, role, actor) {
+				return nil, false
+			}
+		}
+	}
+	for _, key := range next {
+		if isPrivilegedPermission(key) || !panelCan(actor, key) {
+			return nil, accountDenied(w, req)
+		}
+	}
+	return actor, true
+}
+
 type roleCreateReq struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Permissions []string `json:"permissions"`
+	Name            string          `json:"name"`
+	Description     string          `json:"description"`
+	Permissions     []string        `json:"permissions"`
+	Selections      *panelChoiceSet `json:"selections,omitempty"`
+	IssuancePreview string          `json:"issuancePreview,omitempty"`
 }
 
 func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
@@ -138,15 +224,16 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New(msg))
 		return
 	}
-	if !isFullAdmin(auth.UserFromContext(req.Context())) {
-		for _, p := range body.Permissions {
-			if isPrivilegedPermission(p) {
-				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-				return
-			}
-		}
+	id, err := h.issuanceScope(req.Context(), body.IssuancePreview != "")
+	if err != nil {
+		workloadError(w, req, err)
+		return
 	}
-
+	live, err := h.selectionInputs(req.Context(), body.Name, body.Selections)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -154,6 +241,10 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	actor, ok := roleWriter(w, req, tx, "roles:create", "", body.Permissions)
+	if !ok {
+		return
+	}
 	if _, err := tx.ExecContext(req.Context(),
 		`INSERT INTO roles(name, description, builtin) VALUES (?, ?, 0)`,
 		body.Name, body.Description); err != nil {
@@ -161,20 +252,39 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.roles.role_already_exists", nil))
 		return
 	}
+	choices, err := preparePanelSelections(req.Context(), tx, actor, body.Name, body.Permissions, body.Selections, live)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	if err := checkIssuancePreview(id, actor.ID, body.Name, body.IssuancePreview, nil, &workloadRole{Permissions: body.Permissions, Selections: choices}); err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	if err := insertPermissions(req, tx, body.Name, body.Permissions); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	if err := tx.Commit(); err != nil {
+	if err := saveRoleSelections(req.Context(), tx, body.Name, choices); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	writeJSONCreated(w, roleDTO{Name: body.Name, Description: body.Description, Permissions: dedupSorted(body.Permissions)})
+	after, err := readWorkloadRole(req.Context(), tx, body.Name)
+	if err == nil {
+		err = h.commitPanelRole(req, tx, actor, body.Name, http.StatusCreated, "roles:create", nil, &after)
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	writeJSONCreated(w, roleDTO{Name: body.Name, Description: body.Description, Permissions: dedupSorted(body.Permissions), Selections: choices})
 }
 
 type roleUpdateReq struct {
-	Description *string   `json:"description,omitempty"`
-	Permissions *[]string `json:"permissions,omitempty"`
+	Description     *string         `json:"description,omitempty"`
+	Permissions     *[]string       `json:"permissions,omitempty"`
+	Selections      *panelChoiceSet `json:"selections,omitempty"`
+	IssuancePreview string          `json:"issuancePreview,omitempty"`
 }
 
 func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
@@ -182,6 +292,28 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 	var body roleUpdateReq
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+		return
+	}
+	if (body.Selections != nil || body.IssuancePreview != "") && body.Permissions == nil {
+		workloadError(w, req, errScopeEligibility)
+		return
+	}
+	id, err := h.issuanceScope(req.Context(), body.IssuancePreview != "")
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	var options panelOptions
+	if body.Permissions != nil {
+		options, err = h.selectionInputs(req.Context(), name, body.Selections)
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+	}
+	scopes, live, err := h.sharedRoleScopes(req, name)
+	if err != nil {
+		workloadError(w, req, err)
 		return
 	}
 	tx, err := h.db.BeginUserManagement(req.Context())
@@ -201,40 +333,50 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	// The admin role is the cluster's last-resort authority — its wildcard
 	// must stay intact, so it can't be edited. operator/viewer are editable.
-	if builtin && name == rbac.RoleAdmin {
+	if builtin && (name == rbac.RoleAdmin || name == assignedServersOnly) {
 		httperr.WriteMessage(w, req, messages.New("server.roles.admin_not_editable", nil))
+		return
+	}
+	var choices panelChoiceSet
+	var proposed []string
+	if body.Permissions != nil {
+		proposed = *body.Permissions
+		if msg, ok := validatePermissions(proposed); !ok {
+			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New(msg))
+			return
+		}
+	}
+	actor, ok := roleWriter(w, req, tx, "roles:edit", name, proposed)
+	if !ok {
+		return
+	}
+	if builtin && !panelCan(actor, "roles:manage") {
+		accountDenied(w, req)
+		return
+	}
+	before, err := readWorkloadRole(req.Context(), tx, name)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if body.Permissions != nil {
+		choices, err = preparePanelSelections(req.Context(), tx, actor, name, *body.Permissions, body.Selections, options)
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		if err := checkIssuancePreview(id, actor.ID, name, body.IssuancePreview, &before, &workloadRole{Permissions: *body.Permissions, Selections: choices}); err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		body.Selections = &choices
+	}
+	if err := sharedEditAllowed(req, tx, name, body, scopes, live); err != nil {
+		workloadError(w, req, err)
 		return
 	}
 
 	if body.Permissions != nil {
-		if msg, ok := validatePermissions(*body.Permissions); !ok {
-			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New(msg))
-			return
-		}
-		if !isFullAdmin(auth.UserFromContext(req.Context())) {
-			adds, err := addsPrivileged(req.Context(), tx, name, *body.Permissions)
-			if err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
-			if adds {
-				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-				return
-			}
-		}
-		if !remoteWidePermissionsAllowed(*body.Permissions) {
-			var remoteBindings int
-			if err := tx.QueryRowContext(req.Context(),
-				`SELECT COUNT(*) FROM user_role_bindings WHERE role_name = ? AND namespace = '*' AND cluster <> ?`,
-				name, scope.DefaultCluster).Scan(&remoteBindings); err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
-			if remoteBindings > 0 {
-				httperr.WriteMessage(w, req, messages.New("server.roles.remote_bindings_block_control_plane", nil))
-				return
-			}
-		}
 		if msg, err := userManagementGuard(req, db.Roles{Reader: tx}, name, *body.Permissions); err != nil {
 			httperr.Write(w, req, err)
 			return
@@ -262,13 +404,21 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, err)
 			return
 		}
+		if err := saveRoleSelections(req.Context(), tx, name, choices); err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
 		if _, err := tx.ExecContext(req.Context(),
 			`UPDATE roles SET updated_at = ? WHERE name = ?`, db.NowTimestamp(), name); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	after, err := readWorkloadRole(req.Context(), tx, name)
+	if err == nil {
+		err = h.commitPanelRole(req, tx, actor, name, http.StatusOK, "roles:edit", &before, &after)
+	}
+	if err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -310,6 +460,15 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.roles.builtin_not_deletable", nil))
 		return
 	}
+	actor, ok := roleWriter(w, req, tx, "roles:delete", name, nil)
+	if !ok {
+		return
+	}
+	before, err := readWorkloadRole(req.Context(), tx, name)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	provider, err := h.ssoRoleUser(req.Context(), tx, name)
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -321,7 +480,7 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 	}
 	var inUse int
 	if err := tx.QueryRowContext(req.Context(),
-		`SELECT COUNT(*) FROM user_role_bindings WHERE role_name = ?`, name).Scan(&inUse); err != nil {
+		`SELECT COUNT(*) FROM user_role_bindings WHERE role_name = ? AND binding_kind IN ('primary','workload')`, name).Scan(&inUse); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -330,7 +489,10 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// sqlite has no FK cascade, so drop the permission rows explicitly.
+	if err := saveRoleSelections(req.Context(), tx, name, nil); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	if _, err := tx.ExecContext(req.Context(), `DELETE FROM role_permissions WHERE role_name = ?`, name); err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -339,7 +501,7 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	if err := tx.Commit(); err != nil {
+	if err := h.commitPanelRole(req, tx, actor, name, http.StatusNoContent, "roles:delete", &before, nil); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -348,7 +510,8 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 
 func roleBuiltin(req *http.Request, q db.Reader, name string) (builtin, found bool, err error) {
 	var b int
-	err = q.QueryRowContext(req.Context(), `SELECT builtin FROM roles WHERE name = ?`, name).Scan(&b)
+	err = q.QueryRowContext(req.Context(), `SELECT builtin FROM roles r WHERE name = ? AND NOT EXISTS
+		(SELECT 1 FROM workload_role_scopes s WHERE s.role_name=r.name)`, name).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}

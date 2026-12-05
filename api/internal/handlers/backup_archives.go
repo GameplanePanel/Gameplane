@@ -190,6 +190,10 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
+	if !grantArchive(req, k, "backups", name, string(src.backup.UID), "backups.download") {
+		http.NotFound(w, req)
+		return
+	}
 	if src.backup.Status.Phase != backupPhaseSucceeded {
 		h.refuseMessage(w, req, auditPath, target, "not_ready", messages.New("server.backup.download.not_ready", nil))
 		return

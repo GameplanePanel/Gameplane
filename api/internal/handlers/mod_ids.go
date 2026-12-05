@@ -19,8 +19,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // errNoIDList signals that a server's template declares no
@@ -130,6 +132,10 @@ func (h *modIDsHandler) put(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
+	if b, scoped := access.ServerFrom(req.Context()); scoped && !permitModIDs(req, b, readModIDs(target.server), ids, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/mods/ids"}) {
+		http.Error(w, "mod selection forbidden", http.StatusForbidden)
+		return
+	}
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
 		writeModIDs(current, ids)
 	})

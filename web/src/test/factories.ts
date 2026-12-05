@@ -273,12 +273,12 @@ export function makePlayers(over: Partial<PlayersResp> = {}): PlayersResp {
   };
 }
 
-export function makePlayerEntry(over: Partial<PlayerEntry> = {}): PlayerEntry {
+export function makePlayerEntry(over: Partial<PlayerEntry> = {}): PlayerEntry & { steamId: string } {
   return {
-    steamId: "76561198000000001",
     faction: "Boscali",
     displayName: "Pilot_Vance",
     ...over,
+    steamId: over.steamId ?? "76561198000000001",
   };
 }
 

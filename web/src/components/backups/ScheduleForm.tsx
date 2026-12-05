@@ -1,4 +1,5 @@
-import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
+import {httpAction,useServerActionDecisions,type ActionRequest} from "@/lib/useServerActionDecisions";
+import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, hasServerAction, useResourceAccess, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -41,7 +42,8 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
   const { Schedules } = resourceClient;
   const permissions = useResourcePermissions(explicitPermissions);
   const qc = useQueryClient();
-  const { data: destinations = [], error: destinationError, isSuccess: destinationsLoaded } = useBackupDestinations(resourceTarget, permissions);
+  const access = useResourceAccess();
+  const { data: destinations = [], error: destinationError, isSuccess: destinationsLoaded } = useBackupDestinations(resourceTarget, permissions, resourceTarget);
   const [form, setForm] = useState({
     schedule: existing?.spec.schedule ?? "0 */6 * * *",
     strategy: existing?.spec.strategy ?? "restic-snapshot",
@@ -61,17 +63,30 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
   const strategyChanged = form.strategy !== (existing?.spec.strategy ?? "restic-snapshot");
   const repositoryChanged = form.repoName !== (existing?.spec.repoRef?.name ?? "") || form.repoKey !== (existing?.spec.repoRef?.key ?? "repo");
   const needsDestination = !isVolumeSnapshot && (!existing || strategyChanged || repositoryChanged);
+  const repoRef = isVolumeSnapshot ? undefined : {name: form.repoName, key: form.repoKey};
+  const editedRetention = buildRetention(retention);
+  const createSpec = {serverRef: {name: serverName}, schedule: form.schedule, strategy: form.strategy, repoRef, retention: editedRetention};
+  const draft = {...(existing?.spec ?? createSpec), schedule: form.schedule};
+  if (strategyChanged) draft.strategy = form.strategy;
+  if (repositoryChanged || strategyChanged) draft.repoRef = repoRef;
+  if (existing && retention !== existing.spec.retention) draft.retention = editedRetention;
+  const editIds = ["schedules.edit", "schedules.retention", "schedules.retarget"];
+  const requests: Record<string, ActionRequest> = {};
+  if (existing?.metadata.uid) {
+    for (const action of editIds) requests[action] = {...httpAction(action, "PUT /schedules/{name}"),
+      resource: {name: existing.metadata.name, uid: existing.metadata.uid, generation: existing.metadata.generation}, value: {...existing, spec: draft}};
+  } else if (!existing) {
+    requests.create = {...httpAction("schedules.create", "POST /schedules"), value: {
+      apiVersion:"gameplane.local/v1alpha1", kind:"BackupSchedule", metadata:{generateName:serverName+"-sched-"}, spec:createSpec,
+    }};
+  }
+  const allowed = useServerActionDecisions(resourceTarget, requests);
+  const write = resourceCan(permissions, "schedules:write");
+  const canSave = existing ? editIds.some(id => allowed(id, write)) : allowed("create", write);
+  const editField = (id: string) => !existing || hasServerAction(access, id, write);
   const save = useMutation({
     mutationFn: () => {
-      const repoRef = isVolumeSnapshot ? undefined : { name: form.repoName, key: form.repoKey };
-      const editedRetention = buildRetention(retention);
-      if (!existing) {
-        return Schedules.create({ serverRef: { name: serverName }, schedule: form.schedule, strategy: form.strategy, repoRef, retention: editedRetention }, ns);
-      }
-      const draft = { ...existing.spec, schedule: form.schedule };
-      if (strategyChanged) draft.strategy = form.strategy;
-      if (repositoryChanged || strategyChanged) draft.repoRef = repoRef;
-      if (retention !== existing.spec.retention) draft.retention = editedRetention;
+      if (!existing) return Schedules.create(createSpec, ns, resourceTarget.name === serverName ? resourceTarget.uid : undefined);
       return Schedules.patchSpec(existing.metadata.name, current => {
         try {
           if (existing.metadata.uid !== current.metadata.uid || current.spec.serverRef.name !== serverName ||
@@ -116,6 +131,7 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
         <div className="space-y-2">
           <Select
             value={form.strategy}
+            isDisabled={!editField("schedules.retarget")}
             disabledKeys={requiresRestic(existing?.spec) ? ["volume-snapshot"] : undefined}
             onChange={(v) =>
               setForm({ ...form, strategy: v as typeof form.strategy })
@@ -144,6 +160,7 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
               <Label htmlFor="schedule-input" className="text-xs">{intl.formatMessage({ id: "web.components.backups.schedule_form.schedule_cron", defaultMessage: "Schedule (cron)", description: "Schedule form: label above the cron schedule text field that sets when backups run; cron is a technical term, usually left untranslated" })}</Label>
               <Input
                 id="schedule-input"
+                disabled={!editField("schedules.edit")}
                 value={form.schedule}
                 onChange={(e) => setForm({ ...form, schedule: e.target.value })}
                 placeholder={intl.formatMessage({ id: "web.components.backups.schedule_form.cron_placeholder", defaultMessage: "0 */6 * * *", description: "Schedule form: placeholder example of a cron expression" })}
@@ -153,7 +170,7 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
             {!isVolumeSnapshot && (
               <div className="space-y-2">
                 <Select
-                  isDisabled={Boolean(destinationError)}
+                  isDisabled={!editField("schedules.retarget") || Boolean(destinationError)}
                   value={form.repoName}
                   onChange={(v) => setForm({ ...form, repoName: v as string })}
                 >
@@ -195,7 +212,7 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
 
           <div className="space-y-3">
             <Label className="text-xs">{intl.formatMessage({ id: "web.components.backups.schedule_form.retention_policy", defaultMessage: "Retention policy", description: "Schedule form: label above the retention settings that decide how many old backups are kept" })}</Label>
-            <RetentionFields value={retention} onChange={setRetention} />
+            <fieldset disabled={!editField("schedules.retention")}><RetentionFields value={retention} onChange={setRetention} /></fieldset>
           </div>
         </div>
 
@@ -207,7 +224,7 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
           <Button
             onPress={() => save.mutate()}
             isDisabled={
-              !resourceCan(permissions, "schedules:write") || !form.schedule.trim() || (needsDestination && (!form.repoName || !form.repoKey || Boolean(destinationError))) || save.isPending
+              !canSave || !form.schedule.trim() || (needsDestination && (!form.repoName || !form.repoKey || Boolean(destinationError))) || save.isPending
             }
             size="sm"
           >

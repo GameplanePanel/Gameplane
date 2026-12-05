@@ -1,0 +1,128 @@
+package handlers
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+type cloneRefusal struct {
+	stage string
+	err   error
+}
+
+func (f *cloneRefusal) write(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, name string) {
+	switch f.stage {
+	case "placement":
+		workloadError(w, r, f.err)
+	case "config":
+		httperr.WriteCode(w, r, http.StatusConflict, f.err)
+	default:
+		writeSecurityRefusal(r, auditor, name, f.err)
+		writeServerValidationError(w, r, f.err)
+	}
+}
+
+// prepareClone evaluates the actual copy in the source namespace. It works on
+// detached objects, so the menu and dialog can use the same checks as the write.
+func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unstructured.Unstructured, name string, rules *configRuleCache) (*unstructured.Unstructured, *cloneRefusal) {
+	ctx := r.Context()
+	cl, ns := scope.RequestedCluster(r), src.GetNamespace()
+	b, scoped := access.ServerFrom(ctx)
+	if scoped {
+		_, mcp := auth.MCPTokenFromContext(ctx)
+		_, sftp := auth.SFTPCallerFromContext(ctx)
+		if mcp || sftp || (!b.Snapshot.OwnerAuthority(b.Server.Gates(ctx)) && !b.Snapshot.HasFleet("servers:write")) || !copySettingsVisible(ctx, b, src, false) {
+			return nil, &cloneRefusal{"placement", errScopeDenied}
+		}
+	} else if access.RuntimeFrom(ctx) != nil {
+		return nil, &cloneRefusal{"placement", errScopeDenied}
+	}
+	clone := src.DeepCopy()
+	clone.SetName(name)
+	clone.SetUID("")
+	clone.SetResourceVersion("")
+	clone.SetGeneration(0)
+	clone.SetAnnotations(nil)
+	clone.SetOwnerReferences(nil)
+	clone.SetFinalizers(nil)
+	clone.SetManagedFields(nil)
+	clone.SetCreationTimestamp(metav1.Time{})
+	unstructured.RemoveNestedField(clone.Object, "status")
+	unstructured.RemoveNestedField(clone.Object, "spec", "capture", "nodeDiagnostic")
+	if scoped && !b.Snapshot.HasFleet("servers:write") {
+		// A provision-only role cannot choose arbitrary scheduling labels.
+		clone.SetLabels(nil)
+	}
+	if err := permitProvision(r, k, ns, clone); err != nil {
+		return nil, &cloneRefusal{"placement", err}
+	}
+	stampOwner(clone, r)
+	if err := rules.validateCloneConfig(ctx, src, clone); err != nil {
+		return nil, &cloneRefusal{"config", err}
+	}
+	if err := validateAndProtectGameServer(ctx, k, cl, ns, name, clone, nil); err != nil {
+		return nil, &cloneRefusal{"security", err}
+	}
+	if err := validateSecurityRootRule(ctx, reg, cl, clone, nil); err != nil {
+		return nil, &cloneRefusal{"security", err}
+	}
+	return clone, nil
+}
+
+// A field only participates if the clone carries its value. Configuration
+// aliases use the same Block policy as the native settings endpoint.
+func copySettingsVisible(ctx context.Context, b access.Binding, src *unstructured.Unstructured, fromBackup bool) bool {
+	for _, section := range []string{"version", "resources", "networking", "security", "lifecycle", "placement"} {
+		action := "settings." + section + ".view"
+		for _, id := range sa.StaticFields(action) {
+			path := fieldPath(section, id)
+			if id == "tunnel.credentials" {
+				path = []string{"spec", "networking", "tunnel", "credentialsSecretRef"}
+			}
+			if _, present, err := unstructured.NestedFieldNoCopy(src.Object, path...); err != nil || (present && !b.Snapshot.CanCopySetting(ctx, b.Server, action, id, !fromBackup || section == "security")) {
+				return false
+			}
+		}
+	}
+	values, _, err := unstructured.NestedMap(src.Object, "spec", "config")
+	if err != nil {
+		return false
+	}
+	for key := range values {
+		if !b.Snapshot.CanCopySetting(ctx, b.Server, "settings.game.view", key, !fromBackup) {
+			return false
+		}
+	}
+	return true
+}
+
+func previewClone(reg *kube.Registry) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, ok := access.ServerFrom(r.Context())
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		name := r.URL.Query().Get("newName")
+		if !validServerName(name) || len(r.URL.Query()["newName"]) != 1 {
+			http.Error(w, "invalid clone name", http.StatusBadRequest)
+			return
+		}
+		k, ok := resolveCluster(w, r, reg)
+		if !ok {
+			return
+		}
+		_, rejection := prepareClone(r, reg, k, b.Server.Object, name, newConfigRuleCache(k))
+		writeJSON(w, map[string]any{"permitted": rejection == nil, "sourceGeneration": b.Server.Object.GetGeneration()})
+	}
+}

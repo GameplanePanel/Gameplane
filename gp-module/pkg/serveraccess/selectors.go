@@ -1,0 +1,195 @@
+package serveraccess
+
+import (
+	"fmt"
+	"io/fs"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// Selector is an exact field, reviewed game action or canonical data-root path.
+// Template and Definition are resolved by the panel from trusted provenance
+// and the effective definition on the target, never from a client assertion.
+type Selector struct {
+	Field      string `json:"field,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	ActionID   string `json:"actionId,omitempty"`
+	Template   string `json:"template,omitempty"`
+	Definition string `json:"definition,omitempty"`
+}
+
+// Grant assigns one canonical action. An empty list on a selector-bearing
+// action selects nothing; it can never expand to every field, command or path.
+type Grant struct {
+	Action             string               `json:"action"`
+	Selectors          []Selector           `json:"selectors,omitempty"`
+	TemplatePermission *PermissionReference `json:"templatePermission,omitempty"`
+}
+
+// PermissionReference pins an explicit template permission selected by a
+// custom role or membership, including a selectorless canonical action.
+type PermissionReference struct {
+	Template   string `json:"template"`
+	ID         string `json:"id"`
+	Definition string `json:"definition"`
+}
+
+// Role is a version-independent, live server-role definition.
+type Role struct {
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Grants []Grant `json:"grants"`
+}
+
+var (
+	encodedOctet = regexp.MustCompile(`%[[:xdigit:]]{2}`)
+	actionName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+// ValidPath accepts "." as the root. Requiring canonical form before path
+// comparison keeps policy, display and descriptor-based I/O on the same name.
+func ValidPath(p string) bool {
+	return fs.ValidPath(p) && !strings.ContainsAny(p, `\:*?[]`) &&
+		!encodedOctet.MatchString(p) && strings.IndexFunc(p, unicode.IsControl) == -1
+}
+
+// ValidateGrant validates the stored action and the shape of each selector.
+// Qualification, protected paths and the current module's actual backing
+// fields and effects must still be verified on each use.
+func ValidateGrant(g Grant) error {
+	if ref := g.TemplatePermission; ref != nil && (ref.Template == "" || !actionName.MatchString(ref.ID) || ref.Definition == "") {
+		return fmt.Errorf("invalid template permission reference for %s", g.Action)
+	}
+	a, ok := Lookup(g.Action)
+	if !ok {
+		return fmt.Errorf("unknown server action %q", g.Action)
+	}
+	if a.SelectorKind == NoSelector && len(g.Selectors) > 0 {
+		return fmt.Errorf("%s does not take selectors", g.Action)
+	}
+	seen := make(map[Selector]bool, len(g.Selectors))
+	for _, s := range g.Selectors {
+		if seen[s] || !a.validSelector(s) {
+			return fmt.Errorf("invalid or duplicate selector for %s", g.Action)
+		}
+		seen[s] = true
+	}
+	return nil
+}
+
+// ValidateLocalSelector validates an unqualified declaration. The module
+// validator additionally resolves the field/command in this template and
+// checks its actual effects before the panel can qualify it on approval.
+func ValidateLocalSelector(id string, s Selector) error {
+	a, ok := Lookup(id)
+	if !ok || s.Template != "" || s.Definition != "" {
+		return fmt.Errorf("invalid local selector for %s", id)
+	}
+	if a.SelectorKind != NoSelector {
+		// The enclosing manifest is the implicit scope of a local selector.
+		s.Template, s.Definition = "local", "local"
+	}
+	if !a.validSelector(s) {
+		return fmt.Errorf("invalid local selector for %s", id)
+	}
+	return nil
+}
+
+func (a Action) validSelector(s Selector) bool {
+	if (s.Template == "") != (s.Definition == "") {
+		return false
+	}
+	switch a.SelectorKind {
+	case NoSelector:
+		return s == (Selector{})
+	case PathSelector:
+		return s.Field == "" && s.ActionID == "" && ValidPath(s.Path) &&
+			(s.Mode == "exact" || s.Mode == "subtree") && (s.Path != "." || s.Mode == "subtree")
+	case ActionSelector:
+		return s.Template != "" && s.Path == "" && s.Mode == "" && s.Field == "" && actionName.MatchString(s.ActionID)
+	case FieldSelector:
+		if s.ActionID != "" || s.Path != "" || s.Mode != "" || s.Field == "" ||
+			strings.ContainsAny(s.Field, "*?[]/\\") || strings.IndexFunc(s.Field, unicode.IsControl) >= 0 {
+			return false
+		}
+		switch a.ID {
+		case "settings.game.view", "settings.game.edit", "settings.environment.view", "settings.environment.edit", "metrics.view":
+			return s.Template != ""
+		default:
+			return slices.Contains(fieldsFor(a.ID), s.Field)
+		}
+	}
+	return false
+}
+
+// Covers checks selector coverage only. Both grantor and target must be on
+// the same verified server. Authorization also requires view, capability,
+// credential, Block and effect checks, including at the I/O boundary.
+func (g Grant) Covers(want Selector) bool {
+	a, ok := Lookup(g.Action)
+	if !ok || ValidateGrant(g) != nil {
+		return false
+	}
+	if a.SelectorKind == NoSelector {
+		return want == (Selector{})
+	}
+	// The data-root directory itself is a valid list/stat target.
+	rootTarget := want.Path == "." && want.Mode == "exact" && a.SelectorKind == PathSelector
+	if rootTarget {
+		want.Mode = "subtree"
+	}
+	if !a.validSelector(want) {
+		return false
+	}
+	for _, s := range g.Selectors {
+		if s.Template != "" && (s.Template != want.Template || s.Definition != want.Definition) {
+			continue
+		}
+		switch a.SelectorKind {
+		case FieldSelector:
+			if s.Field == want.Field {
+				return true
+			}
+		case ActionSelector:
+			if s.ActionID == want.ActionID {
+				return true
+			}
+		case PathSelector:
+			if s.Mode == "subtree" && (s.Path == "." || s.Path == want.Path || strings.HasPrefix(want.Path, s.Path+"/")) {
+				return true
+			}
+			if s.Mode == "exact" && want.Mode == "exact" && s.Path == want.Path {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// These are finite field IDs, not a generic Kubernetes-field editor. Dynamic
+// schema entries and individual environment keys need their own reviewed
+// template-qualified selectors. Credential selectors expose presence only.
+var ordinaryFields = map[string][]string{
+	"general":    {"description"},
+	"version":    {"version"},
+	"resources":  {"requests.cpu", "requests.memory", "limits.cpu", "limits.memory", "storage.size", "storage.storageClassName"},
+	"networking": {"hostname", "expose", "portOverrides", "sourceRanges", "addressPool", "address", "dns.publish", "dns.publicMappings", "tunnel.enabled", "tunnel.provider", "tunnel.credentials", "tunnel.frp.serverAddr", "tunnel.frp.serverPort", "tunnel.frp.remotePorts", "tunnel.tailscale.hostname", "tunnel.tailscale.tags", "tunnel.playit.tunnelName"},
+	"lifecycle":  {"suspend", "stopGracePeriodSeconds", "idle.enabled", "idle.afterMinutes", "idle.wakeOnConnect", "idle.wakeWindows"},
+	"placement":  {"nodeSelector", "affinity", "tolerations"},
+	"security":   {"runAsUser", "runAsGroup", "fsGroup", "volumeOwnershipCheck"},
+}
+
+func fieldsFor(id string) []string {
+	parts := strings.Split(id, ".")
+	if len(parts) == 3 && parts[0] == "settings" {
+		return ordinaryFields[parts[1]]
+	}
+	return nil
+}
+
+// StaticFields returns the platform-defined selectors for a section.
+// Game- and environment-backed fields are qualified by the effective template.
+func StaticFields(id string) []string { return slices.Clone(fieldsFor(id)) }

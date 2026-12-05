@@ -1,4 +1,4 @@
-import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan } from "@/lib/resourceTarget";
+import { useResourceClient, useResourceTarget, resourceKey, useResourceAccess, resourceCan } from "@/lib/resourceTarget";
 import { useServerCapabilities, type CaptureCapabilities } from "@/lib/useServerCapabilities";
 // Network-capture surface for a GameServer's "Capture" tab. Mirrors the
 // Backups tab's structure (own TanStack Query calls, own mutations, plain
@@ -153,16 +153,21 @@ export function CaptureWidget({ name, ns, gs }: Props) {
   const intl = useOptionalIntl();
   const fmt = useFormat();
   const { data: me, isLoading: meLoading, error: meError, refetch: refetchMe } = useMe();
-  const permissions = useResourcePermissions();
-  const canManage = !!me && resourceCan(permissions, "captures:manage");
-  const canRead = canManage;
+  const access = useResourceAccess();
+  const controls = access?.capture;
+  const legacy = resourceCan(access?.permissions ?? [], "captures:manage");
+  const canRead = !!me && (controls?.read ?? legacy);
+  const itemAllows = (capture: NetworkCapture | null, op: "stop" | "download" | "delete") =>
+    capture?.controls?.[op] ?? (!controls && legacy);
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
-  const capabilities = useServerCapabilities(resourceTarget, canManage);
+  const capabilities = useServerCapabilities(resourceTarget, canRead);
   const capabilityReady = capabilities.isSuccess && capabilities.data.state === "ready";
-  const canStartCapture = canManage && capabilityReady && capabilities.data.enabled;
+  const enabled = controls ? controls.enabled === true : gs?.spec.capture?.enabled === true;
+  const featureReady = capabilityReady && capabilities.data.enabled;
+  const canStartCapture = enabled && (controls?.start ?? legacy) && featureReady;
   const canDownload = canRead && capabilityReady && capabilities.data.files;
-  const capabilityMessage = !canManage ? null
+  const capabilityMessage = !canRead ? null
     : capabilities.isPending ? intl.formatMessage({ id: "web.components.capture_widget.checking_capture_support", defaultMessage: "Checking capture support…", description: "Capture widget: status line while capture support loads" })
     : capabilities.isError || capabilities.data?.state === "unavailable" ? intl.formatMessage({ id: "web.components.capture_widget.capture_access_unavailable", defaultMessage: "Capture access is temporarily unavailable at this cluster.", description: "Capture widget: status line when capture access is unavailable at this cluster" })
     : capabilities.data?.state === "unsupported" ? intl.formatMessage({ id: "web.components.capture_widget.gateway_update_needed", defaultMessage: "This cluster needs a gateway update before captures can be managed here.", description: "Capture widget: status line when the cluster's gateway is too old for captures" })
@@ -171,7 +176,6 @@ export function CaptureWidget({ name, ns, gs }: Props) {
   const { Captures } = resourceClient;
   const qc = useQueryClient();
 
-  const enabled = gs?.spec.capture?.enabled === true;
   const captureLimits = capabilities.data?.state === "ready" ? capabilities.data : CAPTURE_DISPLAY_DEFAULTS;
   const retentionSeconds = gs?.spec.capture?.retentionSeconds ?? captureLimits.defaultRetentionSeconds;
   const retentionHours = retentionSeconds / 3600;
@@ -191,12 +195,12 @@ export function CaptureWidget({ name, ns, gs }: Props) {
   // would otherwise flip this early return between renders and violate the
   // Rules of Hooks (mount-time "fewer hooks than previous render" crash) for
   // every legitimately-authorized user. Only the JSX below this point may
-  // branch on canManage. Mirrors NetworkCaptureSection's shape (calls every
+  // branch on the access result. Mirrors NetworkCaptureSection's shape (calls every
   // hook first, gates only the returned JSX).
   const { data: captures } = useQuery({
     queryKey: resourceKey(resourceTarget, "captures", name, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Captures.list(name, ns),
-    enabled: enabled && canRead,
+    enabled: canRead && (enabled || !!controls),
     refetchInterval: (query) => captureListRefetchMs(query.state.data, stoppingId),
   });
 
@@ -204,17 +208,21 @@ export function CaptureWidget({ name, ns, gs }: Props) {
   const { data: activeCaptureDetails } = useQuery({
     queryKey: resourceKey(resourceTarget, "capture", name, activeCapture?.captureId, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Captures.get(name, activeCapture!.captureId, ns),
-    enabled: !!activeCapture && canManage,
+    enabled: !!activeCapture && canRead,
   });
 
   const enableMut = useMutation({
     mutationFn: () => Captures.enable(name, ns),
-    onSuccess: () => qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server", name, ns) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "access") });
+      return qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server", name, ns) });
+    },
   });
   const disableMut = useMutation({
     mutationFn: () => Captures.disable(name, ns),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
+      void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "access") });
       void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server", name, ns) });
       void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "captures", name, ns) });
     },
@@ -270,7 +278,7 @@ export function CaptureWidget({ name, ns, gs }: Props) {
     return <IdentityUnavailable error={meError} onRetry={() => void refetchMe()} />;
   }
 
-  if (!canManage) {
+  if (!canRead) {
     return (
       <div className="p-6">
         <Card>
@@ -286,7 +294,13 @@ export function CaptureWidget({ name, ns, gs }: Props) {
     );
   }
 
-  if (!enabled) {
+  const enableButton = (
+    <Button variant="primary" onPress={() => enableMut.mutate()}
+      isDisabled={!(controls?.enable ?? legacy) || !featureReady || enableMut.isPending}>
+      {enableMut.isPending ? intl.formatMessage({ id: "web.components.capture_widget.enabling", defaultMessage: "Enabling…", description: "Capture widget: enable button label while the request is pending" }) : intl.formatMessage({ id: "web.components.capture_widget.enable_capture", defaultMessage: "Enable Capture", description: "Capture widget: enable capture button label" })}
+    </Button>
+  );
+  if (!enabled && !captures?.captures.length && (!controls || controls.enabled === false)) {
     return (
       <div className="p-6">
         <Card>
@@ -298,13 +312,7 @@ export function CaptureWidget({ name, ns, gs }: Props) {
             <p className="max-w-md text-xs text-default-500">{intl.formatMessage({ id: "web.components.capture_widget.network_packet_capture_is_an_optional", defaultMessage: "Network packet capture is an optional feature that records raw game protocol traffic. Enable it to capture packets from joining players for protocol analysis.", description: "Capture widget: explanation under the not-enabled heading of what packet capture does, recording raw game protocol traffic for protocol analysis once enabled" })}</p>
             {enableMut.error && <ErrorBanner err={enableMut.error} />}
             {capabilityMessage && <p role="status" className="text-sm text-muted">{capabilityMessage}</p>}
-            <Button
-              variant="primary"
-              onPress={() => enableMut.mutate()}
-              isDisabled={!canStartCapture || enableMut.isPending}
-            >
-              {enableMut.isPending ? intl.formatMessage({ id: "web.components.capture_widget.enabling", defaultMessage: "Enabling…", description: "Capture widget: enable button label while the request is pending" }) : intl.formatMessage({ id: "web.components.capture_widget.enable_capture", defaultMessage: "Enable Capture", description: "Capture widget: enable capture button label" })}
-            </Button>
+            {enableButton}
           </CardContent>
         </Card>
       </div>
@@ -331,13 +339,14 @@ export function CaptureWidget({ name, ns, gs }: Props) {
               : intl.formatMessage({ id: "web.components.capture_widget.auto_delete_after", defaultMessage: "Captures will auto-delete after {hours, plural, one {# hour} other {# hours}}", description: "Capture widget: retention window before captures auto-delete; {hours} is the retention in hours" }, { hours: retentionHours })}
           </span>
         </div>
-        {!activeCapture && (
+        {!enabled && controls?.enabled === false && enableButton}
+        {enabled && !activeCapture && (
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
               onPress={() => disableMut.mutate()}
-              isDisabled={!canManage || disableMut.isPending}
+              isDisabled={!(controls?.disable ?? legacy) || disableMut.isPending}
             ><PowerOff className="h-4 w-4" aria-hidden="true" />{intl.formatMessage({ id: "web.components.capture_widget.disable_capture", defaultMessage: "Disable Capture", description: "Capture widget: button that turns capture off for this server; keep it short" })}</Button>
             <Button
               variant="primary"
@@ -369,7 +378,7 @@ export function CaptureWidget({ name, ns, gs }: Props) {
                 size="sm"
                 variant="outline"
                 onPress={() => stopMut.mutate(activeCapture.captureId)}
-                isDisabled={!canManage || stopMut.isPending}
+                isDisabled={!itemAllows(activeCapture, "stop") || stopMut.isPending}
               >{intl.formatMessage({ id: "web.components.capture_widget.stop_capture", defaultMessage: "Stop Capture", description: "Capture widget: button that stops the running capture; keep it short" })}</Button>
             </div>
             {stopMut.error && <ErrorBanner err={stopMut.error} />}
@@ -485,7 +494,7 @@ export function CaptureWidget({ name, ns, gs }: Props) {
                                 size="sm"
                                 variant="ghost"
                                 aria-label={intl.formatMessage({ id: "web.components.capture_widget.download_capture_aria", defaultMessage: "Download capture {id}", description: "Capture table: aria-label of the download button; {id} is the capture id" }, { id: c.captureId })}
-                                isDisabled={!canDownload || !downloadable || fileMut.isPending}
+                                isDisabled={!itemAllows(c, "download") || !canDownload || !downloadable || fileMut.isPending}
                                 onPress={() => fileMut.mutate(c.captureId)}
                               >
                                 <Download className="h-4 w-4" />
@@ -506,7 +515,7 @@ export function CaptureWidget({ name, ns, gs }: Props) {
                                 variant="ghost"
                                 aria-label={intl.formatMessage({ id: "web.components.capture_widget.delete_capture_aria", defaultMessage: "Delete capture {id}", description: "Capture table: aria-label of the delete button; {id} is the capture id" }, { id: c.captureId })}
                                 className="text-danger"
-                                isDisabled={!canManage} onPress={() => setDeleteTarget(c)}
+                                isDisabled={!itemAllows(c, "delete")} onPress={() => setDeleteTarget(c)}
                               >
                                 <Trash2 className="h-4 w-4" />
                               </Button>
@@ -574,7 +583,7 @@ export function CaptureWidget({ name, ns, gs }: Props) {
                 >{intl.formatMessage({ id: "web.components.capture_widget.cancel", defaultMessage: "Cancel", description: "Capture widget: button that closes the delete confirmation or the Start Capture dialog without making changes; keep it short" })}</Button>
                 <Button
                   variant="danger"
-                  isDisabled={!canManage || deleteMut.isPending}
+                  isDisabled={!itemAllows(items.find((c) => c.captureId === deleteTarget?.captureId) ?? null, "delete") || deleteMut.isPending}
                   onPress={() => deleteTarget && deleteMut.mutate(deleteTarget.captureId)}
                 >
                   {deleteMut.isPending ? intl.formatMessage({ id: "web.components.capture_widget.working", defaultMessage: "Working…", description: "Capture widget: delete confirmation button label while the request is pending" }) : intl.formatMessage({ id: "web.components.capture_widget.delete_capture_button", defaultMessage: "Delete capture", description: "Capture widget: delete button label in the delete confirmation" })}
@@ -610,8 +619,6 @@ function StartCaptureModal({
   onStarted: () => void;
 }) {
   const intl = useOptionalIntl();
-  const permissions = useResourcePermissions();
-  const canManage = resourceCan(permissions, "captures:manage");
   const [filter, setFilter] = useState("");
   const [durationValue, setDurationValue] = useState(limits.defaultMaxDurationSeconds);
   const [durationUnit, setDurationUnit] = useState<"seconds" | "minutes">("seconds");
@@ -667,7 +674,7 @@ function StartCaptureModal({
                 className="space-y-4"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (available && canManage && validLimits && !start.isPending && !filterError) start.mutate();
+                  if (available && validLimits && !start.isPending && !filterError) start.mutate();
                 }}
               >
                 <div className="space-y-2">
@@ -812,7 +819,7 @@ function StartCaptureModal({
               <Button
                 variant="primary"
                 isPending={start.isPending}
-                isDisabled={!available || !canManage || start.isPending || !!filterError || !validLimits}
+                isDisabled={!available || start.isPending || !!filterError || !validLimits}
                 onPress={() => start.mutate()}
               >
                 {start.isPending ? intl.formatMessage({ id: "web.components.capture_widget.starting", defaultMessage: "Starting…", description: "Capture widget: start button label while the request is pending" }) : intl.formatMessage({ id: "web.components.capture_widget.start_capture", defaultMessage: "Start Capture", description: "Capture widget: label of the button that starts a capture" })}

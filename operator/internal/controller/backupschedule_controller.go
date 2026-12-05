@@ -61,6 +61,17 @@ func (r *BackupScheduleReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	// Snapshot the observed status so we can write back exactly once, and
 	// only when something actually changed (avoids reconcile churn).
 	before := sched.Status.DeepCopy()
+	if _, pinned := sched.Annotations[accessServerUID]; pinned {
+		uid, err := r.liveServerUID(ctx, &sched)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if uid == "" || string(uid) != sched.Annotations[accessServerUID] {
+			sched.Status.NextScheduleTime = nil
+			sched.Status.Conditions = upsertCondition(sched.Status.Conditions, metav1.Condition{Type: conditionScheduleValid, Status: metav1.ConditionFalse, Reason: "TargetReplaced", Message: "authorized server identity is no longer present", ObservedGeneration: sched.Generation})
+			return ctrl.Result{}, r.persistStatus(ctx, before, &sched)
+		}
+	}
 
 	// The controller watches BackupSchedules only; it finds a schedule's
 	// Backups by the gameplane.local/backup-schedule label on each reconcile
@@ -205,6 +216,17 @@ func (r *BackupScheduleReconciler) fire(
 			VolumePolicy: sched.Spec.VolumePolicy,
 			Quiesce:      sched.Spec.Quiesce,
 		},
+	}
+	for _, key := range []string{accessServerUID, accessDestinationUID} {
+		if id, ok := sched.Annotations[key]; ok {
+			if b.Annotations == nil {
+				b.Annotations = map[string]string{}
+			}
+			b.Annotations[key] = id
+		}
+	}
+	if pin, ok := sched.Annotations[accessServerUID]; ok && (pin == "" || pin != string(serverUID)) {
+		return fmt.Errorf("authorized schedule target changed before dispatch")
 	}
 	return r.Create(ctx, b)
 }

@@ -80,6 +80,7 @@ export type NotifEventType =
   | "restore.succeeded";
 
 export interface NotifSink {
+  credentialReferenceConfigured?: boolean;
   name: string;
   kind: SinkKind;
   enabled: boolean;

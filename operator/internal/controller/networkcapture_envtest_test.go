@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -32,6 +33,7 @@ func withNetworkCaptureReconciler(stub SidecarCaptureClient) setupReconciler {
 	return func(mgr manager.Manager) error {
 		return (&NetworkCaptureReconciler{
 			Client:              mgr.GetClient(),
+			APIReader:           mgr.GetAPIReader(),
 			Scheme:              mgr.GetScheme(),
 			SidecarClient:       stub,
 			CaptureEnabled:      true,
@@ -79,6 +81,47 @@ func buildCapturePod(ns, gsName string) *corev1.Pod {
 			},
 		},
 	}
+}
+
+// createCaptureTestPod stands in for the StatefulSet controller in envtest.
+func createCaptureTestPod(t *testing.T, ss *appsv1.StatefulSet) {
+	t.Helper()
+	pod := buildCapturePod(ss.Namespace, ss.Name)
+	pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}
+	if err := k8sClient.Create(t.Context(), pod); err != nil {
+		t.Fatalf("create capture Pod: %v", err)
+	}
+}
+
+// NetworkCapture-only tests also stand in for the GameServer reconciler.
+func seedCaptureTestWorkload(t *testing.T, gs *gameplanev1alpha1.GameServer) {
+	t.Helper()
+	pod := buildCapturePod(gs.Namespace, gs.Name)
+	ss := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}},
+		Spec: appsv1.StatefulSetSpec{
+			ServiceName: gs.Name,
+			Selector:    &metav1.LabelSelector{MatchLabels: pod.Labels},
+			Template:    corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: pod.Labels}, Spec: pod.Spec},
+		},
+	}
+	if err := k8sClient.Create(t.Context(), ss); err != nil {
+		t.Fatalf("create capture StatefulSet: %v", err)
+	}
+	createCaptureTestPod(t, ss)
+}
+
+func waitForCaptureTestWorkload(t *testing.T, gs *gameplanev1alpha1.GameServer) *appsv1.StatefulSet {
+	t.Helper()
+	var ss appsv1.StatefulSet
+	eventually(t, func() (bool, string) {
+		if err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(gs), &ss); err != nil {
+			return false, err.Error()
+		}
+		return metav1.IsControlledBy(&ss, gs), "StatefulSet is not controlled by the GameServer"
+	})
+	return &ss
 }
 
 // buildCaptureGameServer constructs a minimal GameServer with capture enabled.
@@ -151,9 +194,7 @@ func TestNetworkCapture_PendingToRunningToCompleted(t *testing.T) {
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, "test-server")); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	seedCaptureTestWorkload(t, gs)
 	if err := k8sClient.Create(context.Background(), buildNetworkCapture(ns, "cap-test-001", "test-server", "tcp port 25565")); err != nil {
 		t.Fatalf("create network capture: %v", err)
 	}
@@ -233,9 +274,7 @@ func TestNetworkCapture_ConcurrencyRejection(t *testing.T) {
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, "test-server-conc")); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	seedCaptureTestWorkload(t, gs)
 	if err := k8sClient.Create(context.Background(), buildNetworkCapture(ns, "cap-conc-001", "test-server-conc", "tcp port 25565")); err != nil {
 		t.Fatalf("create first network capture: %v", err)
 	}
@@ -308,9 +347,7 @@ func TestNetworkCapture_PodDeletedTransitionsToFailed(t *testing.T) {
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, "test-server-poddel")); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	seedCaptureTestWorkload(t, gs)
 	if err := k8sClient.Create(context.Background(), buildNetworkCapture(ns, "cap-poddel-001", "test-server-poddel", "tcp port 25565")); err != nil {
 		t.Fatalf("create network capture: %v", err)
 	}
@@ -414,9 +451,7 @@ func TestNetworkCapture_SidecarCrashTransitionsToFailed(t *testing.T) {
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, "test-server-crash")); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	seedCaptureTestWorkload(t, gs)
 	if err := k8sClient.Create(context.Background(), buildNetworkCapture(ns, "cap-crash-001", "test-server-crash", "tcp port 25565")); err != nil {
 		t.Fatalf("create network capture: %v", err)
 	}
@@ -493,9 +528,7 @@ func TestNetworkCapture_UserStopCallsSidecar(t *testing.T) {
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, "test-server-stop")); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	seedCaptureTestWorkload(t, gs)
 	if err := k8sClient.Create(context.Background(), buildNetworkCapture(ns, "cap-stop-001", "test-server-stop", "tcp port 25565")); err != nil {
 		t.Fatalf("create network capture: %v", err)
 	}
@@ -628,9 +661,7 @@ func TestGameServerCapture_EnableInjectsEphemeralContainer(t *testing.T) {
 	// the pod the real StatefulSet would eventually create (same fixture
 	// shape buildCapturePod already establishes for NetworkCaptureReconciler
 	// above, including the pre-provisioned "captures" emptyDir volume).
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, gsName)); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	createCaptureTestPod(t, waitForCaptureTestWorkload(t, gs))
 
 	eventually(t, func() (bool, string) {
 		var pod corev1.Pod
@@ -747,9 +778,7 @@ func TestGameServerCapture_DisableStopsActiveCaptureAndLeavesEphemeralContainer(
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, gsName)); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	createCaptureTestPod(t, waitForCaptureTestWorkload(t, gs))
 
 	eventually(t, func() (bool, string) {
 		var pod corev1.Pod
@@ -878,9 +907,7 @@ func TestGameServerCapture_PodRecreationReinjectsEphemeralContainer(t *testing.T
 	if err := k8sClient.Create(context.Background(), gs); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, gsName)); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
+	createCaptureTestPod(t, waitForCaptureTestWorkload(t, gs))
 
 	eventually(t, func() (bool, string) {
 		var pod corev1.Pod
@@ -909,9 +936,7 @@ func TestGameServerCapture_PodRecreationReinjectsEphemeralContainer(t *testing.T
 		}
 		return true, ""
 	})
-	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, gsName)); err != nil {
-		t.Fatalf("recreate pod: %v", err)
-	}
+	createCaptureTestPod(t, waitForCaptureTestWorkload(t, gs))
 
 	eventually(t, func() (bool, string) {
 		var pod corev1.Pod

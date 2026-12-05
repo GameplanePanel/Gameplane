@@ -6,6 +6,8 @@ import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeBackup } from "@/test/factories";
+import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import type { ActionRequest } from "@/lib/useServerActionDecisions";
 import { BackupDetailDrawer } from "./BackupDetailDrawer";
 
 describe("BackupDetailDrawer", () => {
@@ -304,6 +306,39 @@ describe("BackupDetailDrawer", () => {
     renderWithQuery(<BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} onDownload={onDownload} />);
     await userEvent.click(await screen.findByRole("button", { name: /^Download$/i }));
     expect(onDownload).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ name: "alpha-1" }) }));
+  });
+
+  it.each([
+    { permitted: true, permissions: [] },
+    { permitted: false, permissions: ["backups:read"] },
+  ])("uses the scoped download decision (permitted=$permitted) for the selected backup", async ({ permitted, permissions }) => {
+    const target = { cluster: "east", namespace: "games", name: "alpha", uid: "server-uid" };
+    const resource = { name: "alpha-1", uid: "backup-uid", generation: 2 };
+    const preview = vi.fn();
+    server.use(
+      http.get("/backups/alpha-1", () => HttpResponse.json(makeBackup({ metadata: resource }))),
+      http.post("/servers/alpha/access/preview", async ({ request }) => {
+        const body = await request.json() as { expectedUid: string; requests: ActionRequest[] };
+        preview(body);
+        return HttpResponse.json(body.requests.map(r => ({
+          status: r.action === "backups.delete" || (r.action === "backups.download" && permitted) ? "permitted" : "denied",
+        })));
+      }),
+    );
+    renderWithQuery(
+      <ResourceTargetProvider target={target} access={{
+        availableActions: ["backups.view"], permissions, canWrite: false, canControl: false,
+        canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+      }}>
+        <BackupDetailDrawer target={target} name={resource.name} onClose={() => {}} onRestore={() => {}} onDownload={() => {}} />
+      </ResourceTargetProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Delete$/i })).toBeEnabled());
+    expect(preview).toHaveBeenCalledWith({
+      expectedUid: target.uid,
+      requests: expect.arrayContaining([{ action: "backups.download", operation: { transport: "HTTP", name: "GET /backups/{name}:download" }, resource }]),
+    });
+    expect(Boolean(screen.queryByRole("button", { name: /^Download$/i }))).toBe(permitted);
   });
 
   it("shows the snapshot note instead of Download for a volume snapshot backup", async () => {

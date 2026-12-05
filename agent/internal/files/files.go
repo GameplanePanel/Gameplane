@@ -7,6 +7,7 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // errPathOutOfRoot is the only "bad path" error safe to echo back to the
@@ -75,8 +77,13 @@ func (h *handler) readComponents(rel string) ([]string, error) {
 }
 
 type handler struct {
-	archiveLock sync.Mutex
-	root        string
+	policy          *sa.FilePolicy
+	shared          *handler
+	operation       string
+	ctx             context.Context
+	reviewRemaining *int // optional bound for a read-only directory inspection
+	archiveLock     sync.Mutex
+	root            string
 
 	// beforeOpen is a test seam. When non-nil it is called synchronously
 	// immediately before a path component is opened ("open"), before the
@@ -122,19 +129,20 @@ func Mount(r chi.Router, root string, opts ...Option) {
 	for _, opt := range opts {
 		opt(h)
 	}
+	h.mountScoped(r)
 	r.Route("/files", func(r chi.Router) {
 		// Transfers can legitimately outlive the ordinary operation timeout.
 		r.Get("/download", h.download)
 		r.Get("/archive", h.archive)
 		r.Post("/archive", h.archive)
 		r.Post("/upload", h.upload)
+		r.Post("/write", h.write)
 		r.Put("/stream", h.stream)
 		r.Group(func(bounded chi.Router) {
 			bounded.Use(middleware.Timeout(30 * time.Second))
 			bounded.Get("/list", h.list)
 			bounded.Get("/stat", h.stat)
 			bounded.Get("/read", h.read)
-			bounded.Post("/write", h.write)
 			bounded.Post("/create", h.create)
 			bounded.Post("/mkdir", h.mkdir)
 			bounded.Post("/rename", h.rename)
@@ -176,6 +184,15 @@ func (h *handler) resolve(rel string) (string, error) {
 // components validates rel and returns its path components below the root
 // (nil for the root itself).
 func (h *handler) components(rel string) ([]string, error) {
+	if h.policy != nil {
+		p, ok := sa.CanonicalFilePath(rel)
+		if !ok {
+			return nil, errBadPath
+		}
+		if p == "." {
+			return nil, nil
+		}
+	}
 	p, err := h.resolve(rel)
 	if err != nil {
 		return nil, err
@@ -218,6 +235,20 @@ func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		h.fail(w, err)
 		return
+	}
+	if h.policy != nil {
+		visible := out[:0]
+		for _, entry := range out {
+			p := strings.TrimPrefix(entry.Path, "/")
+			if h.allowed(p, "list") {
+				visible = append(visible, entry)
+				continue
+			}
+			if entry.Dir && h.policy.Reachable("files.list", p) {
+				visible = append(visible, Entry{Name: entry.Name, Path: entry.Path, Dir: true})
+			}
+		}
+		out = visible
 	}
 	httpjson.Write(w, http.StatusOK, out)
 }
@@ -354,6 +385,14 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 	comps, err := h.components(req.URL.Query().Get("path"))
 	if err != nil {
 		h.fail(w, err)
+		return
+	}
+	if h.policy != nil {
+		if err := h.scopedUpload(mr, comps); err != nil {
+			h.fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if err := h.makeDirs(comps); err != nil {

@@ -8,6 +8,7 @@ export interface PlayerRow {
   faction?: string;
   /** False when label is a raw Steam ID fallback. */
   named: boolean;
+  targets?: Record<string,string>;
 }
 
 export function playerRows(resp: PlayersResp | undefined): PlayerRow[] {
@@ -15,7 +16,8 @@ export function playerRows(resp: PlayersResp | undefined): PlayerRow[] {
   if (resp.entries) {
     return resp.entries.map((e) => {
       const name = e.displayName?.trim();
-      return { id: e.steamId, label: name ? name : e.steamId, faction: e.faction || undefined, named: Boolean(name) };
+      const id=e.steamId??e.name??name??"";
+      return { id, label: name || id, faction: e.faction || undefined, named: Boolean(name), ...(e.targets ? {targets:e.targets} : {}) };
     });
   }
   return resp.players.map((p) => ({ id: p, label: p, named: true }));

@@ -1,0 +1,282 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+)
+
+// Separate sessions exercise the library, delegation, and protected Block
+// recovery against the same SQL policy and actual workload identities.
+func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO roles(name) VALUES ('explicit-only')"); err != nil {
+		t.Fatal(err)
+	}
+	sessions := auth.NewSessionStore(store)
+	type login struct {
+		id          int64
+		token, csrf string
+	}
+	signin := func(name, role string) login {
+		t.Helper()
+		var id int64
+		if err := store.DB.QueryRowContext(ctx, "INSERT INTO users(username,display_name,email,role) VALUES (?,?,?,?) RETURNING id", name, name, name+"@example.com", role).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetClusterRoleBinding(ctx, nil, id, "local", role); err != nil {
+			t.Fatal(err)
+		}
+		token, csrf, err := sessions.Create(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return login{id, token, csrf}
+	}
+	admin := signin("panel", "admin")
+	owner := signin("owner", "explicit-only")
+	reader := signin("observer", "explicit-only")
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO roles(name) VALUES ('root-responder')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"security:rootOverrides:read", "security:rootOverrides:disable"} {
+		if _, err := store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES('root-responder',?)", key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	responder := signin("responder", "root-responder")
+	ns := scope.DefaultNamespace
+	a := fleetObject("GameServer", ns, "survival", "uid-a")
+	b := fleetObject("GameServer", ns, "staging", "uid-b")
+	a.SetResourceVersion("5")
+	b.SetResourceVersion("6")
+	for _, obj := range []*unstructured.Unstructured{a, b} {
+		obj.Object["spec"] = map[string]any{"security": map[string]any{"runAsUser": map[string]any{"value": int64(0)}}}
+	}
+	a.SetAnnotations(map[string]string{ownerIDAnnotation: fmt.Sprint(owner.id)})
+	b.SetAnnotations(map[string]string{ownerIDAnnotation: fmt.Sprint(owner.id)})
+	k := fleetTestClient(a, b)
+	for name, id := range map[string]string{ns: "ns", metav1.NamespaceSystem: "cluster"} {
+		if _, err := k.Typed.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(id)}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := kube.NewRegistry("local")
+	reg.Set("local", k)
+	reg.SetControlPlaneNamespace(secSetNamespace)
+	if _, err := k.Typed.CoreV1().ConfigMaps(secSetNamespace).Create(ctx, secSetConfigMap("true"), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	newReplica := func() http.Handler {
+		r := chi.NewRouter()
+		r.Use(sessions.Authenticate)
+		r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, rbac.NewFileAccess(reg, reg)))
+		auditor := audit.New(store)
+		MountServerRoles(r, store, auditor)
+		MountAccessBlocks(r, store, auditor)
+		MountServerMembers(r, store, auditor)
+		MountResources(r, reg, store)
+		MountLifecycle(r, reg)
+		MountOwnership(r, reg, store)
+		MountSecuritySettings(r, reg, auditor)
+		return r
+	}
+	first, second := newReplica(), newReplica()
+	call := func(router http.Handler, u login, method, path string, body any, want int) string {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(data))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: u.token})
+		req.Header.Set("X-Gameplane-CSRF", u.csrf)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: want %d, got %d %s", method, path, want, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	preview := func(path string, body map[string]any) string {
+		t.Helper()
+		delete(body, "preview")
+		result := call(first, admin, "POST", path+"/preview", body, 200)
+		var envelope struct{ Preview string }
+		if err := json.Unmarshal([]byte(result), &envelope); err != nil || envelope.Preview == "" {
+			t.Fatal("missing policy confirmation", err)
+		}
+		body["preview"] = envelope.Preview
+		return result
+	}
+	roles := "/access/roles"
+	rootPath := "/security-settings"
+	count := func(want int) {
+		t.Helper()
+		data := call(first, responder, "GET", rootPath+"?preview=disable", nil, 200)
+		var policy securitySettingsBody
+		if err := json.Unmarshal([]byte(data), &policy); err != nil || policy.CanEnable || !policy.CanDisable || policy.RestartImpact == nil || policy.RestartImpact.VisibleServers != want || strings.Contains(data, "staging") {
+			t.Fatalf("unexpected root policy projection %s (%v)", data, err)
+		}
+	}
+	count(0)
+	securityReader := map[string]any{"operation": "invite", "userId": responder.id, "grants": []any{map[string]string{"action": "server.view"}, map[string]any{"action": "settings.security.view", "selectors": []any{map[string]string{"field": "runAsUser"}}}}}
+	rootMembers := "/servers/survival/access/members"
+	preview(rootMembers, securityReader)
+	call(second, admin, "POST", rootMembers, securityReader, 204)
+	count(1)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": false}, 200)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 403)
+	call(second, responder, "GET", rootPath+"?cluster=other", nil, 403)
+	if _, err := store.DB.ExecContext(ctx, "UPDATE role_permissions SET permission=? WHERE role_name='root-responder' AND permission=?", "security:rootOverrides:enable", "security:rootOverrides:disable"); err != nil {
+		t.Fatal(err)
+	}
+	call(second, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 200)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": false}, 403)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='root-responder' AND permission='security:rootOverrides:read'"); err != nil {
+		t.Fatal(err)
+	}
+	call(second, responder, "GET", rootPath, nil, 403)
+	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 403)
+	role := roles + "/match-observer"
+	call(first, reader, "GET", roles, nil, 403)
+	call(first, admin, "GET", roles, nil, 200)
+	for _, id := range []string{"viewer", "power-user", "operator", "administrator"} {
+		for _, op := range []string{"retire", "delete"} {
+			mutation := map[string]string{"operation": op}
+			call(first, admin, "POST", roles+"/"+id+"/preview", mutation, 400)
+			call(second, admin, "PUT", roles+"/"+id, mutation, 400)
+		}
+	}
+	grant := func(action string) map[string]string { return map[string]string{"action": action} }
+	create := map[string]any{"operation": "create", "name": "Match observer", "grants": []any{grant("server.view")}}
+	call(first, admin, "PUT", role, create, 409)
+	preview(role, create)
+	call(second, admin, "PUT", role, create, 200)
+	call(first, admin, "POST", role+"/preview", create, 409)
+	members := "/servers/survival/access/members"
+	invite := map[string]any{"operation": "invite", "userId": reader.id, "roleIds": []string{"match-observer"}}
+	call(first, admin, "POST", members+"/preview", map[string]any{"operation": "invite", "userId": reader.id}, 400)
+	preview(members, invite)
+	// A controller heartbeat does not change the assignment under review.
+	live, err := k.GetServer(ctx, ns, "survival")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.SetResourceVersion("7")
+	live.Object["status"] = map[string]any{"phase": "Running"}
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).UpdateStatus(ctx, live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call(second, admin, "POST", members, invite, 204)
+	call(first, reader, "GET", "/servers/survival", nil, 200)
+	call(second, reader, "POST", "/servers/survival:restart", nil, 403)
+	edit := map[string]any{"operation": "edit", "name": "Match observer", "grants": []any{grant("server.view"), grant("power.restart")}}
+	if diff := preview(role, edit); !strings.Contains(diff, "uid-a") || !strings.Contains(diff, "power.restart") || strings.Contains(diff, "uid-b") {
+		t.Fatalf("unexpected impact %s", diff)
+	}
+	block := "/access/blocks/owner-hidden"
+	rule := map[string]any{"operation": "create", "rule": map[string]any{"subjectUser": owner.id, "action": "server.view", "cluster": "local", "namespace": ns, "server": "survival"}}
+	call(first, owner, "POST", block+"/preview", rule, 403)
+	if diff := preview(block, rule); !strings.Contains(diff, "uid-a") {
+		t.Fatalf("Block omitted the target: %s", diff)
+	}
+	call(second, admin, "PUT", block, rule, 204)
+	call(first, admin, "PUT", role, edit, 409)
+	for _, op := range [][2]string{{"POST", ":transfer"}, {"POST", ":wipe-data"}, {"DELETE", ""}} {
+		call(second, owner, op[0], "/servers/survival"+op[1], nil, 404)
+	}
+	call(second, owner, "GET", "/servers/staging", nil, 200)
+	call(first, reader, "GET", "/servers/survival", nil, 200)
+	preview(role, edit)
+	call(first, admin, "PUT", role, edit, 200)
+	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	readOnly := map[string]any{"operation": "edit", "name": "Match observer", "grants": []any{grant("server.view")}}
+	preview(role, readOnly)
+	call(second, admin, "PUT", role, readOnly, 200)
+	call(first, reader, "POST", "/servers/survival:restart", nil, 403)
+	call(first, reader, "GET", "/servers/survival", nil, 200)
+	preview(role, edit)
+	call(first, admin, "PUT", role, edit, 200)
+	// The same reader has one direct assignment and one inherited assignment.
+	// Retirement keeps the current role effective on both servers.
+	seedRole(t, store, "retire-coverage")
+	execCoverage := func(statement string, args ...any) {
+		t.Helper()
+		if _, err := store.DB.ExecContext(ctx, statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execCoverage("INSERT INTO workload_role_scopes(role_name,cluster,namespace,registration_uid,namespace_uid) VALUES ('retire-coverage','local',?,'cluster','ns')", ns)
+	execCoverage("INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES ('retire-coverage','match-observer')")
+	execCoverage("INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?,'retire-coverage','local',?,'workload','cluster','ns')", reader.id, ns)
+	retire := map[string]any{"operation": "retire"}
+	var coverage struct{ Impact roleImpact }
+	raw := preview(role, retire)
+	if err := json.Unmarshal([]byte(raw), &coverage); err != nil {
+		t.Fatal(err)
+	}
+	impact := coverage.Impact
+	if impact.DirectAssignments != 1 || impact.CoveredServers.Count == nil || *impact.CoveredServers.Count != 2 ||
+		impact.CoveredAssignees.Count == nil || *impact.CoveredAssignees.Count != 1 || !impact.Future || len(impact.Targets) != 0 {
+		t.Fatalf("retirement coverage: %s", raw)
+	}
+	for _, incomplete := range []bool{true, false} {
+		absent, err := roleDecisionImpact(ctx, store.DB, impact.ServerRoleImpact, nil, incomplete)
+		if err != nil || absent.DirectAssignments != 1 || incomplete && (absent.CoveredServers.State != "unknown" || absent.CoveredServers.Count != nil) ||
+			!incomplete && (absent.CoveredServers.State != "exact" || absent.CoveredServers.Count == nil || *absent.CoveredServers.Count != 0) {
+			t.Fatalf("incomplete=%t impact=%+v err=%v", incomplete, absent, err)
+		}
+	}
+	call(first, admin, "PUT", role, retire, 200)
+	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	// SQLite runs with foreign keys disabled. Remove the synthetic scope
+	// definition and its inheritance exactly as the workload-role writer does.
+	execCoverage("DELETE FROM user_role_bindings WHERE role_name='retire-coverage'")
+	execCoverage("DELETE FROM workload_role_inheritance WHERE role_name='retire-coverage'")
+	execCoverage("DELETE FROM workload_role_scopes WHERE role_name='retire-coverage'")
+	execCoverage("DELETE FROM roles WHERE name='retire-coverage'")
+	assertReferences := func(wantDirect int) {
+		t.Helper()
+		var direct, inherited int
+		if err := store.DB.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM server_access_member_roles WHERE role_id=?),
+			(SELECT COUNT(*) FROM workload_role_inheritance WHERE server_role_id=?)`, "match-observer", "match-observer").Scan(&direct, &inherited); err != nil || direct != wantDirect || inherited != 0 {
+			t.Fatalf("role references: direct=%d want=%d inherited=%d want=0 err=%v", direct, wantDirect, inherited, err)
+		}
+	}
+	assertReferences(1)
+	call(first, admin, "POST", role+"/preview", map[string]string{"operation": "delete"}, 409)
+	call(first, admin, "POST", "/servers/staging/access/members/preview", invite, 400)
+	remove := map[string]any{"operation": "remove", "userId": reader.id}
+	preview(members, remove)
+	call(second, admin, "DELETE", fmt.Sprintf("%s/%d", members, reader.id), remove, 204)
+	call(first, reader, "GET", "/servers/survival", nil, 404)
+	assertReferences(0)
+	drop := map[string]any{"operation": "delete"}
+	preview(role, drop)
+	call(first, admin, "PUT", role, drop, 200)
+	call(first, admin, "POST", role+"/preview", create, 409)
+	lift := map[string]any{"operation": "remove"}
+	preview(block, lift)
+	call(second, admin, "PUT", block, lift, 204)
+	call(first, owner, "GET", "/servers/survival", nil, 200)
+}

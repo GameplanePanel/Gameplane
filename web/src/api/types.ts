@@ -543,6 +543,10 @@ export interface paths {
             };
         };
         put?: never;
+        /**
+         * Create or update a backup destination
+         * @description Creation requires a repository URL and a restic password. For an existing destination, a password-only update preserves its connection settings. Supplying provider or SSH credentials replaces the complete set for the stored URL. A full save with URL and password also replaces those settings. Changing a repository that holds credentials requires a replacement password and permission to edit the repository and replace credentials.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -550,7 +554,31 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @description Restic repository URL. Omit to keep the existing repository. */
+                        url?: string;
+                        /** @description Restic repository encryption password. */
+                        password?: string;
+                        /** @description Unencrypted OpenSSH or PEM private key for an sftp repository. Supply with knownHosts. */
+                        sshPrivateKey?: string;
+                        /** @description OpenSSH known_hosts entries for the sftp repository host. */
+                        knownHosts?: string;
+                        /** @description Use the keys for the repository provider. S3 accepts a key pair, a region, or both. B2 and Azure each require their respective pair when setting connection credentials. Each value must fit on one line and within 4096 bytes. */
+                        credentials?: {
+                            AWS_ACCESS_KEY_ID?: string;
+                            AWS_SECRET_ACCESS_KEY?: string;
+                            AWS_DEFAULT_REGION?: string;
+                            B2_ACCOUNT_ID?: string;
+                            B2_ACCOUNT_KEY?: string;
+                            AZURE_ACCOUNT_NAME?: string;
+                            AZURE_ACCOUNT_KEY?: string;
+                        };
+                    };
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {

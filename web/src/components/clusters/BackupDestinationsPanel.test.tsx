@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { makeClient, renderWithQuery } from "@/test/render";
@@ -58,6 +58,88 @@ describe("BackupDestinationsPanel", () => {
     renderWithQuery(<BackupDestinationsPanel clusterId="east" />);
     expect(await screen.findByText(/permission to view backup destinations/)).toBeInTheDocument();
     expect(reads).not.toHaveBeenCalled();
+  });
+
+  it.each(["create", "delete"])("exposes only the granted destination %s action", async (action) => {
+    server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: {
+      east: { games: ["destinations:read", "destinations:" + action] },
+    } }))));
+    renderWithQuery(<BackupDestinationsPanel clusterId="east" namespace="games" />);
+    expect(await screen.findByText("default")).toBeInTheDocument();
+    const add = screen.queryByRole("button", { name: "Add destination" });
+    const remove = screen.queryByRole("button", { name: "Delete default" });
+    expect(!!add).toBe(action === "create");
+    expect(!!remove).toBe(action === "delete");
+    expect(screen.queryByRole("button", { name: "Edit default" })).not.toBeInTheDocument();
+  });
+
+  it.each(["b2:bucket:/repo", "sftp:backup@nas:/repo", "rest:https://user:***@host/repo"])(
+    "rotates only the password on %s with a namespace credential grant", async (url) => {
+      let body: unknown;
+      server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: {
+        east: { games: ["destinations:read", "destinations:replaceCredential"] },
+      } }))), http.get("/backup-destinations", () => HttpResponse.json({ items: [{ name: "repo", url, hasPassword: true }] })),
+      http.post("/backup-destinations", async ({ request }) => {
+        expect(new URL(request.url).searchParams.get("namespace")).toBe("games");
+        body = await request.json();
+        return HttpResponse.json({ name: "repo", url, hasPassword: true });
+      }));
+      renderWithQuery(<BackupDestinationsPanel clusterId="east" namespace="games" />);
+      await userEvent.click(await screen.findByRole("button", { name: "Edit repo" }));
+      expect(screen.queryByLabelText("Restic URL")).not.toBeInTheDocument();
+      await userEvent.type(screen.getByLabelText("Repository password"), "new-password");
+      await userEvent.click(screen.getByRole("button", { name: "Save destination" }));
+      await waitFor(() => expect(body).toEqual({ name: "repo", password: "new-password" }));
+    },
+  );
+
+  it("replaces only the complete provider key pair for the saved endpoint", async () => {
+    let body: unknown;
+    server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: {
+      east: { games: ["destinations:read", "destinations:replaceCredential"] },
+    } }))), http.get("/backup-destinations", () => HttpResponse.json({ items: [{ name: "repo", url: "b2:old:/repo", hasPassword: true }] })),
+    http.post("/backup-destinations", async ({ request }) => { body = await request.json(); return HttpResponse.json({}); }));
+    renderWithQuery(<BackupDestinationsPanel clusterId="east" namespace="games" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit repo" }));
+    await userEvent.type(screen.getByLabelText("Key ID"), "new-id");
+    const save = screen.getByRole("button", { name: "Save destination" });
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Application key"), "new-key");
+    await userEvent.click(save);
+    await waitFor(() => expect(body).toEqual({ name: "repo", credentials: { B2_ACCOUNT_ID: "new-id", B2_ACCOUNT_KEY: "new-key" } }));
+  });
+
+  it("discards a credential draft when replacement access is withdrawn", async () => {
+    const reader = makeUser({ permissionsByCluster: { east: { games: ["destinations:read"] } } });
+    const manager = makeUser({ permissionsByCluster: { east: { games: ["destinations:read", "destinations:replaceCredential"] } } });
+    server.use(http.get("/users/me", () => HttpResponse.json(manager)));
+    const view = renderWithQuery(<BackupDestinationsPanel clusterId="east" namespace="games" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit default" }));
+    await userEvent.type(screen.getByLabelText("Repository password"), "temporary-value");
+    await act(async () => { view.client.setQueryData(["me"], reader); });
+    await waitFor(() => expect(screen.queryByDisplayValue("temporary-value")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Edit default" })).not.toBeInTheDocument();
+    await act(async () => { view.client.setQueryData(["me"], manager); });
+    await userEvent.click(await screen.findByRole("button", { name: "Edit default" }));
+    expect(screen.getByLabelText("Repository password")).toHaveValue("");
+  });
+
+  it("requires a fresh password and the target provider credentials before changing a saved URL", async () => {
+    let body: unknown;
+    server.use(http.get("/backup-destinations", () => HttpResponse.json({ items: [{ name: "repo", url: "s3:source/bucket", hasPassword: true }] })),
+      http.post("/backup-destinations", async ({ request }) => { body = await request.json(); return HttpResponse.json({}); }));
+    renderWithQuery(<BackupDestinationsPanel clusterId="east" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit repo" }));
+    const url = screen.getByLabelText("Restic URL");
+    expect(url).toHaveValue("");
+    await userEvent.type(url, "azure:new:/repo");
+    await userEvent.type(screen.getByLabelText("Storage account name"), "account");
+    await userEvent.type(screen.getByLabelText("Account key"), "key");
+    const save = screen.getByRole("button", { name: "Save destination" });
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Repository password"), "replacement");
+    await userEvent.click(save);
+    await waitFor(() => expect(body).toEqual({ name: "repo", url: "azure:new:/repo", password: "replacement", credentials: { AZURE_ACCOUNT_NAME: "account", AZURE_ACCOUNT_KEY: "key" } }));
   });
 
   it("discards password drafts and mutation errors when the route target changes", async () => {

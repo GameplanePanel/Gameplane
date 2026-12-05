@@ -83,7 +83,7 @@ describe("SettingsTab game configuration section", () => {
     await screen.findByRole("tab", { name: /Game configuration/i });
     const names = screen.getAllByRole("tab").map((t) => t.textContent ?? "");
     const v = names.findIndex((n) => n.includes("Version"));
-    const c = names.findIndex((n) => n.includes("Game configuration"));
+    const c = names.findIndex((n) => n.includes("Game Configuration"));
     const r = names.findIndex((n) => n.includes("Resources"));
     expect(v).toBeGreaterThanOrEqual(0);
     expect(c).toBe(v + 1);

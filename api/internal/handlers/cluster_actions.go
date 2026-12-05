@@ -32,11 +32,10 @@ import (
 )
 
 // MountClusterActions wires the credential-minting cluster operations
-// (Add node, Download kubeconfig). They are admin-only (api/internal/rbac)
-// and audited (the audit middleware logs every POST with the actor), and
-// gated behind an explicit opt-in: when enabled is false they return 501,
-// and the chart grants the underlying kube-system RBAC only when the
-// operator turns clusterOps on. Safe-by-default off.
+// (Add node, Download kubeconfig). Each requires its own issuance duty and a
+// view of the local registration. The audit middleware records the actor.
+// The API returns 501 unless the operator enables clusterOps, which also
+// installs the required kube-system RBAC.
 //
 // externalAddr, when set (chart value clusterOps.externalAddress / flag
 // --cluster-external-address), overrides the in-cluster API server address
@@ -103,7 +102,7 @@ func (h *clusterActions) addNode(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	expires := time.Now().Add(24 * time.Hour).UTC()
+	expires := time.Now().Add(nodeJoinLifetime).UTC()
 	// kube bootstrap token Secret — kubeadm and the kubelet read these to
 	// authenticate a joining node, then it expires.
 	sec := &corev1.Secret{
@@ -255,7 +254,7 @@ func (h *clusterActions) signClientCert(ctx context.Context, username string, cs
 		return nil, fmt.Errorf("generate CSR name: %w", err)
 	}
 	name := "gameplane-" + hex.EncodeToString(sum[:8]) + "-" + hex.EncodeToString(suffix[:])
-	expSeconds := int32(3600) // 1h short-lived
+	expSeconds := int32(requestedCertificateLifetime / time.Second)
 	csr := &certv1.CertificateSigningRequest{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: certv1.CertificateSigningRequestSpec{

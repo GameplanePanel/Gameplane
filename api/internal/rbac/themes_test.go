@@ -42,6 +42,7 @@ func TestThemeRules_SourcesNeedThemesManage(t *testing.T) {
 	viewer := clusterWide(RoleViewer)
 	manager := clusterWide(RoleAdmin, "themes:manage")
 	admin := clusterWide(RoleAdmin, "*")
+	admin.Perms["*"] = admin.Perms["local"]
 
 	for _, target := range []struct{ method, path string }{
 		{http.MethodGet, "/themes/sources"},

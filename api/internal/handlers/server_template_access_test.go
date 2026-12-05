@@ -12,10 +12,8 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
-// Owners and collaborators of a server read its template without
-// templates:read, so the dashboard can show the Mods, Modpacks and Console
-// tabs they manage (#1063). Anyone else still needs templates:read.
-func TestServerTemplate_OwnerAndCollaboratorWithoutTemplatesRead(t *testing.T) {
+// Ownership supplies template access. A retired collaborator annotation does not.
+func TestServerTemplate_OwnershipWithoutTemplatesRead(t *testing.T) {
 	k := fakeKubeClient(catalogWithoutPasswords())
 	gs := serverWithConfig("alpha", plainConfig())
 	gs.SetAnnotations(map[string]string{
@@ -33,22 +31,22 @@ func TestServerTemplate_OwnerAndCollaboratorWithoutTemplatesRead(t *testing.T) {
 		return rr
 	}
 
-	for name, u := range map[string]*auth.User{
-		"collaborator": {ID: 42},
-		"owner":        {ID: 7},
-	} {
-		t.Run(name, func(t *testing.T) {
-			rr := get(u)
-			var got map[string]any
-			if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &got) != nil {
-				t.Fatalf("unexpected answer: %d %s", rr.Code, rr.Body)
-			}
-			md, _ := got["metadata"].(map[string]any)
-			if md["name"] != catalogWithoutPasswords().GetName() {
-				t.Fatalf("unexpected template: %v", got["metadata"])
-			}
-		})
-	}
+	t.Run("retired collaborator", func(t *testing.T) {
+		if rr := get(&auth.User{ID: 42}); rr.Code != http.StatusForbidden {
+			t.Fatalf("former collaborator template read: %d", rr.Code)
+		}
+	})
+	t.Run("owner", func(t *testing.T) {
+		rr := get(&auth.User{ID: 7})
+		var got map[string]any
+		if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &got) != nil {
+			t.Fatalf("unexpected answer: %d %s", rr.Code, rr.Body)
+		}
+		md, _ := got["metadata"].(map[string]any)
+		if md["name"] != catalogWithoutPasswords().GetName() {
+			t.Fatalf("unexpected template: %v", got["metadata"])
+		}
+	})
 
 	t.Run("server reader without a server grant", func(t *testing.T) {
 		u := inventoryUser("local", "*", "servers:read")

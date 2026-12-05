@@ -21,12 +21,14 @@ import (
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Mount attaches the WS/file proxy routes under /ws and /servers/:name/files.
@@ -56,6 +58,7 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	if len(gatewayOptions) > 0 {
 		opts := gatewayOptions[0]
 		p.files = opts.Files
+		p.resolveContent = opts.ResolveContent
 		if opts.MaxUploadBytes > 0 {
 			p.maxUploadBytes = opts.MaxUploadBytes
 		}
@@ -81,6 +84,7 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	r.Route("/servers/{name}/files", func(r chi.Router) {
 		// File routes start a file-only pod for a stopped server first (ensure_files.go).
 		r.Get("/list", p.filesRoute("/files/list", defaultBodyLimit))
+		r.Get("/review", p.filesRoute("/files/review", defaultBodyLimit))
 		r.Get("/stat", p.filesRoute("/files/stat", defaultBodyLimit))
 		r.Get("/read", p.filesRoute("/files/read", defaultBodyLimit))
 		r.Get("/download", p.filesRoute("/files/download", defaultBodyLimit))
@@ -95,17 +99,15 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 		r.Delete("/delete", p.filesRoute("/files/delete", defaultBodyLimit))
 	})
 	r.Route("/servers/{name}/players", func(r chi.Router) {
-		// Hydrated with Steam display names when a resolver is configured;
-		// every other case is the agent's bytes verbatim (players_hydrate.go).
-		r.Get("/", p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.hydratedPlayers("/players") }))
-		r.Get("/banned", p.agentHTTP("/players/banned"))
-		r.Get("/operators", p.agentHTTP("/players/operators"))
-		r.Post("/kick", p.agentHTTP("/players/kick"))
-		r.Post("/ban", p.agentHTTP("/players/ban"))
-		r.Post("/unban", p.agentHTTP("/players/unban"))
-		r.Get("/whitelist", p.agentHTTP("/players/whitelist"))
-		r.Post("/whitelist/add", p.agentHTTP("/players/whitelist/add"))
-		r.Post("/whitelist/remove", p.agentHTTP("/players/whitelist/remove"))
+		r.Get("/", p.gameHTTP("/players"))
+		r.Get("/banned", p.gameHTTP("/players/banned"))
+		r.Get("/operators", p.gameHTTP("/players/operators"))
+		r.Post("/kick", p.gameHTTP("/players/kick"))
+		r.Post("/ban", p.gameHTTP("/players/ban"))
+		r.Post("/unban", p.gameHTTP("/players/unban"))
+		r.Get("/whitelist", p.gameHTTP("/players/whitelist"))
+		r.Post("/whitelist/add", p.gameHTTP("/players/whitelist/add"))
+		r.Post("/whitelist/remove", p.gameHTTP("/players/whitelist/remove"))
 	})
 	// Module-declared operator actions and live status metrics. RBAC
 	// (api/internal/rbac) gates these by the same method+segment rules as
@@ -115,16 +117,16 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	// the action's transport, and either proxies to the agent (rcon) or
 	// executes here via pods/attach (stdin) — see actions.go.
 	r.Post("/servers/{name}/actions/run", p.agentAction())
-	r.Get("/servers/{name}/status", p.agentHTTP("/status"))
+	r.Get("/servers/{name}/status", p.gameHTTP("/status"))
 	// Mod/plugin management. Listing is a GET → viewer+; install (POST)
 	// and remove (DELETE) are mutations → operator+, by the same rbac
 	// method+segment rules as the rest of /servers. Upload gets its own
 	// body cap matching the largest module install policy (the agent still
 	// enforces the module's real per-file limit).
-	r.Get("/servers/{name}/mods", p.agentHTTP("/mods"))
-	r.Post("/servers/{name}/mods/install", p.agentHTTP("/mods/install"))
-	r.Post("/servers/{name}/mods/upload", p.agentHTTPLimit("/mods/upload", 512<<20))
-	r.Delete("/servers/{name}/mods", p.agentHTTP("/mods"))
+	r.Get("/servers/{name}/mods", p.contentHTTP("/mods"))
+	r.Post("/servers/{name}/mods/install", p.contentHTTP("/mods/install"))
+	r.Post("/servers/{name}/mods/upload", p.contentHTTP("/mods/upload"))
+	r.Delete("/servers/{name}/mods", p.contentHTTP("/mods"))
 }
 
 // isDNS1123Label reports whether name is a valid DNS-1123 label (valid
@@ -164,9 +166,10 @@ func rejectRemoteCluster(next http.HandlerFunc) http.HandlerFunc {
 }
 
 type proxy struct {
-	k         *kube.Client
-	transport agentTransport
-	gateway   *agentGatewayResolver
+	resolveContent access.ContentResolver
+	k              *kube.Client
+	transport      agentTransport
+	gateway        *agentGatewayResolver
 	// remoteUID pins both local and remote operations to the resolved server.
 	remoteUID string
 	// stdin executes the stdin-transport branch of runAction. Defaults to
@@ -369,8 +372,29 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		// session material and the agent doesn't need them (mTLS is what
 		// it authenticates on). Leaking them to agent logs or a
 		// compromised sidecar would hand over live session tokens.
+		if agentPath == "/files/review" {
+			if _, ok := rbac.BoundFilePolicy(req.Context()); !ok || target.uid == "" || target.uid != req.Header.Get("X-Gameplane-Server-UID") {
+				http.Error(w, "file selection unavailable", http.StatusForbidden)
+				return
+			}
+		}
+		var filePolicy string
+		upstreamPath := agentPath
+		if policy, ok := rbac.BoundFilePolicy(req.Context()); ok && strings.HasPrefix(agentPath, "/files/") {
+			if target.uid == "" || target.uid != policy.UID {
+				http.Error(w, "server identity changed", http.StatusConflict)
+				return
+			}
+			filePolicy, err = policy.Encode()
+			if err != nil {
+				http.Error(w, "file policy unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			upstreamPath = "/scoped" + agentPath
+		}
 		resp, err := p.transport.Do(req.Context(), agentRequest{
-			target: target, method: req.Method, path: agentPath,
+			filePolicy: filePolicy,
+			target:     target, method: req.Method, path: upstreamPath,
 			rawQuery: rawQuery, header: req.Header,
 			body:          http.MaxBytesReader(w, req.Body, maxBody),
 			contentLength: req.ContentLength,
@@ -392,6 +416,12 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		}
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func (operation agentRequest) applyFilePolicy(header http.Header) {
+	if operation.filePolicy != "" {
+		header.Set(sa.FilePolicyHeader, operation.filePolicy)
 	}
 }
 

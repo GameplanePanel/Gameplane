@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { UsersPage } from "./Users";
+import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
 
 const list = vi.fn();
 vi.mock("@/lib/endpoints", () => ({
@@ -77,6 +78,20 @@ async function openSftpDrawer() {
 }
 
 describe("Users SFTP drawer", () => {
+  it.each(["key","password"])("authorizes only the selected %s revocation and reports a refused write", async duty => {
+    const touched:string[]=[];
+    server.use(http.delete("/users/2/sftp/*",({request})=>{
+      touched.push(new URL(request.url).pathname);
+      return HttpResponse.json({detail:"Account changed"},{status:403,headers:{"Content-Type":"application/problem+json"}});
+    }));
+    renderWithQuery(<SftpAccessDrawer userId={2} username="smoke" canRemoveKey={duty==="key"} canRevokePassword={duty==="password"} onClose={()=>undefined}/>);
+    const drawer=within(await screen.findByRole("dialog"));
+    const allowed=await drawer.findByRole("button",{name:duty==="key"?"Remove":"Revoke"});
+    expect(drawer.getByRole("button",{name:duty==="key"?"Revoke":"Remove"})).toBeDisabled();
+    await userEvent.click(allowed);
+    expect(await drawer.findByRole("alert")).toHaveTextContent("Account changed");
+    expect(touched).toEqual([duty==="key"?"/users/2/sftp/keys/7":"/users/2/sftp/password"]);
+  });
   it("opens from the row menu and lists the user's keys and password", async () => {
     const drawer = await openSftpDrawer();
     expect(await within(drawer).findByText("SFTP access · smoke")).toBeInTheDocument();

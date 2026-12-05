@@ -41,6 +41,8 @@ describe("resource identity", () => {
     expect(result.current.access?.canWrite).toBe(true);
     expect(result.current.permissions).toEqual(["backups:restore"]);
     expect(result.current.client.Files.downloadURL("different", "x")).toContain("namespace=other-games");
+    expect(result.current.client.Files.downloadURL("different", "x")).toContain("expectedUID=uid-other");
+    expect(result.current.client.Files.downloadURL("sibling", "x")).not.toContain("expectedUID=");
   });
   it("uses deterministic local legacy scope and fails closed on absent authority", () => {
     setCurrentCluster("remembered-remote");
@@ -57,5 +59,12 @@ describe("resource identity", () => {
   it("does not lend one server's UID to another resource in its namespace", () => {
     const { result } = renderHook(() => useResourceTarget({ name: "backup" }), { wrapper });
     expect(result.current).toEqual({ cluster: "remote", namespace: "games", name: "backup", uid: undefined });
+  });
+  it.each([
+    {cluster: "other", namespace: "games", name: "same"},
+    {cluster: "remote", namespace: "other-games", name: "same"},
+  ])("does not lend the current UID to a namesake in $cluster / $namespace", (selected) => {
+    const {result} = renderHook(() => useResourceTarget({name: "same"}, selected), {wrapper});
+    expect(result.current).toEqual({...selected, uid: undefined});
   });
 });

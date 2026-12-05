@@ -15,11 +15,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // The per-cluster "allow root overrides" switch (spec 030, OD-7 C). Its only
@@ -107,9 +111,61 @@ func securityRootAllowed(ctx context.Context, reg *kube.Registry, cl string) (bo
 
 // securitySettingsBody is the GET and PUT response (contracts/cluster-setting.md).
 type securitySettingsBody struct {
-	Cluster            string `json:"cluster"`
-	AllowRootOverrides bool   `json:"allowRootOverrides"`
-	Present            bool   `json:"present"`
+	Cluster            string             `json:"cluster"`
+	AllowRootOverrides bool               `json:"allowRootOverrides"`
+	Present            bool               `json:"present"`
+	CanEnable          bool               `json:"canEnable"`
+	CanDisable         bool               `json:"canDisable"`
+	RestartImpact      *rootRestartImpact `json:"restartImpact,omitempty"`
+}
+
+type rootRestartImpact struct {
+	VisibleServers int  `json:"visibleServers"`
+	Partial        bool `json:"partial"`
+}
+
+func rootSettingsResponse(req *http.Request, cl string, v, present bool) securitySettingsBody {
+	u := auth.UserFromContext(req.Context())
+	return securitySettingsBody{Cluster: cl, AllowRootOverrides: v, Present: present, CanEnable: present && rbac.CanChangeRootPolicy(u, cl, true), CanDisable: present && rbac.CanChangeRootPolicy(u, cl, false)}
+}
+
+// Count the affected servers in the actor's visible inventory. A hidden UID
+// or security field contributes neither an identifier nor a count.
+func rootImpact(ctx context.Context, rt *access.Runtime, actor int64, cl string) rootRestartImpact {
+	var impact rootRestartImpact
+	for _, ns := range scope.AllowedNamespaces {
+		list, err := rt.Registry.ListServers(ctx, cl, ns)
+		if err != nil {
+			impact.Partial = true
+			continue
+		}
+		for i := range list {
+			server, err := rt.Inspect(ctx, cl, ns, &list[i])
+			if err != nil {
+				impact.Partial = true
+				continue
+			}
+			snap, err := access.Load(ctx, rt.Store, actor, server.Target)
+			if err != nil {
+				impact.Partial = true
+				continue
+			}
+			raw, _ := securityOverrideValue(&list[i])
+			fields, _ := raw.(map[string]any)
+			for _, field := range securityRootMembers {
+				value, has := fields[field]
+				if !has || !isRootSecuritySetting(field, value) {
+					continue
+				}
+				view := server.Request("settings.security.view", sa.Selector{Field: field}, access.Projection("settings.security.view"))
+				if snap.Decide(view, server.Gates(ctx)).Status == access.Permitted {
+					impact.VisibleServers++
+					break
+				}
+			}
+		}
+	}
+	return impact
 }
 
 // securitySettingsHandler serves GET and PUT /security-settings?cluster=<id>.
@@ -150,25 +206,28 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if cm == nil {
-		writeJSON(w, securitySettingsBody{Cluster: cl})
+		writeJSON(w, rootSettingsResponse(req, cl, false, false))
 		return
 	}
-	writeJSON(w, securitySettingsBody{
-		Cluster:            cl,
-		AllowRootOverrides: cm.Data[securitySettingsKey] == "true",
-		Present:            true,
-	})
+	resp := rootSettingsResponse(req, cl, cm.Data[securitySettingsKey] == "true", true)
+	if resp.AllowRootOverrides && req.URL.Query().Get("preview") == "disable" {
+		u := auth.UserFromContext(req.Context())
+		if rt := access.RuntimeFrom(req.Context()); rt != nil && u != nil {
+			impact := rootImpact(req.Context(), rt, u.ID, cl)
+			resp.RestartImpact = &impact
+		}
+	}
+	writeJSON(w, resp)
 }
 
-// decodeAllowRootOverrides reads {"allowRootOverrides": bool}. Other members
-// are ignored. A missing or non-boolean value is an error.
+// decodeAllowRootOverrides accepts exactly the requested policy switch.
 func decodeAllowRootOverrides(body []byte) (bool, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return false, fmt.Errorf("body must be a JSON object: %w", err)
 	}
 	v, ok := raw[securitySettingsKey].(bool)
-	if !ok {
+	if !ok || len(raw) != 1 {
 		return false, errors.New("allowRootOverrides must be true or false")
 	}
 	return v, nil
@@ -212,6 +271,10 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 		return
 	}
+	if !rbac.CanChangeRootPolicy(auth.UserFromContext(req.Context()), cl, want) {
+		accountDenied(w, req)
+		return
+	}
 
 	cm, ns, err := getSecuritySettingsConfigMap(req.Context(), h.reg, cl)
 	if err != nil {
@@ -224,7 +287,7 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 	current := cm.Data[securitySettingsKey] == "true"
 	if current == want {
-		writeJSON(w, securitySettingsBody{Cluster: cl, AllowRootOverrides: current, Present: true})
+		writeJSON(w, rootSettingsResponse(req, cl, current, true))
 		return
 	}
 
@@ -259,5 +322,5 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadGateway, fmt.Errorf("update %s/%s: %w", ns, securitySettingsConfigMap, err))
 		return
 	}
-	writeJSON(w, securitySettingsBody{Cluster: cl, AllowRootOverrides: want, Present: true})
+	writeJSON(w, rootSettingsResponse(req, cl, want, true))
 }

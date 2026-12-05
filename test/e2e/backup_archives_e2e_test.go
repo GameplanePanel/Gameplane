@@ -298,7 +298,7 @@ func archiveWaitRestorePhase(t *testing.T, ns, name, want string, timeout time.D
 // archiveConfirm confirms an AwaitingConfirmation upload restore.
 func archiveConfirm(t *testing.T, cli *APIClient, ns string, rs *unstructured.Unstructured) {
 	t.Helper()
-	resp, body, err := cli.Post("/restores/"+rs.GetName()+":confirm?namespace="+url.QueryEscape(ns), map[string]int64{"generation": rs.GetGeneration()})
+	resp, body, err := cli.Post("/restores/"+rs.GetName()+":confirm?namespace="+url.QueryEscape(ns), map[string]any{"uid": string(rs.GetUID()), "generation": rs.GetGeneration()})
 	if err != nil {
 		t.Fatalf("confirm %s: %v", rs.GetName(), err)
 	}
@@ -518,9 +518,13 @@ func TestBackupArchives_Download(t *testing.T) {
 
 	t.Run("volume snapshot refused", func(t *testing.T) {
 		csi := fmt.Sprintf("e2e-archive-dl-csi-%d", suffix)
+		source, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), gs, metav1.GetOptions{})
+		if err != nil || source.GetUID() == "" {
+			t.Fatalf("source server UID: %v", err)
+		}
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "gameplane.local/v1alpha1", "kind": "Backup",
-			"metadata": map[string]any{"name": csi, "namespace": ns},
+			"metadata": map[string]any{"name": csi, "namespace": ns, "annotations": map[string]any{"gameplane.local/access-server-uid": string(source.GetUID())}},
 			"spec": map[string]any{
 				"serverRef": map[string]any{"name": gs},
 				"repoRef":   map[string]any{"name": "e2e-restic-creds", "key": "repo"},

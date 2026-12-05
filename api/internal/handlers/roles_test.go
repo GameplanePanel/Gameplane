@@ -18,6 +18,7 @@ func newRolesServer(t *testing.T) (*httptest.Server, *db.Store) {
 	t.Helper()
 	store := newTestStore(t)
 	r := chi.NewRouter()
+	roleTestAdmin(t, r, store)
 	MountRoles(r, store)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -264,7 +265,7 @@ func TestRoles_DeleteInUseRejected(t *testing.T) {
 	}
 	uid := seedUser(t, store, "kim", "viewer", "longenoughpw1")
 	if _, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, namespace) VALUES (?, 'support', 'team-a')`, uid); err != nil {
+		`INSERT INTO user_role_bindings(user_id,role_name,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?, 'support','team-a','workload','local-generation','team-a-generation')`, uid); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}
 	status, _ := doReq(t, "DELETE", srv.URL+"/roles/support", nil)

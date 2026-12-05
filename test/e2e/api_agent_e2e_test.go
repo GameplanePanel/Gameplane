@@ -329,9 +329,8 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 		return true, ""
 	})
 
-	// Upload confinement: an upload whose destination name is an existing
-	// symlink pointing outside the data root must be refused with 400 Bad Request (errPathOutOfRoot),
-	// leaving the symlink in place.
+	// The scoped upload policy denies a symlink destination before replacing
+	// any entry. The denial must leave the existing symlink intact.
 	const escLinkName = "esc-link"
 	const escLinkPath = "/data/" + escLinkName
 	if out, err := envInstance.KubectlExec(t, ns, "pod/"+gs+"-0",
@@ -368,8 +367,8 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 	}
 	escBody, _ := io.ReadAll(escResp.Body)
 	_ = escResp.Body.Close()
-	if escResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("upload onto out-of-root symlink expected %d, got %d body=%q", http.StatusBadRequest, escResp.StatusCode, string(escBody))
+	if escResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("upload onto out-of-root symlink expected %d, got %d body=%q", http.StatusForbidden, escResp.StatusCode, string(escBody))
 	}
 	if out, err := envInstance.KubectlExec(t, ns, "pod/"+gs+"-0",
 		"test", "-L", escLinkPath); err != nil {

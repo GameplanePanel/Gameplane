@@ -148,9 +148,12 @@ func TestAPI_RBAC_ViewerCannotMutate(t *testing.T) {
 	viewer := envInstance.APIClient(t, viewerName, viewerPW)
 	defer viewer.Close()
 
-	// Viewer attempts a mutation. The route exists and the user is
-	// authenticated; the only thing that should bounce them is RBAC.
-	mResp, mBody, err := viewer.Post("/servers/no-such-server:start", nil)
+	// Use a visible workload so the action denial is independent of the
+	// indistinguishable 404 for a missing or hidden server.
+	target := fmt.Sprintf("e2e-viewer-power-%d", time.Now().UnixNano())
+	applyBusyboxTemplate(t, target)
+	applyBusyboxGameServer(t, "gameplane-games", target, target)
+	mResp, mBody, err := viewer.Post("/servers/"+target+":start", nil)
 	if err != nil {
 		t.Fatalf("viewer POST :start: %v", err)
 	}
@@ -337,8 +340,13 @@ func TestAPI_DynamicAuthProviders(t *testing.T) {
 		t.Fatalf("start error leaks the issuer: %q", string(buf[:n]))
 	}
 
-	// Disabling local login takes effect on the next request; the session
-	// minted above keeps working for the re-enable.
+	// This fixture initially has only the local primary administrator. Create
+	// an actual linked administrator through the Helm issuer before removing
+	// the local sign-in method.
+	apiBase, idpBase := oidcHelmPorts(t)
+	if role := oidcHelmLogin(t, apiBase, idpBase, "e2e-signin-continuity", "continuity@e2e.example", []string{oidcHelmAdminGroup}); role != "admin" {
+		t.Fatalf("OIDC recovery role %q", role)
+	}
 	disableResp, disableBody, err := cli.Do(http.MethodPut, "/admin/config/auth", authCfg(false))
 	if disableResp != nil {
 		defer func() { _ = disableResp.Body.Close() }()

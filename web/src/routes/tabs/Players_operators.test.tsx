@@ -18,7 +18,80 @@ function renderPlayers(permissions = ["servers:read"], access = { isOwner: false
   );
 }
 
+function renderProjected(actions: string[]) {
+  return renderWithQuery(
+    <ResourceTargetProvider target={{ name: "alpha", uid: "uid-a", cluster: "remote", namespace: "team" }}
+      access={{ availableActions: actions, canControl: false, canWrite: false, canConsole: false,
+        canDelete: false, isOwner: false, isCollaborator: false }}>
+      <PlayersTab name="alpha" />
+    </ResourceTargetProvider>,
+  );
+}
+
+describe("projected player controls", () => {
+  it("uses a permitted allowlist entry reference without reading the roster or allowing additions", async () => {
+    const reads: string[] = [];
+    const writes: unknown[] = [];
+    server.use(
+      http.get("/servers/alpha/players*", ({ request }) => {
+        const url = new URL(request.url);
+        reads.push(url.pathname);
+        expect(url.searchParams.get("projection")).toBe("entries");
+        return HttpResponse.json([{ name: "Alex", displayName: "Alex", targets: { "allowlist.remove": "ref-remove" } }]);
+      }),
+      http.post("/servers/alpha/players/whitelist/remove", async ({ request }) => {
+        writes.push(await request.json());
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    renderProjected(["allowlist.view", "allowlist.remove"]);
+    await userEvent.click(await screen.findByRole("button", { name: /Whitelist \(1\)/ }));
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Remove Alex from whitelist" }));
+    await waitFor(() => expect(writes).toEqual([{ target: "ref-remove" }]));
+    expect(reads.every((path) => path === "/servers/alpha/players/whitelist")).toBe(true);
+  });
+
+  it("keeps the selected kick reference through refresh without exposing an adjacent ban", async () => {
+    let ref = "reviewed-reference";
+    const writes: unknown[] = [];
+    server.use(
+      http.get("/servers/alpha/players", () => HttpResponse.json({
+        players: ["Player"], entries: [{ displayName: "Player", targets: { "players.kick": ref } }], capabilities: { kick: true },
+      })),
+      http.post("/servers/alpha/players/kick", async ({ request }) => {
+        writes.push(await request.json());
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    renderProjected(["players.roster", "players.kick"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Kick" }));
+    expect(screen.queryByRole("button", { name: /Ban/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Online")).not.toBeInTheDocument();
+    ref = "new-reference";
+    await userEvent.click(screen.getByRole("button", { name: "Refresh players" }));
+    await userEvent.type(screen.getByPlaceholderText(/Reason/), "request");
+    await userEvent.click(screen.getAllByRole("button", { name: "Kick" }).at(-1)!);
+    await waitFor(() => expect(writes).toEqual([{ target: "reviewed-reference", reason: "request" }]));
+  });
+});
+
 describe("configured operators", () => {
+  it("loads only the selected operator projection for an operator-list reader", async () => {
+    const requests:string[]=[];
+    server.use(http.get("/servers/alpha/players*", ({request})=>{
+      const path=new URL(request.url).pathname;
+      requests.push(path);
+      return HttpResponse.json(path.endsWith("/operators") ? [{name:"GrantHolder"}] : supported);
+    }));
+    renderWithQuery(<ResourceTargetProvider target={{name:"alpha",uid:"uid-a",cluster:"remote",namespace:"team"}} access={{
+      availableActions:["players.operators"],canControl:false,canWrite:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+    }}><PlayersTab name="alpha"/></ResourceTargetProvider>);
+    expect(await screen.findByText("GrantHolder")).toBeInTheDocument();
+    expect(screen.queryByText("Online")).not.toBeInTheDocument();
+    expect(requests).toEqual(["/servers/alpha/players/operators"]);
+  });
+
   it("shows offline identities to readers and refreshes the list in the selected scope", async () => {
     let refreshed = false;
     server.use(

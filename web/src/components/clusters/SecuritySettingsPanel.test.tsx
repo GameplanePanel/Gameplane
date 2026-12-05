@@ -137,4 +137,24 @@ describe("SecuritySettingsPanel", () => {
     expect(toggle).toBeChecked();
     expect(toggle).toBeDisabled();
   });
+
+  it("shows the authorized restart count and lets a responder disable the policy once", async () => {
+    const response = { cluster: "east", present: true, canDisable: true, canEnable: false };
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({ permissions: {}, permissionsByCluster: { east: { "*": ["security:rootOverrides:read", "security:rootOverrides:disable"] } } }))),
+      http.get("/security-settings", ({ request }) => {
+        expect(new URL(request.url).searchParams.get("preview")).toBe("disable");
+        return HttpResponse.json({ ...response, allowRootOverrides: true, restartImpact: { visibleServers: 1, partial: false } });
+      }),
+      http.put("/security-settings", async ({ request }) => {
+        expect(await request.json()).toEqual({ allowRootOverrides: false });
+        return HttpResponse.json({ ...response, allowRootOverrides: false });
+      }),
+    );
+    renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
+    expect(await screen.findByText(/1 visible server has a root override/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: SWITCH_NAME }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: SWITCH_NAME })).not.toBeChecked());
+    expect(screen.getByRole("switch", { name: SWITCH_NAME })).toBeDisabled();
+  });
 });

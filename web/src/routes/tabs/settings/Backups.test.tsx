@@ -25,9 +25,9 @@ function renderWithQuery(ui: ReactElement, permissions = ["destinations:read"]) 
 }
 
 describe("BackupsSection", () => {
-  it("links destination managers to this server's cluster configuration even with an existing destination", async () => {
+  it.each(["destinations:manage", "destinations:replaceCredential"])("links %s holders to the destination configuration for this server", async (permission) => {
     server.use(
-      http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: { east: { games: ["destinations:read", "destinations:manage"] } } }))),
+      http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: { east: { games: ["destinations:read", permission] } } }))),
       http.get("/backup-destinations", () => HttpResponse.json({ items: [makeDestination()] })),
     );
     renderWithQuery(<BackupsSection draft={baseDraft} onChange={() => {}} />);

@@ -8,6 +8,7 @@ import { UsersPage } from "./Users";
 const list = vi.fn();
 const create = vi.fn();
 vi.mock("@/lib/endpoints", () => ({
+  Roles: { list: vi.fn(async () => []) },
   Users: {
     list: () => list(),
     create: (body: unknown) => create(body),
@@ -21,7 +22,7 @@ vi.mock("@/lib/endpoints", () => ({
 vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth")>()),
   useMe: () => ({
-    data: { id: 1, username: "root", displayName: "Root", email: "r@x", role: "admin" },
+    data: { id: 1, username: "inviter", role: "inviter", permissions: { "*": ["users:lookup","users:create","users:invite"] } },
     error: null,
     isLoading: false,
   }),
@@ -78,10 +79,13 @@ describe("UsersPage Invite dialog", () => {
     const dialog = await screen.findByRole("dialog");
     const usernameInput = within(dialog).getByPlaceholderText("alice") as HTMLInputElement;
     await userEvent.type(usernameInput, "newuser");
+    expect(within(dialog).getByRole("button", { name: "Create user" })).toBeDisabled();
+    await userEvent.click(document.getElementById("invite-role")!);
+    await userEvent.click(await screen.findByRole("option",{name:"Assigned servers only"}));
     await userEvent.click(within(dialog).getByRole("button", { name: "Create user" }));
     await waitFor(() => expect(create).toHaveBeenCalled());
     const args = create.mock.calls[0][0];
-    expect(args.username).toBe("newuser");
+    expect(args).toEqual(expect.objectContaining({username:"newuser",role:"@assigned-servers-only"}));
   });
 
   it("Cancel closes the dialog", async () => {

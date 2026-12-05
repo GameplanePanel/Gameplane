@@ -1,18 +1,56 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
+
+func TestNodeCaptureOptOutDrainsOnlyThisServersNodeWorkers(t *testing.T) {
+	server := newCaptureServerObj("game", true)
+	server.SetUID("server-uid")
+	if err := unstructured.SetNestedField(server.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
+		t.Fatal(err)
+	}
+	child := func(name, phase, backend string, owner types.UID) *unstructured.Unstructured {
+		c := newCaptureNetworkCapture(name, "game", phase)
+		c.SetUID(types.UID(name))
+		c.SetAnnotations(map[string]string{kube.CaptureBackendAnnotation: backend})
+		c.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "game", UID: owner}})
+		return c
+	}
+	k := fakeCaptureClient(server, child("node", "Running", "node", server.GetUID()), child("starting", "", "node", server.GetUID()),
+		child("server", "Running", "server", server.GetUID()), child("previous", "Running", "node", "previous-uid"),
+		child("finished", "Completed", "node", server.GetUID()))
+	target := access.Target{Name: "game", Namespace: scope.DefaultNamespace, UID: string(server.GetUID())}
+	if active, err := activeCapturesForDisable(t.Context(), k, target, &rbac.CaptureDuty{Node: true}, false); !errors.Is(err, errScopeDenied) || len(active) != 0 {
+		t.Fatalf("generic disable on mixed active backends must fail before stopping any: %v, %v", active, err)
+	}
+	router := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	res := doWithUser(t, router, http.MethodPost, "/servers/game:capture-node-disable", nil, testAdminUser())
+	if res.Code != http.StatusOK {
+		t.Fatalf("disable node workers: %d %s", res.Code, res.Body)
+	}
+	for name, stop := range map[string]bool{"node": true, "starting": true, "server": false, "previous": false, "finished": false} {
+		c, err := k.GetNetworkCapture(t.Context(), scope.DefaultNamespace, name)
+		if err != nil || c.StopRequested() != stop {
+			t.Fatalf("capture %s: want stop=%v, got %+v err=%v", name, stop, c, err)
+		}
+	}
+}
 
 func TestNodeCaptureExceptionRequiresAuditedAdministrator(t *testing.T) {
 	for _, admin := range []bool{false, true} {

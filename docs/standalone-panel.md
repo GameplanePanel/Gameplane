@@ -59,6 +59,42 @@ the dashboard on an ordinary remote HTTP origin will not work.
 Run exactly one `gameplane-api` container. Do not scale it through Compose or
 start another API process against the same database, including PostgreSQL.
 
+### Member invitations
+
+In a server's **Access** tab, select **Invite member** and enter a username.
+Panel directory readers can also choose a matching account as they type.
+**Preview impact** prepares a new account when the inviter can both look up and
+invite panel users. New accounts start with **Assigned servers only**.
+**Confirm change** grants the reviewed access to that server.
+
+To enable password setup, enable local sign-in and set
+`GAMEPLANE_INVITE_PUBLIC_URL` on `gameplane-api` to the public HTTPS dashboard
+origin, such as `https://panel.example.org`. For a local preview, a loopback
+HTTP origin such as `http://127.0.0.1:8080` also works. Give every API replica
+the same configuration.
+
+| API environment variable | Purpose |
+| --- | --- |
+| `GAMEPLANE_INVITE_SMTP_HOST` | SMTP relay for invitation mail |
+| `GAMEPLANE_INVITE_SMTP_FROM` | Sender's email address |
+| `GAMEPLANE_INVITE_SMTP_PORT` | SMTP port, default 587 |
+| `GAMEPLANE_INVITE_SMTP_TLS` | `starttls` (default) or `implicit`. Local loopback panel previews with a private test inbox can use `none` without credentials. |
+| `GAMEPLANE_INVITE_SMTP_USERNAME`, `GAMEPLANE_INVITE_SMTP_PASSWORD` | Optional relay credentials. Supply these through deployment secrets. |
+
+With email configured, an inviter can enter an address and Gameplane sends
+the recipient a one-time link to choose a password. An inviter with
+`users:create` or `users:manage` can leave the email blank and share the link
+privately. Without either delivery method, the account stays pending. An
+authorized administrator can open **Account setup** on the direct member to
+issue a link later.
+
+Links expire after one hour. To replace an expired link, use **Account setup**
+on the originating server. The original inviter or a primary administrator
+must still have the relevant account and server permissions. Renewals use the
+original delivery method and email. Once the password is set, the member signs
+in with their username. Canceling the membership preview leaves any newly
+prepared account in the directory.
+
 Create the first administrator using the same database volume. This Bash example
 reads the password without including it in shell history or process arguments:
 

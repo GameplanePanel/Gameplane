@@ -566,6 +566,15 @@ input:-webkit-autofill:focus {
   border-radius: 6px;
 }
 
+@media (max-width: 47.99rem) {
+  .tabs__list.users-rbac-tabs {
+    max-width: 100%;
+    height: auto;
+    flex-wrap: wrap;
+    border-radius: 12px;
+  }
+}
+
 /* Settings sub-nav (EV8mp): items sit straight on the nav panel, which owns
    the $surface/secondary fill and right border; the list has no box of its own. */
 .tabs__list[data-orientation="vertical"] {

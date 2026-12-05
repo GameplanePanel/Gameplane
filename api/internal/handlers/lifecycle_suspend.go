@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -44,8 +45,10 @@ func patchServerSuspend(ctx context.Context, k *kube.Client, original *unstructu
 				return false, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 			}
 			if !reflect.DeepEqual(fresh.Object["spec"], original.Object["spec"]) ||
-				fresh.GetAnnotations()[ownerIDAnnotation] != original.GetAnnotations()[ownerIDAnnotation] ||
-				fresh.GetAnnotations()[collaboratorsAnnotation] != original.GetAnnotations()[collaboratorsAnnotation] {
+				fresh.GetAnnotations()[ownerIDAnnotation] != original.GetAnnotations()[ownerIDAnnotation] {
+				return false, lastConflict
+			}
+			if b, ok := access.ServerFrom(ctx); ok && (b.Revalidate == nil || !b.Revalidate(ctx, b.Snapshot.UserID)) {
 				return false, lastConflict
 			}
 			current = fresh

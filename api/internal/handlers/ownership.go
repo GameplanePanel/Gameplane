@@ -1,15 +1,15 @@
 package handlers
 
 import (
+	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -31,6 +33,7 @@ import (
 const (
 	ownerIDAnnotation           = "gameplane.local/owner-id"
 	ownerAnnotation             = "gameplane.local/owner"
+	transferReceiptAnnotation   = "access.gameplane.local/last-transfer"
 	collaboratorsAnnotation     = "gameplane.local/collaborators"
 	collaboratorNamesAnnotation = "gameplane.local/collaborator-names"
 )
@@ -53,6 +56,7 @@ func stampOwner(obj *unstructured.Unstructured, req *http.Request) {
 	// Strip client-supplied collaborator annotations.
 	delete(ann, collaboratorsAnnotation)
 	delete(ann, collaboratorNamesAnnotation)
+	delete(ann, transferReceiptAnnotation)
 	obj.SetAnnotations(ann)
 }
 
@@ -101,19 +105,31 @@ const ownerOnlyPatchAttempts = 3
 // fixtures) is patched unconditionally. ok=false means a response was
 // already written.
 func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Registry, k *kube.Client, ns, name string,
-	obj *unstructured.Unstructured, build func(obj *unstructured.Unstructured) map[string]any,
+	obj *unstructured.Unstructured, build func(obj *unstructured.Unstructured) (map[string]any, error),
+	result func(context.Context, *unstructured.Unstructured, error),
 ) bool {
 	uid := obj.GetUID()
 	for attempt := 1; ; attempt++ {
-		patch := conditionObjectPatch(build(obj), obj)
+		change, err := build(obj)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return false
+		}
+		if change == nil {
+			return true
+		}
+		patch := conditionObjectPatch(change, obj)
 		body, err := json.Marshal(patch)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return false
 		}
-		_, err = k.Dynamic.Resource(kube.GVRs["servers"]).
+		updated, err := k.Dynamic.Resource(kube.GVRs["servers"]).
 			Namespace(ns).
 			Patch(req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{})
+		if result != nil {
+			result(req.Context(), updated, err)
+		}
 		if err == nil {
 			return true
 		}
@@ -133,25 +149,21 @@ func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Regi
 }
 
 // MountOwnership wires the server ownership and collaborator endpoints.
-func MountOwnership(r chi.Router, reg *kube.Registry, store *db.Store) {
-	h := &ownershipHandler{reg: reg, db: store}
+func MountOwnership(r chi.Router, reg *kube.Registry, store *db.Store, auditors ...*audit.Auditor) {
+	h := &ownershipHandler{reg: reg, db: store, auditor: firstAuditor(auditors)}
 	r.Post("/servers/{name}:transfer", h.transfer)
 	r.Put("/servers/{name}:collaborators", h.setCollaborators)
 	r.Get("/users/me/servers", h.getOwnedServers)
 }
 
 type ownershipHandler struct {
-	reg *kube.Registry
-	db  *db.Store
+	auditor *audit.Auditor
+	reg     *kube.Registry
+	db      *db.Store
 }
 
 type transferReq struct {
 	UserID int64 `json:"userId"`
-}
-
-type setCollaboratorsReq struct {
-	UserIDs   []int64  `json:"userIds"`
-	Usernames []string `json:"usernames"`
 }
 
 // transfer reassigns a server's owner annotations to another user after
@@ -186,14 +198,35 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	if !patchServerAsOwner(w, req, h.reg, k, ns, name, obj, func(*unstructured.Unstructured) map[string]any {
+	operationID := rand.Text()
+	var previous string
+	var target scope.WorkloadIdentity
+	var updated *unstructured.Unstructured
+	if !patchServerAsOwner(w, req, h.reg, k, ns, name, obj, func(live *unstructured.Unstructured) (map[string]any, error) {
+		previous = live.GetAnnotations()[ownerIDAnnotation]
+		annotations := map[string]any{ownerIDAnnotation: strconv.FormatInt(body.UserID, 10), ownerAnnotation: username}
+		if h.auditor != nil {
+			receipt, id, err := h.reviewTransfer(req, live, body.UserID, operationID)
+			if err != nil {
+				return nil, err
+			}
+			if receipt == "" {
+				return nil, nil
+			}
+			annotations[transferReceiptAnnotation] = receipt
+			target = id
+		}
 		return map[string]any{
 			"metadata": map[string]any{
-				"annotations": map[string]any{
-					ownerIDAnnotation: strconv.FormatInt(body.UserID, 10),
-					ownerAnnotation:   username,
-				},
+				"annotations": annotations,
 			},
+		}, nil
+	}, func(ctx context.Context, obj *unstructured.Unstructured, patchErr error) {
+		updated = obj
+		if h.auditor != nil && (apierrors.IsConflict(patchErr) || apierrors.IsInvalid(patchErr) || apierrors.IsForbidden(patchErr) || apierrors.IsNotFound(patchErr)) {
+			if _, err := h.db.DB.ExecContext(ctx, "DELETE FROM access_owner_transfer_journal WHERE operation_id=?", operationID); err != nil {
+				slog.Warn("retain uncommitted ownership review", "operation", operationID, "err", err)
+			}
 		}
 	}) {
 		return
@@ -201,125 +234,43 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 	// Links minted by the previous owner must not outlive their ownership:
 	// the old owner would keep the address, status and wake access. A
 	// failure is logged, not surfaced: the transfer already happened.
-	if prev := obj.GetAnnotations()[ownerIDAnnotation]; prev != strconv.FormatInt(body.UserID, 10) && h.db != nil {
+	if previous != strconv.FormatInt(body.UserID, 10) && h.db != nil {
 		clusterID, _ := scope.ResolveCluster(req, h.reg) // validated by resolveCluster above
 		if rerr := h.db.RevokeShareLinksForServer(req.Context(), clusterID, ns, name); rerr != nil {
 			slog.Warn("revoke share links after ownership transfer", "server", name, "namespace", ns, "err", rerr)
 		}
 	}
+	if h.auditor != nil {
+		if updated != nil {
+			if err := h.finishTransfer(req.Context(), updated, target, operationID); err != nil {
+				httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("ownership audit could not be finalized"))
+				return
+			}
+		}
+		audit.MarkRecorded(req.Context())
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// setCollaborators updates the collaborators list for a GameServer.
-// Validates all user IDs exist, dedupes, drops the owner ID, and
-// merges both ID and name annotations. Empty list clears both.
+// setCollaborators retains the authenticated route as a tombstone for old clients.
 func (h *ownershipHandler) setCollaborators(w http.ResponseWriter, req *http.Request) {
 	k, ok := resolveCluster(w, req, h.reg)
 	if !ok {
 		return
 	}
-	name := chi.URLParam(req, "name")
 	ns, ok := resolveNS(w, req)
 	if !ok {
 		return
 	}
-	// The owner-or-admin check returns the live server; the owner-ID
-	// filter in the patch reads it.
-	obj, ok := requireOwnerOrAdmin(w, req, h.reg, k, ns, name)
-	if !ok {
+	name := chi.URLParam(req, "name")
+	if _, ok := requireOwnerOrAdmin(w, req, h.reg, k, ns, name); !ok {
 		return
 	}
-	var body setCollaboratorsReq
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.ownership.invalid_request", nil))
-		return
-	}
-
-	// Build a set of provided user IDs to resolve all usernames.
-	seenIDs := make(map[int64]struct{})
-	for _, id := range body.UserIDs {
-		seenIDs[id] = struct{}{}
-	}
-	for _, name := range body.Usernames {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		var id int64
-		err := h.db.DB.QueryRowContext(req.Context(),
-			`SELECT id FROM users WHERE username = ?`, name).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("user not found: "+name))
-			return
-		}
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		seenIDs[id] = struct{}{}
-	}
-
-	// Validate all IDs exist and resolve their usernames.
-	idToName := make(map[int64]string, len(seenIDs))
-	for id := range seenIDs {
-		var username string
-		err := h.db.DB.QueryRowContext(req.Context(),
-			`SELECT username FROM users WHERE id = ?`, id).Scan(&username)
-		if errors.Is(err, sql.ErrNoRows) {
-			httperr.WriteMessage(w, req, messages.New("server.ownership.user_not_found_400", nil))
-			return
-		}
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		idToName[id] = username
-	}
-
-	// Patch the server. The owner filter reads the server the ownership
-	// check authorized against, so it is rebuilt if that check is repeated.
-	if !patchServerAsOwner(w, req, h.reg, k, ns, name, obj, func(cur *unstructured.Unstructured) map[string]any {
-		collabIDsStr, collabNamesStr := collaboratorAnnotations(idToName, cur.GetAnnotations()[ownerIDAnnotation])
-		return map[string]any{
-			"metadata": map[string]any{
-				"annotations": map[string]any{
-					collaboratorsAnnotation:     collabIDsStr,
-					collaboratorNamesAnnotation: collabNamesStr,
-				},
-			},
-		}
-	}) {
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	w.Header().Set("Link", "</servers/"+name+"/access/members>; rel=\"successor-version\"")
+	http.Error(w, "Collaborator assignments have been retired. Use the server access members endpoint.", http.StatusGone)
 }
 
-// collaboratorAnnotations drops the owner ID from idToName, sorts the
-// remaining IDs numerically ascending and returns the comma-joined ID and
-// username annotation values, aligned by position. Both are empty when no
-// collaborator remains.
-func collaboratorAnnotations(idToName map[int64]string, ownerIDStr string) (string, string) {
-	finalIDs := make([]int64, 0, len(idToName))
-	for id := range idToName {
-		if ownerIDStr != "" && ownerIDStr == strconv.FormatInt(id, 10) {
-			continue
-		}
-		finalIDs = append(finalIDs, id)
-	}
-	if len(finalIDs) == 0 {
-		return "", ""
-	}
-	sort.Slice(finalIDs, func(i, j int) bool { return finalIDs[i] < finalIDs[j] })
-	idStrs := make([]string, len(finalIDs))
-	nameStrs := make([]string, len(finalIDs))
-	for i, id := range finalIDs {
-		idStrs[i] = strconv.FormatInt(id, 10)
-		nameStrs[i] = idToName[id]
-	}
-	return strings.Join(idStrs, ","), strings.Join(nameStrs, ",")
-}
-
-// getOwnedServers returns GameServers where the caller is owner or collaborator.
+// getOwnedServers returns GameServers visible to the caller on the selected cluster.
 func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Request) {
 	k, ok := resolveCluster(w, req, h.reg)
 	if !ok {
@@ -331,6 +282,23 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
+	if rt := access.RuntimeFrom(req.Context()); rt != nil {
+		out := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{}}
+		out.SetAPIVersion("gameplane.local/v1alpha1")
+		out.SetKind("GameServerList")
+		cl := scope.RequestedCluster(req)
+		for _, ns := range scope.AllowedNamespaces {
+			list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(req.Context(), metav1.ListOptions{})
+			if err != nil {
+				httperr.Write(w, req, err)
+				return
+			}
+			projectServers(req.Context(), rt, cl, ns, list, newConfigRuleCache(k))
+			out.Items = append(out.Items, list.Items...)
+		}
+		writeJSON(w, out)
+		return
+	}
 	// List all servers across all namespaces within the resolved cluster.
 	list, err := k.Dynamic.Resource(kube.GVRs["servers"]).
 		Namespace("").
@@ -340,7 +308,7 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	// Filter to owned/collaborated servers.
+	// Without the live access runtime this narrow adapter can verify only ownership.
 	filtered := &unstructured.UnstructuredList{
 		Object: list.Object,
 		Items:  make([]unstructured.Unstructured, 0, len(list.Items)),
@@ -358,18 +326,7 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 				continue
 			}
 		}
-		// Check if caller is in collaborators list.
-		if collabsStr := ann["gameplane.local/collaborators"]; collabsStr != "" {
-			userIDStr := strconv.FormatInt(u.ID, 10)
-			for _, id := range strings.Split(collabsStr, ",") {
-				id = strings.TrimSpace(id)
-				if id == userIDStr {
-					gateStaleAgent(&list.Items[i])
-					filtered.Items = append(filtered.Items, list.Items[i])
-					break
-				}
-			}
-		}
+
 	}
 
 	newConfigRuleCache(k).redactList(req.Context(), filtered)

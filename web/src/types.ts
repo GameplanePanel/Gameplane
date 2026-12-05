@@ -373,6 +373,12 @@ export interface GameTemplate {
     categories?: string[];
     version: string;
     description?: string;
+    serverAccess?: {
+      permissions?: Array<{id: string; action: string; selector?: {field?: string; actionId?: string; path?: string; mode?: "exact" | "subtree"}}>;
+      roles?: Array<{id: string; displayName: string; permissions: string[]}>;
+      baseRoleAdditions?: Array<{baseRole: string; permissions: string[]}>;
+      baseRoleRecommendations?: Array<{baseRole: string; permissions: string[]}>;
+    };
     icon?: string;
     accentColor?: string;
     image: string;
@@ -588,6 +594,7 @@ export type CapturePhase = "Pending" | "Running" | "Completed" | "Failed" | "Exp
 // capture has completed. startedAt/completedAt are "" (not null) until set
 // — the API's formatOptionalTime never emits null.
 export interface NetworkCapture {
+  controls?: { stop: boolean; download: boolean; delete: boolean };
   captureId: string;
   phase: CapturePhase;
   serverName: string;
@@ -659,7 +666,7 @@ export interface SecuritySettings { runAsUser?: SecurityIDStatus; runAsGroup?: S
 export interface GameServerSecurityStatus { desired?: SecuritySettings; applied?: SecuritySettings; pending?: boolean }
 export interface SecurityRiskNote { reason?: string }
 export interface GameTemplateSecurity { runAsUser?: number; runAsGroup?: number; fsGroup?: number; volumeOwnershipCheck?: VolumeOwnershipCheck; risky?: Partial<Record<SecuritySetting, SecurityRiskNote>> }
-export interface SecuritySettingsResponse { cluster: string; allowRootOverrides: boolean; present: boolean }
+export interface SecuritySettingsResponse { cluster: string; allowRootOverrides: boolean; present: boolean; canEnable?: boolean; canDisable?: boolean; restartImpact?: { visibleServers: number; partial: boolean } }
 
 export interface GameServer {
   metadata: ObjectMeta & { resourceVersion?: string };
@@ -818,6 +825,7 @@ export interface Backup {
     startTime?: string;
     completionTime?: string;
     snapshotID?: string;
+    snapshotReady?: boolean;
     size?: string;
     bytesAdded?: string;
     // Bytes of server data at capture; absent = unknown (spec 042).
@@ -899,6 +907,7 @@ export interface RestoreUploadStatus {
 
 export interface Restore {
   metadata: ObjectMeta;
+  accessTarget?: { name: string; uid: string };
   // Exactly one of backupRef and upload is set.
   spec: {
     backupRef?: { name: string };
@@ -942,7 +951,7 @@ export interface Restore {
 // BackupDestination is a labelled Kubernetes Secret holding restic repo
 // credentials. The API only ever returns a redacted projection — the
 // password is never shipped to the browser; `hasPassword` confirms it
-// is stored. Mutating the password requires re-POSTing both fields.
+// is stored. Posting just the name and password preserves the connection settings.
 export interface BackupDestination {
   name: string;
   url: string;
@@ -974,6 +983,7 @@ export type UserRoleSource = "sso" | "sso_pending" | "manual";
 
 export interface User {
   id: number;
+  editable?: boolean;
   username: string;
   displayName: string;
   email: string;
@@ -1429,6 +1439,8 @@ export interface DNSZone {
 
 // A named set of catalog permissions.
 export interface Role {
+  transferable?: boolean;
+  selections?: Record<string,string[]>;
   name: string;
   description: string;
   builtin: boolean;
@@ -1440,6 +1452,8 @@ export interface Permission {
   key: string;
   label: string;
   namespaced: boolean;
+  broad?: boolean;
+  overlaps?: string[];
 }
 
 // Permissions grouped by resource, for the permission picker.
@@ -1466,6 +1480,7 @@ export interface List<T> {
 export type StorageCapacitySource = "node-ephemeral" | "openebs-lvm";
 
 export interface ClusterStats {
+  usage?: Partial<Record<"cpu" | "memory", { capacity: number; measuredCapacity: number; used?: number }>>;
   nodes?: number;
   totalStorageBytes?: number;
   usedStorageBytes?: number;
@@ -1510,6 +1525,10 @@ export interface NodeJoinInfo {
 }
 
 export interface ClusterRegistry {
+  /** Readable role or assignment scopes. "*" denotes the whole cluster. */
+  accessScopes?: string[];
+  registrationActions?: string[];
+  canReadSftp?: boolean;
   name: string;
   displayName: string;
   controlPlaneNamespace?: string;
@@ -1519,6 +1538,7 @@ export interface ClusterRegistry {
   lastCheckTime?: string;
   /** Explicit selected-cluster inventory capability; absent on older APIs. */
   canViewInventory?: boolean;
+  canViewHealth?: boolean;
 }
 
 export interface LoginProvider {
@@ -1545,7 +1565,9 @@ export interface PlayerCapabilities {
 }
 
 export interface PlayerEntry {
-  steamId: string;
+  steamId?: string;
+  name?: string;
+  targets?: Record<string,string>;
   faction?: string;
   displayName?: string;
 }
@@ -1569,6 +1591,7 @@ export interface ServerOperator {
 
 export interface BannedPlayer {
   name: string;
+  targets?: Record<string,string>;
   reason?: string;
   source?: string;
 }

@@ -10,8 +10,15 @@ replace github.com/GameplanePanel/gameplane/netguard => ../netguard
 // both inside the workspace (go.work) and in standalone module/Docker builds.
 replace github.com/GameplanePanel/gameplane/gameaction => ../gameaction
 
+replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
+
+replace github.com/GameplanePanel/gameplane/i18n => ../i18n
+
+replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
+
 require (
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
+	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
 	github.com/coder/websocket v1.8.15
 	github.com/go-chi/chi/v5 v5.5.0

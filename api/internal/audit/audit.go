@@ -453,6 +453,43 @@ func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
 	})
 }
 
+// CommitChange appends one policy event and commits it with the change.
+// The external sinks and the HTTP middleware see it only after commit.
+func (a *Auditor) CommitChange(ctx context.Context, tx *sql.Tx, e Event) error {
+	e.IP = middleware.GetClientIP(ctx)
+	if err := a.commitEvent(ctx, tx, e); err != nil {
+		return err
+	}
+	MarkRecorded(ctx)
+	return nil
+}
+
+// CommitReceipt emits a previously journaled Kubernetes decision with its
+// original actor, network origin and target. A recovery request may have its
+// own outcome, so recording the receipt leaves its middleware flag alone.
+func (a *Auditor) CommitReceipt(ctx context.Context, tx *sql.Tx, e Event, target Attribution) error {
+	ctx = withAttribution(ctx)
+	attribute(ctx, target)
+	return a.commitEvent(ctx, tx, e)
+}
+
+func (a *Auditor) commitEvent(ctx context.Context, tx *sql.Tx, e Event) error {
+	if a.db.Driver == "postgres" {
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE audit_events IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return fmt.Errorf("lock audit chain: %w", err)
+		}
+	}
+	e.TS = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := a.appendEvent(ctx, tx, e); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.deliverCommitted(e)
+	return nil
+}
+
 // nullIfEmpty binds an empty string as SQL NULL, so dashboard rows keep source NULL.
 func nullIfEmpty(s string) any {
 	if s == "" {
@@ -488,6 +525,11 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 		return fmt.Errorf("read new audit row id: %w", err)
 	}
 
+	if a := currentAttribution(ctx); a.Scope.Verified() {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO audit_scope_targets(event_id,registration_uid,namespace_uid,operation,subject,server_uid) VALUES(?,?,?,?,?,?)", newID, a.Scope.RegistrationUID, a.Scope.NamespaceUID, a.Operation, a.Subject, a.ServerUID); err != nil {
+			return fmt.Errorf("index scoped audit event: %w", err)
+		}
+	}
 	head, err := json.Marshal(chainHead{LastID: newID, Hash: hash})
 	if err != nil {
 		return fmt.Errorf("encode audit head: %w", err)
@@ -794,6 +836,7 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 			// context never propagates back up here, which is why audit
 			// rows used to record "anonymous" for authenticated actions.
 			ctx, holder := auth.WithActorHolder(req.Context())
+			ctx = withAttribution(ctx)
 			recorded := new(atomic.Bool)
 			ctx = context.WithValue(ctx, recordedKey{}, recorded)
 			unrouted := new(atomic.Bool)
@@ -918,6 +961,23 @@ func (a *Auditor) WriteSync(ctx context.Context, method, path, target, reason st
 	return a.writeSync(ctx, actor, method, path, target, reason, status)
 }
 
+// CommitRoleDecision persists the OIDC decision with the user's primary role.
+func (a *Auditor) CommitRoleDecision(ctx context.Context, tx *sql.Tx, method, path, target, reason string, status int) error {
+	p, ok := auth.RoleAuditFromContext(ctx)
+	if !ok || p.OperationID == "" {
+		return errors.New("missing OIDC role decision provenance")
+	}
+	provenance, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	actor := "anonymous"
+	if u := auth.UserFromContext(ctx); u != nil && u.Username != "" {
+		actor = u.Username
+	}
+	return a.CommitChange(ctx, tx, Event{Actor: actor, Method: method, Path: path, Target: target, Reason: reason + " provenance=" + string(provenance), Status: status})
+}
+
 // WriteSyncAs is WriteSync with an explicit actor, for unauthenticated routes that still know who
 // acted (the SFTP login names the account in the request body). Source is derived like WriteSync.
 func (a *Auditor) WriteSyncAs(ctx context.Context, actor, method, path, target, reason string, status int) error {
@@ -951,13 +1011,18 @@ func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, re
 		return fmt.Errorf("audit write: %w", err)
 	}
 
-	// Best-effort fan-out to external sinks (same as Middleware).
+	a.deliverCommitted(ev)
+	return nil
+}
+
+// deliverCommitted fans a successfully persisted event out to configured sinks.
+func (a *Auditor) deliverCommitted(ev Event) {
 	if a.sink != nil {
 		attrs := []any{
-			"actor", actor, "method", method, "path", path,
-			"target", target, "status", status, "ip", clientIP, "reason", reason}
-		if source != "" {
-			attrs = append(attrs, "source", source)
+			"actor", ev.Actor, "method", ev.Method, "path", ev.Path,
+			"target", ev.Target, "status", ev.Status, "ip", ev.IP, "reason", ev.Reason}
+		if ev.Source != "" {
+			attrs = append(attrs, "source", ev.Source)
 		}
 		a.sink.Info("audit", attrs...)
 	}
@@ -965,8 +1030,6 @@ func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, re
 	if a.s3 != nil {
 		a.s3.Enqueue(ev)
 	}
-
-	return nil
 }
 
 func shouldLog(req *http.Request) bool {

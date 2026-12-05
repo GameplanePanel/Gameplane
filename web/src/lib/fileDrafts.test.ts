@@ -8,6 +8,26 @@ function deferred() {
 }
 
 describe("file drafts", () => {
+  it("never drains a second save on a revoked path while another path remains writable", async () => {
+    const inFlight = deferred();
+    const write = vi.fn().mockImplementationOnce(() => inFlight.promise).mockResolvedValue(undefined);
+    const drafts = new FileDrafts(write);
+    drafts.setEnabled(true, new Set(["/one", "/two"]));
+    drafts.open("/one", "original");
+    drafts.open("/two", "existing");
+    drafts.edit("/one", "already submitted");
+    const first = drafts.save("/one");
+    drafts.edit("/one", "still pending");
+    drafts.edit("/two", "retained edit");
+    drafts.setEnabled(true, new Set(["/two"]));
+    drafts.flushAll();
+    inFlight.resolve();
+    await first;
+    expect(await drafts.save("/one")).toBe(false);
+    expect(write.mock.calls).toEqual([["/one", "already submitted"], ["/two", "retained edit"]]);
+    drafts.setEnabled(false);
+  });
+
   it("retains a rejected draft for another tab and retries the same text", async () => {
     const write = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(undefined);
     const drafts = new FileDrafts(write);

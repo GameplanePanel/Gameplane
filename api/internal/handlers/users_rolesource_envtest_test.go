@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -68,7 +67,7 @@ func wantMessage(t *testing.T, gotStatus int, body []byte, status int, id string
 // --- T028: role changes are hand-set, every response carries roleSource ---
 
 func TestUsersRoleSource_PatchRoleSetsManual(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-patch-role", "viewer", "")
 	linkSSO(t, store, id, "rs-patch-role", db.RoleSourceSSO)
 
@@ -90,7 +89,7 @@ func TestUsersRoleSource_PatchRoleSetsManual(t *testing.T) {
 
 // FR-010: setting the same role again still marks it hand-set.
 func TestUsersRoleSource_PatchSameRoleSetsManual(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-same-role", "viewer", "")
 	linkSSO(t, store, id, "rs-same-role", db.RoleSourceSSO)
 
@@ -105,7 +104,7 @@ func TestUsersRoleSource_PatchSameRoleSetsManual(t *testing.T) {
 
 // A PATCH without role leaves the source alone.
 func TestUsersRoleSource_PatchWithoutRoleKeepsSource(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-display", "viewer", "")
 	linkSSO(t, store, id, "rs-display", db.RoleSourceSSO)
 
@@ -119,7 +118,7 @@ func TestUsersRoleSource_PatchWithoutRoleKeepsSource(t *testing.T) {
 }
 
 func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Username: "rs-caller", Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	ssoID := seedUser(t, store, "rs-every-sso", "viewer", "")
 	linkSSO(t, store, ssoID, "rs-every-sso", db.RoleSourceSSOPending)
 	localID := seedUser(t, store, "rs-every-local", "viewer", "longenoughpw1")
@@ -152,7 +151,7 @@ func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
 		body   any
 		want   string
 	}{
-		{"create", http.MethodPost, "/users", map[string]any{"username": "rs-every-new", "password": "longenoughpw1"}, db.RoleSourceManual},
+		{"create", http.MethodPost, "/users", map[string]any{"username": "rs-every-new", "password": "longenoughpw1", "role": "viewer"}, db.RoleSourceManual},
 		{"patch", http.MethodPatch, usersPath(ssoID), map[string]any{"displayName": "Every"}, db.RoleSourceSSOPending},
 		{"me", http.MethodGet, "/users/me", nil, db.RoleSourceManual},
 	}
@@ -174,7 +173,7 @@ func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
 // --- T040: return to SSO control ---
 
 func TestUsersRoleSource_ReturnToSSOSetsPendingAndKeepsRole(t *testing.T) {
-	srv, store, sessions := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, sessions := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-return", "operator", "")
 	linkSSO(t, store, id, "rs-return", db.RoleSourceManual)
 	if _, _, err := sessions.Create(t.Context(), id); err != nil {
@@ -205,7 +204,7 @@ func TestUsersRoleSource_ReturnToSSOSetsPendingAndKeepsRole(t *testing.T) {
 }
 
 func TestUsersRoleSource_ReturnToSSORefusals(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	ssoID := seedUser(t, store, "rs-refuse-sso", "operator", "")
 	linkSSO(t, store, ssoID, "rs-refuse-sso", db.RoleSourceManual)
 	localID := seedUser(t, store, "rs-refuse-local", "viewer", "longenoughpw1")
@@ -259,8 +258,7 @@ func TestUsersRoleSource_ReturnToSSOTargetCheck(t *testing.T) {
 		t.Fatalf("refused request changed role_source to %q", src)
 	}
 
-	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	bindAccountActor(t, store, caller, rbac.RoleAdmin)
 	status, body = doReq(t, http.MethodPatch, srv.URL+usersPath(target), map[string]any{"roleSource": "sso"})
 	if status != http.StatusOK {
 		t.Fatalf("full admin: %d %s, want 200", status, body)

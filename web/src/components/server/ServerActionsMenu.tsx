@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { suggestedCloneName, useClonePreview } from "@/lib/useClonePreview";
 import {
   ArrowRightLeft,
   Copy,
@@ -36,7 +37,9 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
   const ns = gs.metadata.namespace;
   const target = useResourceTarget({ name: gs.metadata.name, namespace: ns }, explicitTarget);
   const access = useResourceAccess(explicitAccess);
-  const canClone = access?.canWrite === true;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const clonePreview = useClonePreview(target, suggestedCloneName(target.name), menuOpen);
+  const canClone = target.uid ? !clonePreview.isError && clonePreview.data?.permitted === true : access?.availableActions === undefined && access?.canWrite === true;
   const canManage = access?.canDelete === true;
   const canDelete = access?.canDelete === true;
 
@@ -47,7 +50,7 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
           className={buttonVariants({ isIconOnly: true, variant: "ghost" })}
           aria-label={intl.formatMessage({ id: "web.components.server.server_actions_menu.server_actions", defaultMessage: "Server actions", description: "Server actions menu: screen-reader label for the icon-only menu button that opens the server actions; not visible on screen" })}
@@ -60,7 +63,7 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
             label={intl.formatMessage({ id: "web.components.server.server_actions_menu.clone_server", defaultMessage: "Clone server", description: "Server actions menu: menu item that opens the Clone server dialog; keep it short" })}
             onSelect={() => setCloneOpen(true)}
             disabled={!canClone}
-            hint={canClone ? undefined : intl.formatMessage({ id: "web.components.server.server_actions_menu.requires_operator_role", defaultMessage: "Requires operator role", description: "Server actions menu: hint shown on a disabled item when the user lacks the operator role" })}
+            hint={canClone ? undefined : intl.formatMessage({ id: "web.components.server.clone_server_dialog.forbidden", defaultMessage: "Your role does not allow cloning servers.", description: "Clone server dialog: error when the user\u0027s role may not clone servers" })}
           />
           <DropdownMenuItem
             icon={<ArrowRightLeft className="h-4 w-4" />}

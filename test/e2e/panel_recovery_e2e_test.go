@@ -132,18 +132,9 @@ func TestPanel_OfflineRecovery(t *testing.T) {
 	// decrypting this registration after recovery.
 	clusterID := "fixture-cluster"
 	f.request(bootstrapAdmin, http.MethodPost, "/clusters", map[string]any{"name": clusterID, "displayName": "Recovery fixture", "kubeconfig": recoveryKubeconfig(t)}, http.StatusCreated)
-	// Bootstrap grants control-plane administration through the local cluster,
-	// but remote server access requires an explicit target namespace binding.
-	// Discovery is safe before that grant; Healthy also proves the asynchronous
-	// registry has loaded the client needed to accept the binding.
+	// Registration gives the protected primary administrator immediate reach.
 	f.waitClusterHealthy(bootstrapAdmin, clusterID)
-	f.request(bootstrapAdmin, http.MethodPost, "/users/"+adminID+"/bindings", map[string]any{"roleName": "admin", "cluster": clusterID, "namespace": "gameplane-games"}, http.StatusCreated)
-	// A binding change revokes the affected user's sessions. The new cookie,
-	// acquired after the grant, must remain live until the backup is taken.
-	f.request(bootstrapAdmin, http.MethodGet, "/users/me", nil, http.StatusUnauthorized)
-	bootstrapAdmin.Close()
-	admin := f.login("initial", "admin", password)
-	defer admin.Close()
+	admin := bootstrapAdmin
 	roleName := "recovery-reader"
 	f.request(admin, http.MethodPost, "/roles", map[string]any{"name": roleName, "description": "Recovery fixture read only", "permissions": []string{"servers:read"}}, http.StatusCreated)
 	userPassword := recoveryRandom(t)
@@ -157,7 +148,8 @@ func TestPanel_OfflineRecovery(t *testing.T) {
 	gameName, gameUID := recoveryGame(t, suffix)
 	serversPath := "/servers?cluster=" + clusterID + "&namespace=gameplane-games"
 	f.waitServer(admin, serversPath, gameUID)
-	f.request(admin, http.MethodPost, "/users/"+userID+"/bindings", map[string]any{"roleName": roleName, "cluster": clusterID, "namespace": "gameplane-games"}, http.StatusCreated)
+	createE2EWorkloadRole(t, admin, "recovery-remote-reader", clusterID, "gameplane-games", nil, "viewer")
+	assignE2EWorkloadRole(t, admin, userID, "recovery-remote-reader", clusterID, "gameplane-games")
 	reader := f.login("initial", "reader", userPassword)
 	defer reader.Close()
 	f.waitServer(reader, serversPath, gameUID)

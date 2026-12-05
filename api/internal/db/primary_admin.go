@@ -1,0 +1,96 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// ErrLastPrimaryAdmin is returned when a manual administrative change would
+// leave the installation without a usable primary administrator.
+var ErrLastPrimaryAdmin = errors.New("the last primary administrator must retain an enabled sign-in method")
+
+// UsablePrimaryAdminCount reads the enabled sign-in methods and protected
+// admin identities in the caller's user-management transaction. An enabled
+// OIDC method must match an actual linked issuer. A pending account or a
+// delegated user manager does not provide break-glass panel administration.
+func (s *Store) UsablePrimaryAdminCount(ctx context.Context, q Reader) (int, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, "SELECT value FROM config WHERE key = 'auth'").Scan(&raw)
+	local := false
+	issuers := make(map[string]bool)
+	if s.HelmOIDCIssuer != "" {
+		issuers[s.HelmOIDCIssuer] = true
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		local = true
+	case err != nil:
+		return 0, fmt.Errorf("read enabled sign-in methods: %w", err)
+	default:
+		var cfg struct {
+			Providers []struct {
+				Kind    string `json:"kind"`
+				Issuer  string `json:"issuer"`
+				Enabled bool   `json:"enabled"`
+			} `json:"providers"`
+		}
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			return 0, fmt.Errorf("decode enabled sign-in methods: %w", err)
+		}
+		for _, p := range cfg.Providers {
+			if p.Enabled && p.Kind == "local" {
+				local = true
+			}
+			if p.Enabled && p.Kind != "local" && p.Issuer != "" {
+				issuers[p.Issuer] = true
+			}
+		}
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT u.id, CASE WHEN COALESCE(u.pw_hash, '') <> '' THEN 1 ELSE 0 END, COALESCE(l.issuer, '')
+		FROM users u
+		JOIN user_role_bindings b ON b.user_id = u.id AND b.role_name = u.role
+		JOIN roles r ON r.name = u.role
+		JOIN role_permissions rp ON rp.role_name = r.name
+		LEFT JOIN oidc_links l ON l.user_id = u.id
+		WHERE u.suspended = 0 AND r.builtin = 1 AND u.role = 'admin' AND rp.permission = '*'
+		  AND b.binding_kind = 'primary' AND b.cluster = 'local' AND b.namespace = '*'`)
+	if err != nil {
+		return 0, fmt.Errorf("read primary admin identities: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	usable := make(map[int64]bool)
+	for rows.Next() {
+		var id int64
+		var hasPassword int
+		var issuer string
+		if err := rows.Scan(&id, &hasPassword, &issuer); err != nil {
+			return 0, fmt.Errorf("read primary admin method: %w", err)
+		}
+		if local && hasPassword == 1 || issuers[issuer] {
+			usable[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate primary admin methods: %w", err)
+	}
+	return len(usable), nil
+}
+
+// PreservePrimaryAdmin checks the resulting state before the mutation commits.
+func (s *Store) PreservePrimaryAdmin(ctx context.Context, q Reader, before int) error {
+	if before == 0 {
+		return nil
+	}
+	after, err := s.UsablePrimaryAdminCount(ctx, q)
+	if err != nil {
+		return err
+	}
+	if after == 0 {
+		return ErrLastPrimaryAdmin
+	}
+	return nil
+}

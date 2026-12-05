@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 //   Backups tab       -> pssCT  (Screen/Server Detail — Backups)
 //   Settings/General       -> uCA23  (Settings · General)
 //   Settings/Version       -> VctzT  (Settings · Version)
-//   Settings/Resources     -> VfB0Y  (Settings · Resource Limits)
+//   Access/Membership preview -> VfB0Y
 //   Settings/Networking    -> J5pjJ3 (Settings · Networking)
 //   Settings/EnvVars       -> iLm38  (Settings · Environment)
 //   Settings/Lifecycle     -> i1bLR  (Settings · Restart policy — closest
@@ -145,12 +145,21 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
     });
   });
 
-  test("VfB0Y: Server Detail — Settings · Resources", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await clickTab(page, "Settings");
-    await clickTab(page, "Resources");
-    await expect(page.getByText("Memory", { exact: true }).first()).toBeVisible({ timeout: 10_000 });
-    await page.waitForTimeout(200);
+  test("VfB0Y: Server Detail — Membership preview", async ({ page }) => {
+    await page.goto("/servers/mc-survival?access=members");
+    await page.getByRole("listitem", {name:"Alex"}).getByRole("button", {name:"Edit"}).click();
+    const oldRole = page.getByRole("checkbox", {name:"Power User"});
+    const newRole = page.getByRole("checkbox", {name:"Shift lead"});
+    await expect(oldRole).toBeChecked();
+    await oldRole.press("Space");
+    await newRole.press("Space");
+    await expect(oldRole).not.toBeChecked();
+    await expect(newRole).toBeChecked();
+    await page.getByRole("button", {name:"Preview impact"}).click();
+    const review = page.getByRole("region", {name:"Preview impact"});
+    await expect(review.getByText("Newly allowed (1)")).toBeVisible();
+    await expect(review.getByText("No longer allowed (1)")).toBeVisible();
+    await expect(review.getByText("Permissions with unchanged status (4)")).toBeVisible();
     await capture(page, "VfB0Y");
   });
 
@@ -260,11 +269,9 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
     await capture(page, "iLm38");
   });
 
-  test("QpEvu: Server Detail — Settings · RBAC & access", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await clickTab(page, "Settings");
-    await clickTab(page, "RBAC & access");
-    await expect(page.getByText(/^owner$/i)).toBeVisible({ timeout: 10_000 });
+  test("QpEvu: Server Detail — Access and members", async ({ page }) => {
+    await page.goto("/servers/mc-survival?access=members");
+    await expect(page.getByRole("heading",{name:/direct memberships/i})).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "QpEvu");
   });

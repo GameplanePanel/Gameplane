@@ -30,10 +30,10 @@ REPO="$(cd "${HERE}/../.." && pwd)"
 # chart": a regression test that silently changes what it tests is not a
 # regression test.
 #
-# 0.5.0 is the last published release — its chart and operator/api/agent
+# 0.6.0 is the last stable release — its chart and operator/api/agent
 # images exist on GHCR — so this is the genuine upgrade path that users take
 # to the next release.
-FROM_VERSION="${GAMEPLANE_UPGRADE_FROM:-0.5.0}"
+FROM_VERSION="${GAMEPLANE_UPGRADE_FROM:-0.6.0}"
 # Releases from v0.4.0 on are published under the GameplanePanel org on GHCR;
 # v0.3.0 and older stay under the original ghcr.io/valgulnecron owner.
 case "$FROM_VERSION" in

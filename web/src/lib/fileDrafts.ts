@@ -17,6 +17,9 @@ export class FileDrafts {
   private readonly removals = new Map<string, { root: string; pending: Promise<void> }>();
   private revision = 0;
   private enabled = true;
+  private writablePaths?: Set<string>;
+
+  private canWrite(path: string) { return this.writablePaths === undefined || this.writablePaths.has(path); }
 
   constructor(private readonly write: (path: string, text: string) => Promise<void>) {}
 
@@ -48,11 +51,12 @@ export class FileDrafts {
     return () => { this.reads.delete(controller); };
   }
 
-  setEnabled(enabled: boolean) {
+  setEnabled(enabled: boolean, writablePaths?: Set<string>) {
+    if (enabled) this.writablePaths = writablePaths;
     this.enabled = enabled;
     for (const [path, draft] of this.files) {
       clearTimeout(draft.timer);
-      if (enabled && !draft.error && draft.text !== draft.saved) this.schedule(path, draft);
+      if (enabled && this.canWrite(path) && !draft.error && draft.text !== draft.saved) this.schedule(path, draft);
     }
   }
 
@@ -62,7 +66,7 @@ export class FileDrafts {
   flushAll() {
     if (!this.enabled) return;
     for (const [path, draft] of this.files) {
-      if (draft.deleting || draft.error || (draft.text === draft.saved && !draft.pending)) continue;
+      if (!this.canWrite(path) || draft.deleting || draft.error || (draft.text === draft.saved && !draft.pending)) continue;
       draft.draining = true;
       void this.save(path);
     }
@@ -75,7 +79,7 @@ export class FileDrafts {
 
   edit(path: string, text: string) {
     const draft = this.get(path);
-    if (!draft || draft.deleting || !this.enabled || draft.text === text) return;
+    if (!draft || draft.deleting || !this.enabled || !this.canWrite(path) || draft.text === text) return;
     draft.text = text;
     draft.error = undefined;
     this.schedule(path, draft);
@@ -84,7 +88,7 @@ export class FileDrafts {
 
   save(path: string): Promise<boolean> {
     const draft = this.get(path);
-    if (!draft || draft.deleting || !this.enabled) return Promise.resolve(false);
+    if (!draft || draft.deleting || !this.enabled || !this.canWrite(path)) return Promise.resolve(false);
     clearTimeout(draft.timer);
     if (!draft.pending) {
       draft.pending = this.flush(path, draft).finally(() => {
@@ -100,7 +104,7 @@ export class FileDrafts {
   private async flush(path: string, draft: Draft) {
     draft.error = undefined;
     try {
-      while ((this.enabled || draft.draining) && !draft.deleting && draft.saved !== draft.text) {
+      while ((this.enabled || draft.draining) && this.canWrite(path) && !draft.deleting && draft.saved !== draft.text) {
         const body = draft.text;
         await this.write(path, body);
         draft.saved = body;

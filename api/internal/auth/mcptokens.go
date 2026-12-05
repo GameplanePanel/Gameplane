@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
@@ -273,7 +274,12 @@ func parseOptionalTime(v sql.NullString) (*time.Time, error) {
 
 // RevokeMCPToken revokes an active token owned by userID.
 func (s *SessionStore) RevokeMCPToken(ctx context.Context, userID, tokenID int64) error {
-	res, err := s.db.DB.ExecContext(ctx,
+	return RevokeMCPTokenWith(ctx, s.db.DB, userID, tokenID)
+}
+
+// RevokeMCPTokenWith changes a credential inside the delegated target check transaction.
+func RevokeMCPTokenWith(ctx context.Context, ex db.Execer, userID, tokenID int64) error {
+	res, err := ex.ExecContext(ctx,
 		`UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
 		time.Now().UTC().Format(time.RFC3339), tokenID, userID)
 	if err != nil {
@@ -301,9 +307,9 @@ func (s *SessionStore) lookupMCPToken(ctx context.Context, raw string) (*User, i
 		expires string
 	)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT t.id, u.id, u.username, u.display_name, u.email, u.role, t.expires_at
+		SELECT t.id, u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, t.expires_at
 		FROM mcp_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch`,
+		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch AND u.suspended = 0`,
 		sessionDigest(raw),
 	).Scan(&tokenID, &u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &expires)
 	if err != nil {
@@ -441,6 +447,10 @@ func mcpTokenRouteAllowed(path string) bool {
 	}
 	return false
 }
+
+// MCPReadRoute applies the token route allowlist to a projected prerequisite
+// or access preview. The regular request guard also checks the HTTP method.
+func MCPReadRoute(path string) bool { return mcpTokenRouteAllowed(path) }
 
 // statusRecorder captures the status code written by the wrapped handler.
 type statusRecorder struct {

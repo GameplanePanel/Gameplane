@@ -8,12 +8,14 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/internal/agent"
@@ -466,9 +468,16 @@ func TestGameServerStopActiveCaptures_RequestsStopWithoutWritingPhase(t *testing
 	other.Spec.ServerRef.Name = "other"
 
 	gs := stopTestServer("cap-run")
+	gs.UID = "original"
+	serverKind := gameplanev1alpha1.GroupVersion.WithKind("GameServer")
+	running.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(gs, serverKind)}
+	replacement := gs.DeepCopy()
+	replacement.UID = "replacement"
+	namesake := stopTestCapture("cap-replacement", gameplanev1alpha1.CapturePhasePending, false)
+	namesake.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(replacement, serverKind)}
 	c := fake.NewClientBuilder().
 		WithScheme(testScheme(t)).
-		WithObjects(gs, running, pending, already, done, other).
+		WithObjects(gs, running, pending, already, done, other, namesake).
 		WithStatusSubresource(&gameplanev1alpha1.GameServer{}, &gameplanev1alpha1.NetworkCapture{}).
 		Build()
 	r := &GameServerReconciler{Client: c, Scheme: c.Scheme()}
@@ -512,6 +521,45 @@ func TestGameServerStopActiveCaptures_RequestsStopWithoutWritingPhase(t *testing
 	}
 	if _, ok := get("cap-other").Annotations[stopRequestedAnnotation]; ok {
 		t.Error("another server's capture must not be annotated")
+	}
+	if _, ok := get("cap-replacement").Annotations[stopRequestedAnnotation]; ok {
+		t.Error("replacement server's capture must not be annotated")
+	}
+}
+
+func TestGameServerStopActiveCaptures_RejectsReplacementAfterList(t *testing.T) {
+	ctx := t.Context()
+	gs := stopTestServer("cap-race")
+	gs.UID = "original"
+	serverKind := gameplanev1alpha1.GroupVersion.WithKind("GameServer")
+	nc := stopTestCapture("cap-race", gameplanev1alpha1.CapturePhaseRunning, false)
+	nc.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(gs, serverKind)}
+	replacement := gs.DeepCopy()
+	replacement.UID = "replacement"
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(gs, nc).
+		WithInterceptorFuncs(interceptor.Funcs{Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			var current gameplanev1alpha1.NetworkCapture
+			if err := c.Get(ctx, client.ObjectKeyFromObject(obj), &current); err != nil {
+				return err
+			}
+			current.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(replacement, serverKind)}
+			if err := c.Update(ctx, &current); err != nil {
+				return err
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		}}).Build()
+	r := &GameServerReconciler{Client: c}
+	if err := r.stopActiveCaptures(ctx, gs); !apierrors.IsConflict(err) {
+		t.Fatalf("expected conflict on the stale stop request, got %v", err)
+	}
+	if err := r.stopActiveCaptures(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(nc), nc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := nc.Annotations[stopRequestedAnnotation]; ok {
+		t.Fatal("stop request changed the replacement's capture")
 	}
 }
 

@@ -12,7 +12,7 @@ function isUnauthorized(error: unknown): boolean {
 }
 
 interface PermProps {
-  perm: string;
+  perm: string | readonly string[];
   /** Checks the permission on this cluster only, as the API does for routes
    *  that take ?cluster=. Without it, a binding on any cluster grants it. */
   cluster?: string;
@@ -35,7 +35,8 @@ export function RequirePermission({ perm, cluster, children }: PermProps) {
   if (isLoading) return <RoleSkeleton />;
   if (isUnauthorized(error)) return <RoleSkeleton />;
   if (!me) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
-  if (!can(me, perm, undefined, cluster)) return <Forbidden />;
+  const choices = typeof perm === "string" ? [perm] : perm;
+  if (!choices.some((key) => can(me, key, undefined, cluster))) return <Forbidden />;
   return <>{children}</>;
 }
 
