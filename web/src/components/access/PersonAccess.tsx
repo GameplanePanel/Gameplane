@@ -116,7 +116,10 @@ export function PersonAccess({
               actions={<Button size="sm" variant="outline" onPress={() => setRevoking(b)}>{intl.formatMessage(m.remove)}</Button>}>
               <Link className="wrap-anywhere text-sm text-accent hover:underline" to="/clusters/$clusterId" params={{clusterId:b.cluster}}
                 search={{tab:"access",ns:b.namespace === "*" ? undefined : b.namespace}}>
-                {b.cluster} / {b.namespace === "*" ? intl.formatMessage(m.clusterWide) : b.namespace}
+                {intl.formatMessage(m.scopeLocation, {
+                  cluster: b.cluster,
+                  namespace: b.namespace === "*" ? intl.formatMessage(m.clusterWide) : b.namespace,
+                })}
               </Link>
               <details className="text-xs text-muted"><summary className="cursor-pointer">{intl.formatMessage({
                 id:"web.access.person_scope_identity",defaultMessage:"Scope identity",description:"Expand to inspect the immutable registration and namespace IDs",
@@ -131,7 +134,7 @@ export function PersonAccess({
                 heading={<Link className="text-accent hover:underline" to="/servers/$name" params={{name:member.server}}
                   search={{cluster:member.cluster,ns:member.namespace,access:"members",uid:member.serverUid}}
                   aria-label={[member.cluster,member.namespace,member.server].join(" / ")}>{member.server}</Link>}>
-                <p className="wrap-anywhere text-xs text-muted">{member.cluster} / {member.namespace}</p>
+                <p className="wrap-anywhere text-xs text-muted">{intl.formatMessage(m.scopeLocation, {cluster: member.cluster, namespace: member.namespace})}</p>
                 {!!member.assignment.roleIds?.length && <div className="flex flex-wrap gap-1">
                   {member.assignment.roleIds.map(role => <Chip key={role} size="sm" variant="soft">{person.roleNames?.[role] ?? role}</Chip>)}
                 </div>}

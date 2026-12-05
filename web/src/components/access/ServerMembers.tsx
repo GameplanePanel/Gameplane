@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { Shield, UserRound, UserRoundPlus } from "lucide-react";
@@ -29,6 +29,7 @@ const memberMessages = defineMessages({
   title: { id: "web.access.members.title", defaultMessage: "Server Access", description: "Heading for access to one server" },
   directHint: { id: "web.access.members.direct_hint", defaultMessage: "These assignments apply only to this server.", description: "Explains which memberships can be changed here" },
   inheritedHint: { id: "web.access.members.inherited_hint", defaultMessage: "These people receive access through roles assigned at the panel, cluster, or namespace level.", description: "Explains the origin of inherited server access" },
+  inheritedSeparator: { id: "web.access.members.inherited_separator", defaultMessage: "·", description: "Visual separator between the source, scope and role on an inherited membership row" },
   emptyDirect: { id: "web.access.members.empty_direct", defaultMessage: "No members have been assigned directly to this server.", description: "Empty direct server membership list" },
   emptyInherited: { id: "web.access.members.empty_inherited", defaultMessage: "No inherited assignments are visible for this server.", description: "Empty inherited server access list under the viewer's permissions" },
   hiddenDetails: { id: "web.access.members.hidden_details", defaultMessage: "Your role can view this member’s name only.", description: "A member's permissions exceed the viewer's delegation ceiling" },
@@ -126,6 +127,16 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
   const [editing, setEditing] = useState<
     { operation: Op; member?: Member } | undefined
   >(reviewId ? { operation: "invite" } : undefined);
+  const focusId = useId();
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const returnFocusTo = useRef<string | null>(null);
+  const actionId = (operation: Op, userId?: number) => `${focusId}-${operation}-${userId ?? ""}`;
+  useEffect(() => {
+    const id = returnFocusTo.current;
+    if (!id || !listHeading.current) return;
+    (document.getElementById(id) ?? listHeading.current).focus();
+    returnFocusTo.current = null;
+  });
   const opts = useQuery({
     queryKey: [...keys, "options"],
     queryFn: ({signal}) => request<MemberOptions>(base + "/options", {signal}),
@@ -145,7 +156,11 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
   if (members.isError) return <div role="alert"><ErrorCard message={members.error.message} onRetry={() => void members.refetch()} /></div>;
   if (!opts.data || members.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   const options = opts.data;
-  if (editing && options.management?.[editing.operation])
+  if (editing && options.management?.[editing.operation]) {
+    const closeEditor = () => {
+      returnFocusTo.current = actionId(editing.operation, editing.member?.userId);
+      setEditing(undefined);
+    };
     return (
       <MemberEditor
         key={[uid, editing.operation, editing.member?.userId].join("/")}
@@ -156,20 +171,21 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
         options={options}
         initialUser={initialUser}
         reviewId={reviewId}
-        onClose={() => setEditing(undefined)}
+        onClose={closeEditor}
         onSaved={async () => {
           await qc.invalidateQueries({ queryKey: resourceKey(target) });
           await qc.invalidateQueries({ queryKey: ["access"] });
-          setEditing(undefined);
+          closeEditor();
           onSaved?.();
         }}
       />
     );
+  }
   const rolesById = new Map([...options.roles, ...(options.unassignableLocalRoles ?? [])].map(role => [role.id, role]));
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold">{intl.formatMessage(copy.title)}</h2>
+        <h2 ref={listHeading} tabIndex={-1} className="text-xl font-semibold">{intl.formatMessage(copy.title)}</h2>
         <div className="flex flex-wrap gap-2">
           {templateForReview && <Link className="self-center px-2 py-1 text-sm text-accent hover:underline" to="/users"
             search={{tab:"template-roles",cluster:target.cluster,template:templateForReview}}>
@@ -177,7 +193,7 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
           </Link>}
           <LocalServerRoles target={target} options={options} />
           {options.management?.invite && (
-            <Button variant="primary" size="sm" onPress={() => setEditing({ operation: "invite" })}>
+            <Button id={actionId("invite")} variant="primary" size="sm" onPress={() => setEditing({ operation: "invite" })}>
               <UserRoundPlus aria-hidden className="size-4" />
               {intl.formatMessage(m.invite)}
             </Button>
@@ -201,8 +217,8 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
             const custom = member.assignment?.grants;
             return <AccessRow key={member.userId} label={member.username} icon={UserRound}
               actions={member.assignment && <>
-                {options.management?.edit && <Button size="sm" variant="outline" onPress={() => setEditing({operation:"edit", member})}>{intl.formatMessage(m.edit)}</Button>}
-                {options.management?.remove && <Button size="sm" variant="ghost" onPress={() => setEditing({operation:"remove", member})}>{intl.formatMessage(m.remove)}</Button>}
+                {options.management?.edit && <Button id={actionId("edit", member.userId)} size="sm" variant="outline" onPress={() => setEditing({operation:"edit", member})}>{intl.formatMessage(m.edit)}</Button>}
+                {options.management?.remove && <Button id={actionId("remove", member.userId)} size="sm" variant="ghost" onPress={() => setEditing({operation:"remove", member})}>{intl.formatMessage(m.remove)}</Button>}
               </>}
               details={custom?.length ? <RolePermissionDetails summary={intl.formatMessage(m.custom)} grants={custom} /> : namedDetails.length ? namedDetails : undefined}>
               {!!assignedRoles.length && <div className="flex flex-wrap gap-1">
@@ -220,12 +236,13 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
         {options.inherited.length ? <ul className="divide-y divide-border">
           {options.inherited.map(row => {
             const kind = row.kind ?? (row.scope.endsWith("/*") ? "cluster" : "namespace");
+            const separator = intl.formatMessage(copy.inheritedSeparator);
             return <AccessRow key={JSON.stringify([row.username,kind,row.scope,row.bindingRole,row.role])} label={row.username} icon={UserRound}
               badge={<SourceBadge kind={kind} roleName={row.role} />}>
               <p className="wrap-anywhere text-xs text-muted">
                 <span>{assignmentOrigin(intl,kind)}</span>
-                {kind !== "panel" && <> <span aria-hidden>·</span> <span>{row.scope}</span></>}
-                {row.bindingRole && row.bindingRole !== row.role && <> <span aria-hidden>·</span> <span>{intl.formatMessage({
+                {kind !== "panel" && <> <span aria-hidden>{separator}</span> <span>{row.scope}</span></>}
+                {row.bindingRole && row.bindingRole !== row.role && <> <span aria-hidden>{separator}</span> <span>{intl.formatMessage({
                   id:"web.access.members.via_role", defaultMessage:"via {role}", description:"Workload role supplying an inherited server role",
                 }, {role:row.bindingRole})}</span></>}
               </p>
@@ -308,6 +325,11 @@ function MemberEditor({
     onSuccess: onSaved,
   });
   const p = preview.data;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const reviewing = !!p;
+  useEffect(() => {
+    if (!reviewing) heading.current?.focus();
+  }, [reviewing]);
   const ready = !!p && p.uid === target.uid && !save.error;
   const account = member?.username ?? (id ? intl.formatMessage(m.accountNumber, {id}) : username.trim());
   const Container = p ? "div" : Card;
@@ -315,7 +337,7 @@ function MemberEditor({
     <Container className={p ? "min-w-0 space-y-4" : "space-y-4 p-4 sm:p-6"}>
       {!p && <>
         <header className="space-y-1">
-          <h2 className="text-xl font-semibold">
+          <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold">
             {intl.formatMessage(operation === "invite" ? m.invite : operation === "edit" ? copy.editTitle : copy.removeTitle)}
           </h2>
           {operation === "invite" && <p className="text-sm text-muted">{intl.formatMessage(copy.inviteHint)}</p>}

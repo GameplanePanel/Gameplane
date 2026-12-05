@@ -83,6 +83,47 @@ it("does not load a membership list for a replacement server with the same name"
   expect(list).not.toHaveBeenCalled();
 });
 
+it("moves keyboard focus through the editor and back to the membership list", async () => {
+  const user = userEvent.setup();
+  let members = [{userId: 3, username: "devon", assignment: {roleIds: ["observer"]}}];
+  server.use(
+    http.get(base + "/options", () => HttpResponse.json({
+      ...options, management: {...options.management, edit: true, remove: true},
+    })),
+    http.get(base, () => HttpResponse.json(members)),
+    http.post(base + "/preview", () => HttpResponse.json({uid: target.uid, preview: "reviewed", decisions: []})),
+    http.delete(base + "/3", () => {
+      members = [];
+      return new HttpResponse(null, {status: 204});
+    }),
+  );
+  renderWithQuery(<ServerMembers target={target} />);
+
+  (await screen.findByRole("button", {name: "Edit"})).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("heading", {name: "Edit member access"})).toHaveFocus();
+
+  screen.getByRole("button", {name: "Preview impact"}).focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("heading", {name: "Preview impact"})).toHaveFocus());
+  screen.getByRole("button", {name: "Change selection"}).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("heading", {name: "Edit member access"})).toHaveFocus();
+
+  screen.getByRole("button", {name: "Cancel"}).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", {name: "Edit"})).toHaveFocus();
+
+  screen.getByRole("button", {name: "Remove"}).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("heading", {name: "Remove member access"})).toHaveFocus();
+  screen.getByRole("button", {name: "Preview impact"}).focus();
+  await user.keyboard("{Enter}");
+  (await screen.findByRole("button", {name: "Confirm change"})).focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("heading", {name: "Server Access"})).toHaveFocus());
+});
+
 it("discards the previous target's editor when opening an adjacent server name", async () => {
   const user = userEvent.setup();
   const sibling = {...target, name:"match-two", uid:"server-Y"};

@@ -142,8 +142,11 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
     {!!impact.targets.length && <details className="rounded-lg border border-border p-3 text-sm">
       <summary className="cursor-pointer font-medium">{intl.formatMessage(labels.sources)}</summary>
       <div className="mt-3 space-y-4">{impact.targets.map(t => <section key={JSON.stringify([t.cluster,t.uid,t.userId])}>
-        <h5 className="font-medium">{impact.usernames?.[t.userId] ?? intl.formatMessage(m.accountNumber,{id:t.userId})} · {t.server}</h5>
-        <p className="mb-2 text-xs text-muted">{t.cluster} / {t.namespace}</p>
+        <h5 className="font-medium">{intl.formatMessage(m.labelDetail, {
+          label: impact.usernames?.[t.userId] ?? intl.formatMessage(m.accountNumber, {id: t.userId}),
+          detail: t.server,
+        })}</h5>
+        <p className="mb-2 text-xs text-muted">{intl.formatMessage(m.scopeLocation, {cluster: t.cluster, namespace: t.namespace})}</p>
         {!t.decisions.some(accessChanged) && <p className="mb-2 text-sm">{intl.formatMessage(labels.evidence)}</p>}
         <DecisionChanges changes={t.decisions}/>
       </section>)}</div>
@@ -152,8 +155,16 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
       <div className="mt-2"><ImpactComparison before={<PolicySummary policy={impact.before}/>} after={<PolicySummary policy={impact.after}/>}/></div>
     </details>
     <details className="text-sm"><summary className="w-fit cursor-pointer font-medium">{intl.formatMessage(labels.scopeDetails)}</summary>
-      <ul className="my-2 list-disc ps-5">{impact.matchingServers?.map(s => <li key={JSON.stringify([s.cluster,s.uid])}>{s.server} · {s.cluster} / {s.namespace}</li>)}</ul>
-      {!!impact.installations?.length && <p>{intl.formatMessage(labels.installs)} · {intl.formatList(impact.installations.map(i => i.template + " (" + i.cluster + ")"))}</p>}
+      <ul className="my-2 list-disc ps-5">{impact.matchingServers?.map(s => <li key={JSON.stringify([s.cluster,s.uid])}>
+        {intl.formatMessage(m.labelDetail, {
+          label: s.server,
+          detail: intl.formatMessage(m.scopeLocation, {cluster: s.cluster, namespace: s.namespace}),
+        })}
+      </li>)}</ul>
+      {!!impact.installations?.length && <p>{intl.formatMessage(m.labelDetail, {
+        label: intl.formatMessage(labels.installs),
+        detail: intl.formatList(impact.installations.map(i => i.template + " (" + i.cluster + ")")),
+      })}</p>}
     </details>
     <details className="text-xs text-muted"><summary className="w-fit cursor-pointer">{intl.formatMessage(labels.exact)}</summary>
       <pre className="mt-2 max-h-64 overflow-auto">{JSON.stringify({identity:candidate.identity, installations:impact.installations,

@@ -2515,6 +2515,10 @@
     "defaultMessage": "These people receive access through roles assigned at the panel, cluster, or namespace level.",
     "description": "Explains the origin of inherited server access"
   },
+  "web.access.members.inherited_separator": {
+    "defaultMessage": "·",
+    "description": "Visual separator between the source, scope and role on an inherited membership row"
+  },
   "web.access.members.invite_hint": {
     "defaultMessage": "Choose a username and the permissions this member needs on this server.",
     "description": "Explains the server member invitation form"
@@ -2879,6 +2883,10 @@
     "defaultMessage": "{state, select, suspended {Suspended} pending {Pending} other {Active}}",
     "description": "Account status on its profile"
   },
+  "web.access.profile.username": {
+    "defaultMessage": "@{username}",
+    "description": "Account handle shown below the display name, with the sign-in username"
+  },
   "web.access.profile_email": {
     "defaultMessage": "Contact email",
     "description": "Ordinary contact address in an account profile"
@@ -3126,6 +3134,10 @@
   "web.access.scope_counts.unverified": {
     "defaultMessage": "Current server counts are unknown. The workload identity must be verified before this change can be confirmed.",
     "description": "The selected workload API is unreachable, so the panel cannot issue a confirmation for this scope."
+  },
+  "web.access.scope_location": {
+    "defaultMessage": "{cluster} / {namespace}",
+    "description": "Access scope location with the cluster name and its namespace or cluster-wide label"
   },
   "web.access.scope_picker": {
     "defaultMessage": "Access scope",

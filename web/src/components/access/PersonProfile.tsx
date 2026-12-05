@@ -21,6 +21,7 @@ export interface PersonProfileData {
 const descriptors = defineMessages({
   profile: {id:"web.access.profile.heading", defaultMessage:"Account profile", description:"Identity card on the person permissions page"},
   activity: {id:"web.access.profile.activity", defaultMessage:"Account activity", description:"Account creation, sign-in and session statistics"},
+  username: {id:"web.access.profile.username", defaultMessage:"@{username}", description:"Account handle shown below the display name, with the sign-in username"},
   status: {id:"web.access.profile.status", defaultMessage:"{state, select, suspended {Suspended} pending {Pending} other {Active}}", description:"Account status on its profile"},
   givenName: {id:"web.access.profile.given_name", defaultMessage:"First name", description:"Given name explicitly provided by an identity provider"},
   familyName: {id:"web.access.profile.family_name", defaultMessage:"Last name", description:"Family name explicitly provided by an identity provider"},
@@ -69,7 +70,7 @@ export function PersonProfile({profile}: {profile: PersonProfileData}) {
               {intl.formatMessage(labels.status, {state})}
             </Chip>
           </div>
-          {name !== profile.username && <p className="mt-0.5 wrap-anywhere text-sm text-muted">@{profile.username}</p>}
+          {name !== profile.username && <p className="mt-0.5 wrap-anywhere text-sm text-muted">{intl.formatMessage(labels.username, {username: profile.username})}</p>}
         </div>
       </div>
       <dl className="grid min-w-0 gap-x-4 gap-y-3 p-4 text-sm sm:grid-cols-2 sm:px-5">

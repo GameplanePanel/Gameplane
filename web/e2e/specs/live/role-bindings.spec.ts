@@ -57,7 +57,9 @@ test.describe("live: role bindings", () => {
     await page.getByRole("button", { name: /Role name/ }).click();
     await page.getByRole("option", { name: roleName, exact: true }).click();
     await reviewAndSave();
-    const row = page.locator("div.border-t").filter({hasText: uname}).filter({hasText: roleName});
+    const row = page.getByRole("listitem", {name: uname, exact: true}).filter({
+      has: page.getByText(roleName, {exact: true}),
+    });
     await expect(row).toBeVisible();
     await page.reload();
     await expect(row).toBeVisible();

@@ -2,6 +2,7 @@ import { defineMessages, type MessageDescriptor } from "react-intl";
 
 const descriptors = defineMessages({
   labelDetail: {id:"web.access.label_detail",defaultMessage:"{label} · {detail}",description:"A label with its associated access detail or identity"},
+  scopeLocation: {id:"web.access.scope_location",defaultMessage:"{cluster} / {namespace}",description:"Access scope location with the cluster name and its namespace or cluster-wide label"},
   accountNumber: {id:"web.access.account_number",defaultMessage:"#{id}",description:"Compact account identifier"},
   actionsCount: {id:"web.access.actions_count",defaultMessage:"{count, plural, one {# action} other {# actions}}",description:"Number of server actions in a role"},
   blockIds: {id:"web.access.block_ids",defaultMessage:"Blocks · {ids}",description:"Block rule IDs affecting this access decision"},
