@@ -188,4 +188,4 @@ Untested (main process wiring): `main()` signal handling and server startup erro
 - **`api/internal/telemetry`** — the API's reporter that POSTs to this endpoint
 - **`charts/gameplane/`** — Helm chart integration (`api.telemetry.receiver.*`)
 - **`specs/done_022-default-telemetry-dashboard/`** — feature spec and contracts
-- **`CLAUDE.md`** — project architecture summary
+- **`../CLAUDE.md`** — project architecture summary
