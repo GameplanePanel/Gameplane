@@ -9,14 +9,14 @@ import { LoadingCard } from "@/components/ui/LoadingCard";
 import { createRequestClient } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
-import { type Grant, grantKey } from "@/lib/serverAccess";
+import { expandGrantSelectors, type Grant, grantKey } from "@/lib/serverAccess";
 import { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 export { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 import { GrantList } from "./GrantEditor";
 import { EditorFooter } from "./ScopeAccess";
 import { accessMessages as m } from "./accessMessages";
 import { GrantEffects } from "./GrantEffects";
-import { ProjectedGrantPicker } from "./ProjectedGrantPicker";
+import { ProjectedGrantPicker, RolePermissionDetails } from "./ProjectedGrantPicker";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import { AccessCheckbox } from "./AccessCheckbox";
 
@@ -74,13 +74,6 @@ interface MemberImpact {
   preview: string;
 }
 type Op = "invite" | "edit" | "remove";
-function choices(grants: Grant[]) {
-  return grants.flatMap((g) =>
-    g.selectors?.length
-      ? g.selectors.map((s) => ({ ...g, selectors: [s] }))
-      : [g],
-  );
-}
 export function groupGrants(items: Grant[]) {
   const merged = new Map<string, Grant>();
   for (const g of items) {
@@ -267,7 +260,7 @@ function MemberEditor({
   const [username, setUsername] = useState(""),
     [roles, setRoles] = useState<string[]>(member?.assignment?.roleIds ?? []);
   const [grants, setGrants] = useState<Grant[]>(
-    choices(member?.assignment?.grants ?? []),
+    expandGrantSelectors(member?.assignment?.grants ?? []),
   );
   const [mode, setMode] = useState<"named" | "custom" | "">(
     roles.length ? "named" : grants.length ? "custom" : "",
@@ -361,10 +354,7 @@ function MemberEditor({
                     onChange={(checked) => setRoles(checked ? [...roles, r.id] : roles.filter((id) => id !== r.id))}>
                     {r.name}
                   </AccessCheckbox>
-                  {r.grants !== undefined && <details className="ml-6 text-xs">
-                    <summary className="cursor-pointer text-muted">{intl.formatMessage(copy.permissions)}</summary>
-                    <GrantList grants={r.grants} />
-                  </details>}
+                  {r.grants !== undefined && <RolePermissionDetails summary={intl.formatMessage(copy.permissions)} grants={r.grants} />}
                 </div>
               ))}
               {!options.roles.length && <p className="py-3 text-sm text-muted">{intl.formatMessage(copy.noRoles)}</p>}

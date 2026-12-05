@@ -86,6 +86,12 @@ export function grantKey(g: Grant): string {
   return JSON.stringify([g.action, ref?.template, ref?.id, ref?.definition]);
 }
 
+export function expandGrantSelectors(grants: Grant[]): Grant[] {
+  return grants.flatMap(grant => grant.selectors?.length
+    ? grant.selectors.map(selector => ({ ...grant, selectors: [selector] }))
+    : [grant]);
+}
+
 export function describeGrant(grant: Grant): string {
   const selections = (grant.selectors ?? []).map((s) =>
     [s.template, s.definition, s.field ?? s.actionId ?? s.path, s.mode]

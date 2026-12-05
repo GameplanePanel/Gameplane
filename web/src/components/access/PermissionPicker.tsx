@@ -23,7 +23,7 @@ export function toggleChoices<T>(current: T[], choices: T[], checked: boolean, k
 
 type PickerProps<T extends PermissionChoice> = {
   choices: T[];
-  selected: ReadonlySet<string>;
+  selected?: ReadonlySet<string>;
   partial?: ReadonlySet<string>;
   onToggle?: (items: T[], checked: boolean, filtered: boolean) => void;
   canToggleGroup?: (items: T[]) => boolean;
@@ -77,7 +77,7 @@ function PermissionBranch<T extends PermissionChoice>({label, ...props}: LevelPr
   const intl = useOptionalIntl();
   const [open, setOpen] = useState(props.expanded);
   const listId = useId();
-  const count = props.choices.filter(item => props.selected.has(item.id)).length;
+  const count = props.choices.filter(item => props.selected?.has(item.id)).length;
   const mixed = (count > 0 && count < props.choices.length) || props.choices.some(item => props.partial?.has(item.id));
   return <div className="border-b border-border last:border-0">
     <div className="flex items-center gap-2 px-3 py-1">
@@ -90,8 +90,10 @@ function PermissionBranch<T extends PermissionChoice>({label, ...props}: LevelPr
       </AccessCheckbox>}
       <button type="button" aria-expanded={open} aria-controls={listId} aria-labelledby={listId + "-label " + listId + "-count"} onClick={() => setOpen(!open)}
         className="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 text-start text-sm font-semibold hover:bg-default/40">
-        <span id={listId + "-label"} className="flex-1">{label}</span>
-        <span id={listId + "-count"} className="text-xs font-normal tabular-nums text-muted">{intl.formatMessage({id:"web.access.picker.selected_count",defaultMessage:"{selected} of {total}",description:"Number of selected permissions in a group"}, {selected:count,total:props.choices.length})}</span>
+        <span id={listId + "-label"} className="min-w-0 flex-1 wrap-anywhere">{label}</span>
+        <span id={listId + "-count"} className="shrink-0 text-xs font-normal tabular-nums text-muted">{props.selected
+          ? intl.formatMessage({id:"web.access.picker.selected_count",defaultMessage:"{selected} of {total}",description:"Number of selected permissions in a group"}, {selected:count,total:props.choices.length})
+          : intl.formatNumber(props.choices.length)}</span>
         {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
       </button>
     </div>

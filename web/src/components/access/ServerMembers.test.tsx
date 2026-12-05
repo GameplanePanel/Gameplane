@@ -183,7 +183,7 @@ it("lets a reviewer inspect role permissions and revise an assignment before con
   await user.type(screen.getByRole("textbox", {name: "Exact username"}), "alex");
   await user.click(screen.getByRole("radio", {name: "Named roles"}));
   await user.click(screen.getByText("View permissions"));
-  expect(screen.getByText("View server events")).toBeVisible();
+  expect(await screen.findByText("View server events")).toBeVisible();
   await user.click(screen.getByRole("checkbox", {name: "Match observer"}));
   await user.click(screen.getByRole("button", {name: "Preview impact"}));
   await user.click(await screen.findByRole("button", {name: "Change selection"}));
@@ -192,6 +192,59 @@ it("lets a reviewer inspect role permissions and revise an assignment before con
   expect(screen.queryByRole("button", {name: "Confirm change"})).toBeNull();
   expect(preview).toHaveBeenCalledTimes(1);
   expect(save).not.toHaveBeenCalled();
+});
+
+it("lets a reviewer search a named role's nested permissions without changing the assignment", async () => {
+  const user = userEvent.setup();
+  const preview = vi.fn();
+  const save = vi.fn();
+  const assignment = {roleIds: ["operator"], grants: []};
+  const role = {id: "operator", name: "Match operator", grants: [
+    {action: "power.restart"},
+    {action: "settings.resources.edit", selectors: [{field: "requests.cpu"}, {field: "requests.memory"}]},
+  ]};
+  server.use(
+    http.get(base + "/options", () => HttpResponse.json({...options, roles: [role], management: {...options.management, edit: true}})),
+    http.get(base, () => HttpResponse.json([{userId: 3, username: "devon", assignment}])),
+    http.post(base + "/preview", async ({request}) => {
+      preview(await request.json());
+      return HttpResponse.json({uid: target.uid, preview: "named-review", decisions: []});
+    }),
+    http.put(base + "/3", async ({request}) => {
+      save(await request.json());
+      return new HttpResponse(null, {status: 204});
+    }),
+  );
+  renderWithQuery(<ServerMembers target={target} />);
+  await user.click(await screen.findByRole("button", {name: "Edit"}));
+  const selectedRole = screen.getByRole("checkbox", {name: "Match operator"});
+  expect(selectedRole).toBeChecked();
+  const summary = screen.getByText("View permissions");
+  await user.click(summary);
+  const permissions = within(summary.closest("details")!);
+  expect(await permissions.findByText("Restart server")).toBeVisible();
+  expect(permissions.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(permissions.getByText(/Edit resource settings.*requests\.memory/)).toBeVisible();
+  const settings = permissions.getByRole("button", {name: "Settings 2"});
+  expect(permissions.getByRole("button", {name: "Edit settings 2"})).toBeVisible();
+  settings.focus();
+  await user.keyboard("{Enter}");
+  expect(settings).toHaveAttribute("aria-expanded", "false");
+  expect(permissions.queryByRole("button", {name: "Edit settings 2"})).not.toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  expect(permissions.getByRole("button", {name: "Edit settings 2"})).toBeVisible();
+  const search = permissions.getByRole("searchbox", {name: "Find an action"});
+  await user.type(search, "requests.cpu");
+  expect(permissions.getByText(/Edit resource settings.*requests\.cpu/)).toBeVisible();
+  expect(permissions.queryByText(/requests\.memory/)).not.toBeInTheDocument();
+  expect(permissions.queryByText("Restart server")).not.toBeInTheDocument();
+  expect(permissions.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(selectedRole).toBeChecked();
+  await user.click(screen.getByRole("button", {name: "Preview impact"}));
+  await user.click(await screen.findByRole("button", {name: "Confirm change"}));
+  const expected = {operation: "edit", userId: 3, ...assignment};
+  expect(preview).toHaveBeenCalledWith(expected);
+  await waitFor(() => expect(save).toHaveBeenCalledWith({...expected, preview: "named-review"}));
 });
 
 it("cannot confirm a member preview returned for a replacement server",async()=>{
