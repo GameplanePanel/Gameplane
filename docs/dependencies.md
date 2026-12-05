@@ -266,7 +266,7 @@ and quiesce. Direct deps from `agent/go.mod` (excluding the local
 | `golang.org/x/sys` | v0.50.0 | `internal/usage/disk.go` — `unix.Statfs`/`unix.Statfs_t` to report the game data volume's disk usage over heartbeat. **Not** used for a PTY: `internal/console/console.go`'s doc comment states the agent's console is RCON-only by design ("no real PTY"); a `GameTemplate.spec.consoleMode: "pty"` game is bridged instead through `api/internal/ws/attach.go` against the Kubernetes pod-attach API, with no agent involvement at all | direct-runtime | <!-- doc-versions: dependency -->
 
 Note `k8s.io/apimachinery`/`k8s.io/client-go` are at v0.37.3 here, as in every other <!-- doc-versions: dependency -->
-client-go consumer today. <!-- doc-versions: dependency -->
+client-go consumer in `go.work` today (`mcp-server` pins v0.37.2 in its own `go.mod`). <!-- doc-versions: dependency -->
 Each Go module in the workspace resolves its own client-go version
 independently (there's no shared root `go.mod`), so patch versions can
 drift between modules as Dependabot bumps them one module at a time.
@@ -449,7 +449,7 @@ cluster/kubelab via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
 | `k8s.io/apimachinery` | v0.37.3 | 28 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
 | `k8s.io/api` | v0.37.3 | Core/apps typed objects used to construct and inspect Pods/Deployments/etc. during the e2e flows | <!-- doc-versions: dependency -->
 
-The `k8s.io/*` trio here is on v0.37.3, like every other client-go consumer; <!-- doc-versions: dependency -->
+The `k8s.io/*` trio here is on v0.37.3, like every other client-go consumer except `mcp-server` (v0.37.2); <!-- doc-versions: dependency -->
 each module in the workspace resolves its own <!-- doc-versions: dependency -->
 client-go version independently (there's no shared root `go.mod`), so
 patch versions can drift between modules.
