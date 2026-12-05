@@ -129,7 +129,9 @@ func (out *MemberOptions) addFleetSources(ctx context.Context, q db.Reader, acto
 		}
 		scope := t.Cluster + "/" + namespace
 		if kind == "primary" {
-			if !(role == "admin" && builtin == 1 && permission == "*") && !(t.Cluster == "local" && serverKeys[permission]) {
+			builtinAdmin := role == "admin" && builtin == 1 && permission == "*"
+			localPermission := t.Cluster == "local" && serverKeys[permission]
+			if !builtinAdmin && !localPermission {
 				continue
 			}
 			kind, scope = "panel", "local/*"

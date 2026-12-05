@@ -35,7 +35,7 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			perms, err := auth.LoadPrimaryPerms(ctx, store.DB, actor)
+			perms, err := auth.LoadPrimaryPerms(req.Context(), store.DB, actor)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,6 +127,14 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	final := strings.TrimPrefix(renewed.SetupURL, "http://127.0.0.1:8080/login#invite=")
+	// Simulate an invitation left behind by an older SQLite account deletion.
+	if _, err := store.DB.ExecContext(ctx, "UPDATE member_account_invitations SET issuer_id=0 WHERE user_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	accept(final, 403)
+	if _, err := store.DB.ExecContext(ctx, "UPDATE member_account_invitations SET issuer_id=? WHERE user_id=?", lead, id); err != nil {
+		t.Fatal(err)
+	}
 	accept(final, 204)
 	accept(final, 403)
 	call(r, renewPath, target.UID, nil, 404)

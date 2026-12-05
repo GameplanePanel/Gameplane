@@ -43,7 +43,7 @@ func memberEnrollmentConfig() enrollmentConfig {
 	}
 	ip := net.ParseIP(u.Hostname())
 	loopback := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
-	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !loopback) {
 		return c
 	}
 	u.Path = "/login"
@@ -311,7 +311,8 @@ func AcceptMemberInvitation(store *db.Store, registry *auth.Registry) http.Handl
 			return
 		}
 		digest := inviteDigest(body.Token)
-		const valid = `SELECT u.id FROM member_account_invitations i JOIN users u ON u.id=i.user_id WHERE i.token_hash=? AND i.expires_at>?
+		const valid = `SELECT u.id FROM member_account_invitations i JOIN users u ON u.id=i.user_id
+			JOIN users issuer ON issuer.id=i.issuer_id WHERE i.token_hash=? AND i.expires_at>?
 			AND u.email=i.email AND u.session_epoch=i.session_epoch AND u.role=? AND u.role_source='manual' AND u.suspended=0 AND (u.pw_hash IS NULL OR u.pw_hash='')
 			AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)`
 		var id int64

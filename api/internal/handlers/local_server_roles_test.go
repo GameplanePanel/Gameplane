@@ -44,7 +44,7 @@ func TestLocalRoleScopeAndLifecycle(t *testing.T) {
 	router := chi.NewRouter()
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			perms, err := sessions.LoadPerms(ctx, actor)
+			perms, err := sessions.LoadPerms(r.Context(), actor)
 			if err != nil {
 				t.Fatal(err)
 			}
