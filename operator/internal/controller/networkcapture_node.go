@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -392,7 +391,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		return ctrl.Result{}, err
 	}
-	if owner := metav1.GetControllerOf(nc); owner != nil && owner.UID != gs.UID {
+	if !captureOwnerMatches(nc, &gs) {
 		return r.nodeFail(ctx, nc, "target GameServer identity changed")
 	}
 	if err := r.ensureOwnerReference(ctx, nc, &gs); err != nil {
@@ -437,12 +436,11 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		return ctrl.Result{}, err
 	}
-	var ss appsv1.StatefulSet
-	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name}, &ss); err != nil {
+	owned, err := capturePodOwnedBy(ctx, r.nodeReader(), &gs, &pod)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	ssOwner, podOwner := metav1.GetControllerOf(&ss), metav1.GetControllerOf(&pod)
-	if ssOwner == nil || ssOwner.UID != gs.UID || podOwner == nil || podOwner.UID != ss.UID {
+	if !owned {
 		return r.nodeFail(ctx, nc, "target Pod is not controlled by this GameServer")
 	}
 	containerID, err := nodeGameContainerID(&pod)

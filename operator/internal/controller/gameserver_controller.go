@@ -2704,8 +2704,9 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 		return r.patchCaptureStatus(ctx, gs, base)
 	}
 
+	reader := r.wipeReader()
 	var pod corev1.Pod
-	podErr := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod)
+	podErr := reader.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod)
 	switch {
 	case apierrors.IsNotFound(podErr):
 		// No pod yet (still provisioning) — nothing to inject into and
@@ -2714,6 +2715,16 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 		return r.patchCaptureStatus(ctx, gs, base)
 	case podErr != nil:
 		return fmt.Errorf("get game pod for capture reconciliation: %w", podErr)
+	}
+	owned, err := capturePodOwnedBy(ctx, reader, gs, &pod)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return nil
 	}
 
 	if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] == "restricted" || (gs.Spec.Capture != nil && gs.Spec.Capture.NodeDiagnostic) {
@@ -2776,7 +2787,7 @@ func (r *GameServerReconciler) stopActiveCaptures(ctx context.Context, gs *gamep
 	now := metav1.Now()
 	for i := range captures.Items {
 		nc := &captures.Items[i]
-		if nc.Spec.ServerRef.Name != gs.Name || isTerminalCapturePhase(nc.Status.Phase) {
+		if nc.Spec.ServerRef.Name != gs.Name || isTerminalCapturePhase(nc.Status.Phase) || !captureOwnerMatches(nc, gs) {
 			continue
 		}
 		if _, requested := nc.Annotations[stopRequestedAnnotation]; !requested {
@@ -2785,7 +2796,7 @@ func (r *GameServerReconciler) stopActiveCaptures(ctx context.Context, gs *gamep
 				nc.Annotations = map[string]string{}
 			}
 			nc.Annotations[stopRequestedAnnotation] = now.UTC().Format(time.RFC3339)
-			if err := r.Patch(ctx, nc, client.MergeFrom(base)); err != nil {
+			if err := r.Patch(ctx, nc, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 				return fmt.Errorf("request stop of capture %s: %w", nc.Name, err)
 			}
 			gs.Status.Capture.LastCaptureTime = &now
