@@ -48,7 +48,7 @@ func readInheritedRole(ctx context.Context, q db.Reader, id string) (inheritedRo
 	var raw string
 	var retired int
 	err := q.QueryRowContext(ctx, `SELECT id,name,template_identity,revision,retired,grants
-		FROM server_access_roles WHERE id=?`, id).Scan(&r.ID, &r.Name, &r.Template, &r.Revision, &retired, &raw)
+		FROM server_access_roles WHERE id=? AND target_server_uid=''`, id).Scan(&r.ID, &r.Name, &r.Template, &r.Revision, &retired, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errScopeRoleMissing
 	}

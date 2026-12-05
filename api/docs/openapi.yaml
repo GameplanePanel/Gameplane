@@ -99,6 +99,8 @@ components:
         id: { type: "string" }
         name: { type: "string" }
         templateIdentity: { type: "string" }
+        templateName: { type: "string", description: "Display name of a matching template installation visible to this scope role editor." }
+        serverOnly: { type: "boolean", description: "True for a role defined on this exact server." }
         grants:
           type: [array, "null"]
           description: "Permissions the role grants on this server, including approved template contributions. Included in member options."
@@ -110,6 +112,8 @@ components:
         username: { type: "string" }
         scope: { type: "string" }
         role: { type: "string" }
+        kind: { type: "string", enum: ["panel","cluster","namespace"], description: "Where the inherited assignment was made." }
+        bindingRole: { type: "string", description: "Panel or workload role that supplies the server permissions." }
     MemberOptions:
       type: "object"
       required: ["uid","roles","grants","decisions","management","inherited"]
@@ -117,6 +121,10 @@ components:
         uid: { type: "string" }
         roles:
           type: "array"
+          items: { "$ref": "#/components/schemas/RoleOption" }
+        unassignableLocalRoles:
+          type: "array"
+          description: "Server-only definitions this reviewer can remove but cannot assign, for example after a template grant is withdrawn."
           items: { "$ref": "#/components/schemas/RoleOption" }
         grants:
           type: "array"
@@ -129,6 +137,11 @@ components:
           properties:
             view: { type: "boolean" }
             invite: { type: "boolean" }
+            listAccounts: { type: "boolean", description: "Can search the panel username directory." }
+            inviteAccounts: { type: "boolean", description: "Can prepare a new pending panel account during invitation preview." }
+            setupLinks: { type: "boolean", description: "Can issue a setup link for private handoff." }
+            emailInvites: { type: "boolean", description: "Can send the setup link to the original email address." }
+            createRole: { type: "boolean" }
             edit: { type: "boolean" }
             remove: { type: "boolean" }
         owner: { "$ref": "#/components/schemas/MemberSource" }
@@ -254,6 +267,10 @@ components:
         status:
           type: "string"
           enum: ["permitted","denied","unavailable"]
+        availabilityHint:
+          type: "string"
+          enum: ["wake-disabled","console","template","path","member","request"]
+          description: "Member options only. Explains a feature requirement or information needed to evaluate an action when it is used."
         missing:
           type: "array"
           items: { type: "string" }
@@ -391,6 +408,12 @@ components:
           type: "string"
           enum: ["invite","edit","remove"]
         subject: { type: "string" }
+        newAccount:
+          type: object
+          additionalProperties: false
+          description: "Invite previews only. Create a pending assigned-servers-only account when the exact username is new. Supply X-Gameplane-Server-UID. Confirm separately with the resolved userId."
+          properties:
+            email: { type: string, format: email, description: "Optional recipient for a one-time password setup link." }
         userId: { type: "integer", format: "int64" }
         reviewId: { type: "string" }
         roleIds:
@@ -402,6 +425,13 @@ components:
         preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
       required: ["operation"]
       description: "Identify the account by username (subject) or userId. A user ID in the path supplies the same identity. Invite and edit require exactly one nonempty roleIds or grants list. Remove accepts neither."
+    MemberEnrollment:
+      type: object
+      required: [userId, status]
+      properties:
+        userId: { type: integer, format: int64 }
+        status: { type: string, enum: [existing, pending, manual, emailed, emailFailed, sending] }
+        setupUrl: { type: string, format: uri, description: "One-time URL returned only for an authorized manual handoff." }
     LibraryRoleChange:
       type: "object"
       required: ["operation"]
@@ -764,10 +794,39 @@ paths:
       summary: "Inspect the access sources for one account"
       responses:
         "200":
-          description: "Account policy and authorized target coverage"
+          description: "Primary panel administrator view of the account profile, access sources and target coverage. roleNames maps assigned role IDs to display names for the visible memberships."
           content:
             "application/json":
-              schema: { type: "object", additionalProperties: true }
+              schema:
+                type: object
+                additionalProperties: true
+                required: [profile, primary, bindings, memberships]
+                properties:
+                  profile:
+                    type: object
+                    required: [id, username, createdAt, suspended, providers, activeSessions]
+                    properties:
+                      id: { type: integer, format: int64 }
+                      username: { type: string }
+                      displayName: { type: string }
+                      email: { type: string }
+                      givenName: { type: string, description: "Explicit name from a linked identity provider." }
+                      familyName: { type: string, description: "Explicit family name from the same linked identity." }
+                      avatarUrl: { type: string, format: uri, description: "Optional HTTPS picture on the verified issuer's origin. Clients can fall back to initials." }
+                      createdAt: { type: string, format: date-time }
+                      lastSignInAt: { type: string, format: date-time, description: "Latest recorded successful browser sign-in. Omitted when no historical timestamp is available." }
+                      suspended: { type: boolean }
+                      activeSessions: { type: integer, minimum: 0, description: "Unexpired browser sessions valid for the account's current credential epoch." }
+                      providers:
+                        type: array
+                        description: "Linked sign-in methods. Empty for accounts awaiting setup."
+                        items:
+                          type: object
+                          required: [kind]
+                          properties:
+                            kind: { type: string, enum: [local, oidc] }
+                            label: { type: string, description: "Administrator-configured provider display label, when available." }
+        "403": { description: "The caller is not a current primary panel administrator." }
   '/access/review':
     get:
       summary: "List retained evidence from the access cutover"
@@ -1002,7 +1061,7 @@ paths:
             schema: { "$ref": "#/components/schemas/TemplatePolicyChange" }
       responses:
         "200":
-          description: "Before and after policy impact with a confirmation digest"
+          description: "Before and after policy impact with a confirmation digest. The usernames map names only accounts present in targets. A target may reflect a change in the source of an existing permission."
           content:
             "application/json":
               schema: { "$ref": "#/components/schemas/PolicyImpact" }
@@ -1460,6 +1519,7 @@ paths:
                   properties:
                     userId: { type: "integer", format: "int64" }
                     username: { type: "string" }
+                    enrollment: { type: string, enum: [manual, email], description: "Pending enrollment on this server, visible to its issuer or a primary administrator." }
                     assignment: { "$ref": "#/components/schemas/DirectAssignment" }
         "404": { description: "Target is unavailable or hidden" }
     post:
@@ -1478,6 +1538,25 @@ paths:
         "403": { description: "The actor cannot convey the proposed rights" }
         "404": { description: "Target is unavailable or hidden" }
         "409": { description: "Policy or identity changed since preview" }
+  '/servers/{name}/access/members/{user}/invitation':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: user, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: X-Gameplane-Server-UID, in: header, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+    post:
+      summary: Renew or check a pending member's password setup link
+      description: "Uses the original server, account and delivery address. Reuses a delivered email until expiry. A manual reissue replaces the earlier link."
+      responses:
+        "200":
+          description: Enrollment status
+          content:
+            application/json:
+              schema: { "$ref": "#/components/schemas/MemberEnrollment" }
+        "403": { description: Missing invitation authority or setup is unavailable }
+        "404": { description: No pending enrollment for this member on this server }
+        "409": { description: Server identity changed }
   '/servers/{name}/access/members/{user}':
     parameters:
       -
@@ -1520,6 +1599,53 @@ paths:
         "403": { description: "The actor cannot convey the proposed rights" }
         "404": { description: "Target is unavailable or hidden" }
         "409": { description: "Policy or identity changed since preview" }
+  '/servers/{name}/access/roles':
+    parameters:
+      - { name: "name", in: "path", required: true, schema: { type: "string" } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+      - { name: "X-Gameplane-Server-UID", in: "header", required: true, schema: { type: "string" } }
+    post:
+      summary: "Create a named role for this server"
+      description: "Requires the member invitation duty and authority to delegate every included grant. The new role is available to assign to a member."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["name", "grants"]
+              properties:
+                name: { type: "string", minLength: 1, maxLength: 128 }
+                grants:
+                  type: "array"
+                  minItems: 1
+                  maxItems: 256
+                  items: { "$ref": "#/components/schemas/ServerGrant" }
+      responses:
+        "201":
+          description: "Created server role"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/RoleOption" }
+        "400": { description: "Invalid role name or grants" }
+        "403": { description: "Missing membership duty or delegation authority" }
+        "404": { description: "Server hidden or unavailable" }
+        "409": { description: "Duplicate local role name or changed server identity" }
+  '/servers/{name}/access/roles/{role}':
+    parameters:
+      - { name: "name", in: "path", required: true, schema: { type: "string" } }
+      - { name: "role", in: "path", required: true, schema: { type: "string" } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+      - { name: "X-Gameplane-Server-UID", in: "header", required: true, schema: { type: "string" } }
+    delete:
+      summary: "Delete an unassigned local server role"
+      responses:
+        "204": { description: "Deleted the unused role" }
+        "403": { description: "Missing membership removal duty or delegation authority" }
+        "404": { description: "Local role or server hidden or unavailable" }
+        "409": { description: "Role is in use or the server identity changed" }
   '/servers/{name}/access/members/options':
     parameters:
       -
@@ -1549,6 +1675,7 @@ paths:
     post:
       summary: "Preview an invite, edit or removal"
       parameters:
+        - { name: X-Gameplane-Server-UID, in: header, description: "Required when preparing a new panel account.", schema: { type: string } }
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/Namespace" }
       requestBody:
@@ -1558,10 +1685,15 @@ paths:
             schema: { "$ref": "#/components/schemas/MemberChange" }
       responses:
         "200":
-          description: "Live UID, effective change and confirmation digest"
+          description: "Live UID, effective change, confirmation digest, and optional account preparation result. The new account persists immediately. Server membership requires confirmation."
           content:
             "application/json":
-              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+              schema:
+                allOf:
+                  - { "$ref": "#/components/schemas/PolicyImpact" }
+                  - type: object
+                    properties:
+                      account: { "$ref": "#/components/schemas/MemberEnrollment" }
         "403": { description: "The actor cannot convey the proposed rights" }
         "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/access/preview':
@@ -2025,6 +2157,26 @@ paths:
       responses:
         '200':
           description: OK
+  '/auth/accept-invitation':
+    post:
+      summary: Set an invited account's first local password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 43, maxLength: 43, writeOnly: true }
+                password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+      responses:
+        "204": { description: Password set and token consumed. Sign in normally. }
+        "400": { description: Invalid password or request }
+        "403": { description: Local login disabled or invitation unavailable }
+        "429": { description: Too many attempts }
   '/auth/providers':
     get:
       responses:
@@ -3114,6 +3266,11 @@ paths:
           description: OK
   '/users':
     get:
+      parameters:
+        - name: usernamePrefix
+          in: query
+          description: "Directory readers can request at most ten accounts whose usernames start with this literal text. Results contain only id and username."
+          schema: { type: string, minLength: 1, maxLength: 254 }
       responses:
         '200':
           description: OK

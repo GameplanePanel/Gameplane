@@ -99,17 +99,31 @@ func (s *SessionStore) Create(ctx context.Context, userID int64) (session, csrf 
 	return
 }
 
-// createAtEpoch is Create for a password login: the session carries the
-// session_epoch read together with the verified password hash, so a reset
-// that lands while the login is running invalidates it.
+// createAtEpoch issues a local or SSO browser session bound to the epoch seen
+// at authentication. The recorded sign-in survives expiry and logout.
 func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64) (session, csrf string, err error) {
+	tx, err := s.db.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("begin browser sign-in: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	signedIn := db.NowTimestamp()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET last_sign_in_at = ? WHERE id = ? AND session_epoch = ? AND suspended = 0
+		 AND (last_sign_in_at IS NULL OR last_sign_in_at < ?)`,
+		signedIn, userID, epoch, signedIn); err != nil {
+		return "", "", fmt.Errorf("record browser sign-in: %w", err)
+	}
 	session = randomToken()
 	csrf = randomToken()
-	_, err = s.db.DB.ExecContext(ctx,
+	_, err = tx.ExecContext(ctx,
 		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch) VALUES (?, ?, ?, ?, ?)`,
 		sessionDigest(session), userID, csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), epoch,
 	)
-	return
+	if err != nil {
+		return "", "", fmt.Errorf("create browser session: %w", err)
+	}
+	return session, csrf, tx.Commit()
 }
 
 // StartGC launches a background goroutine that deletes expired session

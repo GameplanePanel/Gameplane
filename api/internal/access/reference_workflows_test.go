@@ -12,6 +12,69 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+func TestMemberOptionsIdentifyVisibleSources(t *testing.T) {
+	f := newPolicy(t)
+	tgt := target("arena")
+	tgt.Cluster = "chicago"
+	f.binding(tgt, "scorekeepers", "*", "")
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('scorekeepers','servers:inventory')")
+	f.exec("INSERT INTO server_access_roles(id,name,grants) SELECT 'match-viewer','Match viewer',grants FROM server_access_roles WHERE id='viewer'")
+	f.binding(tgt, "namespace-staff", tgt.Namespace, tgt.NamespaceUID, "match-viewer")
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('namespace-staff','servers:read')")
+	f.binding(tgt, "stale", tgt.Namespace, "replaced-namespace", "viewer")
+	f.exec("INSERT INTO users(id,username,role) VALUES (49,'Admin','admin')")
+	f.exec("INSERT INTO user_role_bindings(user_id,role_name,binding_kind) VALUES (49,'admin','primary')")
+
+	check := func(actor Snapshot, want []MemberSource) {
+		t.Helper()
+		var opts MemberOptions
+		if err := opts.readMemberSources(t.Context(), f.replica.DB, actor); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(opts.Inherited, want) {
+			t.Fatalf("inherited = %+v, want %+v", opts.Inherited, want)
+		}
+	}
+	self := []MemberSource{
+		{Username: "Alex", Role: "scorekeepers", BindingRole: "scorekeepers", Kind: "cluster", Scope: "chicago/*"},
+		{Username: "Alex", Role: "Match viewer", BindingRole: "namespace-staff", Kind: "namespace", Scope: "chicago/games"},
+	}
+	check(f.snap(tgt), self)
+	check(Snapshot{UserID: 49, Target: tgt, PrimaryAdmin: true}, append([]MemberSource{
+		{Username: "Admin", Role: "admin", BindingRole: "admin", Kind: "panel", Scope: "local/*"},
+	}, self...))
+}
+
+func TestMemberOptionAvailabilityRequiresFeatureOrRequest(t *testing.T) {
+	f := newPolicy(t)
+	tgt := target("arena")
+	actor := Snapshot{Target: tgt, UserID: alex, enabled: true, PrimaryAdmin: true}
+	server := Server{Target: tgt, Object: &unstructured.Unstructured{Object: map[string]any{}}}
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	options, err := Options(ctx, f.replica.DB, server, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ action, status, hint string }{
+		{"power.restart", Permitted, ""},
+		{"power.wake", Unavailable, "wake-disabled"},
+		{"members.invite", Unavailable, "member"},
+	} {
+		index := slices.IndexFunc(options.Decisions, func(d Decision) bool { return d.Request.Action == tc.action })
+		if index < 0 {
+			t.Fatalf("%s missing from options", tc.action)
+		}
+		d := options.Decisions[index]
+		if d.Status != tc.status || d.AvailabilityHint != tc.hint {
+			t.Errorf("%s has status %q and hint %q", tc.action, d.Status, d.AvailabilityHint)
+		}
+		actual := actor.Decide(d.Request, server.Gates(ctx))
+		if actual.Status != d.Status || actual.AvailabilityHint != "" {
+			t.Errorf("runtime decision for %s = %+v", tc.action, actual)
+		}
+	}
+}
+
 func TestReferenceAllowlistAndBanOnMinecraft(t *testing.T) {
 	f := newPolicy(t)
 	tgt := target("minecraft")

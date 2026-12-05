@@ -20,6 +20,8 @@ func MountMemberOptions(r chi.Router, store *db.Store) {
 			http.NotFound(w, r)
 			return
 		}
+		cfg := memberEnrollmentConfig()
+		localSetup := cfg.loginURL != "" && auth.NewRegistry(store, nil, nil, "", nil).LocalEnabled(ctx)
 		tx, err := store.BeginUserManagement(ctx)
 		if err != nil {
 			httperr.Write(w, r, err)
@@ -40,6 +42,17 @@ func MountMemberOptions(r chi.Router, store *db.Store) {
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
+		}
+		if out.Management["invite"] {
+			primary, ok := primaryActor(w, r, tx)
+			if !ok {
+				return
+			}
+			out.Management["listAccounts"] = panelCan(primary, "users:list", "users:read")
+			canInvite := panelCan(primary, "users:invite", "users:manage") && panelCan(primary, "users:lookup", "users:read")
+			out.Management["inviteAccounts"] = canInvite
+			out.Management["setupLinks"] = canInvite && localSetup && panelCan(primary, "users:create", "users:manage")
+			out.Management["emailInvites"] = canInvite && localSetup && cfg.smtp != nil
 		}
 		writeJSON(w, out)
 	})

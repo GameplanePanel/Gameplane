@@ -95,7 +95,11 @@ func (h *userHandler) fleetTargetOptions(ctx context.Context, id scope.WorkloadI
 			}
 			for _, v := range list.Items {
 				if grant(string(v.GetUID())) && v.GetDeletionTimestamp() == nil {
-					out[key] = append(out[key], fleetTargetOption{ID: string(v.GetUID()), Name: v.GetName()})
+					name, _, _ := unstructured.NestedString(v.Object, "spec", "displayName")
+					if name == "" {
+						name = v.GetName()
+					}
+					out[key] = append(out[key], fleetTargetOption{ID: string(v.GetUID()), Name: name})
 				}
 			}
 			continue

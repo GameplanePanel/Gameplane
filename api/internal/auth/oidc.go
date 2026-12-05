@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -879,8 +880,9 @@ func createLinkedUser(ctx context.Context, tx *sql.Tx, issuer string, p oidcProf
 		return nil, fmt.Errorf("insert user: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO oidc_links(user_id, issuer, subject, email) VALUES (?, ?, ?, ?)`,
-		uid, issuer, p.Sub, p.Email,
+		`INSERT INTO oidc_links(user_id, issuer, subject, email, given_name, family_name, picture_url, profile_updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		uid, issuer, p.Sub, p.Email, p.GivenName, p.FamilyName, TrustedProfilePicture(issuer, p.Picture), db.NowTimestamp(),
 	); err != nil {
 		return nil, fmt.Errorf("insert oidc link: %w", err)
 	}
@@ -1101,7 +1103,30 @@ type oidcProfile struct {
 	Sub               string `json:"sub"`
 	Email             string `json:"email"`
 	Name              string `json:"name"`
+	GivenName         string `json:"given_name"`
+	FamilyName        string `json:"family_name"`
+	Picture           string `json:"picture"`
 	PreferredUsername string `json:"preferred_username"`
+}
+
+// Optional presentation claims cannot make a previously valid sign-in fail
+// when a provider represents them using a non-string extension.
+func (p *oidcProfile) UnmarshalJSON(data []byte) error {
+	type claims oidcProfile
+	var source struct {
+		claims
+		GivenName  any `json:"given_name"`
+		FamilyName any `json:"family_name"`
+		Picture    any `json:"picture"`
+	}
+	if err := json.Unmarshal(data, &source); err != nil {
+		return err
+	}
+	*p = oidcProfile(source.claims)
+	p.GivenName, _ = source.GivenName.(string)
+	p.FamilyName, _ = source.FamilyName.(string)
+	p.Picture, _ = source.Picture.(string)
+	return nil
 }
 
 // missingProfile reports whether any profile claim is absent.
@@ -1156,6 +1181,15 @@ func (o *OIDC) fillFromUserInfo(ctx context.Context, tok *oauth2.Token, p *oidcP
 	if p.Name == "" {
 		p.Name = extra.Name
 	}
+	if p.GivenName == "" {
+		p.GivenName = extra.GivenName
+	}
+	if p.FamilyName == "" {
+		p.FamilyName = extra.FamilyName
+	}
+	if p.Picture == "" {
+		p.Picture = extra.Picture
+	}
 	if p.PreferredUsername == "" {
 		p.PreferredUsername = extra.PreferredUsername
 	}
@@ -1173,7 +1207,9 @@ func refreshProfile(ctx context.Context, tx *sql.Tx, u *User, issuer string, p o
 		newName = p.Name
 	}
 	renaming := u.Username == p.Sub && p.baseUsername() != p.Sub
-	if newEmail == u.Email && newName == u.DisplayName && !renaming {
+	updateUser := newEmail != u.Email || newName != u.DisplayName || renaming
+	updateLink := newEmail != u.Email || p.GivenName != "" || p.FamilyName != "" || p.Picture != ""
+	if !updateUser && !updateLink {
 		return nil
 	}
 	// A profile failure must not abort role synchronization on PostgreSQL or
@@ -1193,16 +1229,20 @@ func refreshProfile(ctx context.Context, tx *sql.Tx, u *User, issuer string, p o
 			return fmt.Errorf("pick username: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET username = ?, email = ?, display_name = ?, updated_at = ? WHERE id = ?`,
-		newUsername, newEmail, newName, db.NowTimestamp(), u.ID,
-	); err != nil {
-		return fmt.Errorf("update user: %w", err)
-	}
-	if newEmail != u.Email {
+	if updateUser {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE oidc_links SET email = ? WHERE issuer = ? AND subject = ?`,
-			newEmail, issuer, p.Sub,
+			`UPDATE users SET username = ?, email = ?, display_name = ?, updated_at = ? WHERE id = ?`,
+			newUsername, newEmail, newName, db.NowTimestamp(), u.ID,
+		); err != nil {
+			return fmt.Errorf("update user: %w", err)
+		}
+	}
+	if updateLink {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE oidc_links SET email = ?, given_name = COALESCE(NULLIF(?, ''), given_name),
+			 family_name = COALESCE(NULLIF(?, ''), family_name), picture_url = CASE WHEN ? = '' THEN picture_url ELSE ? END,
+			 profile_updated_at = ? WHERE issuer = ? AND subject = ?`,
+			newEmail, p.GivenName, p.FamilyName, p.Picture, TrustedProfilePicture(issuer, p.Picture), db.NowTimestamp(), issuer, p.Sub,
 		); err != nil {
 			return fmt.Errorf("update oidc link: %w", err)
 		}

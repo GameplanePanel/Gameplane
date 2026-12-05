@@ -17,8 +17,46 @@ import (
 	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestScopeRoleOptionsLabelOnlyVisibleTemplateInstallations(t *testing.T) {
+	store, reg := newTestStore(t), bindingTestRegistry()
+	router, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	remote, _ := reg.Get("remote")
+	template := fleetObject("GameTemplate", "", "lakefront", "game-uid")
+	template.Object["spec"] = map[string]any{"displayName": "Lakefront Survival"}
+	if _, err := remote.Dynamic.Resource(kube.GVRs["templates"]).Create(t.Context(), template, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"remote-moderator": "Lakefront Survival", "other-moderator": "", "unseen-moderator": ""}
+	for role, identity := range map[string]string{
+		"remote-moderator": "installation:remote-generation/game-uid",
+		"other-moderator":  "installation:another-registration/game-uid",
+		"unseen-moderator": "installation:remote-generation/another-uid",
+	} {
+		if _, err := store.DB.ExecContext(t.Context(), "INSERT INTO server_access_roles(id,name,template_identity,grants) SELECT ?,?,?,grants FROM server_access_roles WHERE id='viewer'", role, role, identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := rawBindingRequest(t, router, http.MethodGet, "/scope-roles/options?cluster=remote&namespace=*", nil)
+	var opts scopeOptions
+	if err := json.Unmarshal(read.Body.Bytes(), &opts); read.Code != http.StatusOK || err != nil {
+		t.Fatalf("read options: %d %s", read.Code, read.Body)
+	}
+	for _, role := range opts.ServerRoles {
+		if name, ok := want[role.ID]; ok {
+			if role.TemplateName != name {
+				t.Fatalf("%s source name = %q, want %q", role.ID, role.TemplateName, name)
+			}
+			delete(want, role.ID)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatal("missing role options", want)
+	}
+}
 
 func TestRemoteRoleOptionsIsolateForbiddenDestinationDiscovery(t *testing.T) {
 	store, reg := newTestStore(t), bindingTestRegistry()

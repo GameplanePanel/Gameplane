@@ -174,6 +174,7 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	}
 	var preview struct {
 		Targets             []policyTarget
+		Usernames           map[int64]string
 		Installations       []templateInstallation
 		MatchingServers     []templateMatch
 		AffectedServerCount int
@@ -189,7 +190,12 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		t.Fatalf("expected distinct verified aliases and targets: %+v", preview)
 	}
 	seen := map[string]map[string]bool{}
+	if preview.Usernames[member] != "member" {
+		t.Fatal("missing account name in template impact preview")
+	}
+	affectedUsers := map[int64]bool{}
 	for _, target := range preview.Targets {
+		affectedUsers[target.UserID] = true
 		if target.UserID != member {
 			continue
 		}
@@ -211,6 +217,9 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		if len(seen[cl]) != 2 {
 			t.Fatalf("%s action/field transitions missing: %+v", cl, seen)
 		}
+	}
+	if len(preview.Usernames) != len(affectedUsers) {
+		t.Fatal("preview included names outside its affected accounts")
 	}
 	change["preview"] = preview.Preview
 	call(authorToken, authorCSRF, "GET", path, nil, 403, nil)

@@ -152,7 +152,8 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 			if target.SubjectUser > 0 {
 				err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE id=?", target.SubjectUser).Scan(&n)
 			} else {
-				err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM server_access_roles WHERE id=?", target.SubjectRole).Scan(&n)
+				err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM server_access_roles WHERE id=? AND "+db.ServerRoleOnTarget,
+					target.SubjectRole, target.RegistrationUID, target.NamespaceUID, target.ServerUID).Scan(&n)
 			}
 			if err != nil {
 				httperr.Write(w, r, err)

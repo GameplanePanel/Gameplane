@@ -423,6 +423,7 @@ func main() {
 		// single-core CPU per attempt, so an unlimited path invites a
 		// trivial DoS.
 		r.With(auth.LoginLimiter.Middleware).Post("/login", localAuth.HandleLogin(sessions, authRegistry))
+		r.With(auth.LoginLimiter.Middleware).Post("/accept-invitation", handlers.AcceptMemberInvitation(store, authRegistry))
 		r.Post("/logout", sessions.HandleLogout())
 		// Dashboard-managed providers, resolved live per request. The
 		// callback triggers an IdP token exchange + DB write per hit; cap

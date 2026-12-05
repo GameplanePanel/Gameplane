@@ -11,20 +11,22 @@ import (
 
 // MemberOptions contains the assignable choices for one reviewer on one UID.
 type MemberOptions struct {
-	UID        string          `json:"uid"`
-	Roles      []RoleOption    `json:"roles"`
-	Grants     []sa.Grant      `json:"grants"`
-	Decisions  []Decision      `json:"decisions"`
-	Management map[string]bool `json:"management"`
-	Owner      *MemberSource   `json:"owner,omitempty"`
-	Inherited  []MemberSource  `json:"inherited"`
+	UID                    string          `json:"uid"`
+	Roles                  []RoleOption    `json:"roles"`
+	UnassignableLocalRoles []RoleOption    `json:"unassignableLocalRoles,omitempty"`
+	Grants                 []sa.Grant      `json:"grants"`
+	Decisions              []Decision      `json:"decisions"`
+	Management             map[string]bool `json:"management"`
+	Owner                  *MemberSource   `json:"owner,omitempty"`
+	Inherited              []MemberSource  `json:"inherited"`
 }
 
 // RoleOption is an active current-template role within the reviewer's ceiling.
 type RoleOption struct {
-	ID     string     `json:"id"`
-	Name   string     `json:"name"`
-	Grants []sa.Grant `json:"grants"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Grants     []sa.Grant `json:"grants"`
+	ServerOnly bool       `json:"serverOnly,omitempty"`
 }
 
 // Options expands only the reviewed choices the caller could actually assign.
@@ -47,18 +49,21 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 		}
 		out.Management[verb] = actor.Decide(Request{Action: id, Operation: Projection(id)}, g).Status == Permitted
 	}
-	rows, err := q.QueryContext(ctx, "SELECT id,name,template_identity FROM server_access_roles WHERE retired=0 AND (template_identity='' OR template_identity=?) ORDER BY name,id", t.Template)
+	out.Management["createRole"] = out.Management["invite"]
+	rows, err := q.QueryContext(ctx, "SELECT id,name,template_identity,target_server_uid FROM server_access_roles WHERE retired=0 AND (template_identity='' OR template_identity=?) AND "+db.ServerRoleOnTarget+" ORDER BY name,id",
+		t.Template, t.RegistrationUID, t.NamespaceUID, t.UID)
 	if err != nil {
 		return out, err
 	}
 	var roles []RoleOption
 	for rows.Next() {
 		var candidate RoleOption
-		var template string
-		if err = rows.Scan(&candidate.ID, &candidate.Name, &template); err != nil {
+		var template, roleServerUID string
+		if err = rows.Scan(&candidate.ID, &candidate.Name, &template, &roleServerUID); err != nil {
 			break
 		}
 		if template == "" || t.TemplateRoles[candidate.ID] {
+			candidate.ServerOnly = roleServerUID != ""
 			roles = append(roles, candidate)
 		}
 	}
@@ -74,9 +79,11 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 		if err != nil {
 			return out, err
 		}
+		role.Grants = rights
 		if actor.CanTransfer(rights) {
-			role.Grants = rights
 			out.Roles = append(out.Roles, role)
+		} else if role.ServerOnly && out.Management["remove"] && actor.CanRemove(rights) {
+			out.UnassignableLocalRoles = append(out.UnassignableLocalRoles, role)
 		}
 	}
 	seen := map[struct {
@@ -109,6 +116,7 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 			req.Selector.Mode = "exact"
 		}
 		d := actor.Decide(req, server.Gates(ctx))
+		d.AvailabilityHint = memberAvailabilityHint(d.unavailableCheck)
 		d.Blocks = nil
 		d.Grants = nil
 		d.Needed = nil
@@ -155,4 +163,23 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 	}
 	err = out.readMemberSources(ctx, q, actor)
 	return out, err
+}
+
+func memberAvailabilityHint(check string) string {
+	switch check {
+	case "":
+		return ""
+	case "wake-enabled":
+		return "wake-disabled"
+	case "console-transport":
+		return "console"
+	case "module-content-policy", "effective-module-metric", "module-player-projection", "visible-player-projection", "supported-kick", "supported-ban-and-roster-if-live", "supported-unban", "module-allowlist", "reviewed-command-and-effects":
+		return "template"
+	case "confined-path", "create-at-parent", "replace-existing-file", "each-upload-destination", "both-paths-victim-and-descendants", "read-files-list-directories", "read-download-and-list-sources", "read-list-sources-and-create-destination":
+		return "path"
+	case "delegation-ceiling-and-pending-review":
+		return "member"
+	default:
+		return "request"
+	}
 }

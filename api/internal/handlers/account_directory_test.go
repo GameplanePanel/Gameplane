@@ -29,6 +29,14 @@ func TestGranularDirectoryAndVisibleAccountChanges(t *testing.T) {
 			t.Fatalf("directory disclosed other fields: %v", v)
 		}
 	}
+	code, body = doReq(t, http.MethodGet, srv.URL+"/users?usernamePrefix=DIRECTORY-P", nil)
+	if code != 200 || json.Unmarshal(body, &entries) != nil || len(entries) != 1 || entries[0]["username"] != "directory-player" || len(entries[0]) != 2 {
+		t.Fatalf("username suggestions returned %d %s", code, body)
+	}
+	code, body = doReq(t, http.MethodGet, srv.URL+"/users?usernamePrefix=directory_", nil)
+	if code != 200 || json.Unmarshal(body, &entries) != nil || len(entries) != 0 {
+		t.Fatalf("underscore matched as a wildcard: %d %s", code, body)
+	}
 	if code, _ = doReq(t, http.MethodGet, path(target)+"/profile", nil); code != 403 {
 		t.Fatalf("list-only profile = %d", code)
 	}

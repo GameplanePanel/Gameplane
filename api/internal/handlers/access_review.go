@@ -235,8 +235,8 @@ func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request)
 	if _, ok := protectedAccessWriter(w, r, tx); !ok {
 		return
 	}
-	var role, source string
-	if err := tx.QueryRowContext(ctx, "SELECT role,role_source FROM users WHERE id=?", id).Scan(&role, &source); err != nil {
+	profile, primary, err := readPersonProfile(ctx, tx, id)
+	if err != nil {
 		writeAccessError(w, r, err)
 		return
 	}
@@ -304,5 +304,27 @@ func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	writeJSON(w, map[string]any{"primary": map[string]string{"role": role, "source": source}, "bindings": bindings, "memberships": members, "review": review})
+	roleNames := map[string]string{}
+	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT r.id,r.name FROM server_access_member_roles a
+		JOIN server_access_roles r ON r.id=a.role_id AND (r.target_server_uid='' OR
+		  (r.target_registration_uid=a.registration_uid AND r.target_namespace_uid=a.namespace_uid AND r.target_server_uid=a.server_uid))
+		WHERE a.user_id=?`, id)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var roleID, roleName string
+		if err := rows.Scan(&roleID, &roleName); err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		roleNames[roleID] = roleName
+	}
+	if err := rows.Err(); err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"profile": profile, "primary": primary, "bindings": bindings, "memberships": members, "roleNames": roleNames, "review": review})
 }

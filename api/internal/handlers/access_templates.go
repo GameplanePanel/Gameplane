@@ -142,19 +142,24 @@ func policyInventory(ctx context.Context, rt *access.Runtime, identity string) (
 	return out, partial
 }
 
-func policySubjects(ctx context.Context, q db.Reader) ([]int64, error) {
-	rows, err := q.QueryContext(ctx, "SELECT id FROM users WHERE suspended=0 ORDER BY id")
+type policySubject struct {
+	id       int64
+	username string
+}
+
+func policySubjects(ctx context.Context, q db.Reader) ([]policySubject, error) {
+	rows, err := q.QueryContext(ctx, "SELECT id,username FROM users WHERE suspended=0 ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var users []int64
+	var users []policySubject
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var user policySubject
+		if err := rows.Scan(&user.id, &user.username); err != nil {
 			return nil, err
 		}
-		users = append(users, id)
+		users = append(users, user)
 	}
 	return users, rows.Err()
 }
@@ -243,6 +248,7 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			return
 		}
 		targets := []policyTarget{}
+		usernames := map[int64]string{}
 		observed := make([]access.Target, 0, len(servers))
 		matching := make([]templateMatch, 0, len(servers))
 		affected := 0
@@ -250,7 +256,8 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			observed = append(observed, s.Target)
 			matching = append(matching, templateMatch{s.Target.Cluster, s.Target.Namespace, s.Target.Name, s.Target.UID})
 			beforeCount := len(targets)
-			for _, id := range users {
+			for _, person := range users {
+				id := person.id
 				old, err := access.LoadIn(ctx, tx, id, s.Target)
 				if err != nil {
 					httperr.Write(w, r, err)
@@ -264,6 +271,7 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 				change := policyDelta(ctx, s, id, old, next)
 				if len(change.Decisions) > 0 {
 					targets = append(targets, change)
+					usernames[id] = person.username
 				}
 			}
 			if len(targets) != beforeCount {
@@ -277,7 +285,7 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 		}
 		if mode == "preview" {
 			writeJSON(w, map[string]any{"before": before, "after": after, "targets": targets, "partial": partial, "future": true, "preview": token,
-				"installations": installs, "matchingServers": matching, "affectedServerCount": affected})
+				"installations": installs, "matchingServers": matching, "affectedServerCount": affected, "usernames": usernames})
 			return
 		}
 		if token != body.Preview {

@@ -38,6 +38,9 @@ func TestExplicitManualAccess(t *testing.T) {
 	if status != 200 || json.Unmarshal(data, &selected) != nil || len(selected) != 2 || selected["username"] != "candidate2" {
 		t.Fatalf("exact lookup: %d %s", status, data)
 	}
+	if status, _ := doReq(t, "GET", srv.URL+"/users?usernamePrefix=candidate", nil); status != 403 {
+		t.Fatalf("exact lookup allowed username prefix search: %d", status)
+	}
 	var count int
 	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM users WHERE username LIKE 'candidate%'").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("persisted accounts=%d err=%v", count, err)

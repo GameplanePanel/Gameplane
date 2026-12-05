@@ -105,8 +105,8 @@ type userDTO struct {
 
 func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	actor := auth.UserFromContext(req.Context())
-	if !panelCan(actor, "users:read") {
-		if panelCan(actor, "users:list") {
+	if !panelCan(actor, "users:read") || req.URL.Query().Has("usernamePrefix") {
+		if panelCan(actor, "users:list", "users:read") {
 			h.directory(w, req)
 		} else {
 			accountDenied(w, req)

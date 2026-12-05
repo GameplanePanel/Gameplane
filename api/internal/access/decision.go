@@ -111,6 +111,9 @@ type Decision struct {
 	Blocks  []Source   `json:"blocks,omitempty"`
 	Missing []string   `json:"missing,omitempty"`
 	Needed  []Decision `json:"needed,omitempty"`
+	// Only the membership picker exposes a hint for a failed server-only preview.
+	AvailabilityHint string `json:"availabilityHint,omitempty"`
+	unavailableCheck string
 }
 
 // Decide evaluates one request. Unknown actions, missing guards and dependency
@@ -152,6 +155,7 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 		}
 		if !ok {
 			d.Status = Unavailable
+			d.unavailableCheck = a.Check
 			return d
 		}
 	}

@@ -55,7 +55,8 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 	for _, role := range a.RoleIDs {
 		var raw, identity string
 		var retired int
-		err := q.QueryRowContext(ctx, "SELECT grants,template_identity,retired FROM server_access_roles WHERE id=?", role).Scan(&raw, &identity, &retired)
+		err := q.QueryRowContext(ctx, "SELECT grants,template_identity,retired FROM server_access_roles WHERE id=? AND "+db.ServerRoleOnTarget,
+			role, t.RegistrationUID, t.NamespaceUID, t.UID).Scan(&raw, &identity, &retired)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("read transferable role: %w", err)
 		}

@@ -75,9 +75,13 @@ func readRole(row roleScanner) (*LiveServerRole, error) {
 
 const serverRoleColumns = "id,name,grants,retired,template_identity,revision"
 
+// ServerRoleOnTarget includes shared definitions and those owned by exactly
+// this live registration, namespace and GameServer generation, in that order.
+const ServerRoleOnTarget = "(target_server_uid='' OR (target_registration_uid=? AND target_namespace_uid=? AND target_server_uid=?))"
+
 // ServerRoles returns live and retired roles for the primary-admin library.
 func ServerRoles(ctx context.Context, q Reader) ([]LiveServerRole, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+serverRoleColumns+" FROM server_access_roles ORDER BY id")
+	rows, err := q.QueryContext(ctx, "SELECT "+serverRoleColumns+" FROM server_access_roles WHERE target_server_uid='' ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("list server roles: %w", err)
 	}
@@ -161,7 +165,8 @@ func DecodePublishedGrant(ref serveraccess.PermissionReference, raw string) (ser
 	return g, serveraccess.ValidateGrant(g)
 }
 
-func validateRoleGrants(ctx context.Context, q Reader, before, grants []serveraccess.Grant) error {
+// ValidateRoleGrants checks canonical grants and their reviewed template definitions.
+func ValidateRoleGrants(ctx context.Context, q Reader, before, grants []serveraccess.Grant) error {
 	seenActions := map[string]bool{}
 	seenPermissions := map[[2]string]bool{}
 	previous := make(map[serveraccess.PermissionReference]serveraccess.Grant)
@@ -244,7 +249,7 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 	if !roleIDPattern.MatchString(id) {
 		return impact, ErrAccessChange
 	}
-	role, err := readRole(q.QueryRowContext(ctx, "SELECT "+serverRoleColumns+" FROM server_access_roles WHERE id=?", id))
+	role, err := readRole(q.QueryRowContext(ctx, "SELECT "+serverRoleColumns+" FROM server_access_roles WHERE id=? AND target_server_uid=''", id))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return impact, err
 	}
@@ -266,7 +271,7 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 	case "create", "edit":
 		if role == nil {
 			var used int
-			if err := q.QueryRowContext(ctx, "SELECT COUNT(*) FROM deleted_server_role_ids WHERE id=?", id).Scan(&used); err != nil {
+			if err := q.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM deleted_server_role_ids WHERE id=?) + (SELECT COUNT(*) FROM server_access_roles WHERE id=?)", id, id).Scan(&used); err != nil {
 				return impact, fmt.Errorf("check deleted role ID: %w", err)
 			}
 			if used != 0 {
@@ -277,7 +282,7 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 			strings.TrimSpace(change.Name) == "" || len([]rune(change.Name)) > 128 {
 			return impact, ErrAccessChange
 		}
-		if err := validateRoleGrants(ctx, q, next.Grants, change.Grants); err != nil {
+		if err := ValidateRoleGrants(ctx, q, next.Grants, change.Grants); err != nil {
 			return impact, err
 		}
 		next.Name = change.Name

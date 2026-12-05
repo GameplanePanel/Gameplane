@@ -130,7 +130,7 @@ func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, c
 		}
 		if err := s.readRoles(ctx, q, Source{Kind: "inherited-role", ID: grant.Role, Scope: scopeID},
 			`SELECT r.id,r.grants,r.template_identity FROM workload_role_inheritance i
-			JOIN server_access_roles r ON r.id=i.server_role_id WHERE i.role_name=? ORDER BY r.id`, grant.Role); err != nil {
+			JOIN server_access_roles r ON r.id=i.server_role_id WHERE r.target_server_uid='' AND i.role_name=? ORDER BY r.id`, grant.Role); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -178,7 +178,8 @@ func (s *Snapshot) proposedMembership(ctx context.Context, q db.Reader, proposed
 		s.allows = append(s.allows, assignment{source, proposed.Grants})
 	}
 	for _, id := range proposed.RoleIDs {
-		if err := s.readRoles(ctx, q, source, "SELECT id,grants,template_identity FROM server_access_roles WHERE id=?", id); err != nil {
+		if err := s.readRoles(ctx, q, source, "SELECT id,grants,template_identity FROM server_access_roles WHERE id=? AND "+db.ServerRoleOnTarget,
+			id, s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID); err != nil {
 			return err
 		}
 	}
@@ -217,7 +218,9 @@ func (s *Snapshot) readMembership(ctx context.Context, q db.Reader) error {
 	}
 	return s.readRoles(ctx, q, source, `SELECT r.id,r.grants,r.template_identity
 		FROM server_access_member_roles m JOIN server_access_roles r ON r.id=m.role_id
-		WHERE m.user_id=? AND m.registration_uid=? AND m.namespace_uid=? AND m.server_uid=? ORDER BY r.id`, args...)
+		WHERE m.user_id=? AND m.registration_uid=? AND m.namespace_uid=? AND m.server_uid=?
+		AND (r.target_server_uid='' OR (r.target_registration_uid=m.registration_uid AND r.target_namespace_uid=m.namespace_uid AND r.target_server_uid=m.server_uid))
+		ORDER BY r.id`, args...)
 }
 
 func (s *Snapshot) readRoles(ctx context.Context, q db.Reader, source Source, query string, args ...any) error {

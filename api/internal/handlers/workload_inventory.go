@@ -15,9 +15,10 @@ import (
 )
 
 type scopeRoleOption struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Template string `json:"templateIdentity,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Template     string `json:"templateIdentity,omitempty"`
+	TemplateName string `json:"templateName,omitempty"`
 }
 type scopeOptions struct {
 	UnavailableSelections []string                       `json:"unavailableSelections,omitempty"`
@@ -83,6 +84,14 @@ func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request)
 		}
 		maps.Copy(options.Selections, choices)
 	}
+	// Only identify template installations already visible in this registration.
+	templateNames := make(map[string]string)
+	for _, target := range options.Selections["templates:use"] {
+		templateNames["installation:"+id.RegistrationUID+"/"+target.ID] = target.Name
+	}
+	for i := range options.ServerRoles {
+		options.ServerRoles[i].TemplateName = templateNames[options.ServerRoles[i].Template]
+	}
 	writeJSON(w, options)
 }
 
@@ -122,7 +131,7 @@ func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id s
 			out.Groups = append(out.Groups, visible)
 		}
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,name,template_identity FROM server_access_roles WHERE retired=0 ORDER BY name,id")
+	rows, err := tx.QueryContext(ctx, "SELECT id,name,template_identity FROM server_access_roles WHERE retired=0 AND target_server_uid='' ORDER BY name,id")
 	if err != nil {
 		return out, err
 	}

@@ -28,20 +28,23 @@ type membershipHandler struct {
 // MountServerMembers manages one direct assignment on the UID bound by middleware.
 func MountServerMembers(r chi.Router, store *db.Store, auditor *audit.Auditor) {
 	h := membershipHandler{store, auditor}
+	mountLocalServerRoles(r, h)
 	mountInvitations(r, h)
 	const members = "/servers/{name}/access/members"
 	r.Get(members, h.list)
 	r.Post(members+"/preview", h.change(""))
+	r.Post(members+"/{user}/invitation", h.renewInvitation)
 	r.Post(members, h.change("invite"))
 	r.Put(members+"/{user}", h.change("edit"))
 	r.Delete(members+"/{user}", h.change("remove"))
 }
 
 type memberChange struct {
-	Operation string `json:"operation"`
-	Subject   string `json:"subject"`
-	ReviewID  string `json:"reviewId,omitempty"`
-	UserID    int64  `json:"userId,omitempty"`
+	Operation  string            `json:"operation"`
+	Subject    string            `json:"subject"`
+	ReviewID   string            `json:"reviewId,omitempty"`
+	UserID     int64             `json:"userId,omitempty"`
+	NewAccount *newMemberAccount `json:"newAccount,omitempty"`
 	access.DirectAssignment
 	Preview string `json:"preview,omitempty"`
 }
@@ -65,7 +68,14 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username FROM server_access_memberships m JOIN users u ON u.id=m.user_id WHERE registration_uid=? AND namespace_uid=? AND server_uid=? ORDER BY u.username,u.id`, t.RegistrationUID, t.NamespaceUID, t.UID)
+	user := auth.UserFromContext(ctx)
+	canInvitePanelAccounts := user != nil && panelCan(user, "users:lookup", "users:read") && panelCan(user, "users:invite", "users:manage")
+	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,CASE WHEN ? AND (i.issuer_id=? OR ?) AND i.user_id IS NOT NULL AND u.email=i.email AND u.session_epoch=i.session_epoch
+		AND u.role=? AND u.role_source='manual' AND u.suspended=0 AND (u.pw_hash IS NULL OR u.pw_hash='') AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)
+		THEN CASE WHEN i.email='' THEN 'manual' ELSE 'email' END ELSE '' END
+		FROM server_access_memberships m JOIN users u ON u.id=m.user_id LEFT JOIN member_account_invitations i ON i.user_id=m.user_id AND i.registration_uid=m.registration_uid
+		AND i.namespace_uid=m.namespace_uid AND i.server_uid=m.server_uid WHERE m.registration_uid=? AND m.namespace_uid=? AND m.server_uid=? ORDER BY u.username,u.id`,
+		canInvitePanelAccounts, b.Snapshot.UserID, b.Snapshot.PrimaryAdmin, assignedServersOnly, t.RegistrationUID, t.NamespaceUID, t.UID)
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
@@ -74,11 +84,12 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		ID         int64                    `json:"userId"`
 		Username   string                   `json:"username"`
 		Assignment *access.DirectAssignment `json:"assignment,omitempty"`
+		Enrollment string                   `json:"enrollment,omitempty"`
 	}
 	out := []member{}
 	for rows.Next() {
 		var m member
-		if err = rows.Scan(&m.ID, &m.Username); err != nil {
+		if err = rows.Scan(&m.ID, &m.Username, &m.Enrollment); err != nil {
 			break
 		}
 		out = append(out, m)
@@ -104,6 +115,8 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		if b.Snapshot.PrimaryAdmin || b.Snapshot.CanTransfer(rights) {
 			out[i].Assignment = &a
+		} else {
+			out[i].Enrollment = ""
 		}
 	}
 	writeJSON(w, out)
@@ -125,6 +138,21 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		if operation != "" && body.Operation != operation {
 			writeAccessError(w, r, db.ErrAccessChange)
 			return
+		}
+		var enrollmentCfg enrollmentConfig
+		if body.NewAccount != nil {
+			if r.Header.Get("X-Gameplane-Server-UID") != b.Server.Target.UID {
+				writeAccessError(w, r, db.ErrAccessConflict)
+				return
+			}
+			if operation != "" || body.Operation != "invite" || body.Subject == "" || body.UserID != 0 || body.ReviewID != "" {
+				writeAccessError(w, r, db.ErrAccessChange)
+				return
+			}
+			enrollmentCfg = memberEnrollmentConfig()
+			if enrollmentCfg.loginURL != "" && !auth.NewRegistry(h.store, nil, nil, "", nil).LocalEnabled(ctx) {
+				enrollmentCfg = enrollmentConfig{}
+			}
 		}
 		switch body.Operation {
 		case "invite", "edit":
@@ -160,19 +188,11 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		var subject int64
-		if body.UserID > 0 && body.Subject == "" {
-			err = tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id=?", body.UserID).Scan(&subject)
-		} else if body.UserID == 0 && body.Subject != "" {
-			err = tx.QueryRowContext(ctx, "SELECT id FROM users WHERE username=?", body.Subject).Scan(&subject)
-		} else {
-			writeAccessError(w, r, db.ErrAccessChange)
+		enrollment, ok := h.inviteSubject(w, r, tx, u.ID, t, body, enrollmentCfg)
+		if !ok {
 			return
 		}
-		if err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
+		subject := enrollment.UserID
 		impact, ok := checkMemberChange(w, r, tx, u.ID, subject, t, actor, gates, body)
 		if !ok {
 			return
@@ -193,7 +213,20 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			if !actor.PrimaryAdmin {
 				changes = access.DelegatePreview(actor, changes)
 			}
-			writeJSON(w, map[string]any{"uid": t.UID, "before": before, "after": body.DirectAssignment, "decisions": changes, "preview": token})
+			result := map[string]any{"uid": t.UID, "before": before, "after": body.DirectAssignment, "decisions": changes, "preview": token}
+			if body.NewAccount != nil {
+				if enrollment.changed {
+					if err := commitPolicyChange(r, tx, h.auditor, u, strconv.FormatInt(subject, 10), http.StatusOK, "member:prepare-account", token,
+						map[string]any{"subjectId": subject, "primaryRole": assignedServersOnly, "scope": targetScope(t), "serverUid": t.UID}); err != nil {
+						httperr.Write(w, r, err)
+						return
+					}
+					enrollment.deliver(ctx, h.store, enrollmentCfg, body.Subject)
+				}
+				w.Header().Set("Cache-Control", "no-store")
+				result["account"] = enrollment
+			}
+			writeJSON(w, result)
 			return
 		}
 		if token != body.Preview {
