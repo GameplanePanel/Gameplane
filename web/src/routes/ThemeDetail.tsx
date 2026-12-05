@@ -80,6 +80,9 @@ export function ThemeDetailPage() {
   const item: ThemeCatalogDetail | undefined = detail.data;
   const installed = item ? findInstalled(actions.installed, item) : undefined;
   const invalid = item?.status === "invalid";
+  // Only a valid theme serves its tokens and can be installed: a not verified
+  // one is blocked like an invalid one (the API refuses it with 422).
+  const blocked = item !== undefined && item.status !== "valid";
   const homepage = item ? safeHomepage(item.homepage) : null;
 
   const handlePreview = () => {
@@ -210,7 +213,7 @@ export function ThemeDetailPage() {
         ) : null}
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="outline" isDisabled={invalid || actions.busy} onPress={handlePreview}>
+          <Button variant="outline" isDisabled={blocked || actions.busy} onPress={handlePreview}>
             {intl.formatMessage(themeCardMessages.preview)}
           </Button>
           {installed ? (
@@ -229,7 +232,7 @@ export function ThemeDetailPage() {
             </>
           ) : null}
           {!installed ? (
-            <Button variant="primary" isDisabled={invalid || actions.busy} onPress={() => actions.install.mutate(item.id)}>
+            <Button variant="primary" isDisabled={blocked || actions.busy} onPress={() => actions.install.mutate(item.id)}>
               {intl.formatMessage(themeCardMessages.install)}
             </Button>
           ) : null}

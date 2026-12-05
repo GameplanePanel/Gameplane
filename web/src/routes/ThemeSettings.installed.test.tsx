@@ -56,6 +56,16 @@ describe("ThemeSettingsPage installed themes", () => {
     expect(screen.getByTestId("installed-themes-summary")).toHaveTextContent("2 themes installed · 1 update available");
   });
 
+  it("shows the installed themes card with Browse themes when none is installed", async () => {
+    server.use(http.get("/users/me/themes", () => HttpResponse.json([])));
+    renderWithQuery(<ThemeSettingsPage />);
+
+    const card = await screen.findByTestId("installed-themes-card");
+    expect(within(card).getByTestId("installed-themes-summary")).toHaveTextContent("No themes installed yet");
+    expect(within(card).getByRole("link", { name: /Browse themes/ })).toHaveAttribute("href", "/settings/theme/catalog");
+    expect(within(card).queryByTestId("installed-theme-row")).toBeNull();
+  });
+
   it("shows no installed radios when the installed list fails to load", async () => {
     server.use(http.get("/users/me/themes", () => new HttpResponse("boom", { status: 500 })));
     renderWithQuery(<ThemeSettingsPage />);

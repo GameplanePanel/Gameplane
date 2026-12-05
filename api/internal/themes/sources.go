@@ -397,11 +397,11 @@ func (s *Service) UpdateSource(ctx context.Context, name string, in SourceSettin
 		// A local source takes no credential, so a type change to local drops it.
 		next.CredentialRef = nil
 	}
-	if err := s.store.UpdateThemeSource(ctx, next); err != nil {
-		return db.ThemeSource{}, fmt.Errorf("update theme source %q: %w", name, err)
-	}
 	credChanged := !equalStringPtr(old.CredentialRef, next.CredentialRef)
 	verifyChanged := !equalStringPtr(old.Verify, next.Verify)
+	if err := s.writeSource(ctx, next, verifyChanged); err != nil {
+		return db.ThemeSource{}, fmt.Errorf("update theme source %q: %w", name, err)
+	}
 	// A source that stays disabled is not fetched. Re-enabling one indexes it.
 	reenabled := !old.Enabled && next.Enabled
 	if next.Enabled && (verifyChanged || credChanged || old.Spec != next.Spec || old.Type != next.Type || reenabled) {
@@ -412,6 +412,27 @@ func (s *Service) UpdateSource(ctx context.Context, name string, in SourceSettin
 		return db.ThemeSource{}, fmt.Errorf("update theme source %q: %w", name, err)
 	}
 	return updated, nil
+}
+
+// writeSource stores next under the source's refresh lock. A changed verify
+// policy first marks the source's valid entries unverified, so a re-check that
+// cannot reach the registry leaves none of them valid under the new policy and
+// later refreshes retry them (spec 043 R4). Holding the lock keeps a refresh
+// that started under the old policy from writing a valid status after the
+// change, and marking before the policy write means a failed mark leaves the
+// old policy stored, so a retry still sees the change.
+func (s *Service) writeSource(ctx context.Context, next db.ThemeSource, verifyChanged bool) error {
+	unlock := s.lockSource(next.ID)
+	defer unlock()
+	if verifyChanged {
+		if err := s.store.MarkThemeCatalogUnverified(ctx, next.ID); err != nil {
+			return fmt.Errorf("write theme source: %w", err)
+		}
+	}
+	if err := s.store.UpdateThemeSource(ctx, next); err != nil {
+		return fmt.Errorf("write theme source: %w", err)
+	}
+	return nil
 }
 
 // equalStringPtr reports whether two optional strings hold the same value.

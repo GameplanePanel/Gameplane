@@ -712,7 +712,9 @@ export function ThemeSettingsPage() {
                   {installedError}
                 </div>
               )}
-              {installedThemes.length > 0 && (
+              {/* Shown once the list loads, even empty: its Browse themes
+                  button is the way into the catalog. */}
+              {themeActions.installedReady && (
                 <InstalledThemesCard
                   installed={installedThemes}
                   busy={themeActions.install.isPending || themeActions.update.isPending || themeActions.remove.isPending}
