@@ -794,8 +794,12 @@ describe("delegated workload assignments",()=>{
   function mockScope(){
     const scope={cluster:"remote-1",namespace:"games",registrationUid:"registered",namespaceUid:"games-uid"};
     const role={name:"inventory",description:"",permissions:["servers:inventory"],serverRoles:[]};
+    clustersList.mockResolvedValue({ items: [
+      { name: "local", displayName: "Local", accessScopes: ["*"] },
+      { name: "remote-1", displayName: "Remote 1", accessScopes: ["*", "games"] },
+    ] });
     server.use(http.get("/admin/installation",()=>HttpResponse.json({standalone:true,localCluster:false})),
-      http.get("/clusters",()=>HttpResponse.json({items:[{name:"remote-1",displayName:"Remote 1",accessScopes:["*","games"]}]})),
+      http.get("/access/review",()=>HttpResponse.json({items:[],people:0,servers:0,scopes:0,unknown:0,observations:0})),
       http.get("/scope-roles",()=>HttpResponse.json([role])),
       http.get("/scope-roles/options",()=>HttpResponse.json({permissions:["servers:inventory"],serverRoles:[]})),
       http.get("/scope-bindings",()=>HttpResponse.json([])));
