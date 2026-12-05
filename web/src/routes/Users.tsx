@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Blocks } from "@/components/access/Blocks";
 import {useInstallation} from "@/lib/useInstallation";
-import { TemplateReview } from "@/components/access/TemplateReview";
+import { TemplateReview, gameTemplateRolesLabel, type TemplateBrowseLocation } from "@/components/access/TemplateReview";
 import { ScopeAccess } from "@/components/access/ScopeAccess";
 import { ServerMembers } from "@/components/access/ServerMembers";
 import { AccountInvitation } from "@/components/access/AccountInvitation";
@@ -58,6 +58,7 @@ import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
 import { ASSIGNED_SERVERS_ONLY, isPanelRoleDefinition, panelRoleLabel } from "@/lib/panelRole";
 import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
 import {PersonAccess} from "@/components/access/PersonAccess";
+import { KnownResourceField } from "@/components/access/KnownResourceField";
 import {AccountSupport,type AccountIdentity} from "@/components/access/AccountSupport";
 import {AccessReview,type ReviewItem} from "@/components/access/AccessReview";
 import {accessMessages} from "@/components/access/accessMessages";
@@ -78,6 +79,7 @@ import { englishIntl, useFormat, useOptionalIntl } from "@/lib/i18n/format";
 import type { IntlShape } from "react-intl";
 
 type TabKey = "users" | "roles" | "service" | "idp" | "library";
+export type UsersLocation = TemplateBrowseLocation & {tab?: TabKey | "template-roles" | "blocks"};
 
 const roleColor: Record<string, string> = {
   admin: "bg-warning/15 text-warning",
@@ -135,7 +137,7 @@ function RoleSourceBadge({ user }: { user: ExtendedUser }) {
   );
 }
 
-export function UsersPage() {
+export function UsersPage({location, onNavigate}: {location?: UsersLocation; onNavigate?: (next: UsersLocation) => void} = {}) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { data: me } = useMe();
@@ -148,7 +150,11 @@ export function UsersPage() {
   const canInvite = canLookup && (manages || can(me, "users:invite"));
   const canCreate = canLookup && (manages || can(me, "users:create"));
   const canAssignRole = can(me, "roles:read") && (manages || can(me, "users:assignRole"));
-  const [tab, setTab] = useState<TabKey>("users");
+  const [localLocation,setLocalLocation] = useState<UsersLocation>({});
+  const current = location ?? localLocation;
+  const choose = onNavigate ?? setLocalLocation;
+  const isLibrary = current.tab === "template-roles" || current.tab === "blocks" || current.tab === "library";
+  const tab = isLibrary ? (can(me,"*") ? "library" : "users") : current.tab ?? "users";
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
   const [person, setPerson] = useState<{id:number;name?:string}>();
@@ -262,7 +268,7 @@ export function UsersPage() {
 
       <Tabs
         selectedKey={tab}
-        onSelectionChange={(key) => setTab(key as TabKey)}
+        onSelectionChange={(key) => {if (key !== tab) choose({tab:key as TabKey});}}
         variant="secondary"
       >
         <div className="flex flex-wrap items-center gap-3">
@@ -437,7 +443,7 @@ export function UsersPage() {
             </Table.Root>}
           </Tabs.Panel>
 
-          {can(me, "*") && <Tabs.Panel id="library"><LibraryTools /></Tabs.Panel>}
+          {can(me, "*") && <Tabs.Panel id="library"><LibraryTools current={current} choose={choose}/></Tabs.Panel>}
           <Tabs.Panel id="roles">
             <RolesTab />
           </Tabs.Panel>
@@ -763,17 +769,20 @@ function DeleteUserDialog({
   );
 }
 
-function LibraryTools() {
+function LibraryTools({current, choose}: {current: UsersLocation; choose: (next: UsersLocation) => void}) {
   const intl = useOptionalIntl();
+  const selected = current.tab === "template-roles" ? "templates" : current.tab === "blocks" ? "blocks" : "definitions";
   return (
-    <Tabs defaultSelectedKey="definitions" variant="secondary" className="space-y-4">
-      <Tabs.List aria-label={intl.formatMessage(accessMessages.library)}>
+    <Tabs selectedKey={selected} onSelectionChange={key => {
+      if (key !== selected) choose({tab:key === "templates" ? "template-roles" : key === "blocks" ? "blocks" : "library"});
+    }} variant="secondary" className="space-y-4">
+      <Tabs.List aria-label={intl.formatMessage(accessMessages.library)} className="users-rbac-tabs min-w-0">
         <TabComponent id="definitions">{intl.formatMessage({id:"web.access.role_definitions_tab", defaultMessage:"Server Roles", description:"Library tab for reusable server roles"})}</TabComponent>
-        <TabComponent id="templates">{intl.formatMessage({id:"web.access.template_access_tab", defaultMessage:"Template Access", description:"Library tab for reviewing access requested by game templates"})}</TabComponent>
+        <TabComponent id="templates">{intl.formatMessage(gameTemplateRolesLabel)}</TabComponent>
         <TabComponent id="blocks">{intl.formatMessage({id:"web.access.blocks", defaultMessage:"Blocks", description:"Protected exceptions that deny specific server effects"})}</TabComponent>
       </Tabs.List>
-      <Tabs.Panel id="definitions"><ServerRoleLibrary /></Tabs.Panel>
-      <Tabs.Panel id="templates"><TemplateReview /></Tabs.Panel>
+      <Tabs.Panel id="definitions"><ServerRoleLibrary onBrowseGames={() => choose({tab:"template-roles"})}/></Tabs.Panel>
+      <Tabs.Panel id="templates"><TemplateReview location={current} onNavigate={next => choose({...next,tab:"template-roles"})}/></Tabs.Panel>
       <Tabs.Panel id="blocks"><Blocks /></Tabs.Panel>
     </Tabs>
   );
@@ -931,12 +940,11 @@ function PersonScopes({userId}:{userId:number}) {
   const [cluster,setCluster]=useState("");
   const clusters=useQuery({queryKey:["clusters"],queryFn:()=>Clusters.list()});
   return <section className="space-y-2">
-    <label className="block text-sm">{intl.formatMessage({id:"web.routes.users.grant_cluster",defaultMessage:"Grant cluster",description:"Users: accessible name of the cluster dropdown for adding a grant"})}
-      <select className="block w-full rounded border border-border bg-surface p-2" value={cluster} onChange={e=>setCluster(e.target.value)}>
-        <option value="">{intl.formatMessage({id:"web.routes.users.select_a_workload_cluster",defaultMessage:"Select a workload cluster",description:"Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster"})}</option>
-        {(clusters.data?.items??[]).filter(c=>c.name!=="local" || installation.data?.localCluster===true).map(c=><option key={c.name} value={c.name}>{c.displayName && c.displayName!==c.name ? [c.displayName,c.name].join(" / ") : c.name}</option>)}
-      </select>
-    </label>
+    <KnownResourceField label={intl.formatMessage({id:"web.routes.users.grant_cluster",defaultMessage:"Grant cluster",description:"Users: accessible name of the cluster dropdown for adding a grant"})}
+      value={cluster} onChange={setCluster} placeholder={intl.formatMessage({id:"web.routes.users.select_a_workload_cluster",defaultMessage:"Select a workload cluster",description:"Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster"})}
+      options={(clusters.data?.items ?? []).filter(c => c.name !== "local" || installation.data?.localCluster === true).map(c => ({
+        id:c.name, name:c.displayName && c.displayName !== c.name ? [c.displayName,c.name].join(" / ") : c.name,
+      }))} />
     {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId} accessScopes={clusters.data?.items.find(c=>c.name===cluster)?.accessScopes}/>}
   </section>;
 }

@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Input } from "@heroui/react";
+import { Button, Card, Chip, Input } from "@heroui/react";
+import { Shield, UserRound } from "lucide-react";
+import { Namespaces } from "@/lib/endpoints";
+import { KnownResourceField } from "./KnownResourceField";
+import { AccessRow, SourceBadge } from "./AccessRow";
 import { api, APIError } from "@/lib/api";
 import { can, readableAccessScopes, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { DecisionChanges, type Change } from "./DecisionChanges";
+import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 import { CredentialImpact, type IssuanceEffect } from "./CredentialImpact";
 import { ScopeCoverageTotals, type ScopeCounts } from "./ScopeCoverageTotals";
 import type { Grant } from "@/lib/serverAccess";
@@ -14,6 +19,7 @@ import { GrantList } from "./GrantEditor";
 import { AccessSelect } from "./AccessSelect";
 import { AccessAccountField, canLookupAccounts, isValidAccount, lookupAccount } from "./AccessAccountField";
 import { AccessCheckbox } from "./AccessCheckbox";
+import { matchesRoleSearch, RoleFilters, roleFilterLabels, serverRoleSource } from "./RoleFilters";
 import { DutyPicker, groupsFromKeys } from "./DutyPicker";
 import type { PermissionGroup } from "@/types";
 import { ClusterField } from "@/components/clusters/ClusterSection";
@@ -26,13 +32,19 @@ interface Scope {
   registrationUid: string;
   namespaceUid?: string;
 }
+interface InheritedServerRole {
+  id: string;
+  name?: string;
+  templateIdentity?: string;
+  templateName?: string;
+}
 interface ScopeRole {
   name: string;
   description?: string;
   scope?: Scope;
   selections?: Record<string, string[]>;
   permissions: string[];
-  serverRoles: { id: string; name?: string; templateIdentity?: string; grants?: Grant[] }[];
+  serverRoles: (InheritedServerRole & {grants?: Grant[]})[];
 }
 interface Binding {
   userId: number;
@@ -52,7 +64,7 @@ interface ScopeOptions {
     { id: string; name: string; namespace?: string }[]
   >;
   permissions: string[];
-  serverRoles: { id: string; name: string; templateIdentity?: string }[];
+  serverRoles: InheritedServerRole[];
 }
 interface ScopeCoverage {
   counts?: ScopeCounts;
@@ -93,6 +105,17 @@ interface BindingImpact extends ScopeCoverage {
 }
 type Operation = "create" | "edit" | "delete";
 const scopeRefreshInterval = 10_000;
+const inheritedSources = ["builtin", "custom", "template"] as const;
+const definitionSources = ["cluster", "namespace", "panel"] as const;
+function definitionSource(role: ScopeRole) {
+  return !role.scope ? "panel" : role.scope.namespace === "*" ? "cluster" : "namespace";
+}
+function definitionSourceLabel(intl: ReturnType<typeof useOptionalIntl>, source: typeof definitionSources[number]) {
+  return intl.formatMessage({
+    id:"web.access.definition_source",defaultMessage:"{source, select, panel {Panel roles} cluster {Cluster roles} other {Namespace roles}}",
+    description:"Declaration scope of a role definition in a cluster",
+  }, {source});
+}
 const refused = (error: unknown) => error instanceof APIError && (error.status === 401 || error.status === 403);
 const canRefreshScope = (query: {state: {error: Error | null}}) => !refused(query.state.error);
 const scopePolling = {
@@ -135,12 +158,10 @@ function Coverage({ impact }: { impact: ScopeCoverage }) {
           <strong className="break-words font-mono text-xs">
             {[t.cluster, t.namespace, t.server, t.uid].join(" / ")}
           </strong>
-          <p>
-            {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.before),detail:t.beforeRoleIds?.join(", ") || intl.formatMessage(m.none)})}
-          </p>
-          <p>
-            {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.after),detail:t.afterRoleIds?.join(", ") || intl.formatMessage(m.none)})}
-          </p>
+          <ImpactComparison nested
+            before={t.beforeRoleIds?.join(", ") || intl.formatMessage(m.none)}
+            after={t.afterRoleIds?.join(", ") || intl.formatMessage(m.none)}
+          />
           {t.visibility?.map(view=><div key={view.userId}>
             <strong className="text-xs">{String(view.userId)}</strong>
             <DecisionChanges changes={[view.change]}/>
@@ -177,13 +198,13 @@ function Coverage({ impact }: { impact: ScopeCoverage }) {
   );
 }
 
-function RoleDetails({ role }: { role?: ScopeRole }) {
+function RoleDetails({role, showName = true}: {role?: ScopeRole; showName?: boolean}) {
   const intl = useOptionalIntl();
   if (!role) return <p>{intl.formatMessage(m.none)}</p>;
   return (
     <div className="space-y-1">
-      <p className="font-medium">{panelRoleLabel(intl, role.name)}</p>
-      {role.description && <p>{role.description}</p>}
+      {showName && <p className="font-medium">{panelRoleLabel(intl, role.name)}</p>}
+      {role.description && <p className="text-sm text-muted">{role.description}</p>}
       <details className="text-sm text-muted">
         <summary className="cursor-pointer">{intl.formatMessage({
           id:"web.access.scope_role_summary",defaultMessage:"{duties, plural, one {# permission} other {# permissions}} · {roles, plural, one {# server role} other {# server roles}}",description:"Expand to inspect the duties and server roles included in a workload role",
@@ -195,12 +216,12 @@ function RoleDetails({ role }: { role?: ScopeRole }) {
       </p>
       <p className="text-xs text-muted">
         {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.inheritedRoles),detail:role.serverRoles
-          ?.map((r) => [r.name || r.id, r.templateIdentity].filter(Boolean).join(" / "))
+          ?.map((r) => r.templateName ? intl.formatMessage(m.labelDetail, {label:r.name || r.id, detail:r.templateName}) : r.name || r.id)
           .join(", ") || intl.formatMessage(m.none)})}
       </p>
       {role.serverRoles?.map(r => !!r.grants?.length && (
         <details key={r.id} className="text-xs">
-          <summary>{intl.formatMessage(m.labelDetail, {label: r.id, detail: intl.formatMessage(m.actionsCount, {count: r.grants.length})})}</summary>
+          <summary>{intl.formatMessage(m.labelDetail, {label: r.name || r.id, detail: intl.formatMessage(m.actionsCount, {count: r.grants.length})})}</summary>
           <GrantList grants={r.grants} />
         </details>
       ))}
@@ -224,48 +245,26 @@ export function ScopeAccess({
 }) {
   const intl = useOptionalIntl();
   const principal = useMe(scopeRefreshInterval);
-  const scopes = readableAccessScopes(principal.data, cluster, accessScopes);
+  const declared = readableAccessScopes(principal.data, cluster, accessScopes);
+  // Older registries only projected grants. Include the linked scope after
+  // checking the caller, and discover other managed namespaces when allowed.
+  const legacy = accessScopes === undefined && declared.includes("*");
+  const inventory = useQuery({queryKey:["namespaces",cluster],queryFn:({signal})=>Namespaces.list(cluster,signal),
+    enabled:legacy && can(principal.data,"servers:read","*",cluster),retry:false});
+  const scopes = legacy ? readableAccessScopes(principal.data, cluster, [...new Set([
+    ...declared, ...(initialNamespace ? [initialNamespace] : []), ...(inventory.data?.namespaces ?? []),
+  ])]) : declared;
   const [chosen, setNamespace] = useState(initialNamespace);
   const namespace = chosen ?? scopes[0];
-  const [draft, setDraft] = useState(initialNamespace ?? "*");
-  const legacyInput = accessScopes === undefined && scopes.includes("*");
-  const canOpen = namespace && (scopes.includes(namespace) || legacyInput);
+  const canOpen = namespace && scopes.includes(namespace);
   if (principal.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   if (principal.isError) return <ErrorCard message={intl.formatMessage(m.denied)} onRetry={() => void principal.refetch()} />;
   return (
     <section className="space-y-4">
-      {legacyInput ? <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (draft.trim()) setNamespace(draft.trim());
-        }}
-        className="flex flex-wrap items-end gap-2"
-      >
-        <ClusterField label={intl.formatMessage(m.namespace)}>
-          <Input value={draft} onChange={(e) => setDraft(e.target.value)} />
-        </ClusterField>
-        <Button size="sm" type="submit" variant="outline">
-          {intl.formatMessage({
-            id: "web.access.open_scope",
-            defaultMessage: "Open scope",
-            description:
-              "Load the selected cluster or namespace access details",
-          })}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onPress={() => {
-            setDraft("*");
-            setNamespace("*");
-          }}
-        >
-          {intl.formatMessage(m.clusterWide)}
-        </Button>
-      </form> : scopes.length > 0 && (
+      {scopes.length > 0 && (
         <div className="rounded-xl border border-border bg-surface p-4">
           <div className="max-w-sm">
-            <AccessSelect label={intl.formatMessage({id:"web.access.scope_picker",defaultMessage:"Access scope",description:"Select which part of a cluster to manage"})}
+            <KnownResourceField label={intl.formatMessage({id:"web.access.scope_picker",defaultMessage:"Access scope",description:"Select which part of a cluster to manage"})}
               value={canOpen ? namespace : ""} onChange={setNamespace}
               options={scopes.map(ns => ({id: ns, name: ns === "*" ? intl.formatMessage(m.clusterWide) : ns}))} />
           </div>
@@ -303,6 +302,8 @@ function ScopePanel({
   const allowed = (key: string) => !principal.isError && can(principal.data, key, namespace, cluster);
   const scopeKey = ["access", "scope", cluster, namespace];
   const [edit, setEdit] = useState<{ role?: ScopeRole; operation: Operation }>();
+  const [roleSearch, setRoleSearch] = useState("");
+  const [roleSource, setRoleSource] = useState("all");
   const roles = useQuery({
     queryKey: [...scopeKey, "roles"],
     queryFn: () => api<ScopeRole[]>("/scope-roles" + query, { cluster }),
@@ -325,6 +326,23 @@ function ScopePanel({
     ...scopePolling,
   });
   const availableRoles = roles.isError || !allowed("scopeRoles:read") ? undefined : roles.data?.filter(role => role.name !== ASSIGNED_SERVERS_ONLY);
+  const definitionGroups = definitionSources.map(origin => {
+    const name = definitionSourceLabel(intl, origin);
+    const visible = (availableRoles ?? []).filter(role => {
+      if (definitionSource(role) !== origin) return false;
+      const inherited = role.serverRoles ?? [];
+      if (roleSource !== "all" && origin !== roleSource && !inherited.some(r => serverRoleSource(r) === roleSource)) return false;
+      return matchesRoleSearch(roleSearch, intl.locale, [role.name, panelRoleLabel(intl, role.name), role.description, name,
+        ...(role.permissions ?? []), ...inherited.flatMap(r => [r.name, r.templateName, intl.formatMessage(roleFilterLabels[serverRoleSource(r)])])]);
+    });
+    return {id:origin, name, roles:visible};
+  });
+  const definitionFilters = [...definitionGroups.map(({id,name}) => ({id,name})), ...inheritedSources.map(source => ({
+    id:source, name:intl.formatMessage({
+      id:"web.access.definition_inherits_source",defaultMessage:"{source, select, builtin {Inherits built-in server roles} custom {Inherits custom roles} other {Inherits template roles}}",
+      description:"Filter role definitions by the origin of the server roles they include",
+    }, {source}),
+  }))];
   const availableOptions = options.isError ? undefined : options.data;
   const visibleBindings = bindings.isError || !allowed("bindings:read") ? undefined : bindings.data?.filter((binding) => initialUser === undefined || binding.userId === initialUser);
   const [assignment, setAssignment] = useState<
@@ -465,18 +483,11 @@ function ScopePanel({
             )}
           </div>
           {bindings.isLoading && <p role="status">{intl.formatMessage(m.loading)}</p>}
-          {visibleBindings?.map((b) => (
-            <div
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
-              key={[b.userId, b.roleName, b.namespace].join("/")}
-            >
-              <div>
-                {intl.formatMessage(m.labelDetail, {label:<strong>{b.username}</strong>,detail:panelRoleLabel(intl, b.roleName)})}
-                <p className="text-xs text-muted">
-                  {b.namespace === "*" ? intl.formatMessage(m.clusterWide) : b.namespace}
-                  {!b.active && <span className="ml-2 text-warning">{intl.formatMessage({id:"web.access.assignment_inactive",defaultMessage:"Inactive",description:"Binding belongs to a previous registration or namespace identity"})}</span>}
-                </p>
-              </div>
+          <ul className="divide-y divide-border">{visibleBindings?.map((b) => (
+            <AccessRow key={[b.userId, b.roleName, b.namespace].join("/")}
+              label={b.username} icon={UserRound}
+              badge={<Chip size="sm" variant="soft">{panelRoleLabel(intl,b.roleName)}</Chip>}
+              actions={<>
               {allowed("bindings:revoke") && availableRoles && (
                 <Button
                   size="sm"
@@ -517,8 +528,12 @@ function ScopePanel({
                     })}
                   </Button>
                 )}
-            </div>
-          ))}
+              </>}>
+              <p className="text-xs text-muted">{b.namespace === "*" ? intl.formatMessage(m.clusterWide) : b.namespace}
+                {!b.active && <span className="ms-2 text-warning">{intl.formatMessage({id:"web.access.assignment_inactive",defaultMessage:"Inactive",description:"Binding belongs to a previous registration or namespace identity"})}</span>}
+              </p>
+            </AccessRow>
+          ))}</ul>
           {visibleBindings?.length === 0 && <p className="border-t border-border pt-3 text-sm text-muted">{intl.formatMessage({id:"web.access.no_scope_assignments",defaultMessage:"No role assignments in this scope.",description:"A successfully loaded scope has no matching role assignments"})}</p>}
         </Card>
       )}
@@ -542,15 +557,14 @@ function ScopePanel({
             )}
           </div>
           {roles.isLoading && <p role="status">{intl.formatMessage(m.loading)}</p>}
-          {availableRoles?.map((r) => (
-            <div
-              key={r.name}
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
-            >
-              <RoleDetails role={r} />
-              {r.scope?.cluster === cluster &&
-                r.scope.namespace === namespace && (
-                  <div className="flex gap-2">
+          {!!availableRoles?.length && <RoleFilters search={roleSearch} onSearch={setRoleSearch} source={roleSource}
+            onSource={setRoleSource} sources={definitionFilters} />}
+          {definitionGroups.filter(group => group.roles.length).map(group => <section key={group.id} aria-label={group.name}>
+            <h4 className="pb-1 text-sm font-semibold text-muted">{group.name}</h4>
+            <ul className="divide-y divide-border border-t border-border">{group.roles.map((r) => (
+            <AccessRow key={r.name} label={panelRoleLabel(intl,r.name)} icon={Shield}
+              badge={<SourceBadge kind={group.id} />}
+              actions={r.scope?.cluster === cluster && r.scope.namespace === namespace && <>
                     {allowed("scopeRoles:edit") && (
                       <Button
                         size="sm"
@@ -571,10 +585,11 @@ function ScopePanel({
                         {intl.formatMessage(m.delete)}
                       </Button>
                     )}
-                  </div>
-                )}
-            </div>
-          ))}
+              </>}>
+              <RoleDetails role={r} showName={false}/>
+            </AccessRow>
+          ))}</ul></section>)}
+          {!!availableRoles?.length && !definitionGroups.some(group => group.roles.length) && <p role="status" className="text-sm text-muted">{intl.formatMessage(roleFilterLabels.noMatches)}</p>}
           {availableRoles?.length === 0 && <p className="border-t border-border pt-3 text-sm text-muted">{intl.formatMessage({id:"web.access.no_scope_roles",defaultMessage:"No roles are available to assign in this scope.",description:"A successfully loaded scope has no eligible roles"})}</p>}
         </Card>
       )}
@@ -756,26 +771,18 @@ function ScopeRoleForm({
                 </fieldset>
               ),
           )}
-          <fieldset>
-            <legend>{intl.formatMessage(m.inheritedRoles)}</legend>
-            {options?.serverRoles.map((r) => (
-              <AccessCheckbox key={r.id} selected={serverRoleIds.includes(r.id)}
-                disabled={preview.isPending} onChange={() => setServerRoleIds(flip(serverRoleIds, r.id))}>
-                {r.name}
-                {r.templateIdentity && <span className="ml-2 text-xs text-muted">{r.templateIdentity}</span>}
-              </AccessCheckbox>
-            ))}
-          </fieldset>
+          <InheritedRolePicker roles={options?.serverRoles ?? []} selected={serverRoleIds} disabled={preview.isPending}
+            onToggle={id => setServerRoleIds(current => flip(current,id))} />
         </fieldset>
       )}
       {preview.data && (
-        <>
-          <PanelPair before={preview.data.before} after={preview.data.after} />
+        <ImpactPanel title={intl.formatMessage(m.preview)}>
+          <ImpactComparison before={<RoleDetails role={preview.data.before} />} after={<RoleDetails role={preview.data.after} />} />
           <p>
             {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.assignments),detail:preview.data.assignments})}
           </p>
           <Coverage impact={preview.data} />
-        </>
+        </ImpactPanel>
       )}
       <EditorFooter
         error={save.error ?? preview.error}
@@ -793,6 +800,44 @@ function ScopeRoleForm({
     </Card>
   );
 }
+function InheritedRolePicker({roles, selected, disabled, onToggle}: {
+  roles: InheritedServerRole[]; selected: string[]; disabled: boolean; onToggle: (id:string) => void;
+}) {
+  const intl = useOptionalIntl();
+  const [search, setSearch] = useState("");
+  const [source, setSource] = useState("all");
+  const groups = inheritedSources.map(id => {
+    const name = intl.formatMessage(roleFilterLabels[id]);
+    return {id, name, roles:roles.filter(role =>
+      (source === "all" || source === id) && serverRoleSource(role) === id &&
+      matchesRoleSearch(search, intl.locale, [role.name || role.id, role.templateName, name]))};
+  });
+  return <fieldset className="min-w-0 space-y-3">
+    <legend className="font-semibold">{intl.formatMessage(m.inheritedRoles)}</legend>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm text-muted">{intl.formatMessage({
+        id:"web.access.inherited_picker_hint",defaultMessage:"People assigned this role receive the selected server roles on matching servers.",
+        description:"How a cluster role passes on server permissions",
+      })}</p>
+      <Chip size="sm" variant="soft">{intl.formatMessage({
+        id:"web.access.inherited_picker_selected",defaultMessage:"{count, plural, one {# role selected} other {# roles selected}}",
+        description:"Full number of inherited server roles selected, including filtered-out roles",
+      }, {count:selected.length})}</Chip>
+    </div>
+    {!!roles.length && <RoleFilters search={search} onSearch={setSearch} source={source} onSource={setSource} sources={groups.map(({id,name}) => ({id,name}))} />}
+    {groups.filter(group => group.roles.length).map(group => <section className="rounded-lg border border-border" key={group.id} aria-label={group.name}>
+      <h4 className="border-b border-border px-3 py-2 text-sm font-semibold">{group.name}</h4>
+      <div className="divide-y divide-border px-3">{group.roles.map(role => <div key={role.id} className="py-1">
+        <AccessCheckbox selected={selected.includes(role.id)} onChange={() => onToggle(role.id)} disabled={disabled} description={role.templateName}>
+          {role.name || role.id}
+        </AccessCheckbox>
+      </div>)}</div>
+    </section>)}
+    {roles.length > 0 && !groups.some(group => group.roles.length) && <p role="status" className="text-sm text-muted">{intl.formatMessage(roleFilterLabels.noMatches)}</p>}
+    {!roles.length && <p className="text-sm text-muted">{intl.formatMessage(m.none)}</p>}
+  </fieldset>;
+}
+
 export function BindingForm({
   cluster,
   namespace,
@@ -889,11 +934,11 @@ export function BindingForm({
         </fieldset>
       )}
       {preview.data && (
-        <>
-          <p className="font-medium">{intl.formatMessage(m.labelDetail, {
+        <ImpactPanel title={intl.formatMessage(m.preview)}
+          subtitle={intl.formatMessage(m.labelDetail, {
             label: preview.data.account.username ?? intl.formatMessage(m.accountNumber, {id: preview.data.account.id}),
             detail: panelRoleLabel(intl, selected),
-          })}</p>
+          })}>
           <p className="font-mono text-xs">
             {[
               preview.data.scope.registrationUid,
@@ -902,9 +947,9 @@ export function BindingForm({
               .filter(Boolean)
               .join(" / ")}
           </p>
-          <PanelPair before={preview.data.remove} after={preview.data.add} />
+          <ImpactComparison before={<RoleDetails role={preview.data.remove} />} after={<RoleDetails role={preview.data.add} />} />
           <Coverage impact={preview.data} />
-        </>
+        </ImpactPanel>
       )}
       <EditorFooter
         ready={!!preview.data && !save.error}
@@ -920,27 +965,6 @@ export function BindingForm({
         onCancel={onCancel}
       />
     </Card>
-  );
-}
-function PanelPair({
-  before,
-  after,
-}: {
-  before?: ScopeRole;
-  after?: ScopeRole;
-}) {
-  const intl = useOptionalIntl();
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div>
-        <h4>{intl.formatMessage(m.before)}</h4>
-        <RoleDetails role={before} />
-      </div>
-      <div>
-        <h4>{intl.formatMessage(m.after)}</h4>
-        <RoleDetails role={after} />
-      </div>
-    </div>
   );
 }
 export function EditorFooter({

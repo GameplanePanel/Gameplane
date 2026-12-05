@@ -17,6 +17,9 @@ it.each([true, false])("creates an account Block for the reviewed path and targe
   const resolved = vi.fn();
   let rows: unknown[] = [];
   server.use(
+    http.get("/clusters", () => HttpResponse.json({items:[{name:"west",displayName:"West"}]})),
+    http.get("/namespaces", () => HttpResponse.json({namespaces:["games"]})),
+    http.get("/servers", () => HttpResponse.json({items:[{metadata:{name:"survival"}}]})),
     http.get("/users/me", () => HttpResponse.json({id: 22, permissions: {"*": lookup ? ["users:lookup"] : []}})),
     http.get("/users/lookup", ({request}) => {
       resolved(new URL(request.url).searchParams.get("username"));
@@ -41,9 +44,10 @@ it.each([true, false])("creates an account Block for the reviewed path and targe
   await waitFor(() => expect(create).toBeEnabled());
   await user.click(create);
   expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
-  await user.type(screen.getByLabelText("Cluster"), scope.cluster);
-  await user.type(screen.getByLabelText("Namespace"), scope.namespace);
-  await user.type(screen.getByLabelText(/Server \(leave blank/), scope.name);
+  for (const [label, option] of [["Cluster","West"],["Namespace","games"],["Server","survival"]]) {
+    await user.click(screen.getByRole("button",{name:new RegExp(label)}));
+    await user.click(await screen.findByRole("option",{name:option}));
+  }
   await user.click(screen.getByRole("button", {name: /Role name/}));
   await user.click(await screen.findByRole("option", {name: "Viewer"}));
   await user.type(screen.getByLabelText(lookup ? "Exact username" : "Account ID"), lookup ? "alex" : "39");

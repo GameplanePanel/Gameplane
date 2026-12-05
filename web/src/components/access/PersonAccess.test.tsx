@@ -6,6 +6,47 @@ import { expect, it, vi } from "vitest";
 import { renderWithQuery } from "@/test/render";
 import { server } from "@/test/server";
 import { PersonAccess } from "./PersonAccess";
+import type { PersonProfileData } from "./PersonProfile";
+
+const profile: PersonProfileData = {
+  id: 39, username: "casey", displayName: "Casey Park", givenName: "Casey", familyName: "Park",
+  email: "casey@example.test", suspended: false, providers: [{kind: "oidc", label: "Homelab"}, {kind: "local"}],
+  createdAt: "2025-01-01T14:00:00Z", lastSignInAt: "2025-02-06T09:00:00Z", activeSessions: 2,
+};
+
+it("shows the person's identity, linked providers and recorded activity above their access", async () => {
+  server.use(http.get("/access/people/39", () => HttpResponse.json({
+    profile, primary: {role: "viewer", source: "manual"}, bindings: [], memberships: [],
+  })));
+  renderWithQuery(<PersonAccess id={39} onClose={() => {}} />);
+  const card = within(await screen.findByRole("region", {name: "Account profile"}));
+  expect(card.getByRole("heading", {name: "Casey Park"})).toBeVisible();
+  for (const value of ["@casey", "CP", "Casey", "Park", "casey@example.test", "Active"]) {
+    expect(card.getByText(value)).toBeVisible();
+  }
+  expect(card.getByText(/Homelab \(OIDC\).*Local password/)).toBeVisible();
+  const stats = within(screen.getByRole("region", {name: "Account activity"}));
+  expect(stats.getByText("2")).toBeVisible();
+  for (const timestamp of [profile.createdAt, profile.lastSignInAt]) {
+    expect(document.querySelector(`time[datetime="${timestamp}"]`)).toBeVisible();
+  }
+});
+
+it("shows an unconfigured account without guessing names or past sign-in activity", async () => {
+  server.use(http.get("/access/people/39", () => HttpResponse.json({
+    profile: {id: 39, username: "invitee", displayName: "Game Host", suspended: false, providers: [],
+      createdAt: profile.createdAt, activeSessions: 0}, primary: {role: "viewer", source: "manual"}, bindings: [], memberships: [],
+  })));
+  renderWithQuery(<PersonAccess id={39} onClose={() => {}} />);
+  const card = within(await screen.findByRole("region", {name: "Account profile"}));
+  expect(card.getByText("GH")).toBeVisible();
+  expect(card.getByText("Pending")).toBeVisible();
+  expect(card.getByText("Awaiting setup")).toBeVisible();
+  expect(card.getByText("Not provided")).toBeVisible();
+  expect(card.queryByText("First name")).toBeNull();
+  expect(card.queryByText("Last name")).toBeNull();
+  expect(screen.getByText("No recorded sign-in")).toBeVisible();
+});
 
 it("keeps an unchanged person review, discards a replaced binding and hides cached details after access is revoked", async () => {
   const scope = {
@@ -21,6 +62,7 @@ it("keeps an unchanged person review, discards a replaced binding and hides cach
       denied
         ? new HttpResponse(null, { status: 403 })
         : HttpResponse.json({
+            profile,
             primary: { role: "viewer", source: "manual" },
             bindings: [{ ...scope, namespaceUid, kind: "workload", roleName: "match-lead" }],
             memberships: [],
@@ -52,20 +94,23 @@ it("keeps an unchanged person review, discards a replaced binding and hides cach
   expect(screen.getByRole("button", { name: "Confirm change" })).toBeEnabled();
   namespaceUid = "replacement";
   await refresh();
+  await user.click(await screen.findByText("Scope identity"));
   expect(await screen.findByText(/registration.*replacement/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
   await open();
   denied = true;
   await refresh();
   expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("region", {name: "Account profile"})).toBeNull();
+  expect(screen.queryByText(profile.email!)).toBeNull();
   expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
-  expect(screen.queryByRole("group", { name: "match-lead" })).toBeNull();
+  expect(screen.queryByRole("listitem", { name: "match-lead" })).toBeNull();
 });
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
-  Link: ({ children, search }: { children: ReactNode; search: Record<string, string> }) => (
-    <a href={"?" + new URLSearchParams(search)}>{children}</a>
+  Link: ({ children, search, "aria-label": label }: { children: ReactNode; search: Record<string, string>; "aria-label"?: string }) => (
+    <a aria-label={label} href={"?" + new URLSearchParams(search)}>{children}</a>
   ),
 }));
 
@@ -94,12 +139,13 @@ it("removes a workload assignment from the person view while preserving panel an
   );
   renderWithQuery(<PersonAccess id={39} name="Alex" onClose={close} />);
   expect(await screen.findByRole("heading", {name: "Panel access"})).toBeInTheDocument();
-  expect(screen.getByText(/viewer.*sso/)).toBeInTheDocument();
+  expect(screen.getByText("viewer")).toBeInTheDocument();
+  expect(screen.getByText("Assigned by single sign-on")).toBeInTheDocument();
   expect(screen.getByRole("heading", {name: "Cluster / namespace access"})).toBeInTheDocument();
   expect(screen.getByRole("heading", {name: "Server access"})).toBeInTheDocument();
   const directLink = () => screen.getByRole("link", {name: /west.*games.*survival/});
   expect(directLink()).toHaveAttribute("href", expect.stringContaining("uid=uid-3"));
-  const remove = () => within(screen.getByRole("group", {name: "match-lead"})).getByRole("button", {name: "Remove"});
+  const remove = () => within(screen.getByRole("listitem", {name: "match-lead"})).getByRole("button", {name: "Remove"});
   await user.click(remove());
   await user.click(screen.getByRole("button", {name: "Cancel"}));
   await user.click(remove());
@@ -108,9 +154,10 @@ it("removes a workload assignment from the person view while preserving panel an
   expect(removed).toBe(false);
   await user.click(screen.getByRole("button", {name: "Confirm change"}));
   await waitFor(() => expect(screen.getByRole("heading", {name: "Server access"})).toBeInTheDocument());
-  expect(screen.queryByRole("group", {name: "match-lead"})).toBeNull();
+  expect(screen.queryByRole("listitem", {name: "match-lead"})).toBeNull();
   expect(directLink()).toBeInTheDocument();
-  expect(screen.getByText(/Read files.*logs.*subtree/)).toBeInTheDocument();
+  await user.click(screen.getByText("Custom permissions"));
+  expect(await screen.findByText(/Read files.*logs.*subtree/)).toBeVisible();
   await user.click(screen.getByRole("button", {name: "Back to users"}));
   expect(close).toHaveBeenCalledOnce();
 });

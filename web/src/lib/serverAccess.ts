@@ -36,6 +36,8 @@ export interface RoleReference {
   cluster?: string;
   namespace?: string;
   server?: string;
+  registrationUid?: string;
+  namespaceUid?: string;
   serverUid?: string;
 }
 export interface RoleCoverageCount {state:"exact"|"partial"|"unknown"; count?:number}

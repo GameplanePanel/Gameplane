@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { Shield, UserRound, UserRoundPlus } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Card, Button, Chip, Input, Radio, RadioGroup } from "@heroui/react";
-import { ClusterSection, ClusterField } from "@/components/clusters/ClusterSection";
+import { Card, Button, Chip, Radio, RadioGroup } from "@heroui/react";
+import { ClusterSection } from "@/components/clusters/ClusterSection";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { createRequestClient } from "@/lib/api";
@@ -19,15 +20,19 @@ import { GrantEffects } from "./GrantEffects";
 import { ProjectedGrantPicker, RolePermissionDetails } from "./ProjectedGrantPicker";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import { AccessCheckbox } from "./AccessCheckbox";
+import { AccessRow, assignmentOrigin, SourceBadge, type InheritedKind } from "./AccessRow";
+import { EnrollmentNotice, MemberInviteAccount, MemberSetup, type AccountDraft, type Enrollment } from "./MemberInviteAccount";
+import { LocalServerRoles } from "./LocalServerRoles";
+import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 
 const memberMessages = defineMessages({
   title: { id: "web.access.members.title", defaultMessage: "Server Access", description: "Heading for access to one server" },
   directHint: { id: "web.access.members.direct_hint", defaultMessage: "These assignments apply only to this server.", description: "Explains which memberships can be changed here" },
-  inheritedHint: { id: "web.access.members.inherited_hint", defaultMessage: "These roles come from cluster or namespace assignments. Manage them in Roles & Permissions on the cluster.", description: "Explains the source and management location of inherited roles" },
+  inheritedHint: { id: "web.access.members.inherited_hint", defaultMessage: "These people receive access through roles assigned at the panel, cluster, or namespace level.", description: "Explains the origin of inherited server access" },
   emptyDirect: { id: "web.access.members.empty_direct", defaultMessage: "No members have been assigned directly to this server.", description: "Empty direct server membership list" },
   emptyInherited: { id: "web.access.members.empty_inherited", defaultMessage: "No inherited assignments are visible for this server.", description: "Empty inherited server access list under the viewer's permissions" },
   hiddenDetails: { id: "web.access.members.hidden_details", defaultMessage: "Your role can view this member’s name only.", description: "A member's permissions exceed the viewer's delegation ceiling" },
-  inviteHint: { id: "web.access.members.invite_hint", defaultMessage: "Give an existing account access to this server.", description: "Explains the server member invitation form" },
+  inviteHint: { id: "web.access.members.invite_hint", defaultMessage: "Choose a username and the permissions this member needs on this server.", description: "Explains the server member invitation form" },
   editTitle: { id: "web.access.members.edit_title", defaultMessage: "Edit member access", description: "Heading for editing a member's direct server assignment" },
   removeTitle: { id: "web.access.members.remove_title", defaultMessage: "Remove member access", description: "Heading for removing a member's direct server assignment" },
   removeHint: { id: "web.access.members.remove_hint", defaultMessage: "Removing the direct assignment preserves any access this account receives through other roles.", description: "Explains what removing a direct server assignment does" },
@@ -38,6 +43,10 @@ const memberMessages = defineMessages({
   noRoles: { id: "web.access.members.no_roles", defaultMessage: "You have no assignable roles on this server.", description: "Empty list of server roles within the viewer's permissions" },
   editSelections: { id: "web.access.members.edit_selections", defaultMessage: "Change selection", description: "Return to the server assignment form and discard the previous preview" },
   noChanges: { id: "web.access.members.no_changes", defaultMessage: "No visible permissions change status.", description: "The decisions visible to this reviewer have the same before and after status" },
+  previewContext: { id:"web.access.members.preview_context", defaultMessage:"{operation, select, invite {Invite {account} to {server}.} remove {Remove {account}’s direct access on {server}.} other {Change {account}’s direct access on {server}.}}", description:"Account, server and operation that the membership preview covers" },
+  noDirectAssignment: { id:"web.access.members.no_direct_assignment", defaultMessage:"No direct assignment", description:"Empty direct assignment on one side of a membership comparison" },
+  permissionChanges: { id:"web.access.members.permission_changes", defaultMessage:"Permission changes", description:"Effective permissions whose status changes with the member assignment" },
+  effectCount: { id:"web.access.members.effect_count", defaultMessage:"{kind, select, gained {Newly allowed} other {No longer allowed}} ({count, number})", description:"Number of visible permission decisions that gain or lose allowed status" },
   otherDecisions: { id: "web.access.members.other_decisions", defaultMessage: "Permissions with unchanged status ({count})", description: "Expands permission evidence for decisions with the same before and after outcome" },
 });
 const copy: Record<keyof typeof memberMessages, MessageDescriptor> = memberMessages;
@@ -49,24 +58,32 @@ interface Assignment {
 interface Member {
   userId: number;
   username: string;
+  enrollment?: "manual" | "email";
   assignment?: Assignment;
 }
 
 export interface MemberOptions {
   uid: string;
-  roles: { id: string; name: string; grants?: Grant[] | null }[];
+  roles: { id: string; name: string; grants?: Grant[] | null; serverOnly?: boolean }[];
+  unassignableLocalRoles?: MemberOptions["roles"];
   grants: Grant[];
   decisions: Decision[];
   management?: {
+    createRole?: boolean;
     view: boolean;
     invite: boolean;
     edit: boolean;
     remove: boolean;
+    listAccounts?: boolean;
+    inviteAccounts?: boolean;
+    setupLinks?: boolean;
+    emailInvites?: boolean;
   };
   owner?: { username: string; scope: string };
-  inherited?: { username: string; role: string; scope: string }[];
+  inherited?: { username: string; role: string; scope: string; kind?: InheritedKind; bindingRole?: string }[];
 }
 interface MemberImpact {
+  account?: Enrollment;
   uid: string;
   before: Assignment;
   after: Assignment;
@@ -89,6 +106,7 @@ export function groupGrants(items: Grant[]) {
 
 interface ServerMembersProps {
   target: ResourceTarget;
+  templateForReview?: string;
   initialUser?: number;
   reviewId?: string;
   onSaved?: () => void;
@@ -98,7 +116,7 @@ export function ServerMembers(props: ServerMembersProps) {
   return <ServerMemberPanel key={JSON.stringify(resourceKey(props.target, "members"))} {...props} />;
 }
 
-function ServerMemberPanel({target, initialUser, reviewId, onSaved}: ServerMembersProps) {
+function ServerMemberPanel({target, templateForReview, initialUser, reviewId, onSaved}: ServerMembersProps) {
   const intl = useOptionalIntl(),
     qc = useQueryClient();
   const { namespace, name, uid } = target;
@@ -147,89 +165,74 @@ function ServerMemberPanel({target, initialUser, reviewId, onSaved}: ServerMembe
         }}
       />
     );
+  const rolesById = new Map([...options.roles, ...(options.unassignableLocalRoles ?? [])].map(role => [role.id, role]));
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">{intl.formatMessage(copy.title)}</h2>
-        {options.management?.invite && (
-          <Button variant="primary" size="sm" onPress={() => setEditing({ operation: "invite" })}>
-            <UserRoundPlus aria-hidden className="size-4" />
-            {intl.formatMessage(m.invite)}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {templateForReview && <Link className="self-center px-2 py-1 text-sm text-accent hover:underline" to="/users"
+            search={{tab:"template-roles",cluster:target.cluster,template:templateForReview}}>
+            {intl.formatMessage({id:"web.access.server_review_game_roles",defaultMessage:"Review game template roles",description:"Open this server's installed game template in the role library"})}
+          </Link>}
+          <LocalServerRoles target={target} options={options} />
+          {options.management?.invite && (
+            <Button variant="primary" size="sm" onPress={() => setEditing({ operation: "invite" })}>
+              <UserRoundPlus aria-hidden className="size-4" />
+              {intl.formatMessage(m.invite)}
+            </Button>
+          )}
+        </div>
       </header>
-      <ClusterSection headingAs="h3" title={intl.formatMessage(m.list)} subtitle={intl.formatMessage(copy.directHint)}>
-        {options.owner && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-secondary px-3 py-2">
-            <Shield aria-hidden className="size-4 shrink-0 text-accent" />
-            <strong className="break-all text-sm">{options.owner.username}</strong>
-            <Chip size="sm" variant="soft" color="accent">{intl.formatMessage({
-              id: "web.access.owner", defaultMessage: "Owner", description: "Owner of this verified server",
-            })}</Chip>
-          </div>
-        )}
-        {members.data?.length ? (
-          <ul className="divide-y divide-border">
-            {members.data.map((member) => (
-              <li key={member.userId} aria-label={member.username} className="flex flex-wrap items-start justify-between gap-3 py-3">
-                <div className="flex min-w-0 items-start gap-3">
-                  <UserRound aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
-                  <div className="min-w-0 space-y-1">
-                    <strong className="break-all text-sm">{member.username}</strong>
-                    {!!member.assignment?.roleIds?.length && (
-                      <div className="flex flex-wrap gap-1">
-                        {member.assignment.roleIds.map((id) => (
-                          <Chip key={id} size="sm" variant="soft">
-                            {options.roles.find((r) => r.id === id)?.name ?? id}
-                          </Chip>
-                        ))}
-                      </div>
-                    )}
-                    {!!member.assignment?.grants?.length && (
-                      <details className="text-sm">
-                        <summary className="cursor-pointer text-muted">{intl.formatMessage(m.custom)}</summary>
-                        <GrantList grants={member.assignment.grants} />
-                      </details>
-                    )}
-                    {!member.assignment && <p className="text-xs text-muted">{intl.formatMessage(copy.hiddenDetails)}</p>}
-                  </div>
-                </div>
-                {member.assignment && (
-                  <div className="flex gap-2">
-                    {options.management?.edit && (
-                      <Button size="sm" variant="outline" onPress={() => setEditing({ operation: "edit", member })}>
-                        {intl.formatMessage(m.edit)}
-                      </Button>
-                    )}
-                    {options.management?.remove && (
-                      <Button size="sm" variant="ghost" onPress={() => setEditing({ operation: "remove", member })}>
-                        {intl.formatMessage(m.remove)}
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted">{intl.formatMessage(copy.emptyDirect)}</p>
-        )}
+      <ClusterSection className="gap-1 space-y-0" headingAs="h3" title={intl.formatMessage(m.list)} subtitle={intl.formatMessage(copy.directHint)}>
+        <ul className="divide-y divide-border">
+          {options.owner && <AccessRow label={options.owner.username} icon={Shield}
+            badge={<Chip size="sm" variant="soft" color="accent">{intl.formatMessage({
+              id:"web.access.owner", defaultMessage:"Owner", description:"Owner of this verified server",
+            })}</Chip>} />}
+          {members.data?.map(member => {
+            const assignedRoles = (member.assignment?.roleIds ?? []).map(id => rolesById.get(id) ?? {id, name:id, grants:undefined});
+            const namedDetails = assignedRoles.flatMap(role => {
+              if (!role.grants) return [];
+              const label = intl.formatMessage(copy.permissions);
+              const summary = assignedRoles.length === 1 ? label : intl.formatMessage(m.labelDetail, {label:role.name, detail:label});
+              return [<RolePermissionDetails key={role.id} summary={summary} grants={role.grants} />];
+            });
+            const custom = member.assignment?.grants;
+            return <AccessRow key={member.userId} label={member.username} icon={UserRound}
+              actions={member.assignment && <>
+                {options.management?.edit && <Button size="sm" variant="outline" onPress={() => setEditing({operation:"edit", member})}>{intl.formatMessage(m.edit)}</Button>}
+                {options.management?.remove && <Button size="sm" variant="ghost" onPress={() => setEditing({operation:"remove", member})}>{intl.formatMessage(m.remove)}</Button>}
+              </>}
+              details={custom?.length ? <RolePermissionDetails summary={intl.formatMessage(m.custom)} grants={custom} /> : namedDetails.length ? namedDetails : undefined}>
+              {!!assignedRoles.length && <div className="flex flex-wrap gap-1">
+                {assignedRoles.map(role => <Chip key={role.id} size="sm" variant="soft">{role.name}</Chip>)}
+              </div>}
+              {member.assignment && options.management?.invite && ((member.enrollment === "manual" && options.management.setupLinks) || (member.enrollment === "email" && options.management.emailInvites)) &&
+                <MemberSetup renew={() => request<Enrollment>(base+"/"+member.userId+"/invitation", {method:"POST"})} />}
+              {!member.assignment && <p className="text-xs text-muted">{intl.formatMessage(copy.hiddenDetails)}</p>}
+            </AccessRow>;
+          })}
+        </ul>
+        {!options.owner && !members.data?.length && <p className="text-sm text-muted">{intl.formatMessage(copy.emptyDirect)}</p>}
       </ClusterSection>
-      {options.inherited && (
-        <ClusterSection headingAs="h3" title={intl.formatMessage(m.inherited)} subtitle={intl.formatMessage(copy.inheritedHint)}>
-          {options.inherited.length ? (
-            <ul className="divide-y divide-border">
-              {options.inherited.map((row, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
-                  <strong className="break-all">{row.username}</strong>
-                  <Chip size="sm" variant="soft">{row.role}</Chip>
-                  <span className="break-all text-muted">{row.scope}</span>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-sm text-muted">{intl.formatMessage(copy.emptyInherited)}</p>}
-        </ClusterSection>
-      )}
+      {options.inherited && <ClusterSection className="gap-1 space-y-0" headingAs="h3" title={intl.formatMessage(m.inherited)} subtitle={intl.formatMessage(copy.inheritedHint)}>
+        {options.inherited.length ? <ul className="divide-y divide-border">
+          {options.inherited.map(row => {
+            const kind = row.kind ?? (row.scope.endsWith("/*") ? "cluster" : "namespace");
+            return <AccessRow key={JSON.stringify([row.username,kind,row.scope,row.bindingRole,row.role])} label={row.username} icon={UserRound}
+              badge={<SourceBadge kind={kind} roleName={row.role} />}>
+              <p className="wrap-anywhere text-xs text-muted">
+                <span>{assignmentOrigin(intl,kind)}</span>
+                {kind !== "panel" && <> <span aria-hidden>·</span> <span>{row.scope}</span></>}
+                {row.bindingRole && row.bindingRole !== row.role && <> <span aria-hidden>·</span> <span>{intl.formatMessage({
+                  id:"web.access.members.via_role", defaultMessage:"via {role}", description:"Workload role supplying an inherited server role",
+                }, {role:row.bindingRole})}</span></>}
+              </p>
+            </AccessRow>;
+          })}
+        </ul> : <p className="text-sm text-muted">{intl.formatMessage(copy.emptyInherited)}</p>}
+      </ClusterSection>}
     </div>
   );
 }
@@ -257,7 +260,7 @@ function MemberEditor({
   onSaved: () => Promise<void>;
 }) {
   const intl = useOptionalIntl();
-  const [username, setUsername] = useState(""),
+  const [draft, setDraft] = useState<AccountDraft>({username: "", email: ""}),
     [roles, setRoles] = useState<string[]>(member?.assignment?.roleIds ?? []);
   const [grants, setGrants] = useState<Grant[]>(
     expandGrantSelectors(member?.assignment?.grants ?? []),
@@ -273,15 +276,20 @@ function MemberEditor({
           grants: mode === "custom" ? groupGrants(grants) : [],
         };
   const id = member?.userId ?? initialUser;
+  const username = draft.username.trim();
+  const chosenId = id ?? draft.id;
   const body = {
     ...current,
     operation,
-    ...(id ? { userId: id } : { subject: username.trim() }),
+    ...(chosenId ? { userId: chosenId } : { subject: username }),
     ...(reviewId ? { reviewId } : {}),
   };
   const preview = useMutation({
+    gcTime: 0,
     mutationFn: async () => {
-      const result = await request<MemberImpact>(base + "/preview", {method: "POST", body});
+      const prepare = operation === "invite" && !chosenId && !reviewId && options.management?.inviteAccounts;
+      const result = await request<MemberImpact>(base + "/preview", {method: "POST", body: prepare
+        ? {...body, newAccount: draft.email.trim() ? {email: draft.email.trim()} : {}} : body});
       if (!target.uid || result.uid !== target.uid) throw new Error(intl.formatMessage(m.denied));
       return result;
     },
@@ -295,39 +303,36 @@ function MemberEditor({
             : operation === "edit"
               ? "PUT"
               : "DELETE",
-        body: { ...body, preview: preview.data!.preview },
+        body: { ...(preview.data?.account ? {...current, operation, userId: preview.data.account.userId} : body), preview: preview.data!.preview },
       }),
     onSuccess: onSaved,
   });
   const p = preview.data;
   const ready = !!p && p.uid === target.uid && !save.error;
   const account = member?.username ?? (id ? intl.formatMessage(m.accountNumber, {id}) : username.trim());
-  const changed = p?.decisions?.filter(({before, after}) => before.status !== after.status) ?? [];
-  const unchanged = p?.decisions?.filter(({before, after}) => before.status === after.status) ?? [];
+  const Container = p ? "div" : Card;
   return (
-    <Card className="space-y-4 p-4 sm:p-6">
-      <header className="space-y-1">
-        <h2 className="text-xl font-semibold">
-          {intl.formatMessage(operation === "invite" ? m.invite : operation === "edit" ? copy.editTitle : copy.removeTitle)}
-        </h2>
-        {operation === "invite" && <p className="text-sm text-muted">{intl.formatMessage(copy.inviteHint)}</p>}
-        {operation === "remove" && <p className="text-sm text-muted">{intl.formatMessage(copy.removeHint)}</p>}
-      </header>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg bg-surface-secondary px-3 py-2 text-sm">
-        <strong className="break-all">{target.name}</strong>
-        <span className="break-all text-muted">{[target.cluster, target.namespace].join(" / ")}</span>
-        <ServerIdentityDetails uid={target.uid} />
-      </div>
+    <Container className={p ? "min-w-0 space-y-4" : "space-y-4 p-4 sm:p-6"}>
+      {!p && <>
+        <header className="space-y-1">
+          <h2 className="text-xl font-semibold">
+            {intl.formatMessage(operation === "invite" ? m.invite : operation === "edit" ? copy.editTitle : copy.removeTitle)}
+          </h2>
+          {operation === "invite" && <p className="text-sm text-muted">{intl.formatMessage(copy.inviteHint)}</p>}
+          {operation === "remove" && <p className="text-sm text-muted">{intl.formatMessage(copy.removeHint)}</p>}
+        </header>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg bg-surface-secondary px-3 py-2 text-sm">
+          <strong className="break-all">{target.name}</strong>
+          <span className="break-all text-muted">{[target.cluster, target.namespace].join(" / ")}</span>
+          <ServerIdentityDetails uid={target.uid} />
+        </div>
+      </>}
       {!p && <fieldset disabled={preview.isPending} className="min-w-0 space-y-4">
         {id ? (
           <p className="break-all font-medium">{account}</p>
         ) : (
-          <ClusterField label={intl.formatMessage(m.username)}>
-            <Input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-          </ClusterField>
+          <MemberInviteAccount value={draft} onChange={setDraft} list={options.management?.listAccounts}
+            invite={options.management?.inviteAccounts} email={options.management?.emailInvites} setup={options.management?.setupLinks} />
         )}
         {operation !== "remove" && (
           <>
@@ -367,24 +372,20 @@ function MemberEditor({
         )}
       </fieldset>}
       {mode === "custom" && !p && operation !== "remove" && <GrantEffects actions={grants.map(g => g.action)} />}
-      {p && (
-        <section className="space-y-3 border-t border-border pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold">{intl.formatMessage(m.preview)}</h3>
-            {operation !== "remove" && <Button size="sm" variant="ghost" isDisabled={save.isPending}
-              onPress={() => { preview.reset(); save.reset(); }}>{intl.formatMessage(copy.editSelections)}</Button>}
+      {p && <ImpactPanel title={intl.formatMessage(m.preview)} subtitle={intl.formatMessage(copy.previewContext, {operation,account,server:target.name})}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 space-y-1">
+            <p className="wrap-anywhere text-sm text-muted">{[target.cluster,target.namespace].join(" / ")}</p>
+            <ServerIdentityDetails uid={p.uid} />
           </div>
-          <p className="break-all font-medium">{account}</p>
-          {!!current.roleIds.length && <p className="text-sm">{intl.formatList(current.roleIds.map(id => options.roles.find(r => r.id === id)?.name ?? id))}</p>}
-          {!!current.grants.length && <GrantList grants={current.grants} />}
-          {changed.length ? <DecisionChanges changes={changed} />
-            : <p className="text-sm text-muted">{intl.formatMessage(copy.noChanges)}</p>}
-          {!!unchanged.length && <details className="text-sm">
-            <summary className="cursor-pointer text-muted">{intl.formatMessage(copy.otherDecisions, {count: unchanged.length})}</summary>
-            <DecisionChanges changes={unchanged} />
-          </details>}
-        </section>
-      )}
+          {operation !== "remove" && <Button size="sm" variant="outline" isDisabled={save.isPending}
+            onPress={() => { preview.reset(); save.reset(); }}>{intl.formatMessage(copy.editSelections)}</Button>}
+        </div>
+        {p.account && <EnrollmentNotice account={p.account} onRetry={() => preview.mutate()} />}
+        <ImpactComparison before={<AssignmentSummary assignment={p.before ?? member?.assignment} options={options} />}
+          after={<AssignmentSummary assignment={p.after ?? current} options={options} />} />
+        <MemberDecisionSummary changes={p.decisions ?? []} />
+      </ImpactPanel>}
       <EditorFooter
         ready={ready}
         destructive={operation === "remove"}
@@ -404,6 +405,44 @@ function MemberEditor({
         }}
         onSave={() => save.mutate()}
       />
-    </Card>
+    </Container>
   );
+}
+
+function AssignmentSummary({assignment, options}: {assignment?: Assignment; options: MemberOptions}) {
+  const intl = useOptionalIntl();
+  const roles = assignment?.roleIds ?? [];
+  const grants = assignment?.grants ?? [];
+  if (!roles.length && !grants.length) return <p className="text-sm text-muted">{intl.formatMessage(copy.noDirectAssignment)}</p>;
+  const knownRoles = [...options.roles,...(options.unassignableLocalRoles ?? [])];
+  return <div className="min-w-0 space-y-2">
+    {roles.length > 0 && <div className="flex flex-wrap gap-1">
+      {roles.map(id => <Chip key={id} size="sm" variant="soft" className="h-auto max-w-full whitespace-normal wrap-anywhere">
+        {knownRoles.find(role => role.id === id)?.name ?? id}
+      </Chip>)}
+    </div>}
+    {grants.length > 0 && <GrantList grants={grants} />}
+  </div>;
+}
+
+function MemberDecisionSummary({changes}: {changes: Change[]}) {
+  const intl = useOptionalIntl();
+  const [showUnchanged, setShowUnchanged] = useState(false);
+  const changed = changes.filter(({before,after}) => before.status !== after.status);
+  const unchanged = changes.filter(({before,after}) => before.status === after.status);
+  const gained = changed.filter(({after}) => after.status === "permitted").length;
+  const lost = changed.filter(({before}) => before.status === "permitted").length;
+  return <section className="min-w-0 space-y-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <h3 className="font-semibold">{intl.formatMessage(copy.permissionChanges)}</h3>
+      {gained > 0 && <Chip size="sm" variant="soft" color="success">{intl.formatMessage(copy.effectCount,{kind:"gained",count:gained})}</Chip>}
+      {lost > 0 && <Chip size="sm" variant="soft" color="danger">{intl.formatMessage(copy.effectCount,{kind:"lost",count:lost})}</Chip>}
+    </div>
+    {changed.length ? <DecisionChanges changes={changed} /> : <p className="text-sm text-muted">{intl.formatMessage(copy.noChanges)}</p>}
+    {unchanged.length > 0 && <details className="min-w-0 rounded-lg border border-border px-3 py-2 text-sm"
+      onToggle={event => setShowUnchanged(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{intl.formatMessage(copy.otherDecisions,{count:unchanged.length})}</summary>
+      {showUnchanged && <div className="mt-2"><DecisionChanges changes={unchanged} /></div>}
+    </details>}
+  </section>;
 }

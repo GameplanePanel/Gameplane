@@ -22,6 +22,58 @@ function checkTarget(request: Request, uid = target.uid) {
   expect([q.get("cluster"),q.get("namespace")]).toEqual(["west","games"]);
 }
 
+it("shows the source, role and scope on each inherited member, keeping editing on the direct assignment", async () => {
+  server.use(
+    http.get(base + "/options", () => HttpResponse.json({
+      ...options,
+      inherited: [
+        {username:"admin",role:"admin",scope:"local/*",kind:"panel",bindingRole:"admin"},
+        {username:"casey",role:"Match observer",scope:"west/*",kind:"cluster",bindingRole:"weekend-staff"},
+        {username:"casey",role:"Maintenance editor",scope:"west/games",kind:"namespace",bindingRole:"game-ops"},
+      ],
+      management:{view:true,edit:true,remove:true},
+    })),
+    http.get(base, () => HttpResponse.json([{userId:3,username:"casey",assignment:{roleIds:["observer"]}}])),
+  );
+  renderWithQuery(<ServerMembers target={target}/>);
+  const direct = within(await screen.findByRole("region",{name:"Direct memberships"}));
+  const owner = within(direct.getByRole("listitem",{name:"sara"}));
+  expect(owner.getByText("Owner")).toBeVisible();
+  expect(owner.queryByRole("button")).toBeNull();
+  const member = within(direct.getByRole("listitem",{name:"casey"}));
+  expect(member.getByText("Match observer")).toBeVisible();
+  expect(member.getByRole("button",{name:"Edit"})).toBeVisible();
+  const inherited = within(screen.getByRole("region",{name:"Inherited access"}));
+  const panel = within(inherited.getByRole("listitem",{name:"admin"}));
+  expect(panel.getByText("Panel role")).toBeVisible();
+  expect(panel.queryByText("local/*")).toBeNull();
+  expect(panel.queryByText("via admin")).toBeNull();
+  const [cluster, namespace] = inherited.getAllByRole("listitem",{name:"casey"}).map(row => within(row));
+  expect(cluster.getByText("Cluster role")).toBeVisible();
+  expect(cluster.getByText("Match observer")).toBeVisible();
+  expect(cluster.getByText("via weekend-staff")).toBeVisible();
+  expect(cluster.getByText("west/*")).toBeVisible();
+  expect(namespace.getByText("Namespace role")).toBeVisible();
+  expect(namespace.getByText("Maintenance editor")).toBeVisible();
+  expect(namespace.getByText("via game-ops")).toBeVisible();
+  expect(namespace.getByText("west/games")).toBeVisible();
+  const palettes = new Set<string>();
+  for (const [row,role,source] of [
+    [panel,"admin","Panel role"],
+    [cluster,"Match observer","Cluster role"],
+    [namespace,"Maintenance editor","Namespace role"],
+  ] as const) {
+    const origin = row.getByText(source);
+    const chips = origin.closest("li")!.querySelectorAll('[data-slot="chip"]');
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toHaveTextContent(role);
+    expect(chips[0]).not.toContainElement(origin);
+    palettes.add(chips[0].className);
+  }
+  expect(palettes.size).toBe(3);
+  expect(inherited.queryByRole("button")).toBeNull();
+});
+
 it("does not load a membership list for a replacement server with the same name", async () => {
   const list=vi.fn();
   server.use(http.get(base+"/options",()=>HttpResponse.json({...options,uid:"replacement"})),
@@ -121,11 +173,44 @@ it.each(["named","custom"] as const)("previews an explicit %s assignment for the
   expect(permission).not.toBeChecked();
   await user.click(screen.getByText(mode === "named" ? "Match observer" : "View server", {exact: true}));
   await user.click(review);
-  await screen.findByText(/After.*Allowed/);
+  expect(await screen.findByRole("heading",{name:"Preview impact"})).toBeVisible();
+  expect(screen.getByRole("heading",{name:"Permission changes"})).toBeVisible();
+  expect(screen.getByText("Newly allowed (1)")).toBeVisible();
+  expect(screen.getByText("No direct assignment")).toBeVisible();
   expect(preview).toHaveBeenCalledWith(expected);
   expect(save).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button",{name:"Confirm change"}));
   await waitFor(()=>expect(save).toHaveBeenCalledWith({...expected,preview:"bound-token"}));
+});
+
+it("compares the reviewed direct assignment and keeps unchanged effective permissions collapsed", async () => {
+  const user = userEvent.setup();
+  const viewer = {id:"current-viewer",name:"Current viewer"};
+  const operator = {id:"new-operator",name:"Match operator"};
+  const view = {request:{action:"server.view"},status:"permitted"};
+  server.use(
+    http.get(base+"/options",()=>HttpResponse.json({...options,roles:[viewer,operator],management:{...options.management,edit:true}})),
+    http.get(base,()=>HttpResponse.json([{userId:3,username:"devon",assignment:{roleIds:[operator.id],grants:[]}}])),
+    http.post(base+"/preview",()=>HttpResponse.json({
+      uid:target.uid,preview:"verified",before:{roleIds:[viewer.id],grants:[]},after:{roleIds:[operator.id],grants:[]},
+      decisions:[{before:view,after:view}],
+    })),
+  );
+  renderWithQuery(<ServerMembers target={target}/>);
+  await user.click(await screen.findByRole("button",{name:"Edit"}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  expect(await screen.findByRole("heading",{name:"Preview impact"})).toBeVisible();
+  expect(screen.getByText("Change devon’s direct access on match.")).toBeVisible();
+  expect(screen.getByText("west / games")).toBeVisible();
+  expect(screen.getByText(viewer.name)).toBeVisible();
+  expect(screen.getByText(operator.name)).toBeVisible();
+  expect(screen.getByText("No visible permissions change status.")).toBeVisible();
+  const unchanged = screen.getByText("Permissions with unchanged status (1)").closest("details")!;
+  expect(unchanged.open).toBe(false);
+  await user.click(within(unchanged).getByText("Permissions with unchanged status (1)"));
+  expect(await within(unchanged).findByText("View server")).toBeVisible();
+  await user.click(screen.getByRole("button",{name:"Change selection"}));
+  expect(screen.getByRole("checkbox",{name:operator.name})).toBeChecked();
 });
 
 it("edits only the selected custom fields and sends a fresh removal receipt for the same member", async () => {
@@ -216,6 +301,12 @@ it("lets a reviewer search a named role's nested permissions without changing th
     }),
   );
   renderWithQuery(<ServerMembers target={target} />);
+  const memberRow = within(await screen.findByRole("listitem", {name:"devon"}));
+  await user.click(memberRow.getByText("View permissions"));
+  const memberFilter = await memberRow.findByRole("searchbox", {name:"Find an action"});
+  await user.type(memberFilter, "restart");
+  expect(memberRow.getByText("Restart server")).toBeVisible();
+  expect(memberRow.queryByRole("checkbox")).toBeNull();
   await user.click(await screen.findByRole("button", {name: "Edit"}));
   const selectedRole = screen.getByRole("checkbox", {name: "Match operator"});
   expect(selectedRole).toBeChecked();

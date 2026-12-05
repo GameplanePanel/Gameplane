@@ -5,8 +5,6 @@ import {
   Card,
   Checkbox,
   Label,
-  ListBox,
-  ListBoxItem,
   Modal,
   ModalBackdrop,
   ModalContainer,
@@ -16,7 +14,6 @@ import {
   ModalHeader,
   Radio,
   RadioGroup,
-  Select,
 } from "@heroui/react";
 import {
   InviteUserDialog,
@@ -30,6 +27,7 @@ import type { Grant } from "@/lib/serverAccess";
 import { GrantEffects } from "./GrantEffects";
 import { ProjectedGrantPicker } from "./ProjectedGrantPicker";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
+import { KnownResourceField } from "./KnownResourceField";
 import {
   DecisionChanges,
   groupGrants,
@@ -37,6 +35,7 @@ import {
   type MemberOptions,
 } from "./ServerMembers";
 import { EditorFooter } from "./ScopeAccess";
+import { ImpactPanel } from "./ImpactPanel";
 import { accessMessages as m } from "./accessMessages";
 
 interface Selection extends FleetTarget {
@@ -150,22 +149,19 @@ export function AccountInvitation(props: InviteUserDialogProps) {
                   <ModalHeading>{intl.formatMessage(m.preview)}</ModalHeading>
                 </ModalHeader>
                 <ModalBody className="space-y-3">
-                  <p>
-                    {intl.formatMessage(m.labelDetail, {
-                      label: review.account.username,
-                      detail: panelRoleLabel(intl, review.account.role),
-                    })}
-                  </p>
-                  {review.targets.map((t, i) => (
-                    <div key={identity(t)} role="group" aria-label={serverLabel(t)} className="space-y-1">
-                      <h4 className="text-sm font-semibold">{t.name}</h4>
-                      <p className="text-xs text-muted">{targetLabel(t)}</p>
-                      <ServerIdentityDetails uid={t.uid} />
-                      <DecisionChanges
-                        changes={review.impact.targets[i]?.decisions ?? []}
-                      />
-                    </div>
-                  ))}
+                  <ImpactPanel title={intl.formatMessage(m.labelDetail, {
+                    label: review.account.username,
+                    detail: panelRoleLabel(intl, review.account.role),
+                  })}>
+                    {review.targets.map((t, i) => (
+                      <div key={identity(t)} role="group" aria-label={serverLabel(t)} className="min-w-0 space-y-2">
+                        <h4 className="text-sm font-semibold">{t.name}</h4>
+                        <p className="text-xs text-muted">{targetLabel(t)}</p>
+                        <ServerIdentityDetails uid={t.uid} />
+                        <DecisionChanges changes={review.impact.targets[i]?.decisions ?? []} />
+                      </div>
+                    ))}
+                  </ImpactPanel>
                   <EditorFooter
                     ready={!save.error}
                     busy={save.isPending || preview.isPending}
@@ -205,32 +201,18 @@ function TargetPicker({
       <legend className="text-sm font-semibold">
         {intl.formatMessage(m.serverAccess)}
       </legend>
-      <Select
-        aria-label={intl.formatMessage(m.serverAccess)}
-        value={selected || null}
-        onChange={(key) => setSelected(String(key ?? ""))}
+      <KnownResourceField
+        label={intl.formatMessage(m.serverAccess)}
+        value={selected}
+        onChange={setSelected}
+        options={(inventory.data?.items ?? []).filter(({target}) => target.uid && !targets.some(t => identity(t) === identity(target)))
+          .map(({target}) => ({id:identity(target),name:serverLabel(target)}))}
         placeholder={intl.formatMessage({
           id: "web.access.choose_server",
           defaultMessage: "Choose a server",
           description: "Blank option before selecting the exact server for a direct grant",
         })}
-      >
-        <Select.Trigger id="invite-server" className="w-full">
-          <Select.Value />
-          <Select.Indicator />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox aria-label={intl.formatMessage(m.serverAccess)}>
-            {inventory.data?.items
-              .filter(({ target }) => target.uid && !targets.some(t => identity(t) === identity(target)))
-              .map(({ target }) => (
-                <ListBoxItem key={identity(target)} id={identity(target)}>
-                  {serverLabel(target)}
-                </ListBoxItem>
-              ))}
-          </ListBox>
-        </Select.Popover>
-      </Select>
+      />
       <Button
         size="sm"
         variant="outline"

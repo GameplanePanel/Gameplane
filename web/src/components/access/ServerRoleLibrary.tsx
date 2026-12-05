@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Chip, Input } from "@heroui/react";
+import { Blocks, Layers, Server, ShieldCheck, UserRound } from "lucide-react";
+import { defineMessages } from "react-intl";
 import { ClusterField, ClusterSection } from "@/components/clusters/ClusterSection";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
@@ -13,15 +15,52 @@ import {
   type RoleChange,
   type RoleCoverageCount,
   type RoleOperation,
+  type RoleReference,
   type ServerAction,
   type ServerRole,
 } from "@/lib/serverAccess";
 import { GrantEditor, GrantList } from "./GrantEditor";
 import { DecisionChanges } from "./ServerMembers";
+import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
+import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import { accessMessages as m } from "./accessMessages";
 import { actionLabel } from "./actionLabels";
+import { matchesRoleSearch, RoleFilters, roleFilterLabels, serverRoleSource } from "./RoleFilters";
+import { GrantPermissionList } from "./ProjectedGrantPicker";
 
-export function ServerRoleLibrary() {
+const libraryLabels = defineMessages({
+  customHelp: {id:"web.access.library_custom_help",defaultMessage:"Created and managed by panel administrators.",description:"Who manages custom server roles"},
+  templateHelp: {id:"web.access.library_template_help",defaultMessage:"These roles come from approved game templates and are available on servers using those templates.",description:"Where template-provided roles come from and where they apply"},
+});
+
+function CoverageCount({label, value}: {label: string; value: string}) {
+  return <div className="min-w-0 rounded-lg border border-border bg-surface-secondary/50 px-3 py-2.5">
+    <dt className="text-xs font-medium text-muted">{label}</dt>
+    <dd className="mt-1 text-lg font-semibold leading-tight tabular-nums">{value}</dd>
+  </div>;
+}
+
+function AssignmentIdentity({reference}: {reference: RoleReference}) {
+  const intl = useOptionalIntl();
+  const {server, scopeRole, cluster, namespace, userId} = reference;
+  const scopeName = namespace === "*" ? intl.formatMessage(m.clusterWide) : namespace;
+  const scope = cluster && scopeName ? intl.formatMessage(m.labelDetail, {label: cluster, detail: scopeName}) : cluster || scopeName;
+  return <div className="min-w-0 space-y-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      {server && <strong className="inline-flex min-w-0 items-center gap-1.5 text-sm"><Server aria-hidden size={15} className="shrink-0 text-muted" />{server}</strong>}
+      {scopeRole && <strong className="inline-flex min-w-0 items-center gap-1.5 text-sm"><Layers aria-hidden size={15} className="shrink-0 text-muted" />{scopeRole}</strong>}
+      {userId != null && <span className="inline-flex items-center gap-1 rounded-md bg-surface-secondary px-2 py-0.5 text-xs">
+        <UserRound aria-hidden size={13} />
+        {intl.formatMessage({id: "web.access.account_id", defaultMessage: "Account ID", description: "Exact account number for the selected person"})}
+        <span className="font-medium tabular-nums">{intl.formatMessage(m.accountNumber, {id: userId})}</span>
+      </span>}
+    </div>
+    {scope && <p className="text-xs text-muted">{scope}</p>}
+    <ServerIdentityDetails uid={reference.serverUid} registrationUid={reference.registrationUid} namespaceUid={reference.namespaceUid} />
+  </div>;
+}
+
+export function ServerRoleLibrary({onBrowseGames}: {onBrowseGames?: () => void} = {}) {
   const intl = useOptionalIntl();
   const query = useQuery({
     queryKey: roleLibraryKey,
@@ -31,6 +70,8 @@ export function ServerRoleLibrary() {
     role?: ServerRole;
     operation: RoleOperation;
   }>();
+  const [search, setSearch] = useState("");
+  const [source, setSource] = useState("all");
   if (query.isError) return <ErrorCard message={query.error.message} onRetry={() => void query.refetch()} />;
   if (!query.data) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   if (selected)
@@ -45,22 +86,33 @@ export function ServerRoleLibrary() {
     );
   const groups = [
     {
-      title: intl.formatMessage({
-        id: "web.access.permanent_server_roles", defaultMessage: "Built-in server roles",
-        description: "Role library section for permanent built-in server roles",
-      }),
+      id: "builtin",
+      title: intl.formatMessage(roleFilterLabels.builtin),
       subtitle: intl.formatMessage({id:"web.access.builtin_roles_hint", defaultMessage:"These roles are available on every server. Expand a role to inspect all its permissions.", description:"Help for the editable built-in server roles"}),
       roles: Array.from(permanentRoles).flatMap(id => query.data.roles.filter(role => role.id === id)),
     },
     {
-      title: intl.formatMessage({
-        id: "web.access.created_server_roles", defaultMessage: "Custom and template roles",
-        description: "Role library section for custom roles and roles published by templates",
-      }),
-      subtitle: intl.formatMessage({id:"web.access.custom_roles_hint", defaultMessage:"Administrators can edit custom roles here. Template roles come from an approved game template.", description:"Explains which server roles the administrator can edit"}),
-      roles: query.data.roles.filter((role) => !permanentRoles.has(role.id)),
+      id: "custom",
+      title: intl.formatMessage(roleFilterLabels.custom),
+      subtitle: intl.formatMessage(libraryLabels.customHelp),
+      roles: query.data.roles.filter(role => serverRoleSource(role) === "custom"),
+    },
+    {
+      id: "template",
+      title: intl.formatMessage(roleFilterLabels.template),
+      subtitle: intl.formatMessage(libraryLabels.templateHelp),
+      roles: query.data.roles.filter(role => serverRoleSource(role) === "template"),
     },
   ];
+  const contributions = query.data.roleTemplateGrants ?? {};
+  const visible = groups.filter(group => source === "all" || group.id === source).map(group => ({
+    ...group,
+    roles: group.roles.filter(role => matchesRoleSearch(search, intl.locale, [
+      role.name, role.id, role.templateIdentity, group.title,
+      ...[...(role.grants ?? []), ...(contributions[role.id] ?? [])].flatMap(grant =>
+        [actionLabel(intl, grant.action), grant.action, grant.templatePermission?.id]),
+    ])),
+  })).filter(group => group.roles.length > 0);
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -70,11 +122,16 @@ export function ServerRoleLibrary() {
             {intl.formatMessage(m.roleLibraryNote)}
           </p>
         </div>
+        {onBrowseGames && <Button size="sm" variant="outline" onPress={onBrowseGames}>{intl.formatMessage({
+          id:"web.access.library_browse_game_roles",defaultMessage:"Browse game template roles",description:"Open the list of installed game templates and their roles",
+        })}</Button>}
         <Button size="sm" onPress={() => setSelected({ operation: "create" })}>
           {intl.formatMessage(m.newRole)}
         </Button>
       </div>
-      {groups.filter((group) => group.roles.length > 0).map((group) => (
+      <RoleFilters search={search} onSearch={setSearch} source={source} onSource={setSource}
+        sources={groups.map(group => ({id:group.id,name:group.title}))}/>
+      {visible.map((group) => (
         <ClusterSection key={group.title} title={group.title} subtitle={group.subtitle} headingAs="h3" className="gap-1 space-y-0" contentClassName="space-y-0 divide-y divide-border">
           {group.roles.map((role) => (
             <RoleRow key={role.id} role={role} contributions={query.data.roleTemplateGrants?.[role.id] ?? []}
@@ -82,6 +139,7 @@ export function ServerRoleLibrary() {
           ))}
         </ClusterSection>
       ))}
+      {!visible.length && query.data.roles.length > 0 && <p role="status" className="py-4 text-sm text-muted">{intl.formatMessage(roleFilterLabels.noMatches)}</p>}
       {query.data.roles.length === 0 && (
         <p className="text-sm text-muted">{intl.formatMessage({
           id: "web.access.no_server_roles", defaultMessage: "No server roles",
@@ -94,17 +152,24 @@ export function ServerRoleLibrary() {
 
 function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributions: Grant[]; onSelect: (operation: RoleOperation) => void}) {
   const intl = useOptionalIntl();
+  const [open, setOpen] = useState(false);
   const permanent = permanentRoles.has(role.id);
+  const Icon = permanent ? ShieldCheck : role.templateIdentity ? Blocks : Layers;
   const direct = role.grants ?? [];
   const examples = (direct.length ? direct : contributions).slice(0, 3).map(grant => {
-    const label = grant.templatePermission?.id ?? actionLabel(intl, grant.action);
+    const label = actionLabel(intl, grant.action);
+    const selector = grant.selectors?.length === 1 ? grant.selectors[0] : undefined;
+    const detail = selector?.actionId || selector?.field || selector?.path;
+    if (detail) return intl.formatMessage(m.labelDetail, {label, detail});
     return grant.selectors?.length ? intl.formatMessage({
       id: "web.access.limited_action", defaultMessage: "{action} (restricted)", description: "The grant applies only to selected paths, fields or commands",
     }, {action: label}) : label;
   });
   const actionCount = new Set([...direct, ...contributions].map(grant => grant.action)).size;
   return (
-    <article className="space-y-2 py-3">
+    <article className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] content-start gap-x-3 py-3">
+      <Icon className="mt-0.5 size-4 text-muted" aria-hidden />
+      <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-medium">{role.name}</h3>
@@ -140,17 +205,17 @@ function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributio
       }, {actions: intl.formatList(examples)}) : intl.formatMessage({
         id: "web.access.empty_role", defaultMessage: "This role has no directly assigned permissions.", description: "Summary of a server role without direct grants",
       })}</p>
-      <details className="space-y-2 text-sm">
+      <details className="space-y-2 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer">{intl.formatMessage(m.actionsCount, {count: actionCount})}</summary>
-        {!!direct.length && <GrantList grants={direct} />}
-        {!!contributions.length && <section className="space-y-1 border-s border-border ps-3">
+        {open && (!!direct.length || !contributions.length) && <GrantPermissionList grants={direct} />}
+        {open && !!contributions.length && <section className="space-y-1 border-s border-border ps-3">
           <h4 className="font-medium">{intl.formatMessage({
             id: "web.access.template_grant_source", defaultMessage: "From approved templates", description: "Heading for the conditional permissions a template supplies to a server role",
           })}</h4>
           <p className="text-xs text-muted">{intl.formatMessage({
             id: "web.access.template_grant_scope", defaultMessage: "Each permission applies on servers running the matching approved template definition.", description: "Clarifies when the template contributions in a server role apply",
           })}</p>
-          <GrantList grants={contributions} />
+          <GrantPermissionList grants={contributions} />
         </section>}
         <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs text-muted">
           <dt>{intl.formatMessage(m.roleId)}</dt><dd className="break-all font-mono">{role.id}</dd>
@@ -159,8 +224,17 @@ function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributio
           </>}
         </dl>
       </details>
+      </div>
     </article>
   );
+}
+
+function RoleSnapshot({role}: {role: ServerRole | null}) {
+  const intl = useOptionalIntl();
+  return <div className="min-w-0 space-y-2">
+    {role && <p>{intl.formatMessage(m.labelDetail, {label:role.name,detail:role.retired ? intl.formatMessage(m.retired) : role.id})}</p>}
+    <GrantList grants={role?.grants} />
+  </div>;
 }
 
 function RoleForm({
@@ -237,53 +311,28 @@ function RoleForm({
         </fieldset>
       )}
       {current && (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {(["before", "after"] as const).map((k) => (
-              <section className="rounded-xl border border-border p-3" key={k}>
-                <h3 className="font-semibold">{intl.formatMessage(m[k])}</h3>
-                {current[k] && (
-                  <p>
-                    {intl.formatMessage(m.labelDetail, {label:current[k].name,detail:current[k].retired
-                      ? intl.formatMessage(m.retired)
-                      : current[k].id})}
-                  </p>
-                )}
-                <GrantList grants={current[k]?.grants} />
-              </section>
-            ))}
-          </div>
+        <ImpactPanel title={intl.formatMessage(m.preview)}>
+          <ImpactComparison before={<RoleSnapshot role={current.before} />} after={<RoleSnapshot role={current.after} />} />
           {current.directAssignments !== undefined && current.coveredServers && current.coveredAssignees && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
-              <dt>{intl.formatMessage({id:"web.access.role_count.direct",defaultMessage:"Direct assignments",description:"Exact number of stored assignments of this server role to people on specific servers."})}</dt>
-              <dd>{intl.formatNumber(current.directAssignments)}</dd>
-              <dt>{intl.formatMessage({id:"web.access.role_count.servers",defaultMessage:"Servers covered by this role",description:"Distinct current servers with a verified direct or inherited assignment."})}</dt>
-              <dd>{countText(current.coveredServers)}</dd>
-              <dt>{intl.formatMessage({id:"web.access.role_count.people",defaultMessage:"People covered by this role",description:"Distinct people with a verified direct or inherited assignment on a current server."})}</dt>
-              <dd>{countText(current.coveredAssignees)}</dd>
+            <dl className="grid min-w-0 gap-2 sm:grid-cols-3">
+              <CoverageCount label={intl.formatMessage({id:"web.access.role_count.direct",defaultMessage:"Direct assignments",description:"Exact number of stored assignments of this server role to people on specific servers."})} value={intl.formatNumber(current.directAssignments)} />
+              <CoverageCount label={intl.formatMessage({id:"web.access.role_count.servers",defaultMessage:"Servers covered by this role",description:"Distinct current servers with a verified direct or inherited assignment."})} value={countText(current.coveredServers)} />
+              <CoverageCount label={intl.formatMessage({id:"web.access.role_count.people",defaultMessage:"People covered by this role",description:"Distinct people with a verified direct or inherited assignment on a current server."})} value={countText(current.coveredAssignees)} />
             </dl>
           )}
-          <h3 className="font-semibold">{intl.formatMessage(m.references)}</h3>
-          <ul>
-            {current.references?.map((r, i) => (
-              <li key={i}>
-                {[
-                  r.userId != null && "#" + r.userId,
-                  r.scopeRole,
-                  r.cluster,
-                  r.namespace,
-                  r.server,
-                  r.serverUid,
-                ]
-                  .filter(Boolean)
-                  .join(" / ")}
-              </li>
-            ))}
-          </ul>
-          {!current.references?.length && <p>{intl.formatMessage(m.none)}</p>}
+          <div className="space-y-2">
+            <h4 className="text-sm font-semibold">{intl.formatMessage(m.references)}</h4>
+            {current.references?.length ? (
+              <ul aria-label={intl.formatMessage(m.references)} className="divide-y divide-border rounded-lg border border-border">
+                {current.references.map(reference => <li key={JSON.stringify(reference)} className="px-3 py-2.5">
+                  <AssignmentIdentity reference={reference} />
+                </li>)}
+              </ul>
+            ) : <p className="text-sm text-muted">{intl.formatMessage(m.none)}</p>}
+          </div>
           {current.targets?.map((target) => (
-            <div key={target.uid + "/" + target.userId}>
-              <strong>{[target.cluster, target.namespace, target.server, target.uid, "#" + target.userId].join(" / ")}</strong>
+            <div key={JSON.stringify([target.cluster, target.namespace, target.uid, target.userId])} className="min-w-0 space-y-2 rounded-lg border border-border p-3">
+              <AssignmentIdentity reference={{...target, serverUid: target.uid}} />
               <DecisionChanges changes={target.decisions} />
             </div>
           ))}
@@ -295,7 +344,7 @@ function RoleForm({
           {current.future && (
             <p className="text-sm text-muted">{intl.formatMessage(m.future)}</p>
           )}
-        </>
+        </ImpactPanel>
       )}
       {(preview.error || save.error) && (
         <p role="alert" className="text-danger">

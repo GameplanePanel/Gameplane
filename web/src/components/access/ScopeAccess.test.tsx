@@ -47,6 +47,71 @@ function fixtures(keys = scopeKeys, primaryAdmin=false) {
   );
 }
 
+it("filters definitions by declaration scope or inherited role source and searches their contents", async () => {
+  fixtures(["scopeRoles:read"]);
+  const inherited = {id:"template-811", name:"Survival moderator", templateIdentity:"installation:registration/template-uid"};
+  const options = vi.fn();
+  server.use(http.get("/scope-roles/options", () => { options(); return HttpResponse.json({permissions:[],serverRoles:[]}); }),
+    http.get("/scope-roles", () => HttpResponse.json([
+      {...role, name:"match-staff", serverRoles:[inherited]},
+      {...role, name:"night-shift", scope:{...scope, namespace:"*"}, serverRoles:[{id:"shift-lead",name:"Shift lead"}]},
+      {name:"support", permissions:["servers:inventory"], serverRoles:[{id:"viewer",name:"Viewer"}]},
+    ])));
+  const user = userEvent.setup();
+  renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+  const search = await screen.findByRole("searchbox", {name:"Search roles"});
+  await user.type(search, "survival");
+  expect(screen.getByRole("listitem", {name:"match-staff"})).toBeVisible();
+  expect(screen.queryByRole("listitem", {name:"night-shift"})).toBeNull();
+  await user.clear(search);
+  await user.click(screen.getByRole("button", {name:/Role source/}));
+  await user.click(await screen.findByRole("option", {name:"Cluster roles"}));
+  expect(screen.getByRole("listitem", {name:"night-shift"})).toBeVisible();
+  expect(screen.queryByRole("listitem", {name:"match-staff"})).toBeNull();
+  await user.click(screen.getByRole("button", {name:/Role source/}));
+  await user.click(await screen.findByRole("option", {name:"Inherits template roles"}));
+  expect(screen.getByRole("listitem", {name:"match-staff"})).toBeVisible();
+  expect(screen.queryByRole("listitem", {name:"support"})).toBeNull();
+  await user.type(search,"no match");
+  expect(screen.getByText("No roles match your search and source.")).toBeVisible();
+  expect(options).not.toHaveBeenCalled();
+});
+
+it("keeps filtered inherited role selections in the preview and searches readable template names", async () => {
+  fixtures();
+  const viewer = {id:"viewer", name:"Viewer"};
+  const moderator = {id:"template-811", name:"Survival moderator", templateIdentity:"installation:registration/template-uid"};
+  const lead = {id:"shift-lead", name:"Shift lead"};
+  const proposed = vi.fn();
+  server.use(http.get("/scope-roles", () => HttpResponse.json([{...role, serverRoles:[viewer, moderator]}])),
+    http.get("/scope-roles/options", () => HttpResponse.json({
+      permissions:["templates:use"], serverRoles:[viewer, lead, {...moderator, templateName:"Lakefront Survival"}],
+    })),
+    http.post("/scope-roles/preview", async ({request}) => {
+      proposed(await request.json());
+      return HttpResponse.json({scope, before:role, after:role, assignments:1, preview:"review"});
+    }));
+  const user = userEvent.setup();
+  renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+  await user.click(await screen.findByRole("button", {name:"Edit"}));
+  await screen.findByRole("checkbox", {name:"Viewer"});
+  expect(screen.getByText("2 roles selected")).toBeVisible();
+  const filter = () => screen.getByRole("button", {name:/Role source/});
+  await user.click(filter());
+  await user.click(await screen.findByRole("option", {name:"Custom roles"}));
+  expect(screen.queryByRole("checkbox", {name:"Viewer"})).toBeNull();
+  await user.click(screen.getByRole("checkbox", {name:"Shift lead"}));
+  await user.click(filter());
+  await user.click(await screen.findByRole("option", {name:"Template roles"}));
+  await user.type(screen.getByRole("searchbox", {name:"Search roles"}), "lakefront");
+  expect(screen.getByRole("checkbox", {name:/Survival moderator/})).toBeChecked();
+  expect(screen.getByText("Lakefront Survival")).toBeVisible();
+  expect(screen.queryByText(moderator.templateIdentity)).toBeNull();
+  expect(screen.getByText("3 roles selected")).toBeVisible();
+  await user.click(screen.getByRole("button", {name:"Preview impact"}));
+  await waitFor(() => expect(proposed).toHaveBeenCalledWith(expect.objectContaining({serverRoleIds:["viewer","template-811","shift-lead"]})));
+});
+
 it("stops polling a refused read, keeps the other section and retries on request", async () => {
   fixtures();
   const bindings = vi.fn(() => new HttpResponse(null, { status: 403 }));
@@ -153,7 +218,7 @@ it("offers only the permitted binding actions and asks for a preview before rebi
   renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
   await user.click(await screen.findByRole("button", {name: "Assign role"}));
   expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
-  await user.type(screen.getByRole("textbox", {name: "Exact username"}), "alex");
+  await user.type(screen.getByRole("combobox", {name: "Exact username"}), "alex");
   await user.click(screen.getByRole("button", {name: /Role name/}));
   await user.click(await screen.findByRole("option", {name: "match-lead"}));
   expect(screen.getByRole("button", {name: "Preview impact"})).toBeEnabled();
@@ -163,12 +228,10 @@ it("offers only the permitted binding actions and asks for a preview before rebi
   expect(await screen.findByText(/reg-west.*replacement-uid/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", {name: "Confirm change"}));
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({rebind: true, preview: "rebind-proof"})));
-  await user.click(await screen.findByRole("button", {name: "Whole cluster"}));
-  const field = screen.getByLabelText("Namespace");
-  expect(field).toHaveValue("*");
-  await user.clear(field);
-  await user.type(field, "games");
-  await user.click(screen.getByRole("button", {name: "Open scope"}));
+  await user.click(await screen.findByRole("button", {name: /Access scope/}));
+  await user.click(await screen.findByRole("option", {name:"Whole cluster"}));
+  await user.click(await screen.findByRole("button", {name: /Access scope/}));
+  await user.click(await screen.findByRole("option", {name:"games"}));
   expect(await screen.findByRole("button", {name: "Rebind"})).toBeInTheDocument();
 });
 

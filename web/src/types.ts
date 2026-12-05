@@ -373,6 +373,12 @@ export interface GameTemplate {
     categories?: string[];
     version: string;
     description?: string;
+    serverAccess?: {
+      permissions?: Array<{id: string; action: string; selector?: {field?: string; actionId?: string; path?: string; mode?: "exact" | "subtree"}}>;
+      roles?: Array<{id: string; displayName: string; permissions: string[]}>;
+      baseRoleAdditions?: Array<{baseRole: string; permissions: string[]}>;
+      baseRoleRecommendations?: Array<{baseRole: string; permissions: string[]}>;
+    };
     icon?: string;
     accentColor?: string;
     image: string;

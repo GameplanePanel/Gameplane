@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { panelRoleLabel } from "@/lib/panelRole";
 import { accessMessages as m } from "./accessMessages";
+import { ImpactPanel } from "./ImpactPanel";
 
 export interface ReviewItem {
   id: string;
@@ -88,7 +89,7 @@ function ReturningInventory({ row }: { row: ReviewItem }) {
           description: "Check a previously unavailable cluster against the cutover record",
         })}
       </Button>
-      {result && <div className="space-y-2 text-sm">
+      {result && <ImpactPanel title={intl.formatMessage(m.preview)}>
         <ul>{result.review.scopes.map(s => <li key={s.namespace}>
           <span>{s.namespace}</span><span className="mx-2"><IdentityStatus value={s.status} /></span><span>{[s.registrationUid, s.namespaceUid].filter(Boolean).join(" / ")}</span>
           <span className="ml-2">{intl.formatMessage({
@@ -106,14 +107,14 @@ function ReturningInventory({ row }: { row: ReviewItem }) {
           {[it.subjectId ? "#" + it.subjectId : it.invalidSubject, it.namespace, it.server, it.serverUid].filter(Boolean).join(" / ")}
           <span className="ml-2"><IdentityStatus value={it.unverified ?? ""} /></span>
         </li>)}</ul>
-        {!!result.review.items.length && <Button size="sm" isDisabled={save.isPending || preview.isPending} onPress={() => save.mutate(result.preview)}>
+      </ImpactPanel>}
+      {result && !!result.review.items.length && <Button size="sm" isDisabled={save.isPending || preview.isPending} onPress={() => save.mutate(result.preview)}>
           {intl.formatMessage({
             id: "web.access.record_observations",
             defaultMessage: "Record observations for review",
             description: "Confirm adding inert observations to the reset review queue",
           })}
         </Button>}
-      </div>}
       {(preview.error || save.error) && <p role="alert">{(save.error ?? preview.error)?.message}</p>}
     </div>
   );
@@ -277,6 +278,15 @@ export function AccessReview({
                 })}
               </p>
             )}
+            {item?.id === row.id && preview.data && (
+              <ImpactPanel title={intl.formatMessage(m.preview)}>
+                <p>{intl.formatMessage({
+                  id: "web.access.no_grants_added",
+                  defaultMessage: "No grants will be added.",
+                  description: "Explicit consequence of resolving a review by keeping access removed",
+                })}</p>
+              </ImpactPanel>
+            )}
             <div className="flex flex-wrap gap-2">
               {row.subjectId && !row.unverified && !!row.registrationUid &&
                 (row.namespace === "*" || !!row.namespaceUid) &&
@@ -323,16 +333,6 @@ export function AccessReview({
                 </Button>
               )}
             </div>
-            {item?.id === row.id && preview.data && (
-              <p className="text-xs">
-                {intl.formatMessage({
-                  id: "web.access.no_grants_added",
-                  defaultMessage: "No grants will be added.",
-                  description:
-                    "Explicit consequence of resolving a review by keeping access removed",
-                })}
-              </p>
-            )}
           </article>
         ))}
       {(preview.error || save.error) && (

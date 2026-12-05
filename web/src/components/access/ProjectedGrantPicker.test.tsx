@@ -6,6 +6,31 @@ import type { Grant } from "@/lib/serverAccess";
 import { ProjectedGrantPicker } from "./ProjectedGrantPicker";
 import { GrantEditor } from "./GrantEditor";
 
+it.each([
+  ["template", "Requires a capability this template does not provide."],
+  ["console", "Requires a configured console transport."],
+  ["wake-disabled", "Automatic sleep is turned off for this server."],
+  ["path", "Checked against the file or directory when used."],
+  ["member", "Checked against the selected member during preview."],
+  ["request", "Checked when the target and operation are known."],
+  ["future-check", "Unavailable"],
+])("explains the %s check on its permission without changing what can be assigned", async (hint, description) => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const view = {action:"server.view"};
+  const restart = {action:"power.restart"};
+  render(<ProjectedGrantPicker options={[view,restart]} decisions={[
+    {request:view,status:"permitted",availabilityHint:hint},
+    {request:restart,status:"unavailable",availabilityHint:hint},
+  ]} selected={[]} onChange={onChange}/>);
+  expect(screen.getByRole("checkbox",{name:"View server"})).toHaveAccessibleDescription("Allowed");
+  const conditional = screen.getByRole("checkbox",{name:"Restart server"});
+  expect(conditional).toHaveAccessibleDescription(description);
+  expect(conditional).toBeEnabled();
+  await user.click(screen.getByText("Restart server",{exact:true}));
+  expect(onChange).toHaveBeenCalledWith([restart]);
+});
+
 it("selects only the returned edit targets and keeps unrelated and filtered-out selections", async () => {
   const user = userEvent.setup();
   const view = {action: "settings.general.view", selectors: [{field: "description"}]};

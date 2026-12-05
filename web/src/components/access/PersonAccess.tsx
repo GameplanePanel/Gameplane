@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card } from "@heroui/react";
+import { Button, Chip } from "@heroui/react";
+import { Network, Server, Shield } from "lucide-react";
+import { ClusterSection } from "@/components/clusters/ClusterSection";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { LoadingCard } from "@/components/ui/LoadingCard";
+import { AccessRow, SourceBadge } from "./AccessRow";
 import { Link } from "@tanstack/react-router";
 import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { Grant } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
-import { GrantList } from "./GrantEditor";
+import { RolePermissionDetails } from "./ProjectedGrantPicker";
+import { PersonProfile, type PersonProfileData } from "./PersonProfile";
 import { BindingForm } from "./ScopeAccess";
 import { panelRoleLabel } from "@/lib/panelRole";
 
@@ -26,9 +32,11 @@ interface Member {
   assignment: { roleIds: string[]; grants: Grant[] };
 }
 interface Person {
+  profile?: PersonProfileData;
   primary: { role: string; source: string };
   bindings: Binding[];
   memberships: Member[];
+  roleNames?: Record<string,string>;
 }
 export function PersonAccess({
   id,
@@ -79,110 +87,58 @@ export function PersonAccess({
       />
     );
   }
+  const bindings = person?.bindings.filter(binding => binding.kind === "workload") ?? [];
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">
-          {intl.formatMessage(m.labelDetail, {label:name ?? intl.formatMessage(m.accountNumber,{id}),detail:intl.formatMessage(m.personAccess)})}
-        </h2>
-        <Button size="sm" variant="ghost" onPress={onClose}>
-          {intl.formatMessage({
-            id: "web.access.back_people",
-            defaultMessage: "Back to users",
-            description: "Return to the account directory",
-          })}
-        </Button>
-      </div>
-      {query.isError ? (
-        <p role="alert">{query.error.message}</p>
-      ) : !person ? (
-        <p>{intl.formatMessage(m.loading)}</p>
-      ) : (
-        <>
-          <Card className="space-y-2 p-4">
-            <h3 className="font-semibold">{intl.formatMessage(m.panel)}</h3>
-            <span>
-              {intl.formatMessage(m.labelDetail, {label:panelRoleLabel(intl, person.primary.role),detail:person.primary.source})}
-            </span>
-          </Card>
-          <Card className="space-y-2 p-4">
-            <h3 className="font-semibold">{intl.formatMessage(m.scopes)}</h3>
-            {person.bindings
-              .filter((b) => b.kind === "workload")
-              .map((b) => (
-                <div
-                  role="group"
-                  aria-label={b.roleName}
-                  key={[b.cluster, b.namespace, b.roleName].join("/")}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <div>
-                    <Link
-                      to="/clusters/$clusterId"
-                      params={{ clusterId: b.cluster }}
-                      search={{
-                        tab: "access",
-                        ns: b.namespace === "*" ? undefined : b.namespace,
-                      }}
-                      className="text-accent"
-                    >
-                      {intl.formatMessage(m.labelDetail, {label:[b.cluster,b.namespace].join(" / "),detail:b.roleName})}
-                    </Link>
-                    <p className="font-mono text-xs text-muted">
-                      {[b.registrationUid, b.namespaceUid]
-                        .filter(Boolean)
-                        .join(" / ")}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => setRevoking(b)}
-                  >
-                    {intl.formatMessage(m.remove)}
-                  </Button>
-                </div>
-              ))}
-            {!person.bindings.some((b) => b.kind === "workload") && (
-              <span>{intl.formatMessage(m.none)}</span>
-            )}
-          </Card>
-          <Card className="divide-y divide-border p-4">
-            <h3 className="pb-2 font-semibold">
-              {intl.formatMessage(m.serverAccess)}
-            </h3>
-            {person.memberships.map((member) => (
-              <div className="py-2" key={member.serverUid}>
-                <Link
-                  className="text-accent"
-                  to="/servers/$name"
-                  params={{ name: member.server }}
-                  search={{
-                    cluster: member.cluster,
-                    ns: member.namespace,
-                    access: "members",
-                    uid: member.serverUid,
-                  }}
-                >
-                  {[member.cluster,member.namespace,member.server].join(" / ")}
-                </Link>
-                <p className="font-mono text-xs text-muted">
-                  {member.serverUid}
-                </p>
-                {!!member.assignment.roleIds?.length && (
-                  <p>{member.assignment.roleIds.join(", ")}</p>
-                )}
-                {!!member.assignment.grants?.length && (
-                  <GrantList grants={member.assignment.grants} />
-                )}
-              </div>
-            ))}
-            {!person.memberships.length && (
-              <span>{intl.formatMessage(m.none)}</span>
-            )}
-          </Card>
-        </>
-      )}
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-semibold">{intl.formatMessage(m.labelDetail, {label:person?.profile?.username ?? name ?? intl.formatMessage(m.accountNumber,{id}),detail:intl.formatMessage(m.personAccess)})}</h2>
+        <Button size="sm" variant="ghost" onPress={onClose}>{intl.formatMessage({
+          id:"web.access.back_people", defaultMessage:"Back to users", description:"Return to the account directory",
+        })}</Button>
+      </header>
+      {query.isError ? <div role="alert"><ErrorCard message={query.error.message} onRetry={() => void query.refetch()} /></div>
+        : !person ? <LoadingCard message={intl.formatMessage(m.loading)} /> : <>
+          {person.profile && <PersonProfile profile={person.profile} />}
+          <ClusterSection className="gap-1 space-y-0" headingAs="h3" title={intl.formatMessage(m.panel)} subtitle={intl.formatMessage({
+            id:"web.access.person_panel_help",defaultMessage:"This account’s primary role determines what it can do on the panel.",description:"Help for primary role on the person access screen",
+          })}>
+            <ul className="divide-y divide-border">
+              <AccessRow icon={Shield} label={panelRoleLabel(intl,person.primary.role)} badge={<SourceBadge kind="panel" />}>
+                <p className="text-xs text-muted">{intl.formatMessage({id:"web.access.person_assignment_method", defaultMessage:"{source, select, sso {Assigned by single sign-on} manual {Assigned on the panel} other {Assigned by {source}}}", description:"How the account received its primary role"}, {source:person.primary.source})}</p>
+              </AccessRow>
+            </ul>
+          </ClusterSection>
+          <ClusterSection className="gap-1 space-y-0" headingAs="h3" title={intl.formatMessage(m.scopes)} subtitle={intl.formatMessage({
+            id:"web.access.person_scope_help",defaultMessage:"Open a cluster to inspect the role and the access it grants across its servers.",description:"Help for the person's cluster and namespace assignments",
+          })}>
+            {bindings.length ? <ul className="divide-y divide-border">{bindings.map(b => <AccessRow key={JSON.stringify([b.cluster,b.namespace,b.roleName])}
+              icon={Network} label={b.roleName} badge={<SourceBadge kind={b.namespace === "*" ? "cluster" : "namespace"} />}
+              actions={<Button size="sm" variant="outline" onPress={() => setRevoking(b)}>{intl.formatMessage(m.remove)}</Button>}>
+              <Link className="wrap-anywhere text-sm text-accent hover:underline" to="/clusters/$clusterId" params={{clusterId:b.cluster}}
+                search={{tab:"access",ns:b.namespace === "*" ? undefined : b.namespace}}>
+                {b.cluster} / {b.namespace === "*" ? intl.formatMessage(m.clusterWide) : b.namespace}
+              </Link>
+              <details className="text-xs text-muted"><summary className="cursor-pointer">{intl.formatMessage({
+                id:"web.access.person_scope_identity",defaultMessage:"Scope identity",description:"Expand to inspect the immutable registration and namespace IDs",
+              })}</summary><code className="wrap-anywhere">{[b.registrationUid,b.namespaceUid].filter(Boolean).join(" / ")}</code></details>
+            </AccessRow>)}</ul> : <p className="text-sm text-muted">{intl.formatMessage({id:"web.access.person_no_scopes",defaultMessage:"No cluster or namespace roles assigned.",description:"Person access empty workload assignments"})}</p>}
+          </ClusterSection>
+          <ClusterSection className="gap-1 space-y-0" headingAs="h3" title={intl.formatMessage(m.serverAccess)} subtitle={intl.formatMessage({
+            id:"web.access.person_server_help",defaultMessage:"These memberships were assigned directly on individual servers.",description:"Explains direct memberships on the person access screen",
+          })}>
+            {person.memberships.length ? <ul className="divide-y divide-border">{person.memberships.map(member =>
+              <AccessRow key={JSON.stringify([member.cluster,member.namespace,member.serverUid])} icon={Server} label={member.server}
+                heading={<Link className="text-accent hover:underline" to="/servers/$name" params={{name:member.server}}
+                  search={{cluster:member.cluster,ns:member.namespace,access:"members",uid:member.serverUid}}
+                  aria-label={[member.cluster,member.namespace,member.server].join(" / ")}>{member.server}</Link>}>
+                <p className="wrap-anywhere text-xs text-muted">{member.cluster} / {member.namespace}</p>
+                {!!member.assignment.roleIds?.length && <div className="flex flex-wrap gap-1">
+                  {member.assignment.roleIds.map(role => <Chip key={role} size="sm" variant="soft">{person.roleNames?.[role] ?? role}</Chip>)}
+                </div>}
+                {!!member.assignment.grants?.length && <RolePermissionDetails summary={intl.formatMessage(m.custom)} grants={member.assignment.grants} />}
+              </AccessRow>)}</ul> : <p className="text-sm text-muted">{intl.formatMessage({id:"web.access.person_no_servers",defaultMessage:"No direct server memberships.",description:"Person access empty direct memberships"})}</p>}
+          </ClusterSection>
+        </>}
     </div>
   );
 }

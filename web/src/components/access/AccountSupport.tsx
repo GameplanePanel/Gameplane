@@ -7,6 +7,7 @@ import type { Role } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
 import { accessMessages as m } from "./accessMessages";
+import { AccountUsernameField } from "./MemberInviteAccount";
 
 export type AccountIdentity = { id: number; username: string; editable?: boolean };
 interface Profile extends AccountIdentity {
@@ -83,20 +84,19 @@ export function AccountSupport({
           find.mutate();
         }}
       >
-        <label>
-          {lookup
-            ? intl.formatMessage(m.username)
-            : intl.formatMessage({
+        {lookup ? <AccountUsernameField value={value} onChange={setValue}
+          list={can(me,"users:list") || can(me,"users:read")} /> : <label>
+          {intl.formatMessage({
                 id: "web.access.account_id",
                 defaultMessage: "Account ID",
                 description: "Exact account number for the selected person",
               })}
           <Input
             value={value}
-            type={lookup ? "text" : "number"}
+            type="number"
             onChange={(e) => setValue(e.target.value)}
           />
-        </label>
+        </label>}
         <Button
           type="submit"
           size="sm"

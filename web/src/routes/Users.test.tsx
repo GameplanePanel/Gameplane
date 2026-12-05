@@ -795,6 +795,7 @@ describe("delegated workload assignments",()=>{
     const scope={cluster:"remote-1",namespace:"games",registrationUid:"registered",namespaceUid:"games-uid"};
     const role={name:"inventory",description:"",permissions:["servers:inventory"],serverRoles:[]};
     server.use(http.get("/admin/installation",()=>HttpResponse.json({standalone:true,localCluster:false})),
+      http.get("/clusters",()=>HttpResponse.json({items:[{name:"remote-1",displayName:"Remote 1",accessScopes:["*","games"]}]})),
       http.get("/scope-roles",()=>HttpResponse.json([role])),
       http.get("/scope-roles/options",()=>HttpResponse.json({permissions:["servers:inventory"],serverRoles:[]})),
       http.get("/scope-bindings",()=>HttpResponse.json([])));
@@ -805,10 +806,11 @@ describe("delegated workload assignments",()=>{
     renderPage();
     await user.click(await screen.findByLabelText("Actions for alice"));
     await user.click(await screen.findByText("Edit user"));
-    const picker=await screen.findByLabelText("Grant cluster");
-    expect(picker).toHaveValue("");
-    expect(within(picker).queryByRole("option",{name:/local/i})).not.toBeInTheDocument();
-    await user.selectOptions(picker,"remote-1");
+    const picker=await screen.findByRole("button",{name:/Grant cluster/});
+    expect(picker).toHaveTextContent("Select a workload cluster");
+    await user.click(picker);
+    expect(screen.queryByRole("option",{name:/local/i})).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("option",{name:/remote-1/i}));
     return user;
   }
   it("requires an explicit cluster, namespace and role before preview or confirmation",async()=>{
@@ -817,9 +819,8 @@ describe("delegated workload assignments",()=>{
     server.use(http.post("/users/2/bindings/preview",async({request})=>{preview(await request.json());return HttpResponse.json({scope,add:role,preview:"impact"});}),
       http.post("/users/2/bindings",async({request})=>{save(await request.json());return HttpResponse.json({});}));
     const user=await openEditor();
-    const namespace=await screen.findByLabelText("Namespace");
-    await user.clear(namespace);await user.type(namespace,"games");
-    await user.click(screen.getByRole("button",{name:"Open scope"}));
+    await user.click(await screen.findByRole("button",{name:/Access scope/}));
+    await user.click(await screen.findByRole("option",{name:"games"}));
     await user.click(await screen.findByRole("button",{name:"Assign role"}));
     expect(screen.getByRole("button",{name:"Preview impact"})).toBeDisabled();
     await user.click(screen.getByRole("button", {name: /Role name/}));

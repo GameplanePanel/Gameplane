@@ -243,7 +243,8 @@ test.describe("per-server access on a live panel", () => {
       });
       const choose = async (t: typeof x) => {
         const label = [t.cluster, t.namespace, t.name].join(" / ");
-        await picker.locator("#invite-server").click();
+        await picker.getByRole("button", {name: /Server access/i}).click();
+        await page.getByPlaceholder("Server access", {exact:true}).fill(t.name);
         await page.getByRole("option", { name: label, exact: true }).click();
         await picker.getByRole("button", { name: "Add", exact: true }).click();
         return picker.getByRole("group", {
@@ -378,7 +379,12 @@ test.describe("per-server access on a live panel", () => {
       await expect(
         page.getByRole("heading", { name: "After", exact: true }),
       ).toBeVisible();
-      await expect(page.getByText(new RegExp(y.uid)).first()).toBeVisible();
+      const roleAssignment = page.getByRole("list", { name: "Affected assignments" })
+        .getByRole("listitem")
+        .filter({ has: page.getByText(y.name, { exact: true }) })
+        .filter({ has: page.getByText(y.cluster + " · " + y.namespace, { exact: true }) });
+      await roleAssignment.getByText("Server identity", { exact: true }).click();
+      await expect(roleAssignment.getByText(y.uid, { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Confirm change" }).click();
       await expect(
         page.getByRole("heading", { name: "Server Role Library", exact: true }),
@@ -418,10 +424,8 @@ test.describe("per-server access on a live panel", () => {
         page.getByRole("heading", { name: "After", exact: true }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Confirm change" }).click();
-      const scopedAssignment = page
-        .locator("div.border-t")
-        .filter({ hasText: who })
-        .filter({ hasText: scopeRole });
+      const scopedAssignment = page.getByRole("listitem", { name: who, exact: true })
+        .filter({ has: page.getByText(scopeRole, { exact: true }) });
       await expect(scopedAssignment).toBeVisible();
       await alex.goto("/servers");
       await expect(
@@ -429,7 +433,7 @@ test.describe("per-server access on a live panel", () => {
       ).toBeVisible();
       await page.goto("/users");
       await page.getByRole("button", { name: who, exact: true }).click();
-      const personBinding = page.getByRole("group", {
+      const personBinding = page.getByRole("listitem", {
         name: scopeRole,
         exact: true,
       });
@@ -800,12 +804,7 @@ test.describe("per-server access on a live panel", () => {
         1,
       );
       await page.goto("/clusters/local?tab=access&ns=" + namespace);
-      const card = page
-        .locator("div.border-t")
-        .filter({ has: page.getByText(roleName, { exact: true }) })
-        .filter({
-          has: page.getByRole("button", { name: "Edit", exact: true }),
-        });
+      const card = page.getByRole("listitem", { name: roleName, exact: true });
       await card.getByRole("button", { name: "Edit", exact: true }).click();
       const referee = page.getByRole("checkbox", { name: new RegExp("Match referee " + tag) });
       await expect(referee).toBeChecked();

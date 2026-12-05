@@ -17,7 +17,7 @@ import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { fileRequest } from "./tabs/fileActionPreview";
 import { resolveConsoleMode, serverHasMods, serverHasModpacks } from "@/lib/capabilities";
 import { getServerTemplate } from "@/lib/serverTemplate";
-import { useMe } from "@/lib/auth";
+import { can as hasPanelPermission, useMe } from "@/lib/auth";
 import { PhaseChip } from "@/components/ui/PhaseChip";
 import { GameIcon } from "@/components/ui/GameIcon";
 import { capitalize, formatUptime, ignoreRejection } from "@/lib/utils";
@@ -438,7 +438,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
           {tab === "capture"  && <CaptureWidget name={name} ns={ns} gs={gs} />}
           {tab === "access" && (
             <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
-              <ServerMembers target={target} />
+              <ServerMembers target={target} templateForReview={me?.role === "admin" && hasPanelPermission(me,"*") && target.uid && gs?.metadata.uid === target.uid ? templateName : undefined}/>
             </div>
           )}
           {tab === "settings" && (

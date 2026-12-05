@@ -858,6 +858,11 @@ const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(
 
 export function buildScreenshotHandlers() {
   const data = getScreenshotData();
+  const survivalUID = data.servers.find(server => server.metadata.name === "mc-survival")?.metadata.uid;
+  const survivalRoles = [
+    {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
+    {id:"shift-lead", name:"Shift lead", grants:[{action:"server.view"}, {action:"logs.download"}]},
+  ];
   const shareWakePermissions = new Map<string, boolean>();
   const nightlyBackup = makeBackup({
     metadata: { name: "mc-survival-nightly-0713", namespace: "default" },
@@ -875,11 +880,27 @@ export function buildScreenshotHandlers() {
     ...fleetHandlers,
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
     http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
-      uid: data.servers.find(s=>s.metadata.name==="mc-survival")?.metadata.uid,
-      management:{view:true,invite:true,edit:true,remove:true}, grants:[{action:"server.view"}], roles:[{id:"power-user",name:"Power User"}],
+      uid: survivalUID,
+      management:{view:true,invite:true,edit:true,remove:true}, grants:[{action:"server.view"}], roles:survivalRoles,
       inherited:[{username:"Morgan",role:"Viewer",scope:"local / gameplane-games"}],owner:{username:"Baylem",scope:"local / gameplane-games"},
     })),
     http.get("/servers/mc-survival/access/members",()=>HttpResponse.json([{userId:2,username:"Alex",assignment:{roleIds:["power-user"],grants:[]}}])),
+    http.post("/servers/mc-survival/access/members/preview", async ({request}) => {
+      const assignment = await request.json() as {operation:string; userId:number; roleIds:string[]; grants:{action:string}[]};
+      if (assignment.operation !== "edit" || assignment.userId !== 2) return new HttpResponse(null, {status:400});
+      const before = {roleIds:["power-user"], grants:[]};
+      const after = {roleIds:assignment.roleIds, grants:assignment.grants};
+      const decision = (action:string, selected:typeof after) => {
+        const sources = survivalRoles.filter(role => selected.roleIds.includes(role.id) && role.grants.some(grant => grant.action === action));
+        const allowed = sources.length > 0 || selected.grants.some(grant => grant.action === action);
+        return {request:{action}, status:allowed ? "permitted" : "denied", grants:sources.map(role => ({kind:"serverRole", id:role.id, role:role.name}))};
+      };
+      return HttpResponse.json({uid:survivalUID, before, after, preview:"screenshot-review",
+        decisions:["logs.download","power.restart","server.view","power.stop","files.write","backups.download"].map(action => ({
+          before:decision(action,before), after:decision(action,after),
+        })),
+      });
+    }),
     // The Servers page asks which namespaces to list before listing servers.
     http.get("/namespaces", () => HttpResponse.json({ namespaces: ["gameplane-games"] })),
     // Pre-auth instance default language (spec 019).

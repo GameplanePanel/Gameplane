@@ -10,6 +10,23 @@ const observer={id:"observer",name:"Observer",grants:[{action:"server.view"}],re
 const base={...observer,id:"viewer",name:"Viewer"};
 const referee={...observer,id:"referee",name:"Match referee",grants:[],templateIdentity:"trusted-cs2"};
 
+it("combines source and permission search and keeps template roles read-only", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("/access/roles", () => HttpResponse.json({roles:[base,observer,referee],actions:[],
+    roleTemplateGrants:{referee:[{action:"power.restart"}]}})));
+  renderWithQuery(<ServerRoleLibrary />);
+  const search = await screen.findByRole("searchbox",{name:"Search roles"});
+  await user.type(search,"restart");
+  expect(screen.getByRole("heading",{name:"Match referee"})).toBeVisible();
+  expect(screen.queryByRole("heading",{name:"Observer"})).toBeNull();
+  await user.click(screen.getByRole("button",{name:/Role source/}));
+  await user.click(await screen.findByRole("option",{name:"Custom roles"}));
+  expect(screen.getByText("No roles match your search and source.")).toBeVisible();
+  await user.clear(search);
+  expect(screen.getByRole("heading",{name:"Observer"})).toBeVisible();
+  expect(screen.queryByRole("heading",{name:"Match referee"})).toBeNull();
+});
+
 it("keeps two published permissions independent of each other and their canonical action", async () => {
   const user = userEvent.setup();
   const grant = (id: string) => ({
@@ -93,13 +110,18 @@ it("distinguishes permanent and template-managed roles while previewing retireme
       roleTemplateGrants:{viewer:[pause],referee:[pause]}})),
     http.post("/access/roles/observer/preview",async({request})=>{
       expect(await request.json()).toEqual({operation:"retire"});
-      return HttpResponse.json({preview:"rev-2",impact:{directAssignments:5,coveredServers:{state:"partial",count:3},coveredAssignees:{state:"unknown"},before:observer,after:{...observer,retired:true},references:[{scopeRole:"game-lead",cluster:"west",namespace:"games",userId:21}],future:true,partial:true,targets:[{cluster:"west",namespace:"games",server:"match",uid:"match-uid",userId:21,decisions:[{before:{request:{action:"server.view"},status:"permitted"},after:{request:{action:"server.view"},status:"permitted",grants:[{kind:"direct",id:"independent"}]}}]}]}});
+      return HttpResponse.json({preview:"rev-2",impact:{directAssignments:5,coveredServers:{state:"partial",count:3},coveredAssignees:{state:"unknown"},before:observer,after:{...observer,retired:true},references:[
+        {scopeRole:"game-lead",cluster:"west",namespace:"games",userId:21},
+        {cluster:"east",namespace:"games",server:"match",serverUid:"east-match",registrationUid:"east-reg",namespaceUid:"east-ns",userId:21},
+        {cluster:"west",namespace:"games",server:"match",serverUid:"west-match",userId:21},
+      ],future:true,partial:true,targets:[{cluster:"west",namespace:"games",server:"match",uid:"west-match",userId:21,decisions:[{before:{request:{action:"server.view"},status:"permitted"},after:{request:{action:"server.view"},status:"permitted",grants:[{kind:"direct",id:"independent"}]}}]}]}});
     }),
     http.put("/access/roles/observer",async({request})=>{save(await request.json());retired=true;return HttpResponse.json({});}),
   );
   renderWithQuery(<ServerRoleLibrary/>);
   const permanent = await screen.findByRole("region", {name: "Built-in server roles"});
-  const custom = screen.getByRole("region", {name: "Custom and template roles"});
+  const custom = screen.getByRole("region", {name: "Custom roles"});
+  const template = screen.getByRole("region", {name: "Template roles"});
   const shipped=within(permanent).getByRole("heading",{name:"Viewer"}).closest("article")!;
   expect(within(shipped).getByText("Grants include View server.")).toBeVisible();
   await user.click(within(shipped).getByText("2 actions"));
@@ -107,19 +129,32 @@ it("distinguishes permanent and template-managed roles while previewing retireme
   expect(within(shipped).getByRole("button",{name:"Edit"})).toBeInTheDocument();
   expect(within(shipped).queryByRole("button",{name:"Retire"})).toBeNull();
   expect(within(shipped).queryByRole("button",{name:"Delete"})).toBeNull();
-  const qualified=within(custom).getByRole("heading",{name:"Match referee"}).closest("article")!;
+  const qualified=within(template).getByRole("heading",{name:"Match referee"}).closest("article")!;
   expect(within(custom).getByText("Panel-created")).toBeVisible();
   expect(within(qualified).getByText("Template role")).toBeVisible();
   expect(within(qualified).getByText(/on matching servers.*pause/i)).toBeVisible();
   expect(within(qualified).getByText("trusted-cs2")).not.toBeVisible();
   await user.click(within(qualified).getByText("1 action"));
-  expect(within(qualified).getByText("trusted-cs2")).toBeVisible();
+  expect(within(qualified).getByText("trusted-cs2",{selector:"dd"})).toBeVisible();
   expect(within(qualified).getByText("referee")).toBeVisible();
-  expect(within(qualified).queryByRole("button")).toBeNull();
+  expect(within(qualified).queryByRole("button",{name:/^(edit|retire|delete)$/i})).toBeNull();
+  expect(within(qualified).getByRole("searchbox",{name:"Find an action"})).toBeVisible();
   await user.click(screen.getByRole("button",{name:"Retire"}));
   expect(screen.getByText(/People who already have it keep their access/)).toBeVisible();
   await user.click(screen.getByRole("button",{name:"Preview impact"}));
-  expect(await screen.findByText(/game-lead.*west.*games/)).toBeInTheDocument();
+  const assignments = await screen.findByRole("list", {name:"Affected assignments"});
+  const [inherited, east, west] = within(assignments).getAllByRole("listitem");
+  expect(within(inherited).getByText("game-lead")).toBeVisible();
+  expect(within(inherited).getByText("west · games")).toBeVisible();
+  expect(within(inherited).getByText("#21")).toBeVisible();
+  expect(within(east).getByText("match")).toBeVisible();
+  expect(within(west).getByText("match")).toBeVisible();
+  expect(within(east).getByText("east · games")).toBeVisible();
+  await user.click(within(east).getByText("Server identity"));
+  for (const identifier of ["east-match", "east-reg", "east-ns"]) {
+    expect(within(east).getByText(identifier)).toBeVisible();
+  }
+  expect(within(west).getByText("west-match")).not.toBeVisible();
   expect(screen.getByText("Direct assignments").nextElementSibling).toHaveTextContent("5");
   expect(screen.getByText("Servers covered by this role").nextElementSibling).toHaveTextContent("At least 3");
   expect(screen.getByText("People covered by this role").nextElementSibling).toHaveTextContent("Unknown");

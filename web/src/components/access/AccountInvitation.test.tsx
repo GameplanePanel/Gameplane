@@ -42,7 +42,8 @@ it("requires explicit grants on each immutable server and confirms only the fres
   await user.click(screen.getByRole("button",{name:"Add server access"}));
   const picker = within(screen.getByRole("group",{name:"Server access"}));
   const add = async (t:typeof target) => {
-    await user.click(document.getElementById("invite-server")!);
+    await user.click(picker.getByRole("button", {name:/Server access/i}));
+    await user.type(await screen.findByPlaceholderText("Server access"), t.name);
     await user.click(await screen.findByRole("option",{name:label(t)}));
     await user.click(picker.getByRole("button",{name:"Add"}));
     return within(picker.getByRole("group",{name:label(t)}));

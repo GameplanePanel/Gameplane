@@ -14,6 +14,10 @@ it("identifies raw console effects and the independent source of a required view
   }]} />);
   expect(screen.getByText(/Raw console commands/)).toBeVisible();
   expect(screen.getByText(/Blocks.*maintenance/)).toBeVisible();
+  expect(screen.getByText(/Before.*Denied/)).toBeVisible();
+  expect(screen.getByText(/After.*Allowed/)).toBeVisible();
+  expect(screen.getByText(/direct-role.*cs2.*referee.*v2/)).not.toBeVisible();
+  await user.click(screen.getByText("Permission details"));
   expect(screen.getByText(/direct-role.*cs2.*referee.*v2/)).toBeVisible();
   await user.click(screen.getByText("Required views", {exact: true}));
   expect(screen.getByText(/inherited-role.*staff.*local\/games/)).toBeVisible();

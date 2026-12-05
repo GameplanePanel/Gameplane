@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Input } from "@heroui/react";
+import { Button, Card } from "@heroui/react";
 import { api } from "@/lib/api";
 import { useMe } from "@/lib/auth";
-import { ClusterField } from "@/components/clusters/ClusterSection";
+import { Clusters, Namespaces, Servers } from "@/lib/endpoints";
+import { KnownResourceField } from "./KnownResourceField";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import {
@@ -14,6 +15,7 @@ import {
 } from "@/lib/serverAccess";
 import { GrantEditor } from "./GrantEditor";
 import { EditorFooter } from "./ScopeAccess";
+import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 import { DecisionChanges, type Change } from "./ServerMembers";
 import { accessMessages as m } from "./accessMessages";
 import { grantLabel } from "./actionLabels";
@@ -192,6 +194,13 @@ function BlockForm({
     rule ? [{ action: rule.action, selectors: rule.selectors }] : [],
   );
   const update = operation === "create" || operation === "edit";
+  const chooseTarget = update && !rule;
+  const clusters = useQuery({queryKey:["clusters"], queryFn:Clusters.list, enabled:chooseTarget});
+  const registered = clusters.data?.items.some(item => item.name === cluster) === true;
+  const namespaces = useQuery({queryKey:["namespaces",cluster], queryFn:({signal}) => Namespaces.list(cluster,signal), enabled:chooseTarget && registered});
+  const knownNamespace = namespaces.data?.namespaces.includes(namespace) === true;
+  const servers = useQuery({queryKey:["block-target-servers",cluster,namespace], queryFn:({signal}) => Servers.list(namespace,cluster,signal), enabled:chooseTarget && registered && knownNamespace});
+  const knownTarget = !!rule || (registered && knownNamespace && (!server || servers.data?.items.some(item => item.metadata.name === server)));
   const base = "/access/blocks/" + encodeURIComponent(id);
   const preview = useMutation({
     mutationFn: async () => {
@@ -241,36 +250,19 @@ function BlockForm({
           disabled={preview.isPending}
           className="grid gap-3 sm:grid-cols-2"
         >
-          <ClusterField label={intl.formatMessage({
-              id: "web.access.cluster",
-              defaultMessage: "Cluster",
-              description: "Verified workload registration",
-            })}>
-            <Input
-              value={cluster}
-              disabled={!!rule}
-              onChange={(e) => setCluster(e.target.value)}
-            />
-          </ClusterField>
-          <ClusterField label={intl.formatMessage(m.namespace)}>
-            <Input
-              value={namespace}
-              disabled={!!rule}
-              onChange={(e) => setNamespace(e.target.value)}
-            />
-          </ClusterField>
-          <ClusterField label={intl.formatMessage({
-              id: "web.access.server_optional",
-              defaultMessage: "Server (leave blank for the whole namespace)",
-              description:
-                "Target for a protected namespace or exact-server Block",
-            })}>
-            <Input
-              value={server}
-              disabled={!!rule}
-              onChange={(e) => setServer(e.target.value)}
-            />
-          </ClusterField>
+          {rule ? <div className="sm:col-span-2"><BlockDetails rule={rule} roles={library.data?.roles} /></div> : <>
+            <KnownResourceField label={intl.formatMessage({id:"web.access.cluster",defaultMessage:"Cluster",description:"Verified workload registration"})}
+              value={cluster} options={(clusters.data?.items ?? []).map(item => ({id:item.name, name:item.displayName || item.name}))}
+              onChange={value => {setCluster(value);setNamespace("");setServer("");}} />
+            <KnownResourceField label={intl.formatMessage(m.namespace)} disabled={!registered}
+              value={namespace} options={(namespaces.data?.namespaces ?? []).map(ns => ({id:ns,name:ns}))}
+              onChange={value => {setNamespace(value);setServer("");}} />
+            <KnownResourceField label={intl.formatMessage({id:"web.access.block_server",defaultMessage:"Server",description:"Select a known server or the entire namespace for an access block"})} disabled={!knownNamespace}
+              value={server || "*"} options={[{id:"*",name:intl.formatMessage({id:"web.access.entire_namespace", defaultMessage:"Entire namespace", description:"Block applies to all servers in the selected namespace"})},
+                ...(servers.data?.items ?? []).map(item => ({id:item.metadata.name,name:item.metadata.name}))]}
+              onChange={value => setServer(value === "*" ? "" : value)} />
+            {(clusters.isError || namespaces.isError || servers.isError) && <div className="sm:col-span-2" role="alert"><ErrorCard message={(clusters.error ?? namespaces.error ?? servers.error)!.message} /></div>}
+          </>}
           <AccessAccountField byName={canLookup} value={person} selectedId={selectedId}
               onChange={(value) => {
                 setPerson(value);
@@ -302,17 +294,11 @@ function BlockForm({
         </fieldset>
       )}
       {impact && (
-        <>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(["before", "after"] as const).map((k) => (
-              <div key={k}>
-                <h4>{intl.formatMessage(m[k])}</h4>
-                {impact[k]
-                  ? <BlockDetails rule={impact[k]} roles={library.data?.roles} account={preview.data?.account} />
-                  : intl.formatMessage(m.none)}
-              </div>
-            ))}
-          </div>
+        <ImpactPanel title={intl.formatMessage(m.preview)}>
+          <ImpactComparison
+            before={impact.before ? <BlockDetails rule={impact.before} roles={library.data?.roles} account={preview.data?.account} /> : intl.formatMessage(m.none)}
+            after={impact.after ? <BlockDetails rule={impact.after} roles={library.data?.roles} account={preview.data?.account} /> : intl.formatMessage(m.none)}
+          />
           {impact.future && <p>{intl.formatMessage(m.future)}</p>}
           {impact.partial && (
             <p>
@@ -332,7 +318,7 @@ function BlockForm({
               <DecisionChanges changes={t.decisions} />
             </details>
           ))}
-        </>
+        </ImpactPanel>
       )}
       <EditorFooter
         ready={!!impact && !save.error}
@@ -340,7 +326,7 @@ function BlockForm({
         busy={preview.isPending || save.isPending}
         disabled={
           operation !== "remove" &&
-          (!namespace ||
+          (!knownTarget || !namespace ||
             !cluster ||
             (!role && !selectedId && !isValidAccount(person, canLookup)) ||
             !grants.length)

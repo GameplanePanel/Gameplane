@@ -1,5 +1,5 @@
 import {
-  Navigate, RootRoute, Route, Outlet, useSearch,
+  Navigate, RootRoute, Route, Outlet, useNavigate, useSearch,
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
@@ -13,7 +13,7 @@ import { ClusterPage } from "@/routes/Cluster";
 import { NodesPage } from "@/pages/Nodes";
 import { ClusterDetailPage } from "@/pages/ClusterDetail";
 import { ClustersPage } from "@/routes/Clusters";
-import { UsersPage } from "@/routes/Users";
+import { UsersPage, type UsersLocation } from "@/routes/Users";
 import { AdminSettingsPage } from "@/routes/AdminSettings";
 import { ThemeSettingsPage } from "@/routes/ThemeSettings";
 import { ThemeCatalogPage } from "@/routes/ThemeCatalog";
@@ -138,12 +138,26 @@ const clustersRoute = new Route({
 const usersRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/users",
-  component: () => (
-    <RequirePermission perm={["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read","users:lookup","userTokens:read","userSftp:read"]}>
-      <UsersPage />
-    </RequirePermission>
-  ),
+  validateSearch: (search: Record<string,unknown>): UsersLocation => {
+    const tab = search.tab;
+    if (tab === "template-roles") return {tab,
+      cluster:typeof search.cluster === "string" && search.cluster ? search.cluster : undefined,
+      template:typeof search.template === "string" && search.template ? search.template : undefined,
+    };
+    return tab === "roles" || tab === "service" || tab === "idp" || tab === "library" || tab === "blocks" ? {tab} : {};
+  },
+  component: RoutedUsersPage,
 });
+
+function RoutedUsersPage() {
+  const location = useSearch({from:"/app-layout/users"});
+  const navigate = useNavigate();
+  return (
+    <RequirePermission perm={["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read","users:lookup","userTokens:read","userSftp:read"]}>
+      <UsersPage location={location} onNavigate={next => void navigate({to:"/users",search:next.tab === "users" ? {} : next})}/>
+    </RequirePermission>
+  );
+}
 
 const adminRoute = new Route({
   getParentRoute: () => appLayoutRoute,
