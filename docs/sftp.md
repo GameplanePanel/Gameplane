@@ -181,14 +181,16 @@ purpose, so a refusal does not reveal which servers exist.
 
 Each SFTP connection remembers the folders it listed, so commands that list a
 folder and then work on every file in it, such as `rm *`, make one API call
-per file instead of three. For 5 seconds after a listing, `stat` answers from
+per file instead of three while the listing is cached. For 5 seconds after a listing, `stat` answers from
 it, so a change made by another client or in the dashboard can show up to
 5 seconds late. `rm` uses a listed entry for up to 2 minutes to tell a file
 from a folder, but the delete itself only removes a file, so if another client
 put a folder in place of a listed file, `rm` fails and the folder stays.
 `rmdir` likewise only removes an empty folder. Changes made through the same
-connection are never answered from the cache, and a connection caches at most
-20,000 entries, so a bigger folder goes back to one check per file.
+connection are never answered from the cache. A connection caches at most
+20,000 entries in all: a listing that would go past that is not cached, even a
+folder smaller than 20,000 entries when the connection already holds many, and
+then each file costs a check again.
 
 ## Remote clusters
 
