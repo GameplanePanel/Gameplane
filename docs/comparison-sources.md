@@ -42,7 +42,7 @@ verified.
 **Source ID**: G-c  
 **Evidence**: CLAUDE.md § Repository Map (`tunnel/`); operator/api/v1alpha1/gameserver_types.go:626, 690–717  
 **Checked on**: 2026-09-26 (re-verified)  
-**What was verified**: Tunnel is documented in CLAUDE.md repo map as "Relay client supervisor (frp, Tailscale, playit)". Relay is configured per-GameServer via `spec.networking.tunnel.enabled` (GameServerTunnel), not a Helm value; the chart only carries `operator.tunnelImages` (charts/gameplane/values.yaml:208).  
+**What was verified**: Tunnel is documented in CLAUDE.md repo map as "Relay client supervisor (frp, Tailscale, playit)". Relay is configured per-GameServer via `spec.networking.tunnel.enabled` (GameServerTunnel), not a Helm value; the chart's tunnel settings are `operator.tunnelImages` (charts/gameplane/values.yaml:208) and `operator.tunnelResources` (charts/gameplane/values.yaml:156).  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/tunnel
 
 <a id="gameplane-row-d"></a>

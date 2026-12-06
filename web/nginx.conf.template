@@ -203,6 +203,38 @@ server {
         proxy_send_timeout   1h;
     }
 
+    # Backup archive uploads (spec 041) stream one whole archive as the POST
+    # body of /restores:upload. The limit follows Helm backups.maxUploadSize
+    # instead of the server-wide 512m, and the body is not spooled to disk:
+    # the API must see the upload from its first byte, so a cut upload is
+    # recorded and cleaned up by the API (audit row, staging deleted). The
+    # chart renders conf.d/backups-upload-limit.inc from the
+    # BACKUPS_MAX_UPLOAD_BYTES environment variable; where that file is
+    # absent (the proxy smoke test) the location keeps the server-wide limit.
+    # Keep the proxy settings in step with @backend.
+    location = /restores:upload {
+        add_header Vary Accept always;
+        add_header X-Content-Type-Options "nosniff" always;
+        include /etc/nginx/conf.d/backups-upload-limit*.inc;
+        proxy_request_buffering off;
+        if ($serve_shell) {
+            rewrite ^ /index.html last;
+        }
+        set $upstream ${API_UPSTREAM};
+        proxy_pass $upstream$request_uri;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host              $http_host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering      off;
+        proxy_read_timeout   1h;
+        proxy_send_timeout   1h;
+    }
+
     # Share paths carry their token. The access log already skips them
     # ($gameplane_loggable), but nginx's error log names the request line
     # and upstream URI when the API is unreachable, so this location logs

@@ -221,9 +221,9 @@ Spec: `specs/done_016-user-theme-customization/`. Both the non-UI plumbing and t
 Spec: `specs/043-theme-marketplace/`; API contract `contracts/themes-api.md`. Client: `Themes` in `web/src/lib/endpoints.ts`; types in `src/types.ts` (`ThemeCatalogItem`, installed themes, `themeType: "installed"` with `installedThemeId` / `installedTheme` on `UserThemePreferences`).
 
 **Screens (`router/tree.tsx`, under the app layout):**
-- `/settings/theme/catalog` (`routes/ThemeCatalog.tsx`) — any signed-in user. One `Themes.catalog()` fetch; search, source and tag filters run client-side so the filter options stay complete. Cards (`components/themes/ThemeCard.tsx`) offer Preview, Install, Update and Remove for the user's own copy; sources the API reports as failing are listed with their error.
+- `/settings/theme/catalog` (`routes/ThemeCatalog.tsx`) — any signed-in user. One `Themes.catalog()` fetch; search, source and tag filters run client-side so the filter options stay complete. Cards (`components/themes/ThemeCard.tsx`) offer Preview, Install, Update and Remove for the user's own copy; Preview and Install are offered only for a valid entry (an invalid or Not verified card has no Preview and a disabled Install, as on its detail page), because the API serves tokens and previews and installs only valid entries; sources the API reports as failing are listed with their error.
 - `/settings/theme/catalog/$id` (`routes/ThemeDetail.tsx`) — both previews, metadata, description and changelog (text only, never HTML; the homepage link only for http(s)), the problems list of an invalid or unverified entry, and the same actions.
-- `/settings/theme` (`routes/ThemeSettings.tsx`) — lists the installed themes (select, update, remove; "Source removed" when the API says so) next to the spec 016 presets and custom colors.
+- `/settings/theme` (`routes/ThemeSettings.tsx`) — lists the installed themes (select, update, remove; "Source removed" when the API says so) next to the spec 016 presets and custom colors. The Installed themes card shows once the installed list loads, also when it is empty ("No themes installed yet"), because its Browse themes button is the way into the catalog; it stays hidden when the list fails to load.
 - `/settings/theme-sources` (`routes/ThemeSources.tsx`) — admin page behind `RequirePermission` with `themes:manage`: list, add, edit, enable/disable, refresh and delete sources. The built-in `official` source can be disabled and edited but not deleted. The source dialog takes a credential Secret by name (`credentialSecret`), like module sources; it never asks for or shows a credential value. An empty field sends `null` (clears a stored name), a `local` source sends no `credentialSecret`, and an unchanged edit keeps a stored signature policy, including `requireTransparencyLog`. Refresh answers 202 before indexing ends, so the list is polled every 2 seconds until that row shows a new sync result, for a minute at most. The catalog, detail and sources pages show a loading card, and an error card with Retry when the catalog or the installed-themes list fails.
 
 **Preview (`lib/useThemePreview.ts`, `components/ThemePreviewBanner.tsx`):** a preview applies a catalog or installed theme in memory through `applyThemePreferences` and never writes localStorage or calls the API. It stays on while the user moves between pages (valgul 2026-11-27, as in the design), with the banner mounted in `AppLayout`. It ends on Exit (re-applies the saved preferences from the cache), Keep (installs and selects the theme, or selects the installed copy, then the refetched preferences apply), a reload, or the banner unmounting. In safe mode a preview is refused with a message. Only the latest Preview click starts a preview. A Keep retry after a failed save skips an update that already succeeded. While a preview is active, paths that refresh the saved theme (profile refetch, appearance changes and their rollback, OS appearance changes, leaving Theme settings) re-apply the preview instead (`applySavedThemeOrPreview`); Theme settings keeps it on screen until the draft is edited or reset, which ends it. In Theme settings every base change (another pick, reset, import, removal) bumps a revision, so a slow fetch or update for an earlier pick is dropped.
@@ -427,7 +427,7 @@ CloneServerDialog, TransferServerDialog and WipeServerDialog do not route throug
    - Uses HeroUI Select, Table, Button, Chip
    - "All loaders" switch (spec 035 FR-014, env-mode registries only, off by default): search drops the server's loader and Minecraft version filters, the install picker lists every version a template version entry runs ("Runs on …"), and the confirmation warns when the install switches the server version (sent as `serverVersion`). Change version stays filtered.
 
-3. **Backups Tab** (`web/src/routes/tabs/Backups.tsx`, 391 lines)
+3. **Backups Tab** (`web/src/routes/tabs/Backups.tsx`, 395 lines)
    - Per-server backup list (snapshots created via the /backups page or on-demand)
    - Users with schedule write access can edit or delete standalone schedules here. The **Managed by server settings** action opens the selected server’s **Settings → Scheduled backups**, where users with server write access can edit its inline backup policy.
    - Table columns: backup name, phase (Pending/Succeeded/Failed), size, completion time, actions
@@ -445,7 +445,7 @@ CloneServerDialog, TransferServerDialog and WipeServerDialog do not route throug
 
 Status: the API and CRD side has landed, and the first web surfaces exist: `web/src/components/modpack-active-card.tsx`, `modpack-confirm-dialog.tsx`, `modpack-missing-files.tsx` and `modpack-version-picker.tsx`, all used by `web/src/routes/tabs/Modpacks.tsx`. Contracts: `specs/035-curseforge-modpacks/contracts/ui-modpacks-tab.md` and `api-modpack.md`; designs are in `design.fig`.
 
-- **Types and client (planned):** `web/src/types.ts` gains `ModpackDecl` fields `versionEnv`, `apiKeyEnv`, `needsKeyImageTags`, `missingFilesPath`, `adoptVersionFile`, the provider fields `modpacksOnly` and `ftb`, and the `GET /servers/{name}/modpack` view (`active`, `phase`, `message`, `backupName`, `keyShared`, `missingFiles`, `missingFilesUnknown`, `downloadsPath`, `backupAvailable`). `Servers.installModpack` moves from `{ ref }` to `{ provider, project, version, title, versionName, backupFirst }`; new `Servers.modpack`, `Servers.removeModpack(name, backupFirst)` and an admin `Registries.curseforgeShare` get/put. The install call returns 202; the tab polls the GET view until `phase` is `Applied`.
+- **Types and client:** the `GET /servers/{name}/modpack` view is typed as `ModpackView` in `web/src/types.ts`, `Servers.installModpack` takes `ModpackInstallBody` (`{ provider, project, version, title, versionName, backupFirst, serverVersion }`), and `Servers.modpack` and `Servers.removeModpack(name, backupFirst)` are in `web/src/lib/endpoints.ts`. Still planned: the `ModpackDecl` fields `versionEnv`, `apiKeyEnv`, `needsKeyImageTags`, `missingFilesPath`, `adoptVersionFile`, the provider fields `modpacksOnly` and `ftb`, and an admin `Registries.curseforgeShare` get/put. The install call returns 202; the tab polls the GET view until `phase` is `Applied`.
 - **Surfaces (planned):** registry switch (Modrinth, CurseForge, FTB; CurseForge hidden when `modpacksBlockedReason` is set); version picker for the server's Minecraft version and loader with newest preselected and release/beta badges; confirmation dialog with "Back up first" and a downgrade warning; Active modpack card (title, registry, version or "Not pinned", phase, Change version, Remove, "Retry remove" after a failed removal backup); missing-files notice with links and the `downloads/` upload instructions, or a start-the-server note when `missingFilesUnknown`; admin Mod registries "Share the CurseForge key with game servers" switch, disabled with a reason when only the startup flag supplies the key.
 - Mods tab hides providers with `modsBrowse=false`. The Modpacks tab (`Modpacks.tsx`) already uses the active card, version picker, confirmation dialog and missing-files notice.
 
@@ -539,7 +539,7 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
    - Filter by game type or source; search by name
    - InstallDialog, UploadModuleDialog, SourceDialog (add/edit module source) for workflow UI
 
-3. **Backups Management Page** (`web/src/routes/Backups.tsx`, 45,835 bytes)
+3. **Backups Management Page** (`web/src/routes/Backups.tsx`, 46,064 bytes)
    - Tabbed interface with three sub-views: Backups (index), Schedules, Restores
    - All three table empty states use consistent horizontal and vertical padding, centered muted text, and wrapping for longer messages, including filtered and unavailable-data states. Empty messages use the table scroll viewport width and remain visible while wide column headers scroll horizontally.
    - **Backups tab:** List all Backup CRs (manual + scheduled); filter by server/status; view backup metadata (size, created/expires); select row to open detail drawer, or restore — no inline delete action on the row
@@ -685,7 +685,7 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 ### Backup-Related Components (`web/src/components/backups/`)
 
 - **BackupRow.tsx** (55 lines) — Single table row rendering one Backup CR; ID, server, phase chip, size, timestamps
-- **BackupDetailDrawer.tsx** (169 lines) — Slide-out detail panel for backup metadata
+- **BackupDetailDrawer.tsx** (184 lines) — Slide-out detail panel for backup metadata
 - **BackupFilters.tsx** (145 lines) — Filter controls (search box, server picker, phase filter — no date-range filter)
 - **RestoreDialog.tsx** (221 lines) — Modal form for restore workflow (source backup, destination server, confirm)
 - **ScheduleForm.tsx** (222 lines) — Inline (non-modal) form for creating a schedule (cron expression, retention) — no edit mode
@@ -970,7 +970,7 @@ A StorageClass is a cluster infrastructure concern, not an authentication concer
 **Permission gating:**  
 - **Route guard (web/src/router/tree.tsx):** The `/admin` route itself is guarded by `config:manage` permission (admin and operator roles only).
 - **AdminSettings.tsx** (OIDC/auth section): The `RoleRuleOverrideCard` component is gated by `config:manage` permission check at render time — since it is an editing surface for role mappings (not read-only display). The route-level and component-level gates are now aligned.
-- **ClusterConfiguration.tsx** (storage card): Is **not** already admin-only, so it requires an explicit `can(me, "config:read")` permission check on both the query (to avoid 403 errors) and the rendered card (to hide it from viewers lacking permission). Precedent: Dashboard.tsx:51 and Users.tsx:688.
+- **ClusterConfiguration.tsx** (storage card): Is **not** already admin-only, so it requires an explicit `can(me, "config:read")` permission check on both the query (to avoid 403 errors) and the rendered card (to hide it from viewers lacking permission). Precedent: the explicit `can(me, ...)` checks on the Dashboard and Users pages.
 
 **OIDC Role Mapping Overrides (AdminSettings.tsx):**
 
@@ -1060,7 +1060,7 @@ Visible tab set depends on server template + active version:
 7. **Modpacks** — Install modpacks (only if template + active version supports loader with modpack capability)
 8. **Players** — Online player snapshot, configured operator identities, ban list, whitelist, kick/ban/unban actions
 9. **Backups** — Per-server backup list, schedule management, restore trigger; reads backup repository URL from Secret `key: "repo"`
-10. **Capture** — a `CaptureWidget` component driving start/stop of packet captures and a table of past captures for this server, gated on the `captures:manage` permission. Sits between the Backups and Settings tabs per `assets/design-export/json` node `O08uaD`/`b4eaUf` (start-capture modal) and `m5kOm4` (capture list). `CaptureWidget.tsx` with `Captures` client namespace (`web/src/lib/api.ts:207-261`) and router/tab wiring (`web/src/routes/ServerDetail.tsx:409`) are implemented in `web/src`.
+10. **Capture** — a `CaptureWidget` component driving start/stop of packet captures and a table of past captures for this server, gated on the `captures:manage` permission. Sits between the Backups and Settings tabs per `assets/design-export/json` node `O08uaD`/`b4eaUf` (start-capture modal) and `m5kOm4` (capture list). `CaptureWidget.tsx` with `Captures` client namespace (`web/src/lib/api.ts:218-272`) and router/tab wiring (`web/src/routes/ServerDetail.tsx:409`) are implemented in `web/src`.
 11. **Settings** — Grouped form with sub-sections (below); changes are draft-until-save; conflict detection on reload
 
 On narrow screens, server actions wrap and the detail tab strip scrolls inside its navigation container. Selecting a tab keeps that tab visible without horizontally scrolling the page or moving the panel controls off-screen.
@@ -1194,7 +1194,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **ModuleBuilder** — `scaffold(body)`, `validate(body)`, `preview(body)`, `installToCluster(body)`, `downloadArchive(body)`
 
-- **Captures** (`web/src/lib/api.ts:207-261`) — wraps the 10 REST routes `api/internal/handlers/capture.go` mounts under `MountCapture` (all gated by the `captures:manage` permission, `api/internal/rbac/catalog.go`): `POST /servers/{name}:capture-enable`, `POST /servers/{name}:capture-disable`, `POST /servers/{name}:capture-node-enable`, `POST /servers/{name}:capture-node-disable`, `POST /servers/{name}:capture-start`, `POST /servers/{name}:capture-stop`, `GET /servers/{name}:captures` (list), `GET /servers/{name}:capture?id=` (status), `GET /servers/{name}:capture-file?id=` (download), `DELETE /servers/{name}:capture?id=`. Per `specs/done_003-network-capture-sidecar/research.md`'s "Decision 1: Download Path" (T007, resolved): the download handler streams directly from the capture sidecar's `:9091 GET /captures/{id}/file` through the existing `<gs>-agent` ClusterIP Service's second port — not proxied through the agent's general `/files/*` file-browser surface (which is single-rooted at `--data-root` and cannot serve the capture emptyDir). The dashboard API client is expected to call through that one `:capture-file` indirection point rather than reconstructing the sidecar path itself.
+- **Captures** (`web/src/lib/api.ts:218-272`) — wraps the 10 REST routes `api/internal/handlers/capture.go` mounts under `MountCapture` (all gated by the `captures:manage` permission, `api/internal/rbac/catalog.go`): `POST /servers/{name}:capture-enable`, `POST /servers/{name}:capture-disable`, `POST /servers/{name}:capture-node-enable`, `POST /servers/{name}:capture-node-disable`, `POST /servers/{name}:capture-start`, `POST /servers/{name}:capture-stop`, `GET /servers/{name}:captures` (list), `GET /servers/{name}:capture?id=` (status), `GET /servers/{name}:capture-file?id=` (download), `DELETE /servers/{name}:capture?id=`. Per `specs/done_003-network-capture-sidecar/research.md`'s "Decision 1: Download Path" (T007, resolved): the download handler streams directly from the capture sidecar's `:9091 GET /captures/{id}/file` through the existing `<gs>-agent` ClusterIP Service's second port — not proxied through the agent's general `/files/*` file-browser surface (which is single-rooted at `--data-root` and cannot serve the capture emptyDir). The dashboard API client is expected to call through that one `:capture-file` indirection point rather than reconstructing the sidecar path itself.
 
 **Helpers:** `withNS(path, ns?)` appends `?namespace=<ns>` when provided; `withCluster(path, clusterId)` uses an explicit cluster, defaulting to local. `createRequestClient` binds requests to a cluster and namespace; `createResourceClient` adds the target resource identity.
 
@@ -1372,7 +1372,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `src/types.ts` — type mirrors only
 - `src/test/**` — test infrastructure
 - `src/styles/**` — CSS
-- `src/lib/config.ts` — config-only, no logic
+- `src/lib/config.ts` — config types and the admin-config hooks (`useConfig`, `useUpdateConfigSection`, `useResetRoleMapping`)
 
 **E2E testing:** Playwright in two modes:
 

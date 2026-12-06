@@ -6031,6 +6031,10 @@
     "defaultMessage": "{modes} · v{version}",
     "description": "Settings theme: caption under an installed theme in the theme picker; modes are the comma-separated mode names, version the installed version"
   },
+  "web.components.themes.installed_themes_card.none": {
+    "defaultMessage": "No themes installed yet",
+    "description": "Settings theme: summary of the installed themes card when the user has installed none"
+  },
   "web.components.themes.installed_themes_card.remove": {
     "defaultMessage": "Remove",
     "description": "Settings theme: button that removes an installed theme"
