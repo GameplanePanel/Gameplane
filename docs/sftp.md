@@ -177,6 +177,19 @@ to the server in the username, a disabled account) gets the same generic
 refusal from the SFTP server. The client shows only a failed login. This is on
 purpose, so a refusal does not reveal which servers exist.
 
+### Listing cache
+
+Each SFTP connection remembers the folders it listed, so commands that list a
+folder and then work on every file in it, such as `rm *`, make one API call
+per file instead of three. For 5 seconds after a listing, `stat` answers from
+it, so a change made by another client or in the dashboard can show up to
+5 seconds late. `rm` uses a listed entry for up to 2 minutes to tell a file
+from a folder: if another client replaces a listed file with an empty folder
+in that time, `rm` removes the empty folder. A folder with files in it is never
+removed, because deletes are never recursive. Changes made through the same
+connection are never answered from the cache, and a connection caches at most
+20,000 entries, so a bigger folder goes back to one check per file.
+
 ## Remote clusters
 
 Each cluster has its own SFTP endpoint. A remote cluster shows only its own
