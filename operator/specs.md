@@ -359,7 +359,7 @@ operator/
 │   └── samples/          Sample GameServer, GameTemplate, Backup, etc. CRs for testing.
 │
 ├── internal/
-│   ├── controller/       Reconciler implementations (10 controllers + co-located envtest).
+│   ├── controller/       Reconciler implementations (11 controllers + co-located envtest).
 │   │   ├── gameserver_controller.go        Reconciles GameServer → StatefulSet+Service+PVC
 │   │   ├── gameserver_*.go                 Split concerns: config, modcreds, rcon, restart,
 │   │   │                                   wipe, version, stop_attach, node, status, extravolumes

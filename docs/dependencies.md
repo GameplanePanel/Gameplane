@@ -159,7 +159,7 @@ preferences handler), preview header checks and size limits.
 
 Imported by (spec 043):
 - `api/` — the custom CSS sanitizer for user preferences, and later theme indexing and installs.
-- `gp-module/` — `gp-module theme validate` (planned).
+- `gp-module/` — `gp-module theme validate`.
 
 Importers use a local `replace` module (`replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg`); the same Dockerfile `COPY` requirement as netguard applies.
 
@@ -187,18 +187,18 @@ BackupSchedule, BackupExport, Restore, Module, ModuleSource, Cluster and Network
 | Dependency | Version | Why | Status |
 |---|---|---|---|
 | `sigs.k8s.io/controller-runtime` | v0.25.3 | Core reconciler framework — every controller in `internal/controller/*` embeds `client.Client`; `cmd/main.go` builds the manager via `ctrl.NewManager` | direct-runtime | <!-- doc-versions: dependency -->
-| `k8s.io/api` | v0.37.2 | Core/apps/batch typed API objects used across `api/v1alpha1/*_types.go` and controllers to build Pod/PVC/Job/Service/RBAC objects | direct-runtime | <!-- doc-versions: dependency -->
-| `k8s.io/apimachinery` | v0.37.2 | `metav1.ObjectMeta`, `runtime.Scheme`, `types.NamespacedName`, etc. — pervasive across CRD types and controllers | direct-runtime | <!-- doc-versions: dependency -->
-| `k8s.io/client-go` | v0.37.2 | `internal/controller/cluster_controller.go`, `gameserver_stop_attach.go` (pod exec/attach via `kubernetes.Clientset`), `cmd/main.go` scheme/clientset setup | direct-runtime | <!-- doc-versions: dependency -->
+| `k8s.io/api` | v0.37.3 | Core/apps/batch typed API objects used across `api/v1alpha1/*_types.go` and controllers to build Pod/PVC/Job/Service/RBAC objects | direct-runtime | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.3 | `metav1.ObjectMeta`, `runtime.Scheme`, `types.NamespacedName`, etc. — pervasive across CRD types and controllers | direct-runtime | <!-- doc-versions: dependency -->
+| `k8s.io/client-go` | v0.37.3 | `internal/controller/cluster_controller.go`, `gameserver_stop_attach.go` (pod exec/attach via `kubernetes.Clientset`), `cmd/main.go` scheme/clientset setup | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/go-git/go-git/v5` | v5.19.3 | `internal/modsrc/git.go` — clones a ModuleSource's git repo/ref (HTTP or SSH) in-memory to discover module directories | direct-runtime |
 | `github.com/go-git/go-billy/v5` | v5.9.2 | (now required via `bundlefetch`) `internal/modsrc/git.go` — in-memory filesystem (`memfs`) backing the git clone above, avoiding disk writes for an admin-configured but externally-controlled fetch | direct-runtime |
 | `golang.org/x/crypto` | v0.59.0 | `internal/modsrc/git.go` — SSH key/host-key handling for git-over-SSH ModuleSource cloning, alongside `go-git`'s SSH transport | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/google/go-containerregistry` | v0.22.1 | `internal/verify/verify.go` — `name.NewDigest` + `remote.WithAuth/WithContext` resolve and authenticate the image ref being cosign-verified | direct-runtime | <!-- doc-versions: dependency -->
 | `oras.land/oras-go/v2` | v2.7.0 | `bundlefetch/oci/client.go` — pulls Module OCI bundle artifacts from the registry (`registry/remote.Repository` + retry transport) | direct-runtime |
 | `github.com/opencontainers/image-spec` | v1.1.1 | (now via `bundlefetch/oci/client.go`)  — `ocispec.Manifest`/`ocispec.Descriptor` types for parsing OCI manifests when pulling module bundles | direct-runtime |
-| `github.com/sigstore/cosign/v3` | v3.1.4 | (now via `bundlefetch/verify`) `internal/verify/verify.go` — `cosign.VerifyImageSignatures`/`CheckOpts` verify Module OCI bundle signatures, keyed (against `cosign.pub`) or keyless (Fulcio/Rekor) | direct-runtime |
-| `github.com/sigstore/sigstore-go` | v1.4.0 | (now via `bundlefetch/verify`) `internal/verify/verify.go` — `pkg/root` and `pkg/tuf` load the Sigstore trusted root for keyless cosign verification (replaces the old `sigstore/pkg/fulcioroots` path) | direct-runtime |
-| `golang.org/x/mod` | v0.43.0 | `semver.Compare`/`semver.IsValid` in `internal/controller/semver.go`, `module_controller.go`, `internal/modsrc/oci.go`, `internal/oci/client.go` — sorts/validates Module version tags | direct-runtime | <!-- doc-versions: dependency -->
+| `github.com/sigstore/cosign/v3` | v3.1.6 | (now via `bundlefetch/verify`) `internal/verify/verify.go` — `cosign.VerifyImageSignatures`/`CheckOpts` verify Module OCI bundle signatures, keyed (against `cosign.pub`) or keyless (Fulcio/Rekor) | direct-runtime |
+| `github.com/sigstore/sigstore-go` | v1.4.1 | (now via `bundlefetch/verify`) `internal/verify/verify.go` — `pkg/root` and `pkg/tuf` load the Sigstore trusted root for keyless cosign verification (replaces the old `sigstore/pkg/fulcioroots` path) | direct-runtime |
+| `golang.org/x/mod` | v0.43.0 | `semver.Compare`/`semver.IsValid` in `internal/controller/semver.go`, `module_controller.go`, `internal/modsrc/oci.go`, `bundlefetch/oci/client.go` — sorts/validates Module version tags | direct-runtime | <!-- doc-versions: dependency -->
 | `sigs.k8s.io/yaml` | v1.6.0 | `internal/modsrc/bundle.go` parses `module.yaml`; `internal/controller/module_controller.go` parses the bundled `template.yaml` into JSON-tagged Go structs | direct-runtime |
 | `github.com/robfig/cron/v3` | v3.0.1 | `internal/controller/backupschedule_controller.go` — parses a BackupSchedule's cron expression and computes the next run time | direct-runtime |
 | `github.com/kubernetes-csi/external-snapshotter/client/v8` | v8.7.0 | `internal/controller/backup_volumesnapshot.go`/`backup_controller.go` — the CSI `VolumeSnapshot` types backing the volume-snapshot Backup/Restore strategy | direct-runtime |
@@ -228,12 +228,12 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 | `github.com/coreos/go-oidc/v3` | v3.21.0 | `internal/auth/oidc.go` — `oidc.NewProvider` + `IDTokenVerifier` for OIDC discovery and ID-token verification in the login flow | direct-runtime |
 | `golang.org/x/oauth2` | v0.38.0 | `internal/auth/oidc.go` — `oauth2.Config` drives the OIDC authorization-code exchange | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/crypto` | v0.59.0 | `internal/auth/password.go` — `argon2.IDKey` hashes/verifies local-login passwords (argon2id), plus a constant-time dummy-verify path to avoid a user-enumeration timing leak | direct-runtime | <!-- doc-versions: dependency -->
-| `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go` | v0.37.2 | `internal/kube/*.go` (client wrapper, kubeconfig loading, watches, exec streaming), `internal/handlers/*.go`, `internal/notify/sinks.go`, `internal/rbac/rbac.go` — reading/writing CRDs and core objects | direct-runtime | <!-- doc-versions: dependency -->
+| `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go` | v0.37.3 | `internal/kube/*.go` (client wrapper, kubeconfig loading, watches, exec streaming), `internal/handlers/*.go`, `internal/notify/sinks.go`, `internal/rbac/rbac.go` — reading/writing CRDs and core objects | direct-runtime | <!-- doc-versions: dependency -->
 | `sigs.k8s.io/controller-runtime` | v0.25.3 | `cmd/main.go` — only `ctrl.GetConfig()` is used, to load the kubeconfig/in-cluster `*rest.Config` at startup; not the manager/reconciler machinery (that's the operator's job — see rule "the operator is authoritative"). `envtest.Environment` in `internal/handlers/suite_envtest_test.go` is test-only | direct-runtime (minimal) | <!-- doc-versions: dependency -->
 | `sigs.k8s.io/yaml` | v1.6.0 | `internal/handlers/module_upload.go` — parses `module.yaml` metadata and `template.yaml` from uploaded module bundles | direct-runtime |
 | `github.com/minio/minio-go/v7` | v7.4.1 | `internal/audit/s3.go` — S3-compatible client (`minio.New`, `PutObject`) backing the S3 audit-log sink | direct-runtime |
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/metrics.go` (`promhttp` handler at `/metrics` on the separate metrics listener); `promauto` counters in `internal/notify/notify.go`, `internal/audit/s3.go`, `internal/audit/audit.go` | direct-runtime |
-| `modernc.org/sqlite` | v1.62.0 | `internal/db/db.go` — blank-imported to register the `"sqlite"` `database/sql` driver, the default persistence backend | direct-runtime |
+| `modernc.org/sqlite` | v1.63.0 | `internal/db/db.go` — blank-imported to register the `"sqlite"` `database/sql` driver, the default persistence backend | direct-runtime |
 | `github.com/jackc/pgx/v5` | v5.13.0 | `internal/db/db_postgres.go` (behind `//go:build postgres`) — wraps the `pgx/v5/stdlib` connector (rebinding `?` placeholders to `$n`) when built with `-tags postgres`; the alternative persistence backend | direct-runtime (opt-in build tag) |
 | `golang.org/x/mod` | v0.43.0 | `internal/handlers/semver.go` — `semver.Compare` orders module versions for the version-switch/update-detection UI | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/sync` | v0.25.0 | `internal/registry/registry.go` — `singleflight.Group` collapses concurrent DB + live-Secret registry-credential lookups into one in-flight call | direct-runtime | <!-- doc-versions: dependency -->
@@ -259,14 +259,14 @@ and quiesce. Direct deps from `agent/go.mod` (excluding the local
 |---|---|---|---|
 | `github.com/go-chi/chi/v5` | v5.5.0 | `cmd/main.go` — router for the agent's whole HTTP surface; every feature package (console, logs, files, players, status, actions, quiesce, lifecycle, mods) exposes `Mount(r chi.Router, ...)` onto it | direct-runtime |
 | `github.com/coder/websocket` | v1.8.15 | Dual role: server-side WS upgrade for `internal/console/console.go` (RCON console stream) and `internal/logs/logs.go` (live log tail); client-side outbound dial in `internal/rcon/websocket.go` implementing the Rust dedicated server's WebRcon protocol | direct-runtime |
-| `k8s.io/apimachinery` | v0.37.2 | `internal/heartbeat/heartbeat.go` only — `metav1.Now()`/`PatchOptions{}`, `types.MergePatchType` to build the JSON merge-patch that updates `status.agent` | direct-runtime | <!-- doc-versions: dependency -->
-| `k8s.io/client-go` | v0.37.2 | `internal/heartbeat/heartbeat.go` only — `rest.InClusterConfig()` then `dynamic.NewForConfig(...).Resource(gvr).Namespace(...).Patch(...)` to patch the owning GameServer's status every tick; only the `dynamic` + `rest` subpackages are used, no typed clientset | direct-runtime | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.3 | `internal/heartbeat/heartbeat.go` only — `metav1.Now()`/`PatchOptions{}`, `types.MergePatchType` to build the JSON merge-patch that updates `status.agent` | direct-runtime | <!-- doc-versions: dependency -->
+| `k8s.io/client-go` | v0.37.3 | `internal/heartbeat/heartbeat.go` only — `rest.InClusterConfig()` then `dynamic.NewForConfig(...).Resource(gvr).Namespace(...).Patch(...)` to patch the owning GameServer's status every tick; only the `dynamic` + `rest` subpackages are used, no typed clientset | direct-runtime | <!-- doc-versions: dependency -->
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/main.go` — serves `promhttp.Handler()` at `/metrics`; only the `promhttp` subpackage, no custom collectors | direct-runtime |
 | `golang.org/x/crypto` | v0.59.0 | `internal/sshshim/sshshim.go` — the `ssh` helper restic runs for `sftp:` backup repositories: `ssh.NewClientConn` with the destination's private key, `knownhosts.New` pins the host key, then the `sftp` subsystem is piped to restic | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/sys` | v0.50.0 | `internal/usage/disk.go` — `unix.Statfs`/`unix.Statfs_t` to report the game data volume's disk usage over heartbeat. **Not** used for a PTY: `internal/console/console.go`'s doc comment states the agent's console is RCON-only by design ("no real PTY"); a `GameTemplate.spec.consoleMode: "pty"` game is bridged instead through `api/internal/ws/attach.go` against the Kubernetes pod-attach API, with no agent involvement at all | direct-runtime | <!-- doc-versions: dependency -->
 
-Note `k8s.io/apimachinery`/`k8s.io/client-go` are at v0.37.2 here, as in every other <!-- doc-versions: dependency -->
-client-go consumer today. <!-- doc-versions: dependency -->
+Note `k8s.io/apimachinery`/`k8s.io/client-go` are at v0.37.3 here, as in every other <!-- doc-versions: dependency -->
+client-go consumer in `go.work` today (`mcp-server` pins v0.37.2 in its own `go.mod`). <!-- doc-versions: dependency -->
 Each Go module in the workspace resolves its own client-go version
 independently (there's no shared root `go.mod`), so patch versions can
 drift between modules as Dependabot bumps them one module at a time.
@@ -332,8 +332,8 @@ handshake. Direct deps from `sentinel/go.mod` (excluding the local
 
 | Dependency | Version | Why |
 |---|---|---|
-| `k8s.io/apimachinery` | v0.37.2 | `main.go` — typed/unstructured plumbing for reading the target `GameServer`'s status and idle/wake fields | <!-- doc-versions: dependency -->
-| `k8s.io/client-go` | v0.37.2 | `main.go` — in-cluster client used to read `GameServer` status and patch it to trigger a wake | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.3 | `main.go` — typed/unstructured plumbing for reading the target `GameServer`'s status and idle/wake fields | <!-- doc-versions: dependency -->
+| `k8s.io/client-go` | v0.37.3 | `main.go` — in-cluster client used to read `GameServer` status and patch it to trigger a wake | <!-- doc-versions: dependency -->
 
 ### capture-sidecar
 
@@ -380,7 +380,7 @@ package a game module before publishing it. Direct deps from
 | Dependency | Version | Why |
 |---|---|---|
 | `gopkg.in/yaml.v3` | v3.0.1 | `internal/common/yaml_ast.go`, `internal/validator/`, `internal/scaffold/`, `internal/preview/`, `internal/packager/` — parses/round-trips `module.yaml`/`template.yaml` while preserving comments and key order for scaffold output |
-| `k8s.io/apimachinery` | v0.37.2 | `internal/preview/memory.go` — `resource.Quantity` parsing, to preview a template's resource requests/limits the same way the operator would | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.3 | `internal/preview/memory.go` — `resource.Quantity` parsing, to preview a template's resource requests/limits the same way the operator would | <!-- doc-versions: dependency -->
 
 ## Frontend
 
@@ -421,17 +421,17 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 - `oxlint` and `oxlint-tsgolint` check React and TypeScript code, including unhandled promises. Run both linters with `npm run lint` in `web/`. [Oxlint configuration](../web/.oxlintrc.json)
 
 **Testing — unit tier (Vitest)**
-- `vitest` `^5.0.0`, `@vitest/coverage-v8` `^5.1.1` (dev) — `vitest.config.ts` (jsdom environment, coverage thresholds), run via `npm test`/`test:cover`.
+- `vitest` `^5.0.0`, `@vitest/coverage-v8` `^5.1.2` (dev) — `vitest.config.ts` (jsdom environment, coverage thresholds), run via `npm test`/`test:cover`.
 - `jsdom` `^31.0.1` (dev) — the test environment itself.
 - `@testing-library/react` `^16.3.3`, `@testing-library/user-event` `^14.6.13`, `@testing-library/jest-dom` `^8.0.0`, `@testing-library/dom` `^10.4.2` (dev) — `render`/`screen`, interaction simulation, and DOM matchers used across the co-located `*.test.tsx` files.
-- `msw` `^3.0.7` — dual role: unit-test request mocking (`src/test/server.ts`/`handlers.ts`, used via `setupServer` in most `*.test.tsx` files) **and** browser-mode mocking for Playwright's mock tier (`src/test/browser-msw.ts` uses `msw/browser`'s `setupWorker`, loaded by `main.tsx` when `VITE_E2E_MOCK` is set).
+- `msw` `^3.0.8` — dual role: unit-test request mocking (`src/test/server.ts`/`handlers.ts`, used via `setupServer` in most `*.test.tsx` files) **and** browser-mode mocking for Playwright's mock tier (`src/test/browser-msw.ts` uses `msw/browser`'s `setupWorker`, loaded by `main.tsx` when `VITE_E2E_MOCK` is set).
 - `vitest-websocket-mock` `^0.8.0` (dev) — `src/test/ws.ts`, mocks the WebSocket used by `src/lib/ws.ts`/console streaming in unit tests. <!-- doc-versions: dependency -->
 
 **Testing — e2e tier (Playwright)**
 - `@playwright/test` `^1.65.1` (dev) — `playwright.config.ts` defines mock vs. live run modes (`GAMEPLANE_E2E_TARGET`), driven by `make test-web-e2e-mock`/`test-web-e2e-live`. Live mode hits a real kind cluster via a `kubectl port-forward` globalSetup; mock mode reuses the same `msw` handlers as the unit tier.
 
 **Types**
-- `@types/react` `^19.3.0`, `@types/react-dom` `^19.3.0`, `@types/node` `^26.6.6` (dev) — type definitions consumed implicitly by TypeScript, no direct import.
+- `@types/react` `^19.3.3`, `@types/react-dom` `^19.3.0`, `@types/node` `^26.6.11` (dev) — type definitions consumed implicitly by TypeScript, no direct import.
 
 ## Test-only
 
@@ -445,11 +445,11 @@ cluster/kubelab via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
 | Dependency | Version | Why |
 |---|---|---|
 | `github.com/coder/websocket` | v1.8.15 | `api_ws_e2e_test.go` — a real WebSocket client dialing the API's WS endpoints (console/logs) end-to-end, exercising the same protocol the dashboard's `web/src/lib/ws.ts` uses |
-| `k8s.io/client-go` | v0.37.2 | Used across most `*_e2e_test.go` files to build a real cluster client, apply/watch objects, and assert on cluster state after driving the API/dashboard | <!-- doc-versions: dependency -->
-| `k8s.io/apimachinery` | v0.37.2 | 28 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
-| `k8s.io/api` | v0.37.2 | Core/apps typed objects used to construct and inspect Pods/Deployments/etc. during the e2e flows | <!-- doc-versions: dependency -->
+| `k8s.io/client-go` | v0.37.3 | Used across most `*_e2e_test.go` files to build a real cluster client, apply/watch objects, and assert on cluster state after driving the API/dashboard | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.3 | 28 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
+| `k8s.io/api` | v0.37.3 | Core/apps typed objects used to construct and inspect Pods/Deployments/etc. during the e2e flows | <!-- doc-versions: dependency -->
 
-The `k8s.io/*` trio here is on v0.37.2, like every other client-go consumer; <!-- doc-versions: dependency -->
+The `k8s.io/*` trio here is on v0.37.3, like every other client-go consumer except `mcp-server` (v0.37.2); <!-- doc-versions: dependency -->
 each module in the workspace resolves its own <!-- doc-versions: dependency -->
 client-go version independently (there's no shared root `go.mod`), so
 patch versions can drift between modules.
@@ -517,6 +517,6 @@ The Helm chart itself (`charts/gameplane/Chart.yaml`) declares no chart dependen
   Oxlint) for the dashboard; `make lint` runs the same checks locally.
 - **Workspace-wide `k8s.io/*` versions.** The client-go consumers
   (`operator`, `api`, `agent`, `sentinel`, `gp-module`, `mcp-server`, `test/e2e`)
-  are all on `k8s.io/*` v0.37.2 today. <!-- doc-versions: dependency --> Because `go.work`
+  are all on `k8s.io/*` v0.37.3 today, except `mcp-server` (its own `go.mod` pins v0.37.2). <!-- doc-versions: dependency --> Because `go.work`
   links independent modules rather than a single root `go.mod`, Dependabot
   bumps them one module at a time and patch versions drift between bumps.

@@ -266,7 +266,7 @@ Common flags: `--uid` (required; the worker serves only paths carrying its own U
 
 ### SSH helper for sftp: backup repositories
 
-restic reaches an `sftp:` repository by running `ssh <host> [-p port] [-l user] -s sftp`. OpenSSH's client exits when the process user id has no `/etc/passwd` entry (the restic Jobs run as 65532 or the server's applied user), and the archive worker image has no `ssh`. The operator therefore runs `/agent install-ssh <dir>` in an init container, which copies the agent binary to `<dir>/ssh`, and puts `<dir>` first on `PATH` in every restic container (`operator/internal/controller/backup_repo_ssh.go`). When the binary runs as `ssh`, `cmd/main.go` hands its arguments to `internal/sshshim`:
+restic reaches an `sftp:` repository by running `ssh <host> [-p port] [-l user] -s sftp`. OpenSSH's client exits when the process user id has no `/etc/passwd` entry (the restic Jobs run as 65532 or the server's applied user), and the archive worker image has no `ssh`. The operator therefore runs `/agent install-ssh <dir>` in an init container, which copies the agent binary to `<dir>/ssh`, and puts `<dir>` first on `PATH` in every restic container (`operator/internal/controller/backup_repo_access.go`). When the binary runs as `ssh`, `cmd/main.go` hands its arguments to `internal/sshshim`:
 
 - Only the command line above is accepted; any other option, or a subsystem other than `sftp`, exits 255. A user is required.
 - It authenticates with `/gameplane-ssh/ssh-privatekey` and accepts only a host key listed for `host:port` in `/gameplane-ssh/known_hosts` (`knownhosts.New`), limiting the negotiated host key algorithms to the pinned key types. There is no trust-on-first-use and no way to skip the check.

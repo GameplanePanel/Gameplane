@@ -1206,7 +1206,7 @@ logPath: /data/logs/latest.log   # agent tails this for the "Game log" view
 ```
 
 With `rcon.protocol: none`, set `consoleMode: pty` if the server reads
-commands on stdin (Terraria, Factorio) — the Console tab then attaches
+commands on stdin (Terraria) — the Console tab then attaches
 via the kubelet's pod-attach API instead. Without either, the tab shows
 "no live console" and RCON-backed capabilities (players, quiesce,
 actions, status) are reported unsupported.
