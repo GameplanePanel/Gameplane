@@ -184,9 +184,9 @@ folder and then work on every file in it, such as `rm *`, make one API call
 per file instead of three. For 5 seconds after a listing, `stat` answers from
 it, so a change made by another client or in the dashboard can show up to
 5 seconds late. `rm` uses a listed entry for up to 2 minutes to tell a file
-from a folder: if another client replaces a listed file with an empty folder
-in that time, `rm` removes the empty folder. A folder with files in it is never
-removed, because deletes are never recursive. Changes made through the same
+from a folder, but the delete itself only removes a file, so if another client
+put a folder in place of a listed file, `rm` fails and the folder stays.
+`rmdir` likewise only removes an empty folder. Changes made through the same
 connection are never answered from the cache, and a connection caches at most
 20,000 entries, so a bigger folder goes back to one check per file.
 
