@@ -66,7 +66,7 @@
 - [ ] T031 [US4] `api/internal/handlers/registry_modpack.go`: install body `customVersion`; one update writes `spec.customVersion` and removes `spec.version` (and the reverse for a catalog target); both set → 400.
 - [ ] T032 [P] [US4] API envtest: rows name a custom target only when no catalog entry can run the pack and an image covers it; install write; servers:write. **Sign-off card before push.**
 - [ ] T033 [US4] `web/src/components/modpack-version-picker.tsx` and `modpack-confirm-dialog.tsx`: custom target label and "changes from … to … (custom)"; vitest additions to the existing picker/dialog tests. **Sign-off card before push.**
-- [ ] T034 Amend `specs/035-curseforge-modpacks/contracts/` (if the modpack API contract lists the install body) with the `customVersion` target.
+- [ ] T034 Amend `specs/035-curseforge-modpacks/contracts/api-modpack.md` (it documents `serverVersion` in the install body and version rows) with the `customVersion` target of contracts/api.md.
 
 ## Phase 9: Module (GameplanePanel/module PR)
 
