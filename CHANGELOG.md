@@ -49,9 +49,10 @@ setup for the dashboard.
   change made by another client can show in `stat` up to 5 seconds late. SFTP
   `rm` now only ever removes a file and `rmdir` only an empty folder, even if
   another client swapped one for the other since the listing (the agent's
-  `/files/delete` takes a new `type=file|dir` parameter). A connection caches
-  at most 20,000 entries; a listing that would go past that is not cached and
-  falls back to a check per file. See
+  `/files/delete` takes a new `type=file|dir` parameter; a template that pins
+  `spec.agent.image` to an older agent skips this check until the pin is
+  updated). A connection caches at most 20,000 entries; a listing that would
+  go past that is not cached and falls back to a check per file. See
   [Listing cache](https://github.com/GameplanePanel/Gameplane/blob/v0.6.1/docs/sftp.md#listing-cache) (PR #1252, PR #1261).
 - **Backup archive uploads work through the dashboard proxy:** Restoring a
   server from an uploaded archive in the dashboard no longer stops at 512 MiB:
