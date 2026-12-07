@@ -496,11 +496,42 @@ func removeEntry(dirFD int, name string) error {
 	return rerr
 }
 
+// removeOnly removes name as the kind the caller expects, in one unlinkat
+// call, so the check cannot race a replacement: removeFile refuses a
+// directory with errNotFile and removeDir refuses anything else with
+// errNotDir. removeAny is removeEntry.
+func removeOnly(dirFD int, name string, kind removeKind) error {
+	switch kind {
+	case removeFile:
+		err := unix.Unlinkat(dirFD, name, 0)
+		if errors.Is(err, unix.EISDIR) || (errors.Is(err, unix.EPERM) && isDirAt(dirFD, name)) {
+			return errNotFile
+		}
+		return err
+	case removeDir:
+		err := unix.Unlinkat(dirFD, name, unix.AT_REMOVEDIR)
+		if errors.Is(err, unix.ENOTDIR) {
+			return errNotDir
+		}
+		return err
+	default:
+		return removeEntry(dirFD, name)
+	}
+}
+
+// isDirAt reports whether name inside dirFD is a directory, without following
+// a symlink. Linux unlink answers EISDIR for a directory, but some filesystems
+// answer EPERM, so removeOnly checks which one it was.
+func isDirAt(dirFD int, name string) bool {
+	var st unix.Stat_t
+	return unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR
+}
+
 // removePath deletes the entry comps. Non-recursive: unlink/rmdir of the one
-// entry. Recursive: refuses (errDotfile) a tree containing dot-prefixed
-// entries, then removes the tree through descriptors without following
-// symlinks (they are unlinked as links).
-func (h *handler) removePath(comps []string, recursive bool) error {
+// entry, limited to kind. Recursive: refuses (errDotfile) a tree containing
+// dot-prefixed entries, then removes the tree through descriptors without
+// following symlinks (they are unlinked as links).
+func (h *handler) removePath(comps []string, recursive bool, kind removeKind) error {
 	rootFD, err := openRoot(h.root)
 	if err != nil {
 		return err
@@ -518,7 +549,7 @@ func (h *handler) removePath(comps []string, recursive bool) error {
 	parents := parentsOf(comps)
 	if !recursive {
 		h.fire("remove", parents, name)
-		return removeEntry(parentFD, name)
+		return removeOnly(parentFD, name, kind)
 	}
 	if err = h.checkNoDotAt(parentFD, parents, name); err != nil {
 		return err
