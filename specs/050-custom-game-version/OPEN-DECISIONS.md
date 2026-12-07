@@ -1,6 +1,6 @@
 # Open decisions: custom game version (spec 050)
 
-OD-1 and OD-2 settled; OD-3 to OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
+OD-1 to OD-3 settled; OD-4 to OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
 
 ## OD-1: Generic template field or Minecraft-only? (SETTLED: A, maintainer 2026-12-07)
 
@@ -16,11 +16,13 @@ OD-1 and OD-2 settled; OD-3 to OD-6 open. Each is asked on a decision card; only
 
 **Settled (maintainer picked "New field customVersion" on the decision card, 2026-12-07):** `GameServer.spec.customVersion: {version, loader}`, exclusive with `spec.version`.
 
-## OD-3: Which typed versions are accepted?
+## OD-3: Which typed versions are accepted? (SETTLED: B, maintainer 2026-12-07)
 
 - A. Release numbers only (`1.x`, `1.x.y`, `26.x`, `26.x.y`), checked by the template pattern. (Recommended)
 - B. Also snapshots and pre-releases (`24w14a`, `1.21-pre1`, `1.21-rc1`).
 - C. A, plus the API checks Mojang's version list before saving (an outbound call per save).
+
+**Settled (maintainer picked "Releases and snapshots" on the decision card, 2026-12-07):** releases (`1.x`, `1.x.y`, `26.x`, `26.x.y`), pre-releases and release candidates (`1.21-pre1`, `1.21-rc1`, `26.1-pre2`) and weekly snapshots (`24w14a`). No upstream check. Image choice for these is in FR-008.
 
 ## OD-4: Which loaders can a custom version use?
 

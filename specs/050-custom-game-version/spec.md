@@ -1,7 +1,7 @@
 # Feature Specification: Custom game version
 
 **Feature**: `050-custom-game-version`
-**Status**: Draft; OD-1 (generic template field) and OD-2 (new `spec.customVersion` field) settled, OD-3 to OD-6 open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 (generic template field), OD-2 (new `spec.customVersion` field) and OD-3 (releases and snapshots) settled, OD-4 to OD-6 open (see `OPEN-DECISIONS.md`)
 **Asked by**: the maintainer, 2026-12-07 ("a custom version field where one could type 1.7.10 for example and it set as if it was in the picker list")
 
 ## Problem
@@ -23,13 +23,14 @@ real version.
    picks "Custom version" in the Version picker, types `1.7.10`, picks
    Forge, and creates the server. It boots Forge 1.7.10 on a Java 8 image with
    no env or image edit.
-2. **Switch an existing server.** In Settings → Version the owner picks
+2. **Snapshot.** The owner types `24w14a` with Vanilla; it runs on the image the template's snapshot ranges give for that week.
+3. **Switch an existing server.** In Settings → Version the owner picks
    "Custom version", types `1.12.2`, picks Forge, saves; the server restarts on
    it, exactly as for a catalog entry (same confirm, same restart).
-3. **Mods for the custom version.** The Mods tab searches Modrinth/CurseForge
+4. **Mods for the custom version.** The Mods tab searches Modrinth/CurseForge
    for Forge + 1.12.2 and installs into the Forge 1.12.2 mod volume, which is
    kept when the server switches away and back.
-4. **Bad input.** Typing `1.7.10a`, `latest` or a version the template's rule
+5. **Bad input.** Typing `1.7.10b`, `1.21-foo`, `latest` or a version the template's rule
    rejects shows an inline error and saving is disabled; the API and the CRD
    refuse it too.
 
@@ -42,7 +43,7 @@ real version.
 - **FR-005**: The wizard and Settings → Version show a "Custom version" choice after the catalog entries when the template declares `customVersion`: a text field, a loader select, and a read-only line naming the image (Java runtime) it will use. A server already on a custom version shows it selected with its values.
 - **FR-006**: The Mods tab and the mod registry search treat a custom version like a catalog entry whose `gameVersion` is the typed version and whose loader is the picked loader (see OD-5).
 - **FR-007**: Modpack matching (spec 035 FR-014 "All loaders") handles custom versions per OD-5.
-- **FR-008**: The minecraft-java module declares `customVersion`: releases per OD-3, loaders per OD-4, images: ≤1.16.5 → `java8-multiarch`, 1.17–1.20.4 → `java17`, 1.20.5–1.21.x → `java21`, 26.x and later → `java25` (same pinned digests as the catalog; ranges verified against itzg's Java guidance before build).
+- **FR-008**: The minecraft-java module declares `customVersion`: releases, pre-releases/release candidates and weekly snapshots (OD-3), loaders per OD-4. A pre-release or release candidate uses the image of the release it precedes (`1.21-pre1` → as `1.21`). A weekly snapshot `YYwNNx` is matched by year and week against a snapshot range list in the template (e.g. up to 20w45 → Java 8, up to 24w13 → Java 17, up to 25w99 → Java 21, later → Java 25; exact boundaries verified against Mojang's Java requirements before build). Release images: images: ≤1.16.5 → `java8-multiarch`, 1.17–1.20.4 → `java17`, 1.20.5–1.21.x → `java21`, 26.x and later → `java25` (same pinned digests as the catalog; ranges verified against itzg's Java guidance before build).
 - **FR-009**: Picking a custom version needs the same permission as changing the catalog version (`servers:write`); no new permission (spec 039 owns roles).
 - **FR-010**: Docs (`docs/module-authoring.md`, the template schema in `modules/.schema/`, the minecraft-java README) describe the field and the custom choice.
 
