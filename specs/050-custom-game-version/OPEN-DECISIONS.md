@@ -1,6 +1,6 @@
 # Open decisions: custom game version (spec 050)
 
-OD-1 to OD-4 settled; OD-5 and OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
+OD-1 to OD-5 settled; OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
 
 ## OD-1: Generic template field or Minecraft-only? (SETTLED: A, maintainer 2026-12-07)
 
@@ -31,10 +31,12 @@ OD-1 to OD-4 settled; OD-5 and OD-6 open. Each is asked on a decision card; only
 
 **Settled (maintainer picked "Any loader, no check" on the decision card, 2026-12-07):** every loader the template's `customVersion` lists is offered for any typed version; an impossible pair fails in the server log.
 
-## OD-5: Do the Mods tab and modpacks understand custom versions?
+## OD-5: Do the Mods tab and modpacks understand custom versions? (SETTLED: A, maintainer 2026-12-07)
 
 - A. Mods tab: yes (typed version + loader as the registry filter). Modpacks: "All loaders" may offer a custom version when no catalog entry fits the pack (e.g. a 1.7.10 Forge pack). (Recommended)
 - B. Mods tab only; modpack matching stays catalog-only.
+
+**Settled (maintainer picked "Mods tab and modpacks" on the decision card, 2026-12-07):** the Mods tab filters by the typed version and loader; the "All loaders" modpack browse offers a custom version when no catalog entry fits a pack version, and installing it writes `spec.customVersion` in the same write as the pack.
 
 ## OD-6: One PR or a stack?
 
