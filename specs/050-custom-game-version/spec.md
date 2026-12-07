@@ -1,7 +1,7 @@
 # Feature Specification: Custom game version
 
 **Feature**: `050-custom-game-version`
-**Status**: Draft; OD-1 to OD-6 open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 settled (generic template field), OD-2 to OD-6 open (see `OPEN-DECISIONS.md`)
 **Asked by**: the maintainer, 2026-12-07 ("a custom version field where one could type 1.7.10 for example and it set as if it was in the picker list")
 
 ## Problem

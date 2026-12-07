@@ -1,11 +1,13 @@
 # Open decisions: custom game version (spec 050)
 
-All open. Each is asked on a decision card; only the maintainer's answer settles one.
+OD-1 settled; OD-2 to OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
 
-## OD-1: Generic template field or Minecraft-only?
+## OD-1: Generic template field or Minecraft-only? (SETTLED: A, maintainer 2026-12-07)
 
 - A. Generic `GameTemplate.spec.customVersion` that any module can declare; only minecraft-java declares it now. (Recommended: one code path in operator/API/web, modules opt in.)
 - B. Minecraft-only: hard-code the rule for the minecraft-java template.
+
+**Settled (maintainer picked "Generic template field" on the decision card, 2026-12-07):** `GameTemplate.spec.customVersion`, declared only by minecraft-java for now.
 
 ## OD-2: How is the choice stored on the GameServer?
 
