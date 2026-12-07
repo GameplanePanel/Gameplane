@@ -1,7 +1,7 @@
 # Feature Specification: Custom game version
 
 **Feature**: `050-custom-game-version`
-**Status**: Draft; OD-1 settled (generic template field), OD-2 to OD-6 open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 (generic template field) and OD-2 (new `spec.customVersion` field) settled, OD-3 to OD-6 open (see `OPEN-DECISIONS.md`)
 **Asked by**: the maintainer, 2026-12-07 ("a custom version field where one could type 1.7.10 for example and it set as if it was in the picker list")
 
 ## Problem
@@ -36,7 +36,7 @@ real version.
 ## Requirements
 
 - **FR-001**: A GameTemplate may declare `spec.customVersion`: a validation pattern for the typed version, the env var that receives it (`VERSION` for itzg), the loaders a custom version can use (each with its own env, e.g. `TYPE=FORGE`), and an ordered list of version ranges mapped to images (the Java runtime). Templates without it offer no custom version (see OD-1).
-- **FR-002**: A GameServer selects a custom version with a typed version plus a loader (storage per OD-2). It is mutually exclusive with a catalog `spec.version`.
+- **FR-002**: A GameServer selects a custom version with `spec.customVersion: {version, loader}` (OD-2). It is mutually exclusive with a catalog `spec.version` (CEL rule on the CRD).
 - **FR-003**: The operator resolves a custom selection into the same internal version entry a catalog pick produces: image from the first matching range, the loader's env plus `<env>=<typed version>`, and the loader's per-(version+loader) mod volume keyed `custom-<version>-<loader>`. Everything downstream of `resolveVersion` (env order, `spec.image` override wins, mod volume mount, recovery/backup manifests) is unchanged.
 - **FR-004**: A typed version that fails the template's pattern, a loader the rule does not list, or a version no range covers fails the server loudly (`unknown version`-style condition), like an unknown catalog id today. The API refuses it before writing (400, localized message).
 - **FR-005**: The wizard and Settings → Version show a "Custom version" choice after the catalog entries when the template declares `customVersion`: a text field, a loader select, and a read-only line naming the image (Java runtime) it will use. A server already on a custom version shows it selected with its values.

@@ -1,6 +1,6 @@
 # Open decisions: custom game version (spec 050)
 
-OD-1 settled; OD-2 to OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
+OD-1 and OD-2 settled; OD-3 to OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
 
 ## OD-1: Generic template field or Minecraft-only? (SETTLED: A, maintainer 2026-12-07)
 
@@ -9,10 +9,12 @@ OD-1 settled; OD-2 to OD-6 open. Each is asked on a decision card; only the main
 
 **Settled (maintainer picked "Generic template field" on the decision card, 2026-12-07):** `GameTemplate.spec.customVersion`, declared only by minecraft-java for now.
 
-## OD-2: How is the choice stored on the GameServer?
+## OD-2: How is the choice stored on the GameServer? (SETTLED: A, maintainer 2026-12-07)
 
 - A. New field `spec.customVersion: {version, loader}`, exclusive with `spec.version`. (Recommended: never collides with a catalog id, readable in kubectl.)
 - B. Encode it in `spec.version` as `custom-<version>-<loader>`, no new field.
+
+**Settled (maintainer picked "New field customVersion" on the decision card, 2026-12-07):** `GameServer.spec.customVersion: {version, loader}`, exclusive with `spec.version`.
 
 ## OD-3: Which typed versions are accepted?
 
