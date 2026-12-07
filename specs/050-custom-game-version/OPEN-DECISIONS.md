@@ -1,6 +1,6 @@
 # Open decisions: custom game version (spec 050)
 
-OD-1 to OD-3 settled; OD-4 to OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
+OD-1 to OD-4 settled; OD-5 and OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
 
 ## OD-1: Generic template field or Minecraft-only? (SETTLED: A, maintainer 2026-12-07)
 
@@ -24,10 +24,12 @@ OD-1 to OD-3 settled; OD-4 to OD-6 open. Each is asked on a decision card; only 
 
 **Settled (maintainer picked "Releases and snapshots" on the decision card, 2026-12-07):** releases (`1.x`, `1.x.y`, `26.x`, `26.x.y`), pre-releases and release candidates (`1.21-pre1`, `1.21-rc1`, `26.1-pre2`) and weekly snapshots (`24w14a`). No upstream check. Image choice for these is in FR-008.
 
-## OD-4: Which loaders can a custom version use?
+## OD-4: Which loaders can a custom version use? (SETTLED: A, maintainer 2026-12-07)
 
 - A. Every loader the template has (vanilla, paper, purpur, spigot, bukkit, fabric, quilt, forge, neoforge), no compatibility check; an impossible pair (Fabric on 1.7.10) fails in the server log. (Recommended)
 - B. Per-loader minimum versions in the template (e.g. Fabric from 1.14, NeoForge from 1.20.1), refused in the form.
+
+**Settled (maintainer picked "Any loader, no check" on the decision card, 2026-12-07):** every loader the template's `customVersion` lists is offered for any typed version; an impossible pair fails in the server log.
 
 ## OD-5: Do the Mods tab and modpacks understand custom versions?
 
