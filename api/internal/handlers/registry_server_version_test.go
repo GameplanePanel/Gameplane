@@ -67,10 +67,16 @@ func TestMatchServerVersions(t *testing.T) {
 			wantSrv: []string{"1.21.1-neoforge"},
 		},
 		{
-			name:    "version with no fitting entry is dropped",
-			in:      []registry.Version{{ID: "fab", Loaders: []string{"fabric"}, GameVersions: []string{"1.21.1"}}, {ID: "old", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}}},
+			name:    "version with no entry for its loader is dropped",
+			in:      []registry.Version{{ID: "fab", Loaders: []string{"fabric"}, GameVersions: []string{"1.21.1"}}},
 			want:    nil,
 			wantSrv: nil,
+		},
+		{
+			name:    "version with no fitting entry runs on the closest entry with its loader and image",
+			in:      []registry.Version{{ID: "old", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}}},
+			want:    []string{"old"},
+			wantSrv: []string{"1.12.2-forge"},
 		},
 		{
 			name:    "moving entry without a gameVersion never matches",
@@ -349,8 +355,8 @@ func TestInstallModpack_ServerVersionRejectsUnfittingVersion(t *testing.T) {
 			version: registry.Version{ID: "pack-forge", GameVersions: []string{"1.12.2"}},
 		},
 		{
-			name:    "game version the entry does not run",
-			version: registry.Version{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}},
+			name:    "game version that needs another image than the entry's",
+			version: registry.Version{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.21.1"}},
 		},
 	}
 	for _, tc := range cases {
@@ -475,5 +481,82 @@ func TestInstallModpack_ServerVersionSwitchNeedsServersWrite(t *testing.T) {
 				t.Errorf("spec.version = %q modpack set %v, want unchanged", version, hasModpack)
 			}
 		})
+	}
+}
+
+// closestTemplate mirrors the minecraft-java catalog's Java lines: the last
+// Java 8 entry (1.16.5), Java 17 entries up to 1.20.4 and Java 21 from 1.21.1.
+func closestTemplate() *unstructured.Unstructured {
+	entry := func(id, loader, gameVersion, tag string) any {
+		return map[string]any{"id": id, "displayName": id, "loader": loader, "gameVersion": gameVersion,
+			"image": "itzg/minecraft-server:" + tag + "@sha256:0123"}
+	}
+	return newTemplateObj("minecraft", nil, []any{
+		map[string]any{"id": "latest-fabric", "displayName": "Latest", "loader": "fabric", "image": "itzg/minecraft-server:java25"},
+		entry("1.21.4-forge", "forge", "1.21.4", "java21"),
+		entry("1.21.1-neoforge", "neoforge", "1.21.1", "java21"),
+		entry("1.20.4-forge", "forge", "1.20.4", "java17"),
+		entry("1.20.1-forge", "forge", "1.20.1", "java17"),
+		entry("1.19.4-forge", "forge", "1.19.4", "java17"),
+		entry("1.18.2-forge", "forge", "1.18.2", "java17"),
+		entry("1.16.5-forge", "forge", "1.16.5", "java8-multiarch"),
+		entry("1.16.5-paper", "paper", "1.16.5", "java8-multiarch"),
+	})
+}
+
+// FR-014 closest entry: a pack version no entry fits runs on the entry with
+// its loader on the image its Minecraft version needs, nearest at or above.
+func TestMatchServerVersions_ClosestEntry(t *testing.T) {
+	cases := []struct {
+		name     string
+		selected string
+		in       registry.Version
+		wantSrv  string // "" means dropped
+	}{
+		{name: "1.19.2 forge runs on 1.19.4 forge", in: registry.Version{ID: "atm8", Loaders: []string{"forge"}, GameVersions: []string{"1.19.2"}}, wantSrv: "1.19.4-forge"},
+		{name: "1.12.2 forge runs on the Java 8 entry", in: registry.Version{ID: "old", Loaders: []string{"forge"}, GameVersions: []string{"1.12.2"}}, wantSrv: "1.16.5-forge"},
+		{name: "1.7.10 forge runs on the Java 8 entry", in: registry.Version{ID: "older", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}}, wantSrv: "1.16.5-forge"},
+		{name: "1.17.1 forge needs the newer Java line", in: registry.Version{ID: "j16", Loaders: []string{"forge"}, GameVersions: []string{"1.17.1"}}, wantSrv: "1.18.2-forge"},
+		{name: "1.20.6 forge needs Java 21", in: registry.Version{ID: "j21", Loaders: []string{"forge"}, GameVersions: []string{"1.20.6"}}, wantSrv: "1.21.4-forge"},
+		{name: "newer than every entry runs on the newest image", in: registry.Version{ID: "new", Loaders: []string{"forge"}, GameVersions: []string{"1.21.8"}}, wantSrv: "1.21.4-forge"},
+		{name: "current entry on the same image is kept", selected: "1.20.1-forge", in: registry.Version{ID: "atm8", Loaders: []string{"forge"}, GameVersions: []string{"1.19.2"}}, wantSrv: "1.20.1-forge"},
+		{name: "no entry with the loader on that image", in: registry.Version{ID: "nf", Loaders: []string{"neoforge"}, GameVersions: []string{"1.20.1"}}},
+		{name: "no entry with the loader at all", in: registry.Version{ID: "fab", Loaders: []string{"fabric"}, GameVersions: []string{"1.19.2"}}},
+		{name: "unparsable game versions are skipped", in: registry.Version{ID: "cf", Loaders: []string{"forge"}, GameVersions: []string{"Forge", "1.19-pre1", "1.19.2"}}, wantSrv: "1.19.4-forge"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := matchServerVersions(closestTemplate(), tc.selected, []registry.Version{tc.in})
+			if tc.wantSrv == "" {
+				if len(got) != 0 {
+					t.Fatalf("kept %+v, want it dropped", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].ServerVersion != tc.wantSrv {
+				t.Fatalf("got %+v, want %s on %s", got, tc.in.ID, tc.wantSrv)
+			}
+		})
+	}
+}
+
+// An install that switches to the closest entry is accepted after a second,
+// loader-only provider check, and writes that entry with the pack.
+func TestInstallModpack_ServerVersionSwitchToClosestEntry(t *testing.T) {
+	k, fp := installSwitchFixture([]registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.7.10"}}})
+	mount := mountRegistryRouter(k, fakeSet{p: fp})
+
+	rr := modpackReqAs(t, switchAdminUser(), mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
+		"provider": "modrinth", "project": "pack", "version": "pack-forge",
+		"serverVersion": "1.12.2-forge",
+	})
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("got %d %s", rr.Code, rr.Body)
+	}
+	if fp.calls != 2 || fp.gotFilter.Loader != "forge" || fp.gotFilter.GameVersion != "" {
+		t.Errorf("provider calls %d, last filter %+v, want 2 calls ending loader-only forge", fp.calls, fp.gotFilter)
+	}
+	if version, hasModpack := serverSpecVersion(t, k); version != "1.12.2-forge" || !hasModpack {
+		t.Errorf("spec.version = %q modpack set %v, want 1.12.2-forge with the pack", version, hasModpack)
 	}
 }
