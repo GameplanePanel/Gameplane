@@ -1,0 +1,34 @@
+# Open decisions: custom game version (spec 050)
+
+All open. Each is asked on a decision card; only the maintainer's answer settles one.
+
+## OD-1: Generic template field or Minecraft-only?
+
+- A. Generic `GameTemplate.spec.customVersion` that any module can declare; only minecraft-java declares it now. (Recommended: one code path in operator/API/web, modules opt in.)
+- B. Minecraft-only: hard-code the rule for the minecraft-java template.
+
+## OD-2: How is the choice stored on the GameServer?
+
+- A. New field `spec.customVersion: {version, loader}`, exclusive with `spec.version`. (Recommended: never collides with a catalog id, readable in kubectl.)
+- B. Encode it in `spec.version` as `custom-<version>-<loader>`, no new field.
+
+## OD-3: Which typed versions are accepted?
+
+- A. Release numbers only (`1.x`, `1.x.y`, `26.x`, `26.x.y`), checked by the template pattern. (Recommended)
+- B. Also snapshots and pre-releases (`24w14a`, `1.21-pre1`, `1.21-rc1`).
+- C. A, plus the API checks Mojang's version list before saving (an outbound call per save).
+
+## OD-4: Which loaders can a custom version use?
+
+- A. Every loader the template has (vanilla, paper, purpur, spigot, bukkit, fabric, quilt, forge, neoforge), no compatibility check; an impossible pair (Fabric on 1.7.10) fails in the server log. (Recommended)
+- B. Per-loader minimum versions in the template (e.g. Fabric from 1.14, NeoForge from 1.20.1), refused in the form.
+
+## OD-5: Do the Mods tab and modpacks understand custom versions?
+
+- A. Mods tab: yes (typed version + loader as the registry filter). Modpacks: "All loaders" may offer a custom version when no catalog entry fits the pack (e.g. a 1.7.10 Forge pack). (Recommended)
+- B. Mods tab only; modpack matching stays catalog-only.
+
+## OD-6: One PR or a stack?
+
+- A. One Gameplane PR (CRD, operator, API, web, design export, docs) plus one module PR and its pointer bump. (Recommended)
+- B. Stack: CRD/operator/API first, then web.
