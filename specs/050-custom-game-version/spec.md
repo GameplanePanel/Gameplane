@@ -1,7 +1,7 @@
 # Feature Specification: Custom game version
 
 **Feature**: `050-custom-game-version`
-**Status**: Draft; OD-1 (generic template field), OD-2 (new `spec.customVersion` field) OD-3 (releases and snapshots) OD-4 (any loader, no check) and OD-5 (Mods tab and modpacks) settled, OD-6 open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-6 settled by the maintainer on 2026-12-07 (see `OPEN-DECISIONS.md`)
 **Asked by**: the maintainer, 2026-12-07 ("a custom version field where one could type 1.7.10 for example and it set as if it was in the picker list")
 
 ## Problem

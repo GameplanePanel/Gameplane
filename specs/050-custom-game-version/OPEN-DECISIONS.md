@@ -1,6 +1,6 @@
 # Open decisions: custom game version (spec 050)
 
-OD-1 to OD-5 settled; OD-6 open. Each is asked on a decision card; only the maintainer's answer settles one.
+All decisions (OD-1 to OD-6) are settled by the maintainer on decision cards, 2026-12-07. Each is asked on a decision card; only the maintainer's answer settles one.
 
 ## OD-1: Generic template field or Minecraft-only? (SETTLED: A, maintainer 2026-12-07)
 
@@ -38,7 +38,9 @@ OD-1 to OD-5 settled; OD-6 open. Each is asked on a decision card; only the main
 
 **Settled (maintainer picked "Mods tab and modpacks" on the decision card, 2026-12-07):** the Mods tab filters by the typed version and loader; the "All loaders" modpack browse offers a custom version when no catalog entry fits a pack version, and installing it writes `spec.customVersion` in the same write as the pack.
 
-## OD-6: One PR or a stack?
+## OD-6: One PR or a stack? (SETTLED: A, maintainer 2026-12-07)
 
 - A. One Gameplane PR (CRD, operator, API, web, design export, docs) plus one module PR and its pointer bump. (Recommended)
 - B. Stack: CRD/operator/API first, then web.
+
+**Settled (maintainer picked "One PR + module PR" on the decision card, 2026-12-07):** one Gameplane PR with CRD, operator, API, web, design export and docs, plus one module PR (minecraft-java `customVersion`) and its pointer bump.
