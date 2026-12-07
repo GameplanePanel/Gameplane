@@ -10,6 +10,75 @@ Changes that are not released yet live in
 They are folded into this file when a version is released; see
 [`docs/contributing.md`](docs/contributing.md#changelog-entries).
 
+## [0.6.1] — 2026-12-08
+
+A pre-v1 patch release with the fixes merged since v0.6.0: modpack versions
+for any Minecraft version with "All loaders", faster SFTP removes of many
+files, backup archive uploads through the dashboard above 512 MiB, a theme
+catalog you can open before the first install, and DNS status fixes. Nothing
+breaking; read the one upgrade note if you do not use the chart's ingress-nginx
+setup for the dashboard.
+
+### Upgrade Notes
+
+- **Backup uploads through another ingress controller:** The chart adds a
+  `gameplane-backups-upload` Ingress that lifts the body-size limit for the
+  backup upload route only. Ingress controllers other than ingress-nginx need
+  an equivalent per-route body-size setting with request buffering off, or
+  uploads above their default limit still fail; see the
+  [install guide](https://github.com/GameplanePanel/Gameplane/blob/v0.6.1/docs/install.md) (PR #1248).
+
+### Fixed
+
+- **Install any modpack version with "All loaders":** With "All loaders" on in
+  the Modpacks tab, a pack version built for a Minecraft version the module has
+  no server version for (for example All the Mods 8 on 1.19.2 Forge, or 1.12.2
+  Forge packs) is no longer hidden. Installing it switches the server to the
+  closest server version with the same loader and the Java runtime that
+  Minecraft version needs, and the pack installs its own Minecraft and loader
+  version there. Versions whose loader has no server version on that Java
+  runtime stay hidden, and so do CurseForge packs that need the Java 8 image
+  until an admin shares the CurseForge key with game servers (see
+  [Sharing the CurseForge key with game servers](https://github.com/GameplanePanel/Gameplane/blob/v0.6.1/docs/security.md#sharing-the-curseforge-key-with-game-servers))
+  (PR #1260).
+- **Faster SFTP removes of many files:** Removing many files over SFTP (such as
+  `rm *` in a mods folder with hundreds of files) no longer checks each file
+  through the API before the first delete. Each connection reuses its own
+  folder listing for those checks, so a glob costs one API call per file
+  instead of three, and files start disappearing right after the listing. A
+  change made by another client can show in `stat` up to 5 seconds late. SFTP
+  `rm` now only ever removes a file and `rmdir` only an empty folder, even if
+  another client swapped one for the other since the listing (the agent's
+  `/files/delete` takes a new `type=file|dir` parameter). A connection caches
+  at most 20,000 entries; a listing that would go past that is not cached and
+  falls back to a check per file. See
+  [Listing cache](https://github.com/GameplanePanel/Gameplane/blob/v0.6.1/docs/sftp.md#listing-cache) (PR #1252, PR #1261).
+- **Backup archive uploads work through the dashboard proxy:** Restoring a
+  server from an uploaded archive in the dashboard no longer stops at 512 MiB:
+  the dashboard's nginx and the new `gameplane-backups-upload` Ingress now
+  follow `backups.maxUploadSize` for that route and stream the upload to the
+  API without buffering it, so a cancelled upload is recorded at once
+  (PR #1248).
+- **Theme catalog reachable before the first install, and unverified themes
+  re-checked:** Settings → Theme now shows the Installed themes card with its
+  Browse themes button even when you have installed no theme, so the theme
+  catalog can be opened without typing its address. A theme whose signature
+  check failed once (shown as Not verified, without previews and not
+  installable) is now checked again at every refresh of its source, so it
+  recovers on its own once its signature verifies. A restart that changes the
+  official source's signing key also re-checks every official theme. A Not
+  verified theme now also shows no Preview button and a disabled Install
+  button in the catalog and on its page, instead of offering an install that
+  the panel then refused (PR #1246).
+- **DNS: zone counts, faster "Manager unreachable" and no stale DNS status:** A
+  DNS zone at a provider now shows how many records Gameplane owns in it and
+  when it last changed, updated after every record change; before, both kept
+  the values from when the zone was added. A stopped DNS manager now shows as
+  "Manager unreachable" within 2 minutes, as documented, instead of after up
+  to 2 and a half minutes. After DNS is turned off for the cluster, game
+  servers no longer keep the DNS status and reason from when it was on
+  (PR #1249).
+
 ## [0.6.0] — 2026-12-03
 
 A pre-v1 minor release with every change merged since v0.5.0: a theme
@@ -2648,6 +2717,7 @@ testing. Not yet recommended for unattended production workloads — see
   runner (retry + longer readiness window), eliminating a cascade of flaky
   API e2e failures.
 
+[0.6.1]: https://github.com/GameplanePanel/gameplane/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/GameplanePanel/gameplane/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/GameplanePanel/gameplane/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/GameplanePanel/gameplane/compare/v0.4.2...v0.4.3
