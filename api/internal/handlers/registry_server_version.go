@@ -256,12 +256,17 @@ func closestCandidates(tmpl *unstructured.Unstructured, fixed []fixedEntry, v re
 	return out
 }
 
-// closestEntry names the entry a pack version no entry fits runs on, or nil.
-// For the first of the version's game versions with candidates: the server's
-// current entry when it is one (no needless switch), else the lowest candidate
-// at or above that game version, else the highest below it.
+// closestEntry names the entry a pack version no entry fits runs on, or nil:
+// the server's current entry when it is a candidate for any of the version's
+// game versions (no needless switch), else, for the first game version with
+// candidates, the lowest candidate at or above it, else the highest below it.
 func closestEntry(tmpl *unstructured.Unstructured, current map[string]any, v registry.Version, permitted func(map[string]any) bool) map[string]any {
 	fixed := fixedVersionEntries(tmpl)
+	type option struct {
+		want       []int
+		candidates []fixedEntry
+	}
+	var options []option
 	for _, gv := range v.GameVersions {
 		want, ok := parseGameVersion(gv)
 		if !ok {
@@ -271,26 +276,30 @@ func closestEntry(tmpl *unstructured.Unstructured, current map[string]any, v reg
 		if len(candidates) == 0 {
 			continue
 		}
-		var above, below *fixedEntry
-		for i := range candidates {
-			c := &candidates[i]
-			if current != nil && entryID(c.entry) == entryID(current) {
-				return c.entry
-			}
-			if slices.Compare(c.version, want) >= 0 {
-				if above == nil || slices.Compare(c.version, above.version) < 0 {
-					above = c
-				}
-			} else if below == nil || slices.Compare(c.version, below.version) > 0 {
-				below = c
-			}
+		if current != nil && slices.ContainsFunc(candidates, func(c fixedEntry) bool { return entryID(c.entry) == entryID(current) }) {
+			return current
 		}
-		if above != nil {
-			return above.entry
-		}
-		return below.entry
+		options = append(options, option{want: want, candidates: candidates})
 	}
-	return nil
+	if len(options) == 0 {
+		return nil
+	}
+	first := options[0]
+	var above, below *fixedEntry
+	for i := range first.candidates {
+		c := &first.candidates[i]
+		if slices.Compare(c.version, first.want) >= 0 {
+			if above == nil || slices.Compare(c.version, above.version) < 0 {
+				above = c
+			}
+		} else if below == nil || slices.Compare(c.version, below.version) > 0 {
+			below = c
+		}
+	}
+	if above != nil {
+		return above.entry
+	}
+	return below.entry
 }
 
 // entryRunsClosest reports whether entry can run pack version v as its
