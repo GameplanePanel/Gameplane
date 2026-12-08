@@ -6,17 +6,17 @@
 
 ## Summary
 
-A GameTemplate may declare `spec.customVersion`: a pattern for a typed version, the env var that receives it, the loaders a custom version can use (each with its env), and image ranges (releases, and optionally weekly snapshots) that pick the Java runtime. A GameServer selects a custom version with `spec.customVersion: {version, loader}` instead of `spec.version`. One shared Go resolver in `operator/api/v1alpha1` turns the pair into the same `GameVersion` entry a catalog pick gives, marked custom, so the operator (image, env, per-loader mod volume with its own `cmods-` prefix), the API (create/update validation, Mods tab filter, modpack matching) and the manifests all reuse the existing paths. The dashboard mirrors the resolver in TypeScript for the "Custom version" choice in the wizard, Settings → Version and the modpack picker. The minecraft-java module declares the rule.
+A GameTemplate may declare `spec.customVersion`: a pattern for a typed version, the env var that receives it, the loaders a custom version can use (each with its env), and image ranges (releases, and optionally weekly snapshots) that pick the Java runtime. A GameServer selects a custom version with `spec.customVersion: {version, loader}` instead of `spec.version`. One shared stdlib Go module `gameversion/` turns the pair into the same `GameVersion` entry a catalog pick gives, marked custom, so the operator (image, env, per-loader mod volume with its own `cmods-` prefix), the API (create/update validation, Mods tab filter, modpack matching) and the manifests all reuse the existing paths. The dashboard mirrors the resolver in TypeScript for the "Custom version" choice in the wizard, Settings → Version and the modpack picker. The minecraft-java module declares the rule.
 
 ## Technical Context
 
 **Language/Version**: Go 1.27 (operator, API, gp-module); TypeScript strict + React 19 (dashboard).
 
-**Primary Dependencies**: controller-runtime, existing `operator/api/v1alpha1` types (already imported by the API), Go `regexp` (RE2); HeroUI v3, TanStack Query, react-intl (dashboard). No new dependency.
+**Primary Dependencies**: controller-runtime; new in-repo stdlib-only module `gameversion/` (Go `regexp`, `crypto/sha256`) required by operator, API and gp-module; HeroUI v3, TanStack Query, react-intl (dashboard). No new dependency.
 
 **Storage**: Kubernetes resources only (two new optional CRD fields). No panel database change.
 
-**Testing**: unit tests for the resolver (`operator/api/v1alpha1/customversion_test.go`); envtest for the operator (`gameserver_version` resolution, volume names, env order) and API (`validateAndProtectGameServer`, registry filters, modpack matching); vitest for the dashboard (`lib/customVersion`, wizard step, Settings → Version, modpack picker); e2e in the `operator` bucket (custom selection renders image/env/PVC and rolls out) and a real Minecraft join on a custom version in the minecraft bot test (research R8). gp-module validator unit tests. Every test change needs valgul's sign-off first.
+**Testing**: unit tests for the resolver (`gameversion/*_test.go`, coverage minimum 90); envtest for the operator (`gameserver_version` resolution, volume names, env order) and API (`validateAndProtectGameServer`, registry filters, modpack matching); vitest for the dashboard (`lib/customVersion`, wizard step, Settings → Version, modpack picker); e2e in the `operator` bucket (custom selection renders image/env/PVC and rolls out) and a real Minecraft join on a custom version in the minecraft bot test (research R8). gp-module validator unit tests. Every test change needs valgul's sign-off first.
 
 **Target Platform**: Kubernetes (k3s and multi-node), amd64 and arm64.
 
@@ -65,14 +65,18 @@ specs/050-custom-game-version/
 ### Source Code
 
 ```text
+gameversion/                    # new stdlib-only module (go.work, Makefile GO_MODULES, replace in operator/api/gp-module go.mod, Dockerfile COPY, coverage 90)
+├── go.mod
+├── gameversion.go              # Rule/Selection/Entry, Resolve, ordering, CheckRule, VolumeKey
+├── gameversion_test.go
+└── specs.md
 operator/api/v1alpha1/
-├── gametemplate_types.go       # + CustomVersionSpec (+ loaders, image ranges); GameVersion.Custom (json:"-")
-├── gameserver_types.go         # + CustomVersionSelection; CEL: not both version and customVersion
-├── customversion.go            # new: ResolveCustomVersion, version ordering (shared by operator + API)
-└── customversion_test.go
+├── gametemplate_types.go       # + CustomVersionSpec (+ loaders, image ranges, placeholder); GameVersion.Custom (json:"-")
+└── gameserver_types.go         # + CustomVersionSelection; CEL: not both version and customVersion
 operator/internal/controller/
-├── gameserver_version.go       # resolveVersion: custom branch; cmods- volume/PVC names
-├── backup_manifest.go, recovery_manifest.go, restore_upload.go   # GameVersion from the resolved entry
+├── gameserver_version.go       # resolveVersion: custom branch; cmods- volume/PVC names through modVolumeMount/modVolume/reconcileModPVC
+├── backup_manifest.go, recovery_manifest.go   # GameVersion from the resolved entry
+├── restore_upload.go           # resolved entry ID; archiveGameVersionOlder compares release numbers only
 └── gameserver_version_envtest_test.go (or the existing version envtest)
 api/internal/handlers/
 ├── resources.go                # validateAndProtectGameServer: customVersion checks (400 + i18n key)
@@ -94,7 +98,7 @@ test/e2e/gameserver_custom_version_e2e_test.go (operator bucket), minecraft bot 
 docs/module-authoring.md, operator/specs.md, api/specs.md, web/specs.md, gp-module/specs.md, changelog/unreleased/
 ```
 
-**Structure Decision**: the resolver lives once in `operator/api/v1alpha1` next to the types, so the operator and the API (which already imports that package) cannot drift; the dashboard mirrors it like `activeVersion` mirrors `resolveVersion` today. No new Go module.
+**Structure Decision**: the resolver lives once in the new stdlib module `gameversion/`, used by the operator, the API and gp-module, so they cannot drift (the API does not depend on the operator module, research R1); CRD types stay in `operator/api/v1alpha1` and convert to the module's plain types. The dashboard mirrors the resolver like `activeVersion` mirrors `resolveVersion` today.
 
 ## Phases
 
@@ -104,4 +108,6 @@ docs/module-authoring.md, operator/specs.md, api/specs.md, web/specs.md, gp-modu
 
 ## Complexity Tracking
 
-No deviation.
+| Deviation | Why needed | Simpler alternative rejected because |
+|---|---|---|
+| A new in-repo Go module `gameversion/` | One resolver for operator, API and gp-module; the API does not import the operator module | Importing the operator module into the API couples the images and pulls controller-runtime in; duplicating the logic drifts |

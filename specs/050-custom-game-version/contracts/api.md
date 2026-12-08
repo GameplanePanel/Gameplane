@@ -27,4 +27,4 @@ Version rows gain an optional custom target:
 { "id": "…", "customVersion": { "version": "1.7.10", "loader": "forge" } }  // custom target (new)
 ```
 
-Install body (`POST …/modpack`): `serverVersion` (catalog id) **or** `customVersion {version, loader}`; both → 400 `server.modpack.server_version_mismatch`. A custom target writes `spec.customVersion` and removes `spec.version` in the same update; a catalog target removes `spec.customVersion`. The servers:write check of OD-14 A applies to both.
+Install body (`POST …/modpack`): `serverVersion` (catalog id) **or** `customVersion {version, loader}`; both → 400 `server.modpack.server_version_both_set` ("choose a catalog server version or a custom version, not both"); a custom target the pack cannot run → 400 `server.modpack.server_version_mismatch` as today. A custom target writes `spec.customVersion` and removes `spec.version` in the same update; a catalog target removes `spec.customVersion`. The servers:write check of OD-14 A applies to both.
