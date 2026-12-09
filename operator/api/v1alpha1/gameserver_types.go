@@ -110,7 +110,22 @@ const (
 	SecuritySourceBuiltInDefault SecuritySource = "BuiltInDefault"
 )
 
+// CustomVersionSelection is a typed game version and the loader to run it
+// with (spec 050).
+type CustomVersionSelection struct {
+	// Version is the typed game version, e.g. "1.7.10".
+	// +kubebuilder:validation:Pattern=`^[0-9a-z]([0-9a-z.-]*[0-9a-z])?$`
+	// +kubebuilder:validation:MaxLength=32
+	Version string `json:"version"`
+
+	// Loader is one of the template's customVersion.loaders[].loader.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=40
+	Loader string `json:"loader"`
+}
+
 // GameServerSpec is the desired state of a single game server instance.
+// +kubebuilder:validation:XValidation:rule="!(has(self.version) && self.version != '' && has(self.customVersion))",message="choose a catalog version or a custom version, not both"
 type GameServerSpec struct {
 	// TemplateRef references a GameTemplate that provides defaults for
 	// image, ports, probes, etc. Required. Immutable after creation: the
@@ -162,6 +177,12 @@ type GameServerSpec struct {
 	// +kubebuilder:validation:MaxLength=40
 	// +optional
 	Version string `json:"version,omitempty"`
+
+	// CustomVersion runs a typed game version through the template's
+	// spec.customVersion rule instead of a catalog entry (spec 050). It is
+	// never set together with Version.
+	// +optional
+	CustomVersion *CustomVersionSelection `json:"customVersion,omitempty"`
 
 	// Env is appended to (and overrides) the template's env vars.
 	// +optional

@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         # The modules of the `go` job in ci.yaml.
-        module: [netguard, gameaction, gameproto, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
+        module: [netguard, gameaction, gameproto, gameversion, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

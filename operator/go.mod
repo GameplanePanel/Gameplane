@@ -2,8 +2,13 @@ module github.com/GameplanePanel/gameplane/operator
 
 go 1.27.0
 
+// gameversion is the shared custom game version resolver (spec 050); an
+// in-repo module (no published version) resolved locally.
+replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
+
 require (
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
+	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
 	github.com/go-git/go-git/v5 v5.19.4

@@ -10,6 +10,10 @@ replace github.com/GameplanePanel/gameplane/telemetryschema => ../../telemetrysc
 
 replace github.com/GameplanePanel/gameplane/gameproto => ../../gameproto
 
+// gameversion is the shared custom game version resolver (spec 050); an
+// in-repo module (no published version) resolved locally.
+replace github.com/GameplanePanel/gameplane/gameversion => ../../gameversion
+
 require (
 	github.com/GameplanePanel/gameplane/gameproto v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
