@@ -1287,9 +1287,9 @@ justification comments:
 - **release.yaml**: the `images` job runs at 45 minutes.
 - **publish-edge.yaml**: the `images` job runs at 35 minutes (measured 31-minute
   historical max for full image build and push across all components).
-- **design-export.yaml**: the `export` job runs at 90 minutes.
-- **qualify-release.yaml**: the `consumer` job runs at 50 minutes.
-- **race-weekly.yaml**: the `race` job runs at 45 minutes.
+- **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
+- **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
+- **race-weekly.yaml**: the `race` job runs at 45 minutes (no inline justification comment yet).
 
 ### Diagnostics redaction and secret confinement
 
