@@ -428,7 +428,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 - `vitest-websocket-mock` `^0.8.0` (dev) — `src/test/ws.ts`, mocks the WebSocket used by `src/lib/ws.ts`/console streaming in unit tests. <!-- doc-versions: dependency -->
 
 **Testing — e2e tier (Playwright)**
-- `@playwright/test` `^1.65.1` (dev) — `playwright.config.ts` defines mock vs. live run modes (`GAMEPLANE_E2E_TARGET`), driven by `make test-web-e2e-mock`/`test-web-e2e-live`. Live mode hits a real kind cluster via a `kubectl port-forward` globalSetup; mock mode reuses the same `msw` handlers as the unit tier.
+- `@playwright/test` `^1.65.2` (dev) — `playwright.config.ts` defines mock vs. live run modes (`GAMEPLANE_E2E_TARGET`), driven by `make test-web-e2e-mock`/`test-web-e2e-live`. Live mode hits a real kind cluster via a `kubectl port-forward` globalSetup; mock mode reuses the same `msw` handlers as the unit tier.
 
 **Types**
 - `@types/react` `^19.3.3`, `@types/react-dom` `^19.3.0`, `@types/node` `^26.6.11` (dev) — type definitions consumed implicitly by TypeScript, no direct import.
