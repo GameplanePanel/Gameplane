@@ -15,6 +15,7 @@ replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
 replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 
 require (
+	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/themepkg v0.0.0
 	gopkg.in/yaml.v3 v3.0.1

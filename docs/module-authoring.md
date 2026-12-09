@@ -668,6 +668,56 @@ Semantics:
   with no mod manager). Use the registry's loader token verbatim (e.g.
   Modrinth's `paper`/`fabric`/`neoforge`) so browse filtering works.
 
+### Custom version (`spec.customVersion`)
+
+`spec.customVersion` (spec 050) lets a user run a game version that is not
+in `spec.versions`: the wizard and **Settings → Version** show a **Custom
+version** choice where the user types the version (for example `1.7.10`)
+and picks a loader. The server then runs as if that version were a
+catalog entry: its image comes from the range that covers the version, its
+env is the loader's `env` followed by `<versionEnv>=<version>`, and it gets
+its own mod volume. minecraft-java declares it like this (digests elided):
+
+```yaml
+customVersion:
+  displayName: Custom version          # optional label of the choice
+  placeholder: "1.7.10"                # optional example in the empty field
+  pattern: '^(1\.[0-9]{1,2}(\.[0-9]{1,2})?(-(pre|rc)-?[0-9]{1,2})?|[2-9][0-9]\.[0-9]{1,2}(\.[0-9]{1,2})?(-(snapshot|pre|rc)-?[0-9]{1,2})?|(1[1-9]|2[0-5])w[0-9]{2}[a-z])$'
+  versionEnv: VERSION
+  loaders:
+    - { loader: vanilla, displayName: Vanilla, env: [{ name: TYPE, value: VANILLA }] }
+    - { loader: forge,   displayName: Forge,   env: [{ name: TYPE, value: FORGE }] }
+  images:                              # releases: first range whose `below` is above the version
+    - { below: "1.17",   image: itzg/minecraft-server:java8-multiarch }
+    - { below: "1.20.5", image: itzg/minecraft-server:java17 }
+    - { below: "26",     image: itzg/minecraft-server:java21 }
+    - { image: itzg/minecraft-server:java25 }   # last entry: no bound
+  snapshotImages:                      # weekly snapshots (YYwNNx), bounds YYwNN
+    - { below: "21w19", image: itzg/minecraft-server:java8-multiarch }
+    - { below: "24w14", image: itzg/minecraft-server:java17 }
+    - { image: itzg/minecraft-server:java21 }
+```
+
+Rules (checked by `gp-module validate`, the operator and the API, all
+through the shared `gameversion` module):
+
+- `pattern` is anchored (`^…$`) and uses only syntax Go and JavaScript
+  read the same way: no inline flags (`(?i)`), named groups, `\A`, `\z`,
+  `\Q…\E`, `\p{…}` or `[[:class:]]`. The dashboard checks the typed
+  version with the same pattern.
+- A release (`1.7.10`, `1.21-pre1`, `26.1-snapshot-1`) is ordered on its
+  numbers only, so a pre-release uses its release's image; missing numbers
+  count as 0 (`1.17` = `1.17.0`). A weekly snapshot (`24w14a`) uses
+  `snapshotImages`; without it, weekly snapshots are refused.
+- Bounds strictly increase and the last entry of each list has no
+  `below`, so every accepted version has an image. Every image is pinned
+  by digest.
+- Loaders are unique. A loader that keys `capabilities.mods.loaders` gives
+  the custom version a mods volume (`cmods-…`, separate from every catalog
+  volume); a loader no catalog entry or mods entry knows is a warning.
+- `GameServer.spec.customVersion {version, loader}` is never set together
+  with `spec.version`. Whether the version exists upstream is not checked.
+
 ### Pinning images by digest
 
 **Every image a user can get without choosing must be pinned to a digest.**
