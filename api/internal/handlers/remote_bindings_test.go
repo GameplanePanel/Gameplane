@@ -79,7 +79,7 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	rr := remoteBindingRequest(t, r, http.MethodPost, path, addBindingReq{RoleName: "cluster-reader", Namespace: "*", Cluster: "remote"})
-	if rr.Code != http.StatusCreated || sessionCount(t, store, id) != 0 {
+	if rr.Code != http.StatusCreated || sessionCount(t, store, id) != 1 {
 		t.Fatalf("grant: status=%d body=%s", rr.Code, rr.Body)
 	}
 	u := loadedBindingUser(t, sessions, id)
@@ -117,7 +117,7 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	rr = remoteBindingRequest(t, r, http.MethodDelete, path+"/cluster-reader/*?cluster=remote", nil)
-	if rr.Code != http.StatusNoContent || sessionCount(t, store, id) != 0 {
+	if rr.Code != http.StatusNoContent || sessionCount(t, store, id) != 2 {
 		t.Fatalf("revoke: status=%d body=%s", rr.Code, rr.Body)
 	}
 	u = loadedBindingUser(t, sessions, id)

@@ -141,9 +141,10 @@ func (s *SessionStore) RunGC(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// DeleteForUser drops every session row owned by the given user. Call
-// after a privilege change (role demotion, password reset, etc.) so
-// active sessions can't continue under the old trust boundary.
+// DeleteForUser drops every session row owned by the given user. Call it
+// after a security event (password reset, account disable, sign-off) so
+// active sessions can't continue. A role or binding change does not call
+// it: permissions are resolved on every request instead.
 func (s *SessionStore) DeleteForUser(ctx context.Context, userID int64) error {
 	return s.DeleteForUserWith(ctx, s.db.DB, userID)
 }

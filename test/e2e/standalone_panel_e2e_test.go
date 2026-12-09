@@ -110,7 +110,7 @@ func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 	p.waitHealthy(admin)
 	adminID := extractIntField(string(p.expect(admin, http.MethodGet, "/users/me", nil, http.StatusOK)), "id")
 	p.expect(admin, http.MethodPost, "/users/"+adminID+"/bindings", map[string]any{"roleName": "admin", "cluster": standaloneCluster, "namespace": standaloneGames}, http.StatusCreated)
-	// A binding change revokes the user's sessions: log in again.
+	// Log in again after the binding (the old session would also still work).
 	admin.Close()
 	admin = p.login()
 	defer admin.Close()
