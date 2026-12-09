@@ -1,8 +1,8 @@
 # Dependency report
 
 This is a component-by-component inventory of Gameplane's third-party
-dependencies and why each one is there. It covers all 14 Go modules that
-share `go.work` (`netguard`, `gameaction`, `gameproto`, `telemetryschema`, `themepkg`,
+dependencies and why each one is there. It covers all 15 Go modules that
+share `go.work` (`netguard`, `gameaction`, `gameproto`, `gameversion`, `telemetryschema`, `themepkg`,
 `bundlefetch`, `i18n`, `operator`, `api`, `agent`, `telemetry-receiver` [optional], `sentinel` [optional],
 `gp-module`, `test/e2e`), the split component submodules `mcp-server` [optional],
 `audit-syslog-bridge` [optional], `tunnel` [optional], `capture-sidecar` [optional] and `sftp` [optional]
@@ -39,6 +39,7 @@ were added and verified on **2026-09-26**.
 | `netguard/` | Go | 0 (stdlib only) | Shared SSRF dial-guard used by the operator and agent |
 | `gameaction/` | Go | 0 (stdlib only) | Shared console-injection guard + command-template renderer used by the agent and API |
 | `gameproto/` | Go | 0 (stdlib only) | Shared Minecraft/Terraria handshake classifier used by sentinel |
+| `gameversion/` | Go | 0 (stdlib only) | Shared custom game version resolver (spec 050) used by the operator, API and `gp-module` |
 | `telemetryschema/` | Go | 0 (stdlib only) | Shared telemetry report contract (types, strict decoder, official module catalog, report signing) used by the API reporter and the telemetry receiver |
 | `themepkg/` | Go | 1 (`gopkg.in/yaml.v3`) | Shared theme package validator (theme.yaml, tokens and contrast, custom CSS sanitizer, previews, size limits) used by the API and `gp-module` (spec 043) |
 | `bundlefetch/` | Go | 11 (oras-go, image-spec, go-digest, x/mod, go-containerregistry, cosign, sigstore-go, go-git, go-billy, x/crypto, go-logr) | Shared OCI client, cosign verifier core and git/HTTP/local/OCI fetch code (no Kubernetes imports) used by the operator's module sources and the API's theme sources (spec 043) |
@@ -70,10 +71,13 @@ flowchart LR
     API --> TS["telemetryschema"]
     API --> TP["themepkg"]
     API --> BF
+    API --> GV["gameversion"]
     AG["agent"] --> GA
     AG --> NG
     OP["operator"] --> I18N
     OP --> BF["bundlefetch"]
+    OP --> GV
+    GPM --> GV
     BF --> NG
     GPM --> I18N
     SE["sentinel"] --> GP["gameproto"]
@@ -99,6 +103,22 @@ dial-time hook itself.
 - **Agent** (`agent/internal/mods/mods.go` and `agent/internal/rcon/websocket.go`): user-supplied mod downloads via `IsPublic`; loopback WebSocket RCON via `IsAllowed`.
 
 It is a local `replace` module (`replace github.com/GameplanePanel/gameplane/netguard => ../netguard` in every importer's `go.mod`), not a published module — each Dockerfile that builds an importer must `COPY netguard/` into the build context alongside the component's own source.
+
+### gameversion
+
+`gameversion/go.mod` has **no `require` block** — stdlib only (`regexp`,
+`strconv`, `strings`, `crypto/sha256`). It resolves a typed game version
+against a template's `spec.customVersion` rule (spec 050): pattern,
+loader, image range, the entry ID and the mod volume key.
+
+Imported by:
+- `operator/internal/controller/gameserver_version.go` and
+  `restore_upload.go` — running a custom version, the restore version warning.
+- `api/internal/handlers/custom_version.go` and `registry*.go` — validating
+  writes, the Mods filter and modpack custom targets.
+- `gp-module/internal/validator/custom_version.go` — checking module templates.
+
+Importers use a local `replace` module (`replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion`); the same Dockerfile `COPY` requirement as netguard applies.
 
 ### gameaction
 
