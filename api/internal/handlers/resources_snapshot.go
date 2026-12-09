@@ -34,7 +34,7 @@ func writeServerValidationError(w http.ResponseWriter, req *http.Request, err er
 	if errors.Is(err, errTemplateRefImmutable) {
 		code = http.StatusConflict
 	}
-	if errors.Is(err, errSnapshotSourceUnavailable) {
+	if errors.Is(err, errSnapshotSourceUnavailable) || errors.Is(err, errCustomVersionTemplateUnavailable) {
 		code = http.StatusServiceUnavailable
 	}
 	httperr.WriteCode(w, req, code, err)

@@ -88,7 +88,17 @@ type Version struct {
 	// and displayName of the server version this pack version runs on.
 	ServerVersion     string `json:"serverVersion,omitempty"`
 	ServerVersionName string `json:"serverVersionName,omitempty"`
-	Files             []File `json:"files"`
+	// CustomVersion is set instead of ServerVersion when the pack version runs
+	// only as a custom version of the template (spec 050 FR-007).
+	CustomVersion *CustomVersion `json:"customVersion,omitempty"`
+	Files         []File         `json:"files"`
+}
+
+// CustomVersion is a custom game version target (spec 050): a typed game
+// version and the loader to run it with.
+type CustomVersion struct {
+	Version string `json:"version"`
+	Loader  string `json:"loader"`
 }
 
 // SearchQuery is a normalized search request. Loader and GameVersion are

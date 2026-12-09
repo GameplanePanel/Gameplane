@@ -40,6 +40,7 @@ replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 require (
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
+	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
