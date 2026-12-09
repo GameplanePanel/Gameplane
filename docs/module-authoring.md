@@ -595,7 +595,7 @@ ark-survival-evolved, arma-reforger, beammp, cs2, dayz, dont-starve-together,
 enshrouded, euro-truck-simulator-2, farming-simulator-25, fivem, garrys-mod,
 left-4-dead-2, mount-and-blade-2-bannerlord, nuclear-option,
 project-zomboid, rust, satisfactory, squad, team-fortress-2, the-isle,
-tmodloader, and v-rising (see [Game Coverage](game-coverage.md) for full protocol and testing status).
+tmodloader, v-rising, and minecraft-proxy (see [Game Coverage](game-coverage.md) for full protocol and testing status).
 
 ### Branding
 
