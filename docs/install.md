@@ -580,7 +580,7 @@ quantile_over_time(0.95, gameplane_agent_disk_used_bytes[7d])
 
 ### Alerts
 
-`prometheusRules.enabled` ships (group `gameplane.operator` unless noted):
+With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`):
 
 - `GameplaneOperatorReconcileErrors` — a controller failing reconciles for 10m.
 - `GameplaneOperatorWorkqueueBacklog` — a workqueue over 50 items for 15m.

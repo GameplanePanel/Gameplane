@@ -132,7 +132,7 @@ gameplane_telemetry_extended_reports_total              # extended reports count
 gameplane_telemetry_rate_limited_total{route}           # route: ingest, login, summary, challenge
 gameplane_telemetry_refused_total{reason}               # bad_signature, stale, id_claimed, replay, pow_required, pow_invalid, pow_busy, pow_claim
 gameplane_telemetry_pow_challenges_total                # challenges issued
-gameplane_telemetry_pow_bits                            # gauge: difficulty a challenge issued now would carry (0 when proof-of-work is off)
+gameplane_telemetry_pow_bits                            # gauge: difficulty a challenge issued now would carry (0 when `INGEST_POW` and `INGEST_CLAIM_POW_BITS` are both off)
 ```
 
 All series are in memory and reset on restart; the durable figures are the aggregates in SQLite.

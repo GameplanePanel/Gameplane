@@ -1012,7 +1012,7 @@ being collapsed into one.
 
 ## Sharing the CurseForge key with game servers
 
-CurseForge modpacks on Java 17+ images use a key built into the image, so by default no CurseForge key ever reaches a game server. Images without a built-in key (the `java8` tags, Minecraft 1.16.5 and older) need the admin's key. An admin can opt in through the API (`PUT /admin/registries/curseforge/share`, `config:manage`; the dashboard switch **Share the CurseForge key with game servers** is planned and not yet built), which sets annotation `gameplane.local/share-with-game-servers` on the managed Secret `gameplane-modreg-curseforge`. Only a key stored through admin config can be shared; a key supplied only by the `--curseforge-api-key` flag cannot, and the planned dashboard switch will be disabled in that case. Server-scoped roles can neither read nor change the setting, and the key is never returned by the API or written to the audit log.
+CurseForge modpacks on Java 17+ images use a key built into the image, so by default no CurseForge key ever reaches a game server. Images without a built-in key (the `java8` tags, Minecraft 1.16.5 and older) need the admin's key. An admin can opt in through the API (`PUT /admin/registries/curseforge/share`, `config:manage`; the dashboard switch **Share the CurseForge key with game servers** is on the Mod registries card in Admin Settings), which sets annotation `gameplane.local/share-with-game-servers` on the managed Secret `gameplane-modreg-curseforge`. Only a key stored through admin config can be shared; a key supplied only by the `--curseforge-api-key` flag cannot, and the dashboard switch is disabled in that case. Server-scoped roles can neither read nor change the setting, and the key is never returned by the API or written to the audit log.
 
 **Residual risk.** While sharing is on, anything that runs inside the game container can read the key: every mod and plugin on a CurseForge server, and any console user who can run commands there. This is the reason sharing is off by default. Treat the shared key as exposed to all server owners and mod authors on the cluster: use a key dedicated to Gameplane, scoped and rate-limited by CurseForge, and rotate it if a server runs an untrusted mod. Turning sharing off (or deleting the admin key) removes the per-server copies, but only once each server has 0 players online (or is stopped or asleep). Until then the copy Secret and the `CF_API_KEY` env stay on every server with players online, so the key remains readable there. To revoke it at once, stop the server.
 
@@ -1287,6 +1287,9 @@ justification comments:
 - **release.yaml**: the `images` job runs at 45 minutes.
 - **publish-edge.yaml**: the `images` job runs at 35 minutes (measured 31-minute
   historical max for full image build and push across all components).
+- **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
+- **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
+- **race-weekly.yaml**: the `race` job runs at 45 minutes (no inline justification comment yet).
 
 ### Diagnostics redaction and secret confinement
 
