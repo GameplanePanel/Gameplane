@@ -2885,7 +2885,7 @@
     "name": "Screen/Users & RBAC — Invite with explicit access",
     "width": 1440,
     "height": 900,
-    "hash": "12ba7931c4d49f46e3dabaa519448900bb3c0855eeaa81d3aab499372811c15e"
+    "hash": "db8d2d38e51f55d1276ea44cdcb6c00a753a6f41d85b3c201dc7ba622b474291"
   },
   {
     "file": "319096369-1890",
@@ -2893,7 +2893,7 @@
     "name": "Screen/Users & RBAC — Breaking access review",
     "width": 1440,
     "height": 900,
-    "hash": "61dcebe91c6607ebcfdec77fa12ce1ca80bb29519f6ca024912fc29366c205c3"
+    "hash": "4c1552da5e9bab0a212bb58571268168e8ea7d59c0a1f76e04e0376f95e05dbd"
   },
   {
     "file": "1981199646-9",
@@ -2901,7 +2901,7 @@
     "name": "Screen/Backups — Destinations — Rotate S3 credentials",
     "width": 1440,
     "height": 900,
-    "hash": "73a4e7273b26a29da04b295ddf51bf1393768cb49fbe76944ee564e9572d5ce7"
+    "hash": "4e5184e6fa1a3f90f07a990b5ffa5dfeb717ba67ec50ca295fd955a21b96a6a4"
   },
   {
     "file": "1676723502-1",
@@ -2909,7 +2909,7 @@
     "name": "Screen/Cluster Details — Assign a scoped role",
     "width": 1440,
     "height": 900,
-    "hash": "e890f2e3fbeed6e78e583690c7fe4394086ba023fd6f671a4f415e704d30bc0e"
+    "hash": "e5d184c2330884707f338701afa3b485dd222fd797afc00ea43d47b948427bc8"
   },
   {
     "file": "123759231-1",
@@ -2941,7 +2941,7 @@
     "name": "Screen/Users & RBAC — Installed game templates",
     "width": 1440,
     "height": 900,
-    "hash": "7555afcc001adfb6267de032e3dd966d63463caaa016996d1f2625655f57c7b8"
+    "hash": "f1df29df9968ab2bc327d81b1c2219e242715c1d9261dbfd8dd64a19ff0b139f"
   },
   {
     "file": "123759235-1",
@@ -2949,7 +2949,7 @@
     "name": "Screen/Users & RBAC — Game template role review",
     "width": 1440,
     "height": 1030,
-    "hash": "9a98d1d841d000e9604c9fbaf7ed6ca67122d52d1938c45581ae58eb251d1823"
+    "hash": "2c87decee4057d1d4c0b9c76770cb1b17c92825d15ed24d367dc9f4426fcea64"
   },
   {
     "file": "123759236-1",
