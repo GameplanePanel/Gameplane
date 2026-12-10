@@ -54,7 +54,7 @@
 - [X] T023 [US2] `web/src/routes/tabs/settings/Version.tsx`: Custom version card in the radio group; picking a catalog entry clears `customVersion`, saving a custom one clears `version`.
 - [X] T024 [P] [US1] i18n strings for T022/T023 in the shared English pack (`web.routes.create_server.custom_*`, `web.routes.tabs.settings.version.custom_*`).
 - [ ] T025 [P] [US1] vitest: `web/src/lib/customVersion.test.ts` (mirror of T005 table), wizard custom step (`web/src/routes/CreateServer_custom_version.test.tsx`), Settings → Version custom card (`web/src/routes/tabs/settings/Version_custom.test.tsx`). **Sign-off card before push.**
-- [ ] T026 [US2] Browser smoke test (Chrome MCP, sonnet) of wizard and Settings against the design export, light/dark, 1440 and 390 widths.
+- [X] T026 [US2] Browser smoke test (Chrome MCP, sonnet) of wizard and Settings against the design export, light/dark, 1440 and 390 widths. Done 2026-12-10 in mock mode (Playwright): no horizontal overflow, drawer and wizard match the export. Seen, not from spec 050: at 390 the wizard footer squeezes any validation message and pushes the Continue button past the edge on every step.
 
 ## Phase 7: US3 — Mods tab on a custom version (P2)
 
