@@ -1,12 +1,13 @@
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 
-# netguard, gameaction, gp-module, telemetryschema, themepkg, bundlefetch and i18n are in-repo
-# modules the API depends on via local replaces (../netguard, ../gameaction, ../gp-module,
+# netguard, gameaction, gameversion, gp-module, telemetryschema, themepkg, bundlefetch and i18n are in-repo
+# modules the API depends on via local replaces (../netguard, ../gameaction, ../gameversion, ../gp-module,
 # ../telemetryschema, ../themepkg, ../bundlefetch, ../i18n);
 # copy them first so `go mod download` and the build resolve them.
 COPY netguard/ ./netguard/
 COPY gameaction/ ./gameaction/
+COPY gameversion/ ./gameversion/
 COPY gp-module/ ./gp-module/
 COPY telemetryschema/ ./telemetryschema/
 COPY themepkg/ ./themepkg/

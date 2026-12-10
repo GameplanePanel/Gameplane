@@ -4,6 +4,12 @@ import { RadioGroup, Radio, Button, Chip } from "@heroui/react";
 import type { SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { identityText, moduleIds } from "@/lib/i18n/moduleText";
+import { CustomVersionFields, newCustomSelection } from "@/components/server/CustomVersionFields";
+import { cn } from "@/lib/utils";
+
+// Radio value of the Custom version choice; never a catalog id (ids cannot
+// start with an underscore).
+const CUSTOM = "__custom__";
 
 // VersionSection lets an existing server switch to another entry of the
 // template's version catalog (spec.versions) — the same choice the Create
@@ -14,12 +20,14 @@ export function VersionSection({ draft, onChange, template, moduleText }: Sectio
   const intl = useOptionalIntl();
   const versions = template?.spec.versions ?? [];
   const defaultId = versions.find((v) => v.default)?.id ?? versions[0]?.id ?? "";
-  const selectedId = draft.spec.version || defaultId;
+  const rule = template?.spec.customVersion;
+  const custom = draft.spec.customVersion;
+  const selectedId = custom ? CUSTOM : draft.spec.version || defaultId;
   const hasLoaderVolumes = Object.keys(
     template?.spec.capabilities?.mods?.loaders ?? {},
   ).length > 0;
 
-  if (versions.length === 0) {
+  if (versions.length === 0 && !rule) {
     return (
       <p className="text-sm text-muted">{draft.spec.image
         ? intl.formatMessage({ id: "web.routes.tabs.settings.version.no_catalog_image_overridden", defaultMessage: "This template has no version catalog — the server always runs the template image (currently overridden below in General).", description: "Version: note shown when the template has no version catalog and the image is overridden in General" })
@@ -28,8 +36,15 @@ export function VersionSection({ draft, onChange, template, moduleText }: Sectio
     );
   }
 
-  const pick = (id: string) =>
-    onChange({ ...draft, spec: { ...draft.spec, version: id } });
+  // Picking a catalog entry clears customVersion; picking Custom clears
+  // version (the API refuses both set).
+  const pick = (id: string) => {
+    if (id === CUSTOM) {
+      if (rule && !custom) onChange({ ...draft, spec: { ...draft.spec, version: undefined, customVersion: newCustomSelection(rule) } });
+      return;
+    }
+    onChange({ ...draft, spec: { ...draft.spec, version: id, customVersion: undefined } });
+  };
 
   return (
     <div className="max-w-2xl space-y-5">
@@ -66,6 +81,24 @@ export function VersionSection({ draft, onChange, template, moduleText }: Sectio
             </Radio.Content>
           </Radio>
         ))}
+        {rule && (
+          <div className={cn("overflow-hidden rounded-lg border transition-colors", custom ? "border-primary bg-primary/5" : "border-border")}>
+            <Radio value={CUSTOM} className="mt-0">
+              <Radio.Content className="flex w-full items-start gap-3 px-3 py-3 transition-colors hover:bg-surface/60">
+                <Radio.Control className="shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium">{rule.displayName || intl.formatMessage({ id: "web.routes.tabs.settings.version.custom_version", defaultMessage: "Custom version", description: "Version: title of the choice that lets the user type any version the template accepts" })}</span>
+                  <p className="pt-0.5 text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.version.custom_version_hint", defaultMessage: "Any version the template accepts, with a loader", description: "Version: line under the Custom version choice" })}</p>
+                </div>
+              </Radio.Content>
+            </Radio>
+            {custom && (
+              <div className="border-t border-primary/35 p-4">
+                <CustomVersionFields rule={rule} value={custom} onChange={(customVersion) => onChange({ ...draft, spec: { ...draft.spec, customVersion } })} />
+              </div>
+            )}
+          </div>
+        )}
       </RadioGroup>
 
       {hasLoaderVolumes && (

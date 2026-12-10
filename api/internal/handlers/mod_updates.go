@@ -202,8 +202,7 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	selected, _, _ := unstructured.NestedString(gs.Object, "spec", "version")
-	activeLoader, activeGameVersion := activeVersion(tmpl, selected)
+	activeLoader, activeGameVersion := entryLoaderGameVersion(serverVersionEntry(tmpl, gs))
 	declared := map[string]providerCfg{}
 	for _, p := range registryProviders(tmpl) {
 		declared[p.provider] = p

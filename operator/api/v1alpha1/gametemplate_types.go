@@ -84,6 +84,14 @@ type GameTemplateSpec struct {
 	// +optional
 	Versions []GameVersion `json:"versions,omitempty"`
 
+	// CustomVersion, when set, lets a server run a game version that is not
+	// in Versions: the user types the version and picks a loader, and the
+	// operator resolves the image and env from this rule (spec 050). Shape
+	// only is checked at admission; gp-module validate and the operator
+	// check the rest (pattern syntax, bound order, open last range).
+	// +optional
+	CustomVersion *CustomVersionSpec `json:"customVersion,omitempty"`
+
 	// Command / Args override the container image entrypoint when set.
 	// +optional
 	Command []string `json:"command,omitempty"`
@@ -348,6 +356,92 @@ type GameVersion struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +optional
 	GameVersion string `json:"gameVersion,omitempty"`
+
+	// Custom marks an entry the operator resolved from
+	// GameTemplateSpec.CustomVersion (spec 050). Never serialized.
+	Custom bool `json:"-"`
+}
+
+// CustomVersionSpec is a template's rule for typed game versions
+// (spec 050). A typed version must match Pattern; its image comes from
+// Images (releases) or SnapshotImages (weekly snapshots such as 24w14a);
+// its env is the chosen loader's Env plus VersionEnv=<version>.
+type CustomVersionSpec struct {
+	// DisplayName labels the choice in the version picker. Defaults to a
+	// localized "Custom version".
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	DisplayName string `json:"displayName,omitempty"`
+
+	// Placeholder is the example shown in the empty version field, e.g.
+	// "1.7.10".
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Placeholder string `json:"placeholder,omitempty"`
+
+	// Pattern is an anchored regular expression the typed version must
+	// match. Only the syntax Go RE2 and JavaScript read the same way is
+	// allowed (checked by gp-module validate).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Pattern string `json:"pattern"`
+
+	// VersionEnv is the env var that receives the typed version, e.g.
+	// VERSION for itzg/minecraft-server.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	// +kubebuilder:validation:MaxLength=128
+	VersionEnv string `json:"versionEnv"`
+
+	// Loaders are the loaders a custom version can run with.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=map
+	// +listMapKey=loader
+	Loaders []CustomVersionLoader `json:"loaders"`
+
+	// Images maps release versions to images: the first entry whose Below
+	// is above the version wins; the last entry has no Below.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	Images []CustomVersionImage `json:"images"`
+
+	// SnapshotImages maps weekly snapshots (YYwNNx) to images, with bounds
+	// written as YYwNN. Empty means weekly snapshots are refused.
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	SnapshotImages []CustomVersionImage `json:"snapshotImages,omitempty"`
+}
+
+// CustomVersionLoader is one loader offered for custom versions.
+type CustomVersionLoader struct {
+	// Loader is the mod-loader key, as GameVersion.Loader.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=40
+	Loader string `json:"loader"`
+
+	// DisplayName labels the loader in the picker, e.g. "Forge".
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	DisplayName string `json:"displayName"`
+
+	// Env is applied for this loader before VersionEnv, e.g. TYPE=FORGE.
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	Env []corev1.EnvVar `json:"env,omitempty"`
+}
+
+// CustomVersionImage is one image range of a custom version rule.
+type CustomVersionImage struct {
+	// Below is the exclusive upper bound of the range (a release such as
+	// "1.17" or a weekly id such as "21w19"). Empty on the last entry only.
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Below string `json:"below,omitempty"`
+
+	// Image is the pinned container reference for the range.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Image string `json:"image"`
 }
 
 // CapabilitiesSpec declares the per-game command surface the agent

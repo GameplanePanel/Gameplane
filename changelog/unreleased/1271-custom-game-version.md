@@ -1,0 +1,3 @@
+# Custom game version in the version picker
+
+You can now type a game version that is not in a template's list, such as Minecraft 1.7.10, and pick a loader. The server then runs as if that version were in the picker. This works in the New Server wizard, in Settings → Version, and as a target for modpacks with "All loaders". Templates offer it through the new `GameTemplate.spec.customVersion` field, and servers record the choice in `GameServer.spec.customVersion`; Gameplane does not check that the typed version exists. Module authors: see "Custom version" in [docs/module-authoring.md](../../docs/module-authoring.md). Minecraft Java gets it in module minecraft-java 2.15.0. [PR #1271](https://github.com/GameplanePanel/Gameplane/pull/1271)

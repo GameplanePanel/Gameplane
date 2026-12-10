@@ -245,7 +245,7 @@
     "name": "Screen/Create Server — Step 2 Version",
     "width": 1440,
     "height": 1000,
-    "hash": "0e8cebd02de289ff41db0d542ee0171557ab47453161f02c9d8aae3d5dbb83fd"
+    "hash": "bf45e66cc7bf7a6109d5546554e2ce6db75dfec3599a11d0cd9b0bba3734d130"
   },
   {
     "file": "vUqMl",
@@ -2830,5 +2830,61 @@
     "width": 1440,
     "height": 2507,
     "hash": "bf43e87b000889aa0f0243b07710deff710b9c7eed58af008d198bbdf2e00465"
+  },
+  {
+    "file": "1410771878-10",
+    "figId": "1410771878:10",
+    "name": "Screen/Create Server — Step 2 Version (Custom version)",
+    "width": 1440,
+    "height": 1000,
+    "hash": "77d17691eef7f4c8baeb417ef312a4786a522a88b560b44dada22dce68d651d4"
+  },
+  {
+    "file": "1410771878-272",
+    "figId": "1410771878:272",
+    "name": "Screen/Create Server — Step 2 Version (Custom version, Light)",
+    "width": 1440,
+    "height": 1000,
+    "hash": "263fa3a06fc9c6fb958101a2034cabc9639c4ee1d5cb3077c26b73172d50e4ef"
+  },
+  {
+    "file": "1410771878-534",
+    "figId": "1410771878:534",
+    "name": "Screen/Create Server — Step 2 Version (Custom version invalid)",
+    "width": 1440,
+    "height": 1000,
+    "hash": "cf1f9cc8d7b49da59ac2f43e398fdadee272ff5c66375b70f143376a8dbd3555"
+  },
+  {
+    "file": "1410771878-795",
+    "figId": "1410771878:795",
+    "name": "Screen/Server Detail — Settings · Version (Custom version)",
+    "width": 1440,
+    "height": 900,
+    "hash": "eff48bb8b7f2a3edf3697cec6c486f0af3ce9196b77a0acea3718f72285cbaf4"
+  },
+  {
+    "file": "1410771878-1148",
+    "figId": "1410771878:1148",
+    "name": "Screen/Create Server — Step 5 Review (Custom version)",
+    "width": 1440,
+    "height": 1000,
+    "hash": "d489fa0b1c88268992aba4372504f602dfec26d40dcc31783b8ce0cc48a66103"
+  },
+  {
+    "file": "1410771878-1413",
+    "figId": "1410771878:1413",
+    "name": "Screen/Server Detail — Modpacks — Choose version (Custom version)",
+    "width": 1440,
+    "height": 900,
+    "hash": "5c36a55c25e71073eecf34cd0defec20b36d8791d6d3e7d87c5f7d5f85a7183b"
+  },
+  {
+    "file": "1410771878-1812",
+    "figId": "1410771878:1812",
+    "name": "Screen/Server Detail — Modpacks — Confirm install (Custom version)",
+    "width": 1440,
+    "height": 900,
+    "hash": "d6570379e9986f058b0f3d2c8f351e4e2f542881aa597690ed88f7293f04af98"
   }
 ]

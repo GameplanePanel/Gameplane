@@ -134,7 +134,7 @@ export function ModpacksTab({
       setConfirm(null);
       setBanner({ kind: "ok", text: intl.formatMessage({ id: "web.routes.tabs.modpacks.banner_set", defaultMessage: "Set modpack {title}. The server is restarting to install it.", description: "Modpacks: banner shown after a modpack is set on the server; {title} is the modpack title" }, { title: body.title ?? body.project }) });
       void qc.invalidateQueries({ predicate: (q) => q.queryKey.includes("modpack-versions") });
-      if (body.serverVersion) {
+      if (body.serverVersion || body.customVersion) {
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "registry-providers") });
       }
       return qc.invalidateQueries({ queryKey: serverKey });
@@ -220,9 +220,15 @@ export function ModpacksTab({
 
   // Set when the picked pack version needs a different server version.
   const switchTo = confirm ? serverVersionSwitch(confirm.version, currentVersionId) : undefined;
+  // Spec 050: a custom version target or current version reads "… (custom)".
+  const customSuffix = (label: string, custom: boolean) =>
+    custom ? intl.formatMessage({ id: "web.routes.tabs.modpacks.custom_version_name", defaultMessage: "{name} (custom)", description: "Modpacks: server version name of a custom version (spec 050) in the confirm dialog, e.g. 1.7.10 · Forge (custom); {name} is the version and loader" }, { name: label }) : label;
   const serverVersionChange =
     confirm && switchTo
-      ? { from: currentVersion?.displayName || currentVersion?.id || server?.spec.version || "", to: confirm.version.serverVersionName || switchTo }
+      ? {
+          from: customSuffix(currentVersion?.displayName || currentVersion?.id || server?.spec.version || "", !!currentVersion?.custom),
+          to: customSuffix(confirm.version.serverVersionName || switchTo, !!confirm.version.customVersion),
+        }
       : undefined;
 
   return (
@@ -362,7 +368,12 @@ export function ModpacksTab({
               versionName: versionNameOf(confirm.version),
               backupFirst,
               // Sent only when the server must switch version; otherwise the body is unchanged.
-              ...(switchTo ? { serverVersion: switchTo } : {}),
+              // A custom target (spec 050) is sent as customVersion, never with serverVersion.
+              ...(switchTo
+                ? confirm.version.customVersion
+                  ? { customVersion: confirm.version.customVersion }
+                  : { serverVersion: switchTo }
+                : {}),
             })
           }
         />

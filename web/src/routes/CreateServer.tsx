@@ -9,6 +9,8 @@ import { StorageInput } from "@/components/ui/StorageInput";
 import { PortOverridesEditor } from "@/components/server/PortOverridesEditor";
 import { ConfigFields } from "@/components/server/ConfigFields";
 import { SecurityAdvanced, securityIsValid } from "@/components/SecurityAdvanced";
+import { CustomVersionFields, customVersionLabel, newCustomSelection } from "@/components/server/CustomVersionFields";
+import { resolveCustomVersion } from "@/lib/customVersion";
 import { useMe, can } from "@/lib/auth";
 import { assignGameCodesForTemplates } from "@/lib/gameIcon";
 import { useFleetPlacements, type FleetPlacement } from "@/lib/fleet";
@@ -29,7 +31,7 @@ import {
 import { parseCpuQuantity, cpuCores, parseMemQuantity, memBytes, cpuQuantityCores, memQuantityBytes } from "@/lib/quantity";
 import { cn, ignoreRejection } from "@/lib/utils";
 import { categoryFilters, categoryLabel, matchesCategory, resolveCategories } from "@/lib/games";
-import type { GameTemplate, PortOverride, GameServerTunnel, GameServerSecuritySpec } from "@/types";
+import type { CustomVersionSelection, GameTemplate, PortOverride, GameServerTunnel, GameServerSecuritySpec } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { moduleIds, useModuleText, useModuleTexts, type ModuleText } from "@/lib/i18n/moduleText";
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
@@ -51,7 +53,7 @@ const DOCS_CREATE_SERVER_URL = "https://gameplanepanel.github.io/website/docs/ge
 
 function stepsFor(template: GameTemplate | null): StepKey[] {
   const base: StepKey[] = ["template", "configure", "network", "review"];
-  if ((template?.spec.versions?.length ?? 0) > 0) base.splice(1, 0, "version");
+  if ((template?.spec.versions?.length ?? 0) > 0 || template?.spec.customVersion) base.splice(1, 0, "version");
   return base;
 }
 
@@ -60,6 +62,9 @@ interface WizardState {
   description: string;
   template: GameTemplate | null;
   version: string;
+  // Spec 050: a typed version, set only while the Custom version card is
+  // chosen; then `version` is empty.
+  customVersion?: CustomVersionSelection;
   config: Record<string, string>;
   cpuLimit: string;
   memoryLimit: string;
@@ -205,7 +210,9 @@ function buildCreateBody(state: WizardState): ServerCreate {
     name: state.name,
     description: state.description || undefined,
     templateRef: { name: state.template!.metadata.name },
-    ...(state.version ? { version: state.version } : {}),
+    ...(state.customVersion
+      ? { customVersion: { version: state.customVersion.version.trim(), loader: state.customVersion.loader } }
+      : state.version ? { version: state.version } : {}),
     config: state.config,
     storage: { size: state.storageSize },
     networking: {
@@ -261,6 +268,11 @@ function validateStep(
       : { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_pick_template", defaultMessage: "Pick a game template to continue", description: "Create server: validation message shown when the template step has no template picked" }) };
   }
   if (key === "version") {
+    if (state.customVersion) {
+      return resolveCustomVersion(state.template?.spec.customVersion, state.customVersion).ok
+        ? { ok: true }
+        : { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_custom_version", defaultMessage: "Type a version this template accepts to continue", description: "Create server: validation message shown when the Custom version card is chosen but the typed version is empty or refused" }) };
+    }
     return isValidVersion(state.template ?? undefined, state.version)
       ? { ok: true }
       : { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_choose_version", defaultMessage: "Choose a version to continue", description: "Create server: validation message shown when the version step has no version chosen" }) };
@@ -422,7 +434,7 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial }: 
     const match = templates.items.find((t) => t.metadata.name === search.template);
     if (match) {
       setPresetApplied(true);
-      setState((s) => ({ ...s, template: match, config: {}, version: defaultVersionId(match) ?? "" }));
+      setState((s) => ({ ...s, template: match, config: {}, version: defaultVersionId(match) ?? "", customVersion: undefined }));
     }
   }
 
@@ -705,6 +717,7 @@ function PickTemplate({
                   template: t,
                   config: {},
                   version: defaultVersionId(t) ?? "",
+                  customVersion: undefined,
                   // Overrides were chosen (and any risky value confirmed)
                   // against the previous module, so a new template starts clean.
                   ...(active ? {} : { security: undefined, securityDraftValid: undefined }),
@@ -748,17 +761,18 @@ function PickVersion({ state, setState, cluster }: { state: WizardState; setStat
   const intl = useOptionalIntl();
   const text = useModuleText(state.template?.metadata.name, cluster);
   const versions = state.template?.spec.versions ?? [];
+  const rule = state.template?.spec.customVersion;
   return (
     <div className="space-y-3">
       <div className="text-sm font-medium">{intl.formatMessage({ id: "web.routes.create_server.choose_a_version", defaultMessage: "Choose a version", description: "Create server: heading of the version step, shown above the list of versions and loaders to pick from" })}</div>
       <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.create_server.pick_the_version_and_loader_for_this", defaultMessage: "Pick the version and loader for this server. Each loader keeps its own mods on a separate volume, so switching never clobbers another.", description: "Create server: hint under the version step heading explaining that each loader keeps its own mods on a separate volume, so switching never removes other mods" })}</p>
       <div className="grid gap-3 sm:grid-cols-2">
         {versions.map((v) => {
-          const active = state.version === v.id;
+          const active = !state.customVersion && state.version === v.id;
           return (
             <button
               key={v.id}
-              onClick={() => setState({ ...state, version: v.id })}
+              onClick={() => setState({ ...state, version: v.id, customVersion: undefined })}
               className={cn(
                 "rounded-lg border p-4 text-left transition-colors",
                 active ? "border-primary bg-primary/5"
@@ -775,7 +789,24 @@ function PickVersion({ state, setState, cluster }: { state: WizardState; setStat
             </button>
           );
         })}
+        {rule && (
+          <button
+            onClick={() => { if (!state.customVersion) setState({ ...state, version: "", customVersion: newCustomSelection(rule) }); }}
+            aria-pressed={!!state.customVersion}
+            className={cn(
+              "rounded-lg border p-4 text-left transition-colors sm:col-span-2",
+              state.customVersion ? "border-primary bg-primary/5"
+                                  : "border-border hover:bg-surface/60",
+            )}
+          >
+            <div className="text-sm font-medium">{rule.displayName || intl.formatMessage({ id: "web.routes.create_server.custom_version", defaultMessage: "Custom version", description: "Create server: title of the version card that lets the user type any version the template accepts" })}</div>
+            <div className="pt-1 text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.custom_version_hint", defaultMessage: "Type any version, pick a loader", description: "Create server: line under the Custom version card title" })}</div>
+          </button>
+        )}
       </div>
+      {rule && state.customVersion && (
+        <CustomVersionFields rule={rule} value={state.customVersion} onChange={(customVersion) => setState({ ...state, customVersion })} />
+      )}
     </div>
   );
 }
@@ -1316,7 +1347,7 @@ const PLACEMENT_LABELS = defineMessages({
 function Review({ state, onEdit, location, cluster }: { state: WizardState; onEdit: (key: StepKey) => void; location: string; cluster: string }) {
   const intl = useOptionalIntl();
   const text = useModuleText(state.template?.metadata.name, cluster);
-  const hasVersions = (state.template?.spec.versions?.length ?? 0) > 0;
+  const hasVersions = (state.template?.spec.versions?.length ?? 0) > 0 || !!state.template?.spec.customVersion;
   const empty = intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" });
   const sections = [
     {
@@ -1325,7 +1356,7 @@ function Review({ state, onEdit, location, cluster }: { state: WizardState; onEd
       rows: [[intl.formatMessage(REVIEW_LABELS.template), state.template ? text(moduleIds.templateDisplayName, state.template.spec.displayName) : empty]] as Array<[string, string]>,
     },
     ...(hasVersions
-      ? [{ key: "version", title: intl.formatMessage(REVIEW_LABELS.version), rows: [[intl.formatMessage(REVIEW_LABELS.version), state.version || empty]] as Array<[string, string]> }]
+      ? [{ key: "version", title: intl.formatMessage(REVIEW_LABELS.version), rows: [[intl.formatMessage(REVIEW_LABELS.version), state.customVersion ? customVersionLabel(intl, state.template?.spec.customVersion, { ...state.customVersion, version: state.customVersion.version.trim() }) : state.version || empty]] as Array<[string, string]> }]
       : []),
     {
       key: "configure",
@@ -1453,7 +1484,7 @@ metadata:
 spec:
   templateRef:
     name: ${state.template.metadata.name}
-${state.version ? `  version: ${state.version}\n` : ""}  resources:
+${state.customVersion ? `  customVersion:\n    version: ${JSON.stringify(state.customVersion.version.trim())}\n    loader: ${state.customVersion.loader}\n` : state.version ? `  version: ${JSON.stringify(state.version)}\n` : ""}  resources:
     cpu: ${state.cpuLimit}
     memory: ${state.memoryLimit}
     storage: ${state.storageSize}

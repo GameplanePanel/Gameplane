@@ -17,6 +17,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | **Netguard** | `netguard/specs.md` | SSRF dial-guard preventing malicious outbound HTTP requests (e.g., stopping metadata server access during mod downloads). |
 | **Gameaction** | `gameaction/specs.md` | Validates and sanitizes RCON inputs/admin commands before they hit the game server to prevent command injection. |
 | **Gameproto** | `gameproto/specs.md` | Wire-protocol parsing (Minecraft/Terraria) to safely handle ping handshakes without corrupting game server connections. |
+| **Gameversion** | `gameversion/specs.md` | Custom game version resolver (spec 050): checks a typed version against a template's `customVersion` rule, picks its image range and names its mod volume; shared by operator, API and gp-module. |
 
 ## Feature Add-ons & Sidecars
 

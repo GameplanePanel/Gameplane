@@ -19,6 +19,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -67,6 +68,11 @@ type modpackInstallBody struct {
 	// it differs from the server's current version, the install switches the
 	// server to it in the same write as the pack.
 	ServerVersion string `json:"serverVersion"`
+	// CustomVersion is an optional custom game version (spec 050 FR-007),
+	// never together with ServerVersion. When it differs from the server's
+	// current version, the install writes spec.customVersion and removes
+	// spec.version in the same write as the pack.
+	CustomVersion *registry.CustomVersion `json:"customVersion"`
 }
 
 // modpackRemoveRequest is the JSON stored in the modpack-remove annotation.
@@ -266,8 +272,7 @@ func (h *registryHandler) backupDestinationName(req *http.Request, target *modTa
 // carries one of those tags, and the administrator has not enabled key
 // sharing. The Secret is read only when the first two hold.
 func (h *registryHandler) modpacksBlockedReason(ctx context.Context, target *modTarget, p providerCfg) string {
-	selected, _, _ := unstructured.NestedString(target.server.Object, "spec", "version")
-	return h.blockedReasonFor(ctx, target, p, activeVersionEntry(target.template, selected))
+	return h.blockedReasonFor(ctx, target, p, serverVersionEntry(target.template, target.server))
 }
 
 // blockedReasonFor is modpacksBlockedReason for the server version entry the

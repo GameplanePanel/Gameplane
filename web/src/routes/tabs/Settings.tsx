@@ -20,7 +20,7 @@ import {
   Variable,
 } from "lucide-react";
 
-import type { GameServer } from "@/types";
+import type { GameServer, GameTemplate } from "@/types";
 import { APIError } from "@/lib/api";
 import { useMediaQuery } from "@/lib/media";
 import { errorTextIntl } from "@/lib/errors";
@@ -30,6 +30,7 @@ import { settingsConfigErrors } from "@/lib/jvmStartup";
 
 import { GeneralSection } from "./settings/General";
 import { VersionSection } from "./settings/Version";
+import { resolveCustomVersion } from "@/lib/customVersion";
 import { GameConfigSection } from "./settings/GameConfig";
 import { ResourcesSection } from "./settings/Resources";
 import { NetworkingSection } from "./settings/Networking";
@@ -188,13 +189,14 @@ export function SettingsTab({ gs, name, ns, initialSection = "general", onDirtyC
   // invalid editor text that has not yet been committed into the draft.
   const draftValid = !!template && !!draft &&
     settingsConfigErrors(template, draft, intl).length === 0 &&
+    customVersionOk(template, draft) &&
     Object.values(sectionValidity).every(Boolean);
 
   const save = useMutation({
     onMutate: () => { savingRef.current = true; },
     onSettled: () => { savingRef.current = false; },
     mutationFn: async (next: GameServer) => {
-      if (!template || settingsConfigErrors(template, next, intl).length > 0 ||
+      if (!template || settingsConfigErrors(template, next, intl).length > 0 || !customVersionOk(template, next) ||
         !Object.values(sectionValidity).every(Boolean)) {
         throw new Error(intl.formatMessage({ id: "web.routes.tabs.settings.correct_invalid_before_saving", defaultMessage: "Correct invalid settings before saving.", description: "Settings: error shown when saving is attempted while some settings are invalid" }));
       }
@@ -278,7 +280,7 @@ export function SettingsTab({ gs, name, ns, initialSection = "general", onDirtyC
   // server still carries config keys that need removing, because the operator
   // rejects unknown keys).
   const sections = SECTIONS.filter((s) => {
-    if (s.key === "version") return (template?.spec.versions?.length ?? 0) > 0;
+    if (s.key === "version") return (template?.spec.versions?.length ?? 0) > 0 || !!template?.spec.customVersion;
     if (s.key === "config") {
       return (
         (template?.spec.configSchema?.length ?? 0) > 0 ||
@@ -426,4 +428,11 @@ function serializeForDiff(gs: GameServer) {
 
 function errMsg(err: unknown, intl: IntlShape): string {
   return errorTextIntl(intl, err, intl.formatMessage({ id: "web.routes.tabs.settings.save_failed", defaultMessage: "save failed", description: "Settings: error shown when saving the server settings fails and the error has no message" }));
+}
+
+// customVersionOk is false while Settings → Version holds a typed version the
+// template refuses (spec 050); the API would refuse it too.
+function customVersionOk(template: GameTemplate, server: GameServer): boolean {
+  const sel = server.spec.customVersion;
+  return !sel || resolveCustomVersion(template.spec.customVersion, sel).ok;
 }

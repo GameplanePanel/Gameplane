@@ -66,6 +66,7 @@ AREA_BY_DIR = {
     "telemetryschema": "area: shared",
     "themepkg": "area: shared",
     "bundlefetch": "area: shared",
+    "gameversion": "area: shared",
     "i18n": "area: shared",
 }
 

@@ -171,6 +171,11 @@ type gameBotSpec struct {
 	// (hostname, portOverrides, dns, ...). Expose, when set, wins over an
 	// "expose" key here.
 	Networking map[string]any
+	// CustomVersion is the template's spec.customVersion rule and
+	// ServerCustomVersion the GameServer's spec.customVersion selection
+	// (spec 050); nil means none.
+	CustomVersion       map[string]any
+	ServerCustomVersion map[string]any
 }
 
 // runGameBotTest creates the GameTemplate + GameServer, waits for
@@ -363,6 +368,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	if s.SRV != nil {
 		spec["srv"] = s.SRV
 	}
+	if s.CustomVersion != nil {
+		spec["customVersion"] = s.CustomVersion
+	}
 
 	tmpl := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
@@ -391,6 +399,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	}
 	if len(networking) > 0 {
 		serverSpec["networking"] = networking
+	}
+	if s.ServerCustomVersion != nil {
+		serverSpec["customVersion"] = s.ServerCustomVersion
 	}
 	if s.WakeProtocol != "" {
 		serverSpec["idle"] = map[string]any{"enabled": true, "afterMinutes": int64(60), "wakeOnConnect": true}
