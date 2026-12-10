@@ -1484,7 +1484,7 @@ metadata:
 spec:
   templateRef:
     name: ${state.template.metadata.name}
-${state.customVersion ? `  customVersion:\n    version: ${state.customVersion.version.trim()}\n    loader: ${state.customVersion.loader}\n` : state.version ? `  version: ${state.version}\n` : ""}  resources:
+${state.customVersion ? `  customVersion:\n    version: ${JSON.stringify(state.customVersion.version.trim())}\n    loader: ${state.customVersion.loader}\n` : state.version ? `  version: ${JSON.stringify(state.version)}\n` : ""}  resources:
     cpu: ${state.cpuLimit}
     memory: ${state.memoryLimit}
     storage: ${state.storageSize}

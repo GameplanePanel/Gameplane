@@ -44,8 +44,11 @@ func templateCustomVersionRule(tmpl *unstructured.Unstructured) (*gameversion.Ru
 		return nil, nil
 	}
 	raw, found, err := unstructured.NestedFieldNoCopy(tmpl.Object, "spec", "customVersion")
-	if err != nil || !found || raw == nil {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("read template customVersion: %w", err)
+	}
+	if !found || raw == nil {
+		return nil, nil
 	}
 	data, err := json.Marshal(raw)
 	if err != nil {

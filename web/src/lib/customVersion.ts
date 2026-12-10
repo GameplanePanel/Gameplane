@@ -81,6 +81,35 @@ export function customVersionId(sel: CustomVersionSelection): string {
   return `${sel.version}+${sel.loader}`;
 }
 
+// rangesValid mirrors gameversion's checkRanges: every entry has an image,
+// only the last entry is open, and the bounds parse and strictly increase.
+function rangesValid(ranges: CustomVersionRule["images"], weekly: boolean): boolean {
+  let prev: ParsedVersion | undefined;
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
+    if (!r.image) return false;
+    const last = i === ranges.length - 1;
+    if (!r.below) {
+      if (!last) return false;
+      continue;
+    }
+    if (last) return false;
+    const bound = parseBound(r.below, weekly);
+    if (!bound || (prev && compareVersions(prev, bound) >= 0)) return false;
+    prev = bound;
+  }
+  return true;
+}
+
+// ruleValid mirrors gameversion.CheckRule except the pattern syntax check,
+// which is left to the API (contracts/ui.md). A broken rule offers nothing.
+function ruleValid(rule: CustomVersionRule): boolean {
+  if (!rule.pattern || !rule.versionEnv || rule.loaders.length === 0 || rule.images.length === 0) return false;
+  const names = rule.loaders.map((l) => l.loader);
+  if (names.some((n) => !n) || new Set(names).size !== names.length) return false;
+  return rangesValid(rule.images, false) && rangesValid(rule.snapshotImages ?? [], true);
+}
+
 // resolveCustomVersion mirrors gameversion.Resolve and the operator's
 // resolveCustomVersion: the entry a custom selection runs, with the image of
 // its range and the loader's env followed by <versionEnv>=<version>.
@@ -88,7 +117,7 @@ export function resolveCustomVersion(
   rule: CustomVersionRule | undefined,
   sel: CustomVersionSelection,
 ): CustomVersionResult {
-  if (!rule) return { ok: false, problem: "not_supported" };
+  if (!rule || !ruleValid(rule)) return { ok: false, problem: "not_supported" };
   const version = sel.version.trim();
   if (version === "") return { ok: false, problem: "empty" };
   const re = compilePattern(rule.pattern);

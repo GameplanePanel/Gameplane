@@ -87,7 +87,9 @@ export function CustomVersionFields({
             aria-invalid={versionError || undefined}
             aria-describedby={helpId}
             className={versionError ? "border-danger" : undefined}
-            onChange={(e) => onChange({ ...value, version: e.target.value })}
+            // Versions hold no spaces; trimming here keeps the stored value the
+            // one the API checks (gameversion.Resolve does not trim).
+            onChange={(e) => onChange({ ...value, version: e.target.value.trim() })}
           />
           <p id={helpId} className={cn("text-xs", versionError ? "text-danger" : "text-muted")}>{versionError ? error : helper}</p>
         </div>
