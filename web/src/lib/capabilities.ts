@@ -33,14 +33,14 @@ export function activeVersion(
   tmpl: GameTemplate | undefined,
   gs: GameServer | undefined,
 ): GameVersion | undefined {
-  const custom = gs?.spec.customVersion;
+  const custom = gs?.spec?.customVersion;
   if (custom) {
     const res = resolveCustomVersion(tmpl?.spec.customVersion, custom);
     return res.ok ? res.entry : undefined;
   }
   const versions = tmpl?.spec.versions;
   if (!versions || versions.length === 0) return undefined;
-  const chosen = gs?.spec.version;
+  const chosen = gs?.spec?.version;
   if (chosen) return versions.find((v) => v.id === chosen);
   return versions.find((v) => v.default) ?? versions[0];
 }

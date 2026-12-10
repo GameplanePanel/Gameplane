@@ -124,8 +124,9 @@ type CustomVersionSelection struct {
 	Loader string `json:"loader"`
 }
 
-// GameServerSpec is the desired state of a single game server instance.
 // +kubebuilder:validation:XValidation:rule="!(has(self.version) && self.version != '' && has(self.customVersion))",message="choose a catalog version or a custom version, not both"
+
+// GameServerSpec is the desired state of a single game server instance.
 type GameServerSpec struct {
 	// TemplateRef references a GameTemplate that provides defaults for
 	// image, ports, probes, etc. Required. Immutable after creation: the
