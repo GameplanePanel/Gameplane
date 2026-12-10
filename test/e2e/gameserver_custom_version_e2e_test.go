@@ -112,9 +112,12 @@ func TestGameServer_CustomVersion(t *testing.T) {
 	// revision and is ready) and the claim is bound. It returns the claim.
 	expect := func(step, image string, env map[string]string, claimPrefix string) string {
 		t.Helper()
+		// A context of its own, so contextcheck does not ask the ctx-less
+		// helpers below for the test's ctx.
+		stepCtx := context.Background()
 		claim := ""
 		envInstance.Eventually(t, 90*time.Second, func() (bool, string) {
-			ss, err := envInstance.K8s.AppsV1().StatefulSets(ns).Get(ctx, gsName, metav1.GetOptions{})
+			ss, err := envInstance.K8s.AppsV1().StatefulSets(ns).Get(stepCtx, gsName, metav1.GetOptions{})
 			if err != nil {
 				return false, step + ": statefulset: " + err.Error()
 			}
@@ -136,7 +139,7 @@ func TestGameServer_CustomVersion(t *testing.T) {
 		waitStatefulSetReplicas(t, ns, gsName, 1, 120*time.Second)
 		// The rollout converged: the one pod runs the new revision and is ready.
 		envInstance.Eventually(t, 180*time.Second, func() (bool, string) {
-			ss, err := envInstance.K8s.AppsV1().StatefulSets(ns).Get(ctx, gsName, metav1.GetOptions{})
+			ss, err := envInstance.K8s.AppsV1().StatefulSets(ns).Get(stepCtx, gsName, metav1.GetOptions{})
 			if err != nil {
 				return false, step + ": statefulset: " + err.Error()
 			}
