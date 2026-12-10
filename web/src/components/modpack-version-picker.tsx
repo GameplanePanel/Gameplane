@@ -15,6 +15,7 @@ import {
   RadioGroup,
 } from "@heroui/react";
 import type { RegistryVersion } from "@/types";
+import { customVersionId } from "@/lib/customVersion";
 import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { errorTextIntl } from "@/lib/errors";
 import { useFormat, useOptionalIntl } from "@/lib/i18n/format";
@@ -31,9 +32,12 @@ export function isOlderThan(versions: RegistryVersion[], candidateId: string, pi
 }
 
 // serverVersionSwitch returns the server version a pack version needs when it
-// differs from the one the server runs now, or undefined when it does not.
+// differs from the one the server runs now, or undefined when it does not. A
+// custom target (spec 050) carries no serverVersion: its entry id
+// "<version>+<loader>" is what the server would run.
 export function serverVersionSwitch(v: RegistryVersion, currentVersionId?: string): string | undefined {
-  return v.serverVersion && v.serverVersion !== currentVersionId ? v.serverVersion : undefined;
+  const target = v.customVersion ? customVersionId(v.customVersion) : v.serverVersion;
+  return target && target !== currentVersionId ? target : undefined;
 }
 
 // versionDetailLine is the second line of a version row: the publish date
