@@ -81,7 +81,7 @@
 - [X] T038 [P] `web/specs.md`: version picker section.
 - [X] T039 [P] `changelog/unreleased/<PR>-custom-game-version.md` (feature: custom Minecraft version in the picker; new CRD fields).
 - [ ] T040 Full code review of the PR diff (Claude), every CodeRabbit item fixed or skip agreed, 0 unresolved threads, merges cleanly, CI green; report overlap with Baylem's #1237 (research R9) on the PR.
-- [ ] T041 After the module PR merges: bump `modules` to its merged master SHA in the Gameplane PR (`git add modules`), or a follow-up bump PR.
+- [X] T041 After the module PR merges: bump `modules` to its merged master SHA in the Gameplane PR (`git add modules`), or a follow-up bump PR.
 - [ ] T042 After merge and a module republish: walk `quickstart.md` on kubelab (never valgul's real install).
 
 ## Dependencies
