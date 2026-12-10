@@ -1,6 +1,6 @@
 # test/e2e — Specification
 
-**Status:** pre-v1 (v0.6.0)
+**Status:** pre-v1 (v0.6.1)
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e`
 **Go version:** 1.27.0
 
@@ -75,7 +75,7 @@ complete pinned render inputs and source-template preservation for CSI restore.
 - The optional-components lifecycle's `frp-identity-health` subtest runs two same-template TCP/UDP echo GameServers through one real frps. It asserts backend identity, registration rejection, replacement isolation, invalid credentials, relay outage/recovery and secret-free logs. It shares the lifecycle's controlled fixture and serial bucket; no extra top-level test or login budget is introduced.
 
 - Boot and tear down (or reuse) a kind cluster, install the working-tree Helm chart, and wait for every component to come up healthy.
-- Exercise the full CRD lifecycle for all 10 CRD kinds (GameServer, GameTemplate, Backup, BackupExport, BackupSchedule, Restore, Module, ModuleSource, Cluster, NetworkCapture) against a real API server and operator.
+- Exercise the full CRD lifecycle for all 12 CRD kinds (GameServer, GameTemplate, Backup, BackupExport, BackupSchedule, Restore, Module, ModuleSource, Cluster, NetworkCapture, DNSZone, DNSRecordSet) against a real API server and operator (DNSZone deletion is not yet asserted; DNSRecordSet removal is).
 - Drive the REST + WebSocket API as a real HTTP client would: login, session/CSRF handling, RBAC matrix checks, console/PTY/log streaming, file upload/download.
 - Launch real game server containers and either speak their wire protocol directly (the CI `bot-fast` bucket: Minecraft, Terraria, Garry's Mod — narrower than `fastGameSet`'s manual/local default scope; see `test/e2e/internal/specs.md`) or query them, proving a Gameplane-managed server is genuinely playable, not merely "Running" in Kubernetes. The per-game protocol clients and the shared probe harness that does this live one level down, in `test/e2e/internal/` — see `test/e2e/internal/specs.md` for that layer's Path A / Path B contract, protocol clients, and JoinDepth model. This file does not duplicate that; it covers the outer suite that hosts and buckets those probes.
 - Validate multi-cluster dispatch, upgrade-from-previous-release, wake-on-connect, module signing/SSRF rejection, and backup/restore round trips end to end.
@@ -129,10 +129,12 @@ service-account token; bootstraps an admin; checks empty clusters and fleet with
 no `local` cluster, `/admin/installation` (standalone, and 401 when anonymous) and
 the 501 from system logs; refuses plain-HTTP, disallowed-destination and
 unverified-TLS kubeconfigs; registers the Kind cluster with a ServiceAccount token;
-creates a GameServer through the panel and waits for the operator's StatefulSet;
+checks that registration adds no binding for the primary administrator; creates
+a GameServer with that administrator's existing session and waits for the
+operator's StatefulSet;
 replaces the kubeconfig, revokes the first token and reads the server again;
 restarts the API pod and reads it again; then deletes the server and the
-registration. The panel has its own database, key and login limiter (3 logins),
+registration. The panel has its own database, key and login limiter (2 logins),
 so it spends none of the shared panel's login budget.
 
 ### Panel recovery drill
@@ -149,17 +151,18 @@ recovery-point age/RTO and acceptance evidence are uploaded as JSON, with no key
 credential, cookie, share token or raw SQL rows. It does not stop the installed
 panel/operator or claim PostgreSQL PITR coverage. Initial scoped grants wait for
 Healthy cluster discovery so the asynchronous registry has loaded the connection.
-The locally bootstrapped administrator receives an explicit fixture-cluster/gameplane-games
-grant and logs in again after that change invalidates its session. Both administrator
-and reader cookies are accepted before backup and rejected through `/users/me` after
-offline recovery; remote server UID and share checks retain their scoped authorization.
+The locally bootstrapped primary administrator uses the registered cluster through the
+existing session. The reader gets an explicit fixture-cluster/gameplane-games grant
+after login and uses the same session for remote reads. Both cookies are accepted before
+backup and rejected through `/users/me` after offline recovery. Remote server UID and
+share checks retain their authorization requirements.
 Because API-token issuance and Bearer authentication are not implemented, the drill
 seeds one row in the reserved `api_tokens` table offline after stopping the API.
 It requires that row in the archive and zero API-token rows after restoration.
 The JSON bearer-invalidation result combines that database check with the actual
 administrator/reader session and share-link HTTP rejection results.
 The Kubernetes-created game initially has no panel owner: the drill requires share
-creation to fail for the scoped administrator until the authorized transfer endpoint
+creation to fail for the primary administrator until the authorized transfer endpoint
 assigns that administrator ownership, then creates the share used for recovery checks.
 See `docs/panel-recovery.md`.
 
@@ -265,7 +268,7 @@ value after each flip, and the audit rows for the flip and the refusal.
 
 ## The `//go:build e2e` boundary — why this module is invisible to ordinary tooling
 
-All 150 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence documented project-wide in `MEMORY.md`: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
+All 153 top-level `.go` files in this directory carry `//go:build e2e` (every `*_test.go` file plus the shared non-test helpers they depend on: `env.go`, `gameprobe_job.go`). Without `-tags=e2e`, the Go toolchain — `go build ./...`, `go vet ./...`, `gofmt`, an editor's language server, a plain `go test ./...` — silently skips every one of those files. This has a direct, previously-burned consequence documented project-wide in `MEMORY.md`: **`go vet ./...` does not compile envtest/e2e-tagged files**, so a bad import or a broken reference introduced here passes local checks and every other CI job cleanly, and only reddens the run once the dedicated e2e job compiles with the tag. There is no cheap local signal for a broken build in this module short of `go vet -tags=e2e ./...` (or, per the project's "nothing runs locally" rule, waiting for CI). Treat any change under `test/e2e/` as unverified until the e2e CI job runs it.
 
 The golangci-lint job mirrors this: it must be invoked with `--build-tags=e2e` or it lints an effectively-empty package (the top-level package has no untagged files; the 45 untagged `.go` files under `internal/` and `cmd/` are separate packages).
 

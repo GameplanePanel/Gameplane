@@ -162,7 +162,8 @@ func TestAPI_PerNamespaceBinding_GrantsScopedAccess(t *testing.T) {
 	})
 
 	// As a plain viewer, creating a server is forbidden.
-	v1 := envInstance.APIClient(t, viewerName, viewerPW)
+	viewer := envInstance.APIClient(t, viewerName, viewerPW)
+	defer viewer.Close()
 	gsSpec := func(name string) map[string]any {
 		return map[string]any{
 			"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer",
@@ -170,38 +171,26 @@ func TestAPI_PerNamespaceBinding_GrantsScopedAccess(t *testing.T) {
 			"spec":     map[string]any{"templateRef": map[string]any{"name": tmplName}},
 		}
 	}
-	r, _, _ := v1.Post("/servers", gsSpec("e2e-binding-denied"))
-	if r.StatusCode != http.StatusForbidden {
-		t.Errorf("viewer POST /servers: status=%d want 403", r.StatusCode)
-	}
-	r.Body.Close()
-	v1.Close()
+	checkedWorkloadRequest(t, viewer, http.MethodPost, "/servers", gsSpec("e2e-binding-denied"), http.StatusForbidden)
 
 	role := fmt.Sprintf("namespace-writer-%d", time.Now().UnixNano())
 	createE2EWorkloadRole(t, admin, role, "local", "gameplane-games", []string{"servers:read", "servers:write"})
 	assignE2EWorkloadRole(t, admin, viewerID, role, "local", "gameplane-games")
-
-	// The binding cleared the user's sessions; re-authenticate.
-	v2 := envInstance.APIClient(t, viewerName, viewerPW)
-	defer v2.Close()
 
 	gsName := fmt.Sprintf("e2e-binding-ok-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace("gameplane-games").
 			Delete(context.Background(), gsName, metav1.DeleteOptions{})
 	})
-	// Now the namespaced write is authorized (200/201, not 403).
-	checkedWorkloadRequest(t, v2, http.MethodPost, "/servers", gsSpec(gsName), http.StatusCreated)
+	// The same cookie now authorizes the namespaced write.
+	checkedWorkloadRequest(t, viewer, http.MethodPost, "/servers", gsSpec(gsName), http.StatusCreated)
 	// But a cluster-scoped action stays denied — a namespace binding never
 	// grants cluster authority.
-	r, _, _ = v2.Post("/users", map[string]string{
+	checkedWorkloadRequest(t, viewer, http.MethodPost, "/users", map[string]string{
 		"username": "e2e-binding-should-not", "password": "irrelevant-pw-1234567", "role": "viewer",
-	})
-	if r.StatusCode != http.StatusForbidden {
-		t.Errorf("scoped operator POST /users: status=%d want 403", r.StatusCode)
-	}
-	r.Body.Close()
+	}, http.StatusForbidden)
 
-	// Remove the binding again.
+	// Removing the binding restores the original refusal with the same cookie.
 	revokeE2EWorkloadRole(t, admin, viewerID, role, "local", "gameplane-games")
+	checkedWorkloadRequest(t, viewer, http.MethodPost, "/servers", gsSpec(gsName), http.StatusForbidden)
 }

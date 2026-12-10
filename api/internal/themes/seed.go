@@ -91,10 +91,20 @@ func (s *Service) SeedOfficial(ctx context.Context, cfg OfficialConfig) error {
 	next := current
 	next.Spec = spec
 	next.Verify = desired.Verify
-	if err := s.store.UpdateThemeSource(ctx, next); err != nil {
+	// A new verify policy (a rotated signing key, verification turned on or
+	// off) re-checks every theme, as an admin edit of the policy does, so no
+	// entry keeps a status the old policy gave it. writeSource marks the
+	// entries unverified with the policy write, so a re-check that cannot
+	// reach the registry now is retried by every later refresh until it
+	// succeeds.
+	verifyChanged := !equalStringPtr(current.Verify, next.Verify)
+	if err := s.writeSource(ctx, next, verifyChanged); err != nil {
 		return fmt.Errorf("reconcile official theme source: %w", err)
 	}
 	s.logger.InfoContext(ctx, "theme source reconciled", "source", OfficialSourceName)
+	if verifyChanged && next.Enabled {
+		s.startJob(ctx, OfficialSourceName, true)
+	}
 	return nil
 }
 

@@ -42,6 +42,21 @@ var errDotfile = errors.New("dotfile access denied")
 // errFileExists is a client-safe conflict for create-only operations.
 var errFileExists = errors.New("file already exists")
 
+// errNotFile and errNotDir refuse a delete whose type= does not match the entry.
+var (
+	errNotFile = errors.New("is a directory")
+	errNotDir  = errors.New("not a directory")
+)
+
+// removeKind limits a non-recursive delete to one kind of entry.
+type removeKind int
+
+const (
+	removeAny  removeKind = iota // a file, a symlink or an empty directory
+	removeFile                   // anything but a directory (type=file)
+	removeDir                    // only an empty directory (type=dir)
+)
+
 // errNoSpace refuses a stream upload the volume cannot hold.
 var errNoSpace = errors.New("not enough free space on the volume")
 
@@ -514,10 +529,30 @@ func (h *handler) del(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "refusing to delete root", http.StatusBadRequest)
 		return
 	}
+	// type=file or type=dir makes the delete refuse the other kind in the same
+	// system call, so a client that checked the type earlier (SFTP rm and
+	// rmdir) cannot remove an entry that was replaced since.
+	recursive := req.URL.Query().Get("recursive") == "true"
+	var kind removeKind
+	switch req.URL.Query().Get("type") {
+	case "":
+		kind = removeAny
+	case "file":
+		kind = removeFile
+	case "dir":
+		kind = removeDir
+	default:
+		http.Error(w, "type must be file or dir", http.StatusBadRequest)
+		return
+	}
+	if recursive && kind != removeAny {
+		http.Error(w, "type cannot be combined with recursive", http.StatusBadRequest)
+		return
+	}
 	// A recursive delete refuses trees containing dot-prefixed entries, since a
 	// direct request for such a path is denied too. A symlink is deleted as the
 	// link it is, never dereferenced.
-	if err := h.removePath(comps, req.URL.Query().Get("recursive") == "true"); err != nil {
+	if err := h.removePath(comps, recursive, kind); err != nil {
 		h.fail(w, err)
 		return
 	}
@@ -533,6 +568,8 @@ func httpErr(w http.ResponseWriter, err error) {
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 	case errors.Is(err, errFileExists):
 		http.Error(w, errFileExists.Error(), http.StatusConflict)
+	case errors.Is(err, errNotFile) || errors.Is(err, errNotDir):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, errPreserveAccess):
 		http.Error(w, "cannot preserve existing file access; the file changed or the filesystem does not support its group/POSIX ACL permissions", http.StatusConflict)
 	case errors.Is(err, errNoSpace) || errors.Is(err, unix.ENOSPC):

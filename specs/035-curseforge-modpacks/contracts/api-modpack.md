@@ -34,8 +34,12 @@ With `type=modpack&allLoaders=true`, versions are not filtered by the server's l
 Instead each version is matched against the template's `versions[]`: an entry matches when its `loader`
 equals one of the version's `loaders` (case-insensitive) and its `gameVersion` (non-empty; moving
 "Latest" entries never match) is one of the version's `gameVersions`. The server's current entry wins when
-it matches, else the first matching entry in template order. Versions with no match are dropped. Each kept
-version carries:
+it matches, else the first matching entry in template order. A version no entry matches goes on its closest
+entry (OD-15): an entry with one of its loaders whose `image` (digest dropped; the template `image` when
+empty) equals the image of the template's lowest numeric-`gameVersion` entry at or above the version's
+numeric game version (`1.19.2`, `26.1`; other tags are skipped), or of the newest entry when none is above.
+The server's current entry wins when it is one, else the nearest at or above, else the nearest below.
+Versions with neither are dropped. Each kept version carries:
 
 - `serverVersion` (string): the matching template version id, e.g. `"26.1.2-neoforge"`.
 - `serverVersionName` (string): that entry's `displayName`, e.g. `"26.1.2 · NeoForge"`.
@@ -97,7 +101,8 @@ Request:
 - `version` required (400 `server.modpack.version_required`).
 - `serverVersion` (optional, FR-014, OD-13 B): a template version id. When set and different from the
   server's current version, the API checks the entry exists and that `version` is among the pack's
-  versions for that entry's loader and Minecraft version (400 `server.modpack.server_version_mismatch`
+  versions for that entry's loader and Minecraft version, or else among the pack's versions for that
+  loader with that entry as a closest entry (OD-15) (400 `server.modpack.server_version_mismatch`
   otherwise; 403 `server.modpack.server_version_forbidden` without servers:write in the namespace, OD-14 A), then writes `spec.version` together with `spec.modpack` in one update. The audit row
   records the old and new server version.
 - Same provider + project as the active pack = version change; else install. Neither

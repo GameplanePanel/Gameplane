@@ -176,3 +176,13 @@ fallback is refused there; `POST /servers/{name}/modpack` is a sub-resource, so 
   install that switches the version needs the same right as changing it in Settings (403
   `server.modpack.server_version_forbidden`).
 - B. Anyone who can install packs.
+
+## OD-15: Can "All loaders" install a pack version for a Minecraft version the module has no entry for? (SETTLED, valgul 2026-12-07)
+
+**Ruling** (valgul, 2026-12-07, after ATM8 on 1.19.2 Forge showed "No versions are available for this server"): with
+"All loaders" on, any pack version can be installed; the server switches to the closest version so a working Java
+version is used. Rule approved on a card the same day (FR-014): exact loader and Minecraft match first; else an entry
+with the pack's loader on the image the template uses for that Minecraft version (the image of the lowest fixed entry at
+or above it, or of the newest entry), preferring the server's current entry, then the nearest at or above, then the
+nearest below. The pack installs its own Minecraft and loader version on that image. When no entry with the pack's
+loader runs that image, the version stays hidden.

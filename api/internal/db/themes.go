@@ -473,6 +473,19 @@ func (s *Store) GetThemeCatalogPreview(ctx context.Context, id int64, mode strin
 	return data, nil
 }
 
+// MarkThemeCatalogUnverified sets every valid entry of a source to unverified.
+// A changed verify policy calls it before the re-check, so no entry stays
+// valid under a policy that never checked it: the next refresh that reaches
+// the registry re-verifies each entry, however long that takes.
+func (s *Store) MarkThemeCatalogUnverified(ctx context.Context, sourceID int64) error {
+	if _, err := s.DB.ExecContext(ctx,
+		`UPDATE theme_catalog_entries SET status = 'unverified' WHERE source_id = ? AND status = 'valid'`,
+		sourceID); err != nil {
+		return fmt.Errorf("mark theme catalog unverified: %w", err)
+	}
+	return nil
+}
+
 // DeleteThemeCatalogEntriesNotIn removes the source's entries whose names are
 // not in names, after a re-index. An empty names list removes every entry of
 // the source.

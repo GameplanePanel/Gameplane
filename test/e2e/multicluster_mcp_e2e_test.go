@@ -69,7 +69,7 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 	createE2EWorkloadRole(t, admin, endpointRole, clusterID, "*", []string{"sftp:endpoint:read", "sftp:endpoint:edit"})
 	assignE2EWorkloadRole(t, admin, userID, endpointRole, clusterID, "*")
 
-	// Log in after the binding: binding changes invalidate existing sessions.
+	// Log in after the binding (binding changes keep existing sessions).
 	user := envInstance.APIClient(t, userName, userPW)
 	defer user.Close()
 	lastLogin := time.Now()

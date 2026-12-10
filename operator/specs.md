@@ -1,6 +1,6 @@
 # operator — Specification
 
-**Status:** pre-v1 (v0.6.0)  
+**Status:** pre-v1 (v0.6.1)  
 **Module / package:** github.com/GameplanePanel/gameplane/operator  
 **Go version:** 1.27.0
 
@@ -335,7 +335,7 @@ The operator **does not** handle:
 - REST API, WebSocket, or dashboard concerns (the API server, not the operator, owns the UX layer).
 - Module source credential management beyond reading Secrets passed by the API (credentials are user-supplied via the API and stored as Secrets; the operator only reads them).
 
-**House rule — "the operator is authoritative":** All business logic flows through the reconcilers. The API server writes CRs and watches status; it does **not** embed reconciliation logic. A user deleting a GameServer via `kubectl delete gameserver <name>` must trigger identical cleanup as a dashboard delete, because both routes lead to CRD deletion and the operator's cleanup — GameServer's child objects (StatefulSet, Service, PVC, etc.) are reclaimed via ownerReference garbage collection, not a finalizer (see "Finalizers" below for the two CRDs that do use one). Changes that bypass the CRD (e.g., direct edits to StatefulSets) are not supported — the operator's next reconcile will overwrite them.
+**House rule — "the operator is authoritative":** All business logic flows through the reconcilers. The API server writes CRs and watches status; it does **not** embed reconciliation logic. A user deleting a GameServer via `kubectl delete gameserver <name>` must trigger identical cleanup as a dashboard delete, because both routes lead to CRD deletion and the operator's cleanup — GameServer's child objects (StatefulSet, Service, PVC, etc.) are reclaimed via ownerReference garbage collection, not a finalizer (see "Finalizers" below for the CRDs whose operator controllers use one: Module, Backup, Restore and NetworkCapture; the DNS hub also sets one on DNSRecordSet). Changes that bypass the CRD (e.g., direct edits to StatefulSets) are not supported — the operator's next reconcile will overwrite them.
 
 ## Directory & package layout
 
@@ -359,7 +359,7 @@ operator/
 │   └── samples/          Sample GameServer, GameTemplate, Backup, etc. CRs for testing.
 │
 ├── internal/
-│   ├── controller/       Reconciler implementations (10 controllers + co-located envtest).
+│   ├── controller/       Reconciler implementations (11 controllers + co-located envtest).
 │   │   ├── gameserver_controller.go        Reconciles GameServer → StatefulSet+Service+PVC
 │   │   ├── gameserver_*.go                 Split concerns: config, modcreds, rcon, restart,
 │   │   │                                   wipe, version, stop_attach, node, status, extravolumes
@@ -606,7 +606,7 @@ Source: `operator/internal/controller/gameserver_modpack.go`. Contract: `specs/0
 
 Source: `operator/internal/controller/gameserver_dns.go`. Contract: `specs/046-dns-record-managers/contracts/crds.md`.
 
-- **Boundary:** the operator only writes the desired records into a `DNSRecordSet`; the DNS hub (`GameplanePanel/dns`) routes them to a zone, publishes them and writes the record set's status. Everything here runs only with `--dns-enabled` (default off); without it the operator neither reads nor writes `DNSRecordSet`s and `status.dns` stays empty. The ExternalDNS hostname hint on the Service is unchanged in both cases.
+- **Boundary:** the operator only writes the desired records into a `DNSRecordSet`; the DNS hub (`GameplanePanel/dns`) routes them to a zone, publishes them and writes the record set's status. Everything here runs only with `--dns-enabled` (default off); without it the operator neither reads nor writes `DNSRecordSet`s, `status.dns` stays empty, and a `status.dns` or `DNSPublished` condition left from a time DNS was on is cleared on the next reconcile. The ExternalDNS hostname hint on the Service is unchanged in both cases.
 - **Which servers get one:** a server with an effective hostname (`spec.networking.hostname`, else the operator's per-template default hostname), with `spec.networking.dns.publish` not false, and with at least one record to publish. The record set has the server's name and namespace, `spec.owner` `{kind: GameServer, name}`, and a controller owner reference to the GameServer, so deleting the server deletes it.
 - **Records:** one A or AAAA record at the hostname, from the first advertised template port that resolves to an IP, and one SRV record `_<service>._<protocol>.<hostname>` per `spec.srv` entry of the server's effective template revision, with target `<hostname>.` and the public port. TTL is 300 seconds.
 - **Public address and port of a port**, first match wins: a `spec.networking.dns.publicMappings` entry for the port; a tunnel endpoint that is not private and has an IP; with `expose: Hostport`, the node's external IP and the container port; a LoadBalancer Service's ingress IP and Service port; a NodePort Service's node external IP and node port. ClusterIP alone, a private tunnel, a load balancer or tunnel known only by host name, and an unknown node address publish nothing.
@@ -997,7 +997,7 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 | sigs.k8s.io/controller-runtime | v0.25.3 | Reconciler framework (Manager, Builder, Reconciler interface). |
 | github.com/GameplanePanel/gameplane/netguard | local | SSRF dial guard (permissive policy for module fetches from private registries), used via bundlefetch. |
 | github.com/GameplanePanel/gameplane/bundlefetch | local | OCI client, cosign verify core, git/HTTP/local fetch (spec 043). |
-| github.com/go-git/go-git/v5 | v5.19.3 | Git operations (clone, fetch) for ModuleSources. |
+| github.com/go-git/go-git/v5 | v5.19.4 | Git operations (clone, fetch) for ModuleSources. |
 | github.com/go-git/go-billy/v5 | v5.9.2 | VCS filesystem abstraction for go-git. |
 | github.com/google/go-containerregistry | v0.22.1 | OCI image operations (push, pull, digest). |
 | github.com/kubernetes-csi/external-snapshotter/client/v8 | v8.7.0 | VolumeSnapshot API types. |

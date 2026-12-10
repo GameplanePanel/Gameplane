@@ -880,6 +880,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if body.Role != nil {
+		// Keep sessions active. Requests reload permissions and streams revalidate them.
 		before, err := h.db.UsablePrimaryAdminCount(req.Context(), tx)
 		if err != nil {
 			httperr.Write(w, req, err)
@@ -910,10 +911,6 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if !h.preserveAdmin(w, req, tx, before) {
-			return
-		}
-		if err := h.sessions.DeleteForUserWith(req.Context(), tx, id); err != nil {
-			httperr.Write(w, req, err)
 			return
 		}
 	}

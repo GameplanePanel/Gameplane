@@ -23,7 +23,7 @@ versions are listed in [version compatibility](compatibility.md).
 
 The chart and its images are published to the GitHub Container Registry (GHCR)
 as OCI artifacts — no `helm repo add` needed. Install a tagged release straight
-from the registry (replace `<version>` with a release, e.g. `0.6.0`):
+from the registry (replace `<version>` with a release, e.g. `0.6.1`):
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -378,8 +378,11 @@ Top-level knobs (see `values.yaml` for the full list):
   their equivalent body-size setting. Dashboard file uploads
   (`/servers/<name>/files/stream`) follow `files.maxUploadSize` instead: the
   dashboard nginx and a separate `gameplane-files-stream` Ingress raise the
-  limit for that route only. Other ingress controllers need an equivalent
-  per-route body-size setting.
+  limit for that route only. Backup archive uploads (`/restores:upload`)
+  likewise follow `backups.maxUploadSize`, through the dashboard nginx and a
+  separate `gameplane-backups-upload` Ingress; both stream the body to the
+  API without buffering it. Other ingress controllers need an equivalent
+  per-route body-size setting, with request buffering off.
 - `ingress.shareLinks.disableAccessLog` — default `true`. Share links carry
   their token in the URL path (`/share/<token>`, `/shares/<token>`), so an
   ingress access log would hold working tokens. The chart routes those two
@@ -577,7 +580,7 @@ quantile_over_time(0.95, gameplane_agent_disk_used_bytes[7d])
 
 ### Alerts
 
-`prometheusRules.enabled` ships (group `gameplane.operator` unless noted):
+With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`):
 
 - `GameplaneOperatorReconcileErrors` — a controller failing reconciles for 10m.
 - `GameplaneOperatorWorkqueueBacklog` — a workqueue over 50 items for 15m.

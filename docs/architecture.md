@@ -386,7 +386,7 @@ flowchart TD
 3. Operator waits for source Backup.status.snapshotID to exist, then pins
    it into Restore.status
 4. For restic-snapshot backups: Operator suspends the target GameServer,
-   creates a restic-restore Job (`restic restore <id> --target / --delete`,
+   creates a restic-restore Job (`restic restore <id> --target / --delete --include /data --retry-lock 10m`,
    so files created after the snapshot are removed rather than left
    alongside the restored data), and resumes on completion
 5. For volume-snapshot backups: Operator provisions a new GameServer seeded

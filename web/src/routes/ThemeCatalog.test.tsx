@@ -177,6 +177,19 @@ describe("ThemeCatalogPage", () => {
     expect(within(cardFor("Aurora Night")).getByRole("button", { name: "Update" })).toBeInTheDocument();
   });
 
+  it("hides Preview and disables Install for a theme whose signature is not verified", async () => {
+    catalog.mockResolvedValue({
+      themes: [{ ...EMBER, id: 5, name: "sea-glass", displayName: "Sea Glass", status: "unverified" }],
+      sources: [],
+    });
+    renderWithQuery(<ThemeCatalogPage />);
+    await screen.findByText("Sea Glass");
+
+    expect(within(cardFor("Sea Glass")).getByText("Not verified")).toBeInTheDocument();
+    expect(within(cardFor("Sea Glass")).queryByRole("button", { name: "Preview" })).toBeNull();
+    expect(within(cardFor("Sea Glass")).getByRole("button", { name: "Install" })).toBeDisabled();
+  });
+
   it("shows a warning for each source whose last refresh failed", async () => {
     catalog.mockResolvedValue({
       themes: THEMES,

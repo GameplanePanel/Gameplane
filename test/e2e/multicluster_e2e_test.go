@@ -282,11 +282,8 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	})
 	assignE2EWorkloadRole(t, admin, opID, workloadRole, clusterID, ns)
 	assignE2EWorkloadRole(t, admin, opID, templateRole, clusterID, "*")
-	// addBinding invalidates the target user's existing sessions (see
-	// userHandler.invalidateSessions) so a bound-in-flight session wouldn't
-	// see the new grant anyway — log in AFTER granting the binding, not
-	// before, so the resulting session is minted post-binding instead of
-	// being torn down by it.
+	// Log in with both grants in place. An existing session would pick up
+	// the bindings on its next request.
 	operatorClient := envInstance.APIClient(t, opUsername, opPassword)
 	defer operatorClient.Close()
 
@@ -520,7 +517,6 @@ func checkMissingRemoteTargetsDoNotReachHome(t *testing.T, admin *APIClient, clu
 		}
 	})
 	assignE2EWorkloadRole(t, admin, remoteID, role, clusterID, ns)
-	// Log in after the binding is added: adding it ends existing sessions.
 	remoteWriter := envInstance.APIClient(t, remoteName, remotePW)
 	defer remoteWriter.Close()
 

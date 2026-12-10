@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
@@ -243,5 +244,150 @@ func TestSeedOfficialKeepsAdminSpecFields(t *testing.T) {
 	}
 	if strings.Join(got.Themes, ",") != "slate,dark-amber" {
 		t.Fatalf("list not reconciled: %v", got.Themes)
+	}
+}
+
+// TestSeedOfficialKeyChangeRechecksCatalog: a restart with a new verify key
+// (a rotated signing key) re-checks every official theme, including ones whose
+// digest did not change.
+func TestSeedOfficialKeyChangeRechecksCatalog(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.oci.publish(deepOceanRepo, "1.2.0", "sha256:sig", goodFiles(t))
+	first := OfficialConfig{Enabled: true, URL: "registry.test/themes", Themes: []string{"deep-ocean"}, VerifyEnabled: true, CosignPublicKey: seedTestKey}
+	if err := h.svc.SeedOfficial(ctx, first); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	h.refresh(OfficialSourceName)
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status = %q, want valid", e.Status)
+	}
+
+	// The package is not signed by the rotated key.
+	h.verifier.set(errors.New("no matching signatures"))
+	second := first
+	second.CosignPublicKey = seedTestKeyRotated
+	if err := h.svc.SeedOfficial(ctx, second); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	h.svc.WaitIdle()
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("status after key change = %q, want unverified", e.Status)
+	}
+
+	// A restart with the same key starts no new check.
+	h.verifier.set(nil)
+	if err := h.svc.SeedOfficial(ctx, second); err != nil {
+		t.Fatalf("second restart: %v", err)
+	}
+	h.svc.WaitIdle()
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("status after unchanged restart = %q, want unverified", e.Status)
+	}
+}
+
+// TestSeedOfficialKeyChangeSurvivesRegistryOutage: when the re-check after a key
+// change cannot reach the registry, no theme stays valid under the new key, and
+// a later refresh that reaches it verifies them again.
+func TestSeedOfficialKeyChangeSurvivesRegistryOutage(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.oci.publish(deepOceanRepo, "1.2.0", "sha256:sig", goodFiles(t))
+	first := OfficialConfig{Enabled: true, URL: "registry.test/themes", Themes: []string{"deep-ocean"}, VerifyEnabled: true, CosignPublicKey: seedTestKey}
+	if err := h.svc.SeedOfficial(ctx, first); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	h.refresh(OfficialSourceName)
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status = %q, want valid", e.Status)
+	}
+
+	// The registry is down when the restart with the rotated key re-checks.
+	h.oci.mu.Lock()
+	h.oci.tagsErr[deepOceanRepo] = errors.New("registry unavailable")
+	h.oci.mu.Unlock()
+	second := first
+	second.CosignPublicKey = seedTestKeyRotated
+	if err := h.svc.SeedOfficial(ctx, second); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	h.svc.WaitIdle()
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("status after a failed re-check = %q, want unverified", e.Status)
+	}
+
+	// The registry is back and the package verifies: a plain refresh restores it.
+	h.oci.mu.Lock()
+	delete(h.oci.tagsErr, deepOceanRepo)
+	h.oci.mu.Unlock()
+	h.refresh(OfficialSourceName)
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status after the registry is back = %q, want valid", e.Status)
+	}
+}
+
+func TestSeedOfficialKeyChangeWaitsForRunningRefresh(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.oci.publish(deepOceanRepo, "1.2.0", "sha256:sig", goodFiles(t))
+	first := OfficialConfig{Enabled: true, URL: "registry.test/themes", Themes: []string{"deep-ocean"}, VerifyEnabled: true, CosignPublicKey: seedTestKey}
+	if err := h.svc.SeedOfficial(ctx, first); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	h.refresh(OfficialSourceName)
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "valid" {
+		t.Fatalf("status = %q, want valid", e.Status)
+	}
+
+	// A re-check under the old key is held inside its signature check, which passes.
+	entered, release := h.verifier.hold()
+	refreshed := make(chan error, 1)
+	src := h.source(OfficialSourceName)
+	go func() { refreshed <- h.svc.refresh(ctx, src, true) }()
+	<-entered
+
+	// The key rotates while that check runs, and the registry is down for the
+	// re-check the rotation starts.
+	h.oci.mu.Lock()
+	h.oci.tagsErr[deepOceanRepo] = errors.New("registry unavailable")
+	h.oci.mu.Unlock()
+	second := first
+	second.CosignPublicKey = seedTestKeyRotated
+	seeded := make(chan error, 1)
+	go func() { seeded <- h.svc.SeedOfficial(ctx, second) }()
+	// The rotation waits for the running refresh. Without the source lock it
+	// would finish here, and the held refresh would then write valid over the
+	// rotation's mark. The wait only gives that bug time to show; with the lock
+	// the result is the same however long it is.
+	select {
+	case err := <-seeded:
+		seeded <- err
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-refreshed; err != nil {
+		t.Fatalf("held refresh: %v", err)
+	}
+	if err := <-seeded; err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	h.svc.WaitIdle()
+	if e, _ := h.detail(OfficialSourceName, "deep-ocean"); e.Status != "unverified" {
+		t.Fatalf("status after a rotation during a refresh = %q, want unverified", e.Status)
+	}
+}
+
+func TestWriteSourceReportsStoreErrors(t *testing.T) {
+	h := newHarness(t)
+	h.addSource("oci-src", "oci", ociSpecOne, nil)
+	src := h.source("oci-src")
+	_ = h.store.Close()
+
+	// A failed mark stops before the policy write; a failed write is reported too.
+	if err := h.svc.writeSource(context.Background(), src, true); err == nil {
+		t.Fatal("writeSource with a policy change on a closed store returned nil")
+	}
+	if err := h.svc.writeSource(context.Background(), src, false); err == nil {
+		t.Fatal("writeSource on a closed store returned nil")
 	}
 }

@@ -204,6 +204,11 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T075 Filter Modrinth modpack versions by loader in the API (Modrinth ignores the `loaders` parameter for modpacks, so a Forge server was offered Fabric-only versions; scenario 11), in api/internal/registry/modrinth.go; correct quickstart scenarios 5, 10 and 11; add the changelog/unreleased entry
 - [X] T076 Evict an old pod that is not ready while a modpack change is Applying, so Remove or a version change on a server that hangs without crashing does not stay Applying (walk round 2, valgul's choice 2026-11-30: pack changes only), in operator/internal/controller/gameserver_rollout_recovery.go; contracts/operator-modpack.md rule 3
 
+## Phase 12: Any pack version on the closest server version (OD-15)
+
+- [X] T077 Place a pack version no template entry fits on the closest entry (same loader, image the template uses for its Minecraft version) in the "All loaders" browse and accept it on install, in api/internal/handlers/registry_server_version.go; amend FR-014 and the edge cases; add the changelog/unreleased entry
+- [X] T078 Unit and handler tests for the closest entry, in api/internal/handlers/registry_server_version_test.go (test edits signed off by valgul 2026-12-07)
+
 ## Dependencies & execution order
 
 - Phase 1 → Phase 2. T003–T004 → T005 → T006 → T007 → T008. T009 needs T005 (CRD enum). T010 needs T005.

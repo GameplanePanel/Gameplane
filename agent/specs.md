@@ -1,6 +1,6 @@
 # agent — Specification
 
-**Status:** pre-v1 (v0.6.0)  
+**Status:** pre-v1 (v0.6.1)  
 **Module / package:** `github.com/GameplanePanel/gameplane/agent`
 
 ## Purpose
@@ -212,7 +212,7 @@ Resource usage env vars (set by the operator):
 | `/files/rename` | POST | Body `{from, to, overwrite}`; renames within the data root with `renameat` on descriptors from the rooted walk; refuses the root and dotfiles (400); `overwrite=false` uses `RENAME_NOREPLACE` and returns 409 on an existing destination; destination parent must exist (404). 30 s bounded group. |
 | `/files/stream` | PUT | Raw body to query param `path`, optional `offset=N` (resume): the first N bytes of the existing file (N ≤ its size, else 416) are copied into a temp file in the target directory, then the body is appended; fsync and `renameat` commit on success; any error or client cancel removes the temp file and leaves an existing file unchanged. Limit `--max-upload-bytes` (default 20 GiB) counts offset + body (413); every upload must leave 64 MiB (`streamHeadroomBytes`) free beyond the bytes other in-flight uploads have reserved. With a Content-Length it reserves offset + Content-Length and is refused with 507 before writing when that does not fit above the floor; the reservation shrinks by each byte written and the rest is released when the upload finishes. Without a Content-Length (chunked, as SFTP writes are) it reserves the resume offset plus one 8 MiB chunk (`streamRecheckBytes`) under the same rule, then claims each further 8 MiB chunk before copying it, and is aborted with 507 mid-copy when a chunk does not fit. The floor is best-effort: the game and other writers are not counted and quotas are not visible. No request timeout (transfer route). Spec 040. |
 | `/files/mkdir` | POST | Create directory (recursive); query param `path` |
-| `/files/delete` | DELETE | Delete file or directory; query param `path`, optional `recursive` (boolean) |
+| `/files/delete` | DELETE | Delete file or directory; query param `path`, optional `recursive` (boolean), optional `type` (`file` or `dir`, not with `recursive`): `type=file` refuses a directory and `type=dir` refuses anything else with 409, checked by the one `unlinkat` call that removes the entry, so the type cannot change between check and delete (SFTP `rm` and `rmdir` send it); any other `type` is 400 |
 | `/logs/tail` | GET | Tail game log over WebSocket; query params `from` (enum: `start`, `end`, default `end`) and `tail` (optional positive integer, capped at 20000 lines and 4 MiB bytes; replays last N lines before following; no replay after rotation) |
 | `/console` | GET | Duplex console over WebSocket; client sends `{ kind: "cmd", body: "<command>" }` (JSON), server replies `{ kind: "out"\|"err", body: "<response>" }` |
 | `/players` | GET | Current online player count and names; response: `{ online, max, players[], asOf, capabilities }`. `online`/`max` are `-1` when unknown (RCON disabled, or no recognized player-list format) — the sole "unknown" representation, never `0`. |
@@ -266,7 +266,7 @@ Common flags: `--uid` (required; the worker serves only paths carrying its own U
 
 ### SSH helper for sftp: backup repositories
 
-restic reaches an `sftp:` repository by running `ssh <host> [-p port] [-l user] -s sftp`. OpenSSH's client exits when the process user id has no `/etc/passwd` entry (the restic Jobs run as 65532 or the server's applied user), and the archive worker image has no `ssh`. The operator therefore runs `/agent install-ssh <dir>` in an init container, which copies the agent binary to `<dir>/ssh`, and puts `<dir>` first on `PATH` in every restic container (`operator/internal/controller/backup_repo_ssh.go`). When the binary runs as `ssh`, `cmd/main.go` hands its arguments to `internal/sshshim`:
+restic reaches an `sftp:` repository by running `ssh <host> [-p port] [-l user] -s sftp`. OpenSSH's client exits when the process user id has no `/etc/passwd` entry (the restic Jobs run as 65532 or the server's applied user), and the archive worker image has no `ssh`. The operator therefore runs `/agent install-ssh <dir>` in an init container, which copies the agent binary to `<dir>/ssh`, and puts `<dir>` first on `PATH` in every restic container (`operator/internal/controller/backup_repo_access.go`). When the binary runs as `ssh`, `cmd/main.go` hands its arguments to `internal/sshshim`:
 
 - Only the command line above is accepted; any other option, or a subsystem other than `sftp`, exits 255. A user is required.
 - It authenticates with `/gameplane-ssh/ssh-privatekey` and accepts only a host key listed for `host:port` in `/gameplane-ssh/known_hosts` (`knownhosts.New`), limiting the negotiated host key algorithms to the pinned key types. There is no trust-on-first-use and no way to skip the check.

@@ -1357,7 +1357,7 @@
     "name": "Screen/Mobile — Theme Settings · Language",
     "width": 390,
     "height": 972,
-    "hash": "4734dfd5ad57cce56a59a002b326496d7f5151068b9137367480725577134d8f"
+    "hash": "96c080941a4ae782486f477eb37c0c02743ee3b996ee2b711502052e71518c21"
   },
   {
     "file": "SUcad",
@@ -2069,7 +2069,7 @@
     "name": "Screen/Theme catalog",
     "width": 1440,
     "height": 1224,
-    "hash": "6baa2b208840de5bbab97b9bc09e1a2e9f48a95ffe1712e36a9dc84e383464f5"
+    "hash": "3c6905829f9bf4d5b8c977136c1bc81dc484f0eb03ebac8a74078f93eaf07cde"
   },
   {
     "file": "1-59043",
@@ -2077,7 +2077,7 @@
     "name": "Screen/Theme catalog (Light)",
     "width": 1440,
     "height": 1224,
-    "hash": "89670dda600864df83a903a1f54ce8ba724d4235dda6223d679459a05cbeb4b0"
+    "hash": "8f36beb310c4a7dc542859a8ad948a052fc38eb9ad869a192243aab007a764ed"
   },
   {
     "file": "1-59044",
@@ -2085,7 +2085,7 @@
     "name": "Screen/Theme catalog — unreachable source banner",
     "width": 1440,
     "height": 1282,
-    "hash": "b2f57be8b1cc73225774484c10c46edf5e700630f1047b2282161abdd0be1aab"
+    "hash": "e0ae57fff5f36995b503ba81f3a6c6e5d6829c90c572d7458fa3c3870f677c85"
   },
   {
     "file": "1-59045",
@@ -2870,6 +2870,14 @@
     "width": 1440,
     "height": 1030,
     "hash": "5e9f7cd731b26ef689f88d564899e3f3969811b7666a41e8b986973f57c94333"
+  },
+  {
+    "file": "1195196220-1",
+    "figId": "1195196220:1",
+    "name": "Screen/Theme Settings — No installed themes",
+    "width": 1440,
+    "height": 2507,
+    "hash": "d0577cc51c9ceab8237dc4ce5ae5f3d11f1fd6b4c6c28ca41515ebba6f7f7a2f"
   },
   {
     "file": "319096369-1632",

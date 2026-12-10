@@ -223,8 +223,15 @@ func (s *Service) refresh(ctx context.Context, src db.ThemeSource, recheck bool)
 	if err != nil {
 		return fmt.Errorf("refresh theme source %q: %w", src.Name, err)
 	}
+	// known holds the digests that need no new pass. An unverified entry is
+	// left out, so its signature is checked again on every refresh: a
+	// signature can be pushed after the package, or a check can fail for a
+	// passing reason, and the digest alone never changes for that.
 	known := make(map[string]string, len(current))
 	for _, e := range current {
+		if e.Status == "unverified" {
+			continue
+		}
 		known[e.Name] = e.Digest
 	}
 

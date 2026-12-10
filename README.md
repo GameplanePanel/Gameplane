@@ -13,7 +13,7 @@ The dashboard and API can also run on a host without Kubernetes using
 [standalone Docker Compose](docs/standalone-panel.md). Game servers still run
 on registered Kubernetes clusters, each with its own operator and agents.
 
-> Status: **pre-v1 release** (`v0.6.0`). The operator, API, agent, and dashboard
+> Status: **pre-v1 release** (`v0.6.1`). The operator, API, agent, and dashboard
 > are feature-complete for the v1 scope and stabilized for external testing.
 > See [Pre-v1 status & known limitations](#pre-v1-status--limitations) before
 > running it for anything you can't afford to lose.
@@ -44,7 +44,7 @@ Screenshots are captured against mocked data for consistency and reproducibility
 
 ## Pre-v1 Status & Limitations
 
-Gameplane is a **pre-v1 release** (`v0.6.0`). Core workflows — server deployment, live consoles, file management, backups/restores, game modules, multi-cluster management, and RBAC — work end-to-end and are verified by automated unit, integration, upgrade, and end-to-end test suites on every commit.
+Gameplane is a **pre-v1 release** (`v0.6.1`). Core workflows — server deployment, live consoles, file management, backups/restores, game modules, multi-cluster management, and RBAC — work end-to-end and are verified by automated unit, integration, upgrade, and end-to-end test suites on every commit.
 
 Here are a few items to keep in mind:
 
@@ -66,7 +66,7 @@ and Agones (a Kubernetes operator library). While not direct competitors,
 Agones is included as a reference point for teams building on Kubernetes
 primitives.
 
-Status: **pre-v1 release** (`v0.6.0`). The operator, API, agent, and dashboard
+Status: **pre-v1 release** (`v0.6.1`). The operator, API, agent, and dashboard
 are feature-complete for the v1 scope and stabilized for external testing.
 
 | Dimension | Gameplane | Pterodactyl | CubeCoders AMP | Agones |
@@ -83,7 +83,7 @@ are feature-complete for the v1 scope and stabilized for external testing.
 
 ## Features
 
-Gameplane runs game servers as Kubernetes resources and manages them from one dashboard. Operators can create, start, stop, restart, clone, and delete servers, use a live console, edit files in the browser, and view players with kicks and bans where the game supports them. Mods install from 10 registries, restic backups go to S3-compatible storage with one-click restore, and the catalog ships 29 OCI game modules. Networking covers optional relay tunnels (frp, Tailscale, playit.gg), optional [DNS publishing](docs/dns.md) of a server's address and SRV records to Cloudflare, OVH, Hetzner, an RFC 2136 server or a zone Gameplane hosts, and idle auto-sleep with wake-on-connect, while multi-cluster registration, OIDC SSO, role-based access (admin, operator, viewer), and audit logging round out the platform. Notifications are available, and usage telemetry (daily counts; extended reports add a random install ID and its public key) is on by default for new installs and can be turned off in the Telemetry settings.
+Gameplane runs game servers as Kubernetes resources and manages them from one dashboard. Operators can create, start, stop, restart, clone, and delete servers, use a live console, edit files in the browser, and view players with kicks and bans where the game supports them. Mods install from 10 registries (plus FTB modpacks), restic backups go to S3-compatible, Backblaze B2, Azure Blob or sftp storage with one-click restore, and the catalog ships 29 OCI game modules. Networking covers optional relay tunnels (frp, Tailscale, playit.gg), optional [DNS publishing](docs/dns.md) of a server's address and SRV records to Cloudflare, OVH, Hetzner, an RFC 2136 server or a zone Gameplane hosts, and idle auto-sleep with wake-on-connect, while multi-cluster registration, OIDC SSO, role-based access (admin, operator, viewer), and audit logging round out the platform. Notifications are available, and usage telemetry (daily counts; extended reports add a random install ID and its public key) is on by default for new installs and can be turned off in the Telemetry settings.
 
 See [FEATURES.md](FEATURES.md) for the full catalog with maturity and defaults.
 
@@ -96,7 +96,7 @@ Gameplane supports two distinct mod installation models, depending on how the ga
 
 ### Supported Registries
 
-Gameplane integrates with **10 mod registries**: Modrinth, CurseForge, Thunderstore, Hangar, Factorio Mod Portal, Steam Workshop, SpigotMC, GitHub Releases, uMod, and Nexus Mods.
+Gameplane integrates with **11 registries** (FTB for modpacks only): Modrinth, CurseForge, Thunderstore, Hangar, Factorio Mod Portal, Steam Workshop, SpigotMC, GitHub Releases, uMod, Nexus Mods, and FTB modpacks.
 
 - **No setup required**: Modrinth, Thunderstore, Hangar, Factorio, SpigotMC, GitHub, and uMod work out of the box.
 - **API Key required**: CurseForge, Steam Workshop, and Nexus Mods require an API key configured under **Settings → Mod registries**. Combined installations store keys in Kubernetes Secrets; standalone panels encrypt them in the API database.
@@ -181,7 +181,7 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 
 - **`GameTemplate`**: Reusable blueprint for a game (container image, default ports, environment variables, volume layouts, shutdown hooks, and custom admin actions).
 - **`GameServer`**: An active game server instance created from a `GameTemplate` with customized resources, storage, idle auto-sleep settings, networking, relay tunnels, and backup policies.
-- **`Backup`**: A one-shot restic snapshot job targeting S3-compatible storage.
+- **`Backup`**: A one-shot backup of a server's data volume: a restic snapshot to S3-compatible, Backblaze B2, Azure Blob or sftp storage, or a CSI VolumeSnapshot when the volume-snapshot strategy is used.
 - **`BackupExport`**: A download of one restic Backup as a `.tar.gz` or `.zip` archive, created by the API and run by the operator's export worker.
 - **`BackupSchedule`**: A recurring cron backup policy attached to a game server.
 - **`Restore`**: A task that restores a backup snapshot into a server data volume.

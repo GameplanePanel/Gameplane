@@ -80,13 +80,13 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 
 	assignE2EWorkloadRole(t, admin, userID, readerRole, "local", grantedNS)
 
-	// Log in after the binding: binding changes invalidate existing sessions.
+	// Log in after the binding (binding changes keep existing sessions).
 	user := envInstance.APIClient(t, userName, userPW)
 	user.retryMutationLimit = true
 	defer user.Close()
 
-	// Create all tokens while the session is valid; the admin's later
-	// binding removal and password reset end that session.
+	// Create all tokens before exercising their responses to binding
+	// removal, explicit token revocation, and password reset.
 	readID, tokenRead := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-read-%d", suffix))
 	revokeID, tokenRevoke := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-revoke-%d", suffix))
 	_, tokenReset := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-reset-%d", suffix))

@@ -657,7 +657,7 @@ a Bearer token. Existing series keep their names; new ones:
 `id_claimed`, `replay`, `pow_required`, `pow_invalid`, `pow_busy`, `pow_claim`),
 `gameplane_telemetry_pow_challenges_total` and the gauge
 `gameplane_telemetry_pow_bits`. The two proof-of-work series are always
-exported; `pow_bits` is `0` while `INGEST_POW` is off.
+exported; `pow_bits` is `0` while both `INGEST_POW` and `INGEST_CLAIM_POW_BITS` are off.
 
 Prometheus scrape config:
 

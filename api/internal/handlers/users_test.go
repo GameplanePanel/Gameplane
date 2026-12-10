@@ -329,20 +329,40 @@ func TestUsers_PatchSelfDemoteRejected(t *testing.T) {
 	}
 }
 
-// Role change on someone else clears that user's active sessions so the
-// new trust boundary takes effect immediately.
-func TestUsers_PatchRoleInvalidatesSessions(t *testing.T) {
+// Role change on someone else keeps that user's sessions: only security
+// events sign a user out, and the new role applies on the next request
+// because the session lookup reads the role and permissions every time.
+func TestUsers_PatchRoleKeepsSessions(t *testing.T) {
 	store := newTestStore(t)
 	target := seedUser(t, store, "trish", "operator", "longenoughpw1")
+	pgBind(t, store, target, "operator")
 	actorID := seedUser(t, store, "acting-admin", "admin", "account-admin-password")
 	pgBind(t, store, actorID, "admin")
 	sessions := auth.NewSessionStore(store)
-	if _, _, err := sessions.Create(context.Background(), target); err != nil {
+	token, _, err := sessions.Create(t.Context(), target)
+	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 	if got := sessionCount(t, store, target); got != 1 {
 		t.Fatalf("seed sanity: session count = %d, want 1", got)
 	}
+	checkSession := func(role string, canWrite bool) {
+		t.Helper()
+		var user *auth.User
+		h := sessions.Authenticate(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			user = auth.UserFromContext(req.Context())
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/users/me", nil)
+		r.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent || user == nil || user.ID != target || user.Role != role ||
+			user.Can("servers:write", true, scope.DefaultCluster, scope.DefaultNamespace) != canWrite {
+			t.Fatalf("existing session status=%d user=%+v, want %s with server write=%t", w.Code, user, role, canWrite)
+		}
+	}
+	checkSession("operator", true)
 
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -360,9 +380,10 @@ func TestUsers_PatchRoleInvalidatesSessions(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("want 200 got %d", status)
 	}
-	if got := sessionCount(t, store, target); got != 0 {
-		t.Fatalf("expected sessions cleared, got %d", got)
+	if got := sessionCount(t, store, target); got != 1 {
+		t.Fatalf("expected session kept, got %d", got)
 	}
+	checkSession("viewer", false)
 }
 
 func TestUsers_DeleteSelfRejected(t *testing.T) {

@@ -143,20 +143,23 @@ func TestPanel_OfflineRecovery(t *testing.T) {
 	if userID == "" {
 		t.Fatal("created reader has no ID")
 	}
-	// Prove credential-backed dispatch with the scoped administrator, then
+	// Prove credential-backed dispatch with the primary administrator, then
 	// repeat it using only the reader's explicit target namespace grant.
 	gameName, gameUID := recoveryGame(t, suffix)
 	serversPath := "/servers?cluster=" + clusterID + "&namespace=gameplane-games"
 	f.waitServer(admin, serversPath, gameUID)
 	createE2EWorkloadRole(t, admin, "recovery-remote-reader", clusterID, "gameplane-games", nil, "viewer")
-	assignE2EWorkloadRole(t, admin, userID, "recovery-remote-reader", clusterID, "gameplane-games")
 	reader := f.login("initial", "reader", userPassword)
 	defer reader.Close()
+	assignE2EWorkloadRole(t, admin, userID, "recovery-remote-reader", clusterID, "gameplane-games")
+	// The binding change keeps the reader's existing session and the new
+	// grant applies to requests made with that same session.
+	f.request(reader, http.MethodGet, "/users/me", nil, http.StatusOK)
 	f.waitServer(reader, serversPath, gameUID)
 	sharePath := "/servers/" + gameName + ":shares?cluster=" + clusterID + "&namespace=gameplane-games"
 	shareRequest := map[string]any{"canStart": false, "neverExpires": true}
 	// The game was created directly in Kubernetes, without a panel owner.
-	// Shares remain owner-only even for scoped administrators. Claim this
+	// Shares remain owner-only even for the primary administrator. Claim this
 	// fixture through the authorized transfer endpoint before minting a share.
 	f.request(admin, http.MethodPost, sharePath, shareRequest, http.StatusForbidden)
 	f.request(admin, http.MethodPost, "/servers/"+gameName+":transfer?cluster="+clusterID+"&namespace=gameplane-games", map[string]any{"userId": adminUserID}, http.StatusNoContent)

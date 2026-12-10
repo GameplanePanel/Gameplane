@@ -49,7 +49,7 @@ type standalonePanel struct {
 // created through the panel and reconciled by the remote operator, kubeconfig
 // replacement with the old credential revoked, an API restart, and removal.
 // The panel has its own database, key and login limiter, so it spends none of
-// the shared panel's login budget (3 logins against its own limiter).
+// the shared panel's login budget (2 logins against its own limiter).
 func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 	t.Parallel()
 	e := envInstance
