@@ -54,7 +54,7 @@
 - [X] T023 [US2] `web/src/routes/tabs/settings/Version.tsx`: Custom version card in the radio group; picking a catalog entry clears `customVersion`, saving a custom one clears `version`.
 - [X] T024 [P] [US1] i18n strings for T022/T023 in the shared English pack (`web.routes.create_server.custom_*`, `web.routes.tabs.settings.version.custom_*`).
 - [ ] T025 [P] [US1] vitest: `web/src/lib/customVersion.test.ts` (mirror of T005 table), wizard custom step (`web/src/routes/CreateServer_custom_version.test.tsx`), Settings → Version custom card (`web/src/routes/tabs/settings/Version_custom.test.tsx`). **Sign-off card before push.**
-- [X] T026 [US2] Browser smoke test (Chrome MCP, sonnet) of wizard and Settings against the design export, light/dark, 1440 and 390 widths.
+- [ ] T026 [US2] Browser smoke test (Chrome MCP, sonnet) of wizard and Settings against the design export, light/dark, 1440 and 390 widths.
 
 ## Phase 7: US3 — Mods tab on a custom version (P2)
 
@@ -78,7 +78,7 @@
 
 - [ ] T036 [P] e2e `test/e2e/gameserver_custom_version_e2e_test.go` (`TestGameServer_CustomVersion`, operator bucket in `test/e2e/buckets.sh`): busybox template with a customVersion rule; custom selection renders image/env/`cmods-` PVC and rolls out; switch to catalog and back. **Sign-off card before push.**
 - [ ] T037 [P] e2e `TestGameServer_MinecraftJavaCustomVersionBot_Joined` in `test/e2e/minecraft_bot_e2e_test.go` (or a new file), registered in `bucket_bot_heavy`: trimmed vanilla template with a customVersion rule, server on `customVersion {version: "1.21.4", loader: vanilla}`, JOINED depth (research R8). **Sign-off card before push.**
-- [ ] T038 [P] `web/specs.md`: version picker section.
+- [X] T038 [P] `web/specs.md`: version picker section.
 - [ ] T039 [P] `changelog/unreleased/<PR>-custom-game-version.md` (feature: custom Minecraft version in the picker; new CRD fields).
 - [ ] T040 Full code review of the PR diff (Claude), every CodeRabbit item fixed or skip agreed, 0 unresolved threads, merges cleanly, CI green; report overlap with Baylem's #1237 (research R9) on the PR.
 - [ ] T041 After the module PR merges: bump `modules` to its merged master SHA in the Gameplane PR (`git add modules`), or a follow-up bump PR.
