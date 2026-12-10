@@ -185,7 +185,7 @@ export function ModpackVersionPicker({
                           </span>
                           {serverVersionSwitch(v, currentVersionId) && (
                             <span className="block truncate text-xs text-muted">
-                              {intl.formatMessage({ id: "web.components.modpack_version_picker.runs_on", defaultMessage: "Runs on {serverVersionName}", description: "Modpack version picker: row line naming the server version the pack version needs when it differs from the server's current one; {serverVersionName} is that version's display name" }, { serverVersionName: v.serverVersionName || v.serverVersion || "" })}
+                              {intl.formatMessage({ id: "web.components.modpack_version_picker.runs_on", defaultMessage: "Runs on {serverVersionName}", description: "Modpack version picker: row line naming the server version the pack version needs when it differs from the server's current one; {serverVersionName} is that version's display name" }, { serverVersionName: v.customVersion ? intl.formatMessage({ id: "web.components.modpack_version_picker.custom_target", defaultMessage: "{name} (custom)", description: "Modpack version picker: server version name of a custom version target (spec 050), e.g. 1.7.10 · Forge (custom); {name} is the version and loader" }, { name: v.serverVersionName || v.serverVersion || "" }) : v.serverVersionName || v.serverVersion || "" })}
                             </span>
                           )}
                         </span>
