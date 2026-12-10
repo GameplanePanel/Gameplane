@@ -72,14 +72,14 @@
 
 ## Phase 9: Module (GameplanePanel/module PR)
 
-- [ ] T035 `minecraft-java/template.yaml`: `customVersion` block of contracts/crd.md with the catalog's pinned digests; version 2.15.0 in `template.yaml` and `module.yaml`; module changelog line; `README.md` section "Custom version"; regenerate `.schema/gametemplate.schema.json` from the Gameplane CRD (per `.schema/README.md`); `gp-module validate` passes in the module CI.
+- [X] T035 `minecraft-java/template.yaml`: `customVersion` block of contracts/crd.md with the catalog's pinned digests; version 2.15.0 in `template.yaml` and `module.yaml`; module changelog line; `README.md` section "Custom version"; regenerate `.schema/gametemplate.schema.json` from the Gameplane CRD (per `.schema/README.md`); `gp-module validate` passes in the module CI. Done in GameplanePanel/module#91.
 
 ## Phase 10: E2E, docs, changelog
 
 - [X] T036 [P] e2e `test/e2e/gameserver_custom_version_e2e_test.go` (`TestGameServer_CustomVersion`, operator bucket in `test/e2e/buckets.sh`): busybox template with a customVersion rule; custom selection renders image/env/`cmods-` PVC and rolls out; switch to catalog and back. **Sign-off card before push.**
 - [X] T037 [P] e2e `TestGameServer_MinecraftJavaCustomVersionBot_Joined` in `test/e2e/minecraft_bot_e2e_test.go` (or a new file), registered in `bucket_bot_heavy`: trimmed vanilla template with a customVersion rule, server on `customVersion {version: "1.21.4", loader: vanilla}`, JOINED depth (research R8). **Sign-off card before push.**
 - [X] T038 [P] `web/specs.md`: version picker section.
-- [ ] T039 [P] `changelog/unreleased/<PR>-custom-game-version.md` (feature: custom Minecraft version in the picker; new CRD fields).
+- [X] T039 [P] `changelog/unreleased/<PR>-custom-game-version.md` (feature: custom Minecraft version in the picker; new CRD fields).
 - [ ] T040 Full code review of the PR diff (Claude), every CodeRabbit item fixed or skip agreed, 0 unresolved threads, merges cleanly, CI green; report overlap with Baylem's #1237 (research R9) on the PR.
 - [ ] T041 After the module PR merges: bump `modules` to its merged master SHA in the Gameplane PR (`git add modules`), or a follow-up bump PR.
 - [ ] T042 After merge and a module republish: walk `quickstart.md` on kubelab (never valgul's real install).
