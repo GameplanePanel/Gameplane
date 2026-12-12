@@ -302,14 +302,29 @@ test.describe("per-server access on a live panel", () => {
       await alex.goto("/login");
       await new LoginPage(alex).login(who, pwd);
       await alex.waitForURL((url) => !url.pathname.startsWith("/login"));
-      await alex.goto("/servers");
-      await expect(
-        alex.getByText(x.name, { exact: true }).first(),
-      ).toBeVisible();
-      await expect(
-        alex.getByText(y.name, { exact: true }).first(),
-      ).toBeVisible();
-      await expect(alex.getByText(z.name, { exact: true })).toHaveCount(0);
+      const expectFleet = async (...visible: typeof targets) => {
+        // A fleet read can outlast the UI assertion timeout. Observe the new
+        // document's response so a poll from the previous page cannot win.
+        const listing = alex
+          .waitForEvent("framenavigated", (frame) => frame === alex.mainFrame())
+          .then(() => alex.waitForResponse((response) =>
+            new URL(response.url()).pathname === "/fleet/servers" &&
+            response.request().method() === "GET",
+          ));
+        const [response] = await Promise.all([listing, alex.goto("/servers")]);
+        expect(response.status()).toBe(200);
+        const fleet: { items: { target: typeof x }[] } = await response.json();
+        const returned = fleet.items.map((item) => item.target);
+        for (const server of visible) {
+          expect(returned).toContainEqual(server);
+          await expect(alex.getByText(server.name, { exact: true }).first()).toBeVisible();
+        }
+        for (const server of targets.filter((target) => !visible.includes(target))) {
+          expect(returned.map((target) => target.name)).not.toContain(server.name);
+          await expect(alex.getByText(server.name, { exact: true })).toHaveCount(0);
+        }
+      };
+      await expectFleet(x, y);
       await openMembers(alex, x.name, x.uid);
       const memberPath = "/servers/" + x.name + "/access/members";
       // Server invite authority alone must not reveal which accounts exist.
@@ -442,10 +457,7 @@ test.describe("per-server access on a live panel", () => {
       const scopedAssignment = page.getByRole("listitem", { name: who, exact: true })
         .filter({ has: page.getByText(scopeRole, { exact: true }) });
       await expect(scopedAssignment).toBeVisible();
-      await alex.goto("/servers");
-      await expect(
-        alex.getByText(z.name, { exact: true }).first(),
-      ).toBeVisible();
+      await expectFleet(x, y, z);
       await page.goto("/users");
       await page.getByRole("button", { name: who, exact: true }).click();
       const personBinding = page.getByRole("listitem", {
@@ -466,11 +478,7 @@ test.describe("per-server access on a live panel", () => {
         page.getByRole("button", { name: "Assign role" }),
       ).toBeVisible();
       await expect(scopedAssignment).toHaveCount(0);
-      await alex.goto("/servers");
-      await expect(
-        alex.getByText(y.name, { exact: true }).first(),
-      ).toBeVisible();
-      await expect(alex.getByText(z.name, { exact: true })).toHaveCount(0);
+      await expectFleet(x, y);
 
       // Keep both direct and inherited authority effective when the UID-specific Block is applied.
       await change(
@@ -575,11 +583,7 @@ test.describe("per-server access on a live panel", () => {
         { userId: other.id },
       );
       expect(siblingTransfer.ok(), await siblingTransfer.text()).toBe(true);
-      await alex.goto("/servers");
-      await expect(
-        alex.getByText(y.name, { exact: true }).first(),
-      ).toBeVisible();
-      await expect(alex.getByText(x.name, { exact: true })).toHaveCount(0);
+      await expectFleet(y, z);
       expect([403, 404]).toContain(
         (
           await ctx.request.get(location(x.name), {
