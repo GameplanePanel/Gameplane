@@ -186,9 +186,7 @@ function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributio
         </div>
         {!role.templateIdentity && (
           <div className="flex flex-wrap gap-2">
-            {!role.retired && (
-              <Button size="sm" variant="outline" onPress={() => onSelect("edit")}>{intl.formatMessage(m.edit)}</Button>
-            )}
+            <Button size="sm" variant="outline" onPress={() => onSelect("edit")}>{intl.formatMessage(m.edit)}</Button>
             {!permanent && !role.retired && (
               <Button size="sm" variant="ghost" onPress={() => onSelect("retire")}>{intl.formatMessage(m.retire)}</Button>
             )}

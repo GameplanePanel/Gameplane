@@ -25,7 +25,7 @@ func CheckScopeAssignmentGuards(ctx context.Context, tx *sql.Tx, actorID, subjec
 		// assignment. The caller's preview may predate a demotion.
 		ok, err := IsPrimaryPanelAdmin(ctx, tx, actorID)
 		if err != nil {
-			return err
+			return fmt.Errorf("check scope assignment reviewer: %w", err)
 		}
 		if ok {
 			return nil
@@ -66,7 +66,7 @@ func CheckReplacement(ctx context.Context, tx *sql.Tx, id string, actor, subject
 	}
 	ok, err := IsPrimaryPanelAdmin(ctx, tx, actor)
 	if err != nil {
-		return err
+		return fmt.Errorf("check replacement reviewer: %w", err)
 	}
 	if !ok {
 		return ErrPendingAccessReview
@@ -75,7 +75,7 @@ func CheckReplacement(ctx context.Context, tx *sql.Tx, id string, actor, subject
 	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE id=? AND disposition='pending' AND subject_id=?
 		AND source=? AND registration_uid=? AND namespace_uid=? AND server_uid=? AND registration_uid<>'' AND (namespace='*' OR namespace_uid<>'')`, id, subject, kind, registration, namespace, server).Scan(&n)
 	if err != nil {
-		return err
+		return fmt.Errorf("verify pending replacement: %w", err)
 	}
 	if n != 1 {
 		return ErrAccessConflict
@@ -91,7 +91,7 @@ func ResolveReview(ctx context.Context, tx *sql.Tx, id string, actor int64, deci
 	}
 	ok, err := IsPrimaryPanelAdmin(ctx, tx, actor)
 	if err != nil {
-		return err
+		return fmt.Errorf("check decision maker: %w", err)
 	}
 	if !ok {
 		return ErrPendingAccessReview
@@ -101,11 +101,11 @@ func ResolveReview(ctx context.Context, tx *sql.Tx, id string, actor int64, deci
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE access_reset_review SET disposition=?,decided_by=?,decided_at=? WHERE id=? AND disposition='pending'`, decision, actor, NowTimestamp(), id)
 	if err != nil {
-		return err
+		return fmt.Errorf("record access review decision: %w", err)
 	}
 	n, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return fmt.Errorf("check access review update count: %w", err)
 	}
 	if n != 1 {
 		return ErrAccessConflict

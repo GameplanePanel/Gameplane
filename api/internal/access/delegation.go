@@ -36,11 +36,14 @@ func DirectMembership(ctx context.Context, q db.Reader, userID int64, t Target) 
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return a, false, err
+			return a, false, fmt.Errorf("scan direct role reference: %w", err)
 		}
 		a.RoleIDs = append(a.RoleIDs, id)
 	}
-	return a, true, rows.Err()
+	if err := rows.Err(); err != nil {
+		return a, false, fmt.Errorf("iterate direct role references: %w", err)
+	}
+	return a, true, nil
 }
 
 // TransferSet includes dormant role entries and every currently approved
@@ -69,7 +72,7 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 		}
 		grants, err := decodeGrants(raw)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode transferable grants: %w", err)
 		}
 		out = append(out, grants...)
 		rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.definition,p.grant_json FROM access_template_permissions p WHERE p.template_identity=? AND
@@ -84,7 +87,7 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 			var g sa.Grant
 			if err := rows.Scan(&id, &definition, &data); err != nil {
 				_ = rows.Close()
-				return nil, err
+				return nil, fmt.Errorf("read transferable contribution: %w", err)
 			}
 			if err := json.Unmarshal([]byte(data), &g); err != nil {
 				_ = rows.Close()
@@ -96,7 +99,7 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 		err = rows.Err()
 		_ = rows.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("iterate transferable contributions: %w", err)
 		}
 	}
 	for _, g := range out {

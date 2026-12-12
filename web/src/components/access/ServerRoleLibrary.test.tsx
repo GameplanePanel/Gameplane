@@ -167,7 +167,8 @@ it("distinguishes permanent and template-managed roles while previewing retireme
   await screen.findByRole("heading",{name:"Server Role Library"});
   const saved=screen.getByRole("heading",{name:"Observer"}).closest("article")!;
   expect(within(saved).getByText(/Retired/)).toBeInTheDocument();
-  expect(within(saved).queryByRole("button",{name:"Edit"})).toBeNull();
+  expect(within(saved).queryByRole("button",{name:"Retire"})).toBeNull();
+  expect(within(saved).getByRole("button",{name:"Edit"})).toBeEnabled();
 });
 
 it("requires a fresh review after a new reference prevents deleting a retired role",async()=>{

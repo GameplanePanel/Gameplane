@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -10,6 +11,28 @@ import (
 
 func TestFreshServerAccess(t *testing.T) {
 	checkFreshServerAccess(t, newRBACStore(t))
+}
+
+func TestRetiredRoleEditPreservesRetirementAndOrphanReference(t *testing.T) {
+	s := newRBACStore(t)
+	ctx := t.Context()
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO server_access_roles(id,name,grants,retired)
+		VALUES('custom','Custom','[{"action":"server.view"}]',1)`); err != nil {
+		t.Fatal(err)
+	}
+	impact, err := PreviewServerRole(ctx, s.DB, "custom", ServerRoleChange{Operation: "edit", Name: "Restricted"})
+	if err != nil || impact.After == nil || !impact.After.Retired || len(impact.After.Grants) != 0 || impact.After.Revision != 2 {
+		t.Fatalf("narrow retired role: %+v, %v", impact.After, err)
+	}
+	// SQLite may retain a reference whose membership was removed before cleanup.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO server_access_member_roles
+		(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES (9,'r','ns','gs','custom')`); err != nil {
+		t.Fatal(err)
+	}
+	impact, err = PreviewServerRole(ctx, s.DB, "custom", ServerRoleChange{Operation: "delete"})
+	if !errors.Is(err, ErrAccessConflict) || len(impact.References) != 1 || impact.References[0].ServerUID != "gs" {
+		t.Fatalf("delete still-referenced role: %+v, %v", impact, err)
+	}
 }
 
 func checkFreshServerAccess(t *testing.T, s *Store) {

@@ -90,11 +90,14 @@ func ServerRoles(ctx context.Context, q Reader) ([]LiveServerRole, error) {
 	for rows.Next() {
 		r, err := readRole(rows)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan server role: %w", err)
 		}
 		out = append(out, *r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate server roles: %w", err)
+	}
+	return out, nil
 }
 
 // PublishedTemplateGrants lists the panel's reviewed definitions. Dispatch
@@ -111,15 +114,18 @@ func PublishedTemplateGrants(ctx context.Context, q Reader) ([]serveraccess.Gran
 		var ref serveraccess.PermissionReference
 		var raw string
 		if err := rows.Scan(&ref.Template, &ref.ID, &ref.Definition, &raw); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read published permission: %w", err)
 		}
 		g, err := DecodePublishedGrant(ref, raw)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode published permission: %w", err)
 		}
 		grants = append(grants, g)
 	}
-	return grants, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate published permissions: %w", err)
+	}
+	return grants, nil
 }
 
 // PublishedRoleGrants lists conditional grants, separately from a role's editable
@@ -145,11 +151,14 @@ func PublishedRoleGrants(ctx context.Context, q Reader) (map[string][]serveracce
 		}
 		grant, err := DecodePublishedGrant(ref, raw)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode published role grant: %w", err)
 		}
 		byRole[role] = append(byRole[role], grant)
 	}
-	return byRole, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate published role grants: %w", err)
+	}
+	return byRole, nil
 }
 
 // DecodePublishedGrant restores the trusted publication identity from SQL.
@@ -200,7 +209,7 @@ func ValidateRoleGrants(ctx context.Context, q Reader, before, grants []serverac
 		if approved == nil {
 			definitions, err := PublishedTemplateGrants(ctx, q)
 			if err != nil {
-				return err
+				return fmt.Errorf("validate template permissions: %w", err)
 			}
 			approved = make(map[serveraccess.PermissionReference]serveraccess.Grant, len(definitions))
 			for _, d := range definitions {
@@ -218,8 +227,10 @@ func ValidateRoleGrants(ctx context.Context, q Reader, before, grants []serverac
 }
 
 func roleReferences(ctx context.Context, q Reader, id string) ([]RoleReference, error) {
-	rows, err := q.QueryContext(ctx, `SELECT m.user_id,'',m.cluster,m.namespace,m.server_name,m.registration_uid,m.namespace_uid,m.server_uid
-		FROM server_access_member_roles r JOIN server_access_memberships m ON m.user_id=r.user_id
+	// Reference rows still prevent deletion when a legacy SQLite database
+	// has lost the parent membership. Only its display fields are optional.
+	rows, err := q.QueryContext(ctx, `SELECT r.user_id,'',COALESCE(m.cluster,''),COALESCE(m.namespace,''),COALESCE(m.server_name,''),r.registration_uid,r.namespace_uid,r.server_uid
+		FROM server_access_member_roles r LEFT JOIN server_access_memberships m ON m.user_id=r.user_id
 		AND m.registration_uid=r.registration_uid AND m.namespace_uid=r.namespace_uid AND m.server_uid=r.server_uid
 		WHERE r.role_id=?
 		UNION ALL
@@ -239,7 +250,10 @@ func roleReferences(ctx context.Context, q Reader, id string) ([]RoleReference, 
 		}
 		result = append(result, r)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate role references: %w", err)
+	}
+	return result, nil
 }
 
 // PreviewServerRole resolves the candidate and all SQL references from one
@@ -251,7 +265,7 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 	}
 	role, err := readRole(q.QueryRowContext(ctx, "SELECT "+serverRoleColumns+" FROM server_access_roles WHERE id=? AND target_server_uid=''", id))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return impact, err
+		return impact, fmt.Errorf("read role for preview: %w", err)
 	}
 	impact.Before = role
 	if (role == nil) != (change.Operation == "create") || (role != nil && role.TemplateIdentity != "") {
@@ -259,7 +273,7 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 	}
 	impact.References, err = roleReferences(ctx, q, id)
 	if err != nil {
-		return impact, err
+		return impact, fmt.Errorf("preview role references: %w", err)
 	}
 	var next LiveServerRole
 	if role != nil {
@@ -278,12 +292,12 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 				return impact, ErrAccessConflict
 			}
 		}
-		if (change.Operation == "create" && serveraccess.IsBaseRole(id)) || next.Retired ||
+		if (change.Operation == "create" && serveraccess.IsBaseRole(id)) ||
 			strings.TrimSpace(change.Name) == "" || len([]rune(change.Name)) > 128 {
 			return impact, ErrAccessChange
 		}
 		if err := ValidateRoleGrants(ctx, q, next.Grants, change.Grants); err != nil {
-			return impact, err
+			return impact, fmt.Errorf("validate proposed role grants: %w", err)
 		}
 		next.Name = change.Name
 		next.Grants = change.Grants
@@ -338,6 +352,8 @@ func WriteServerRole(ctx context.Context, tx *sql.Tx, impact ServerRoleImpact) e
 	if err != nil {
 		return fmt.Errorf("write server role: %w", err)
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1")
-	return err
+	if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1"); err != nil {
+		return fmt.Errorf("advance server role revision: %w", err)
+	}
+	return nil
 }
