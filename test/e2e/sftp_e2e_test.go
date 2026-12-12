@@ -236,7 +236,9 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	}{
 		{aliceRole, []string{"servers:read", "servers:write"}},
 		{bobRole, []string{"servers:read"}},
-		{helpRole, []string{"userSftp:read", "userSftp:revokeKey"}},
+		// Cover Alice's primary role so the two revocation requests isolate
+		// the key and password duties. The caller has no users:manage grant.
+		{helpRole, []string{"servers:read", "servers:write", "userSftp:read", "userSftp:revokeKey"}},
 	} {
 		resp, body, err := admin.Post("/roles", map[string]any{
 			"name":        r.name,
@@ -573,7 +575,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 			t.Fatalf("revoke key: %v", err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
+		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("revoke key: status=%d body=%s", resp.StatusCode, body)
 		}
 		// SC-006 and FR-007: an open session ends within 60 s of revocation.
