@@ -74,7 +74,7 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 		if errors.Is(err, errNoSpace) || errors.Is(err, unix.ENOSPC) {
 			return errNoSpace
 		}
-		if err != nil || n > maxUploadFileBytes {
+		if err != nil || n < 0 || n > maxUploadFileBytes {
 			return errBadPath
 		}
 		_ = part.Close()
