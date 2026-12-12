@@ -1879,6 +1879,10 @@
     "defaultMessage": "Configuration du compte",
     "description": "Issue or check a pending member’s invitation to their original destination"
   },
+  "web.access.member_invite.done": {
+    "defaultMessage": "Terminé",
+    "description": "Close the confirmed invitation and return to server access"
+  },
   "web.access.member_invite.manual": {
     "defaultMessage": "Transmettez ce lien à usage unique en privé au nouveau membre pour créer son mot de passe. Il expire dans une heure.",
     "description": "Private handoff for a newly invited member"
@@ -1888,8 +1892,8 @@
     "description": "How a new member can set their initial password without email"
   },
   "web.access.member_invite.new_account": {
-    "defaultMessage": "Si ce nom d’utilisateur est nouveau, l’aperçu crée un compte sur le panneau. Confirmez la modification pour accorder l’accès au serveur.",
-    "description": "Explains the two stages of inviting a new server member"
+    "defaultMessage": "Si ce nom d’utilisateur est nouveau, la confirmation de l’invitation crée le compte et accorde l’accès au serveur.",
+    "description": "Explains when a new server member’s account is created"
   },
   "web.access.member_invite.new_password": {
     "defaultMessage": "Nouveau mot de passe",
@@ -1913,7 +1917,7 @@
   },
   "web.access.member_invite.sending": {
     "defaultMessage": "L’envoi de l’e-mail d’invitation est en cours. Vérifiez à nouveau dans une minute.",
-    "description": "Another preview is delivering the existing invitation"
+    "description": "Delivery of the confirmed invitation is in progress"
   },
   "web.access.member_invite.set_password": {
     "defaultMessage": "Créer le mot de passe",
@@ -8051,10 +8055,6 @@
     "defaultMessage": "Console",
     "description": "Server detail: label of the Console tab"
   },
-  "web.routes.server_detail.tab_events": {
-    "defaultMessage": "Événements",
-    "description": "Server detail: label of the Events tab"
-  },
   "web.routes.server_detail.tab_files": {
     "defaultMessage": "Fichiers",
     "description": "Server detail: label of the Files tab"
@@ -8479,22 +8479,6 @@
     "defaultMessage": "Aucune console disponible",
     "description": "Console tab: title of the error card shown when the game template provides no console"
   },
-  "web.routes.tabs.console.pty_attached": {
-    "defaultMessage": "— attaché —",
-    "description": "Console: line written into the terminal console when the terminal attaches to the server; the dashes are part of the text"
-  },
-  "web.routes.tabs.console.pty_detached": {
-    "defaultMessage": "— détaché —",
-    "description": "Console: line written into the terminal console when the terminal detaches from the server; the dashes are part of the text"
-  },
-  "web.routes.tabs.console.rcon_connected": {
-    "defaultMessage": "— connecté —",
-    "description": "Console: line written into the RCON console terminal when the connection opens; the dashes are part of the text"
-  },
-  "web.routes.tabs.console.rcon_disconnected": {
-    "defaultMessage": "— déconnecté —",
-    "description": "Console: line written into the RCON console terminal when the connection closes; the dashes are part of the text"
-  },
   "web.routes.tabs.console.status_connecting": {
     "defaultMessage": "connexion…",
     "description": "Console: connection status badge while the console stream connects"
@@ -8531,6 +8515,10 @@
     "defaultMessage": "Basculer en plein écran",
     "description": "Console shell: icon-only button that switches the console between normal and full-screen view; read by screen readers; keep it short"
   },
+  "web.routes.tabs.console_shell.read_only": {
+    "defaultMessage": "Lecture seule",
+    "description": "Console badge for people who can view output but cannot send commands"
+  },
   "web.routes.tabs.console_shell.type_a_command_recalls_history": {
     "defaultMessage": "Saisissez une commande… (↑/↓ pour l'historique)",
     "description": "Console shell: placeholder text in the command box, shown before typing; the arrow keys recall earlier commands"
@@ -8546,10 +8534,6 @@
   "web.routes.tabs.events.empty_warnings": {
     "defaultMessage": "Aucun avertissement ni erreur.",
     "description": "Events: shown when there are no warning or error events"
-  },
-  "web.routes.tabs.events.events": {
-    "defaultMessage": "Événements",
-    "description": "Events tab: heading of the events card that lists the server's events, with filter buttons beside it"
   },
   "web.routes.tabs.events.filter_all": {
     "defaultMessage": "Tous",
@@ -9271,10 +9255,6 @@
     "defaultMessage": "Mémoire",
     "description": "Overview tab: label of the memory usage card"
   },
-  "web.routes.tabs.overview.no_events_yet_lifecycle_backup_and": {
-    "defaultMessage": "Aucun événement pour l’instant. L’activité du cycle de vie, des sauvegardes et des agents apparaîtra ici.",
-    "description": "Overview tab: empty-state text in the recent events card shown when there are no events yet"
-  },
   "web.routes.tabs.overview.no_players_connected": {
     "defaultMessage": "Aucun joueur connecté.",
     "description": "Overview tab: text in the players card shown when no player is connected"
@@ -9322,10 +9302,6 @@
   "web.routes.tabs.overview.used_of_total": {
     "defaultMessage": "{used} / {total}",
     "description": "Overview: memory or disk usage against its limit; {used} is the amount in use, {total} the limit"
-  },
-  "web.routes.tabs.overview.view_all": {
-    "defaultMessage": "Tout afficher",
-    "description": "Overview tab: link-style button in the recent events heading that opens the full events list; keep it short"
   },
   "web.routes.tabs.overview.waiting_for_tunnel_address": {
     "defaultMessage": "En attente de l’adresse du tunnel…",
@@ -12081,9 +12057,6 @@
   "web.nodes.measured": {
     "defaultMessage": "Utilisation pondérée par la capacité"
   },
-  "web.logs.history.boundary": {
-    "defaultMessage": "Les journaux du pod et la console en direct utilisent des flux indépendants. Leur sortie peut se chevaucher ou présenter des trous."
-  },
   "web.nodes.coverage": {
     "defaultMessage": "Résultats des nœuds"
   },
@@ -14301,6 +14274,10 @@
   "web.access.template_impact.servers": {
     "defaultMessage": "Serveurs dont les accès changent",
     "description": "Count of distinct servers where a person's allowed actions change"
+  },
+  "web.access.template_impact.suspended": {
+    "defaultMessage": "Compte suspendu",
+    "description": "This account will receive the displayed access only after it is re-enabled"
   },
   "web.access.template_impact.sources": {
     "defaultMessage": "Détail par compte",

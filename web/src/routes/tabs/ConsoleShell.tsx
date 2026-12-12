@@ -108,7 +108,9 @@ export function ConsoleShell({ handle, canDownload = true, readOnly = false, can
         </div>
       </div>
       <div className="flex-1 min-h-0 p-4">
-        <div ref={hostRef} className="h-full rounded-lg border border-border bg-[#0b0b0d] p-2" />
+        <div className="h-full overflow-hidden rounded-lg border border-border bg-[#0b0b0d] p-2">
+          <div ref={hostRef} className="h-full w-full" />
+        </div>
       </div>
       {handle.historyStatus && <p role="status" className="px-4 pb-2 text-xs text-muted">{handle.historyStatus === "loading"
         ? intl.formatMessage({ id: "web.logs.history.loading", defaultMessage: "Loading history…", description: "A log history page is loading" })

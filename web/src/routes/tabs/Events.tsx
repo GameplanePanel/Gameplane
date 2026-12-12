@@ -61,7 +61,7 @@ export function ServerEvents({
   return (
     <section ref={panel} id="server-events" aria-labelledby="server-events-title">
       <Card className="border border-border bg-card p-0">
-        <Card.Header className="flex flex-col gap-4">
+        <Card.Header className="flex flex-col gap-4 px-6 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 id="server-events-title" className="text-[11px] font-semibold uppercase tracking-[1px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.recent_events", defaultMessage: "Recent events", description: "Overview tab: small uppercase heading of the recent events card" })}</h3>
             <div className="flex flex-wrap gap-1">

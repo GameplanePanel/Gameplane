@@ -82,6 +82,29 @@ describe("openWS", () => {
     expect(FakeSocket.instances).toHaveLength(3);
   });
 
+  it("backs off when the browser connects but the upstream immediately disconnects", () => {
+    const retries: number[] = [];
+    const handle = openWS("/ws/servers/alpha/console", {
+      onMessage: () => {},
+      onStatus: (status, info) => {
+        if (status === "reconnecting") retries.push(info.nextRetryMs!);
+      },
+    });
+    for (const delay of [1000, 2000, 4000]) {
+      const socket = FakeSocket.instances.at(-1)!;
+      socket.triggerOpen();
+      socket.triggerClose();
+      expect(retries.at(-1)).toBe(delay);
+      vi.advanceTimersByTime(delay);
+    }
+    const stable = FakeSocket.instances.at(-1)!;
+    stable.triggerOpen();
+    vi.advanceTimersByTime(5_000);
+    stable.triggerClose();
+    expect(retries).toEqual([1000, 2000, 4000, 1000]);
+    handle.close();
+  });
+
   it("close() suppresses reconnect", () => {
     const handle = openWS("/ws/x", { onMessage: () => {} });
     handle.close();

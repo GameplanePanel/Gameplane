@@ -284,8 +284,7 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 			_ = upResp.Body.Close()
 		}
 		if err != nil {
-			// The upgrade to the browser already succeeded (Console.tsx
-			// printed "— connected —"), so the close reason below isn't
+			// The browser upgrade already succeeded, so the close reason isn't
 			// visible to it. Send a structured error frame first, matching
 			// the agent's {kind,body} envelope, so the console shows a real
 			// message instead of a bare disconnect.
