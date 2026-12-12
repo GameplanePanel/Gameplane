@@ -165,9 +165,9 @@
                 {
                   "name": "Overview",
                   "type": "FRAME",
-                  "x": 9,
+                  "x": 4,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -176,7 +176,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -189,37 +189,11 @@
                   ]
                 },
                 {
-                  "name": "Events",
-                  "type": "FRAME",
-                  "x": 105,
-                  "y": 4,
-                  "width": 88,
-                  "height": 32,
-                  "cornerRadius": 16,
-                  "children": [
-                    {
-                      "name": "Events",
-                      "type": "TEXT",
-                      "x": 0,
-                      "y": 6,
-                      "width": 88,
-                      "height": 20,
-                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                      "layoutAlignSelf": "STRETCH",
-                      "text": "Events",
-                      "font": ["Geist", 400, 14],
-                      "lineHeight": {"value": 20, "unit": "PIXELS"},
-                      "align": "CENTER",
-                      "variables": {"fontFamily": "typography/font-sans"}
-                    }
-                  ]
-                },
-                {
                   "name": "Console",
                   "type": "FRAME",
-                  "x": 197,
+                  "x": 117.2,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -228,7 +202,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -243,9 +217,9 @@
                 {
                   "name": "Logs",
                   "type": "FRAME",
-                  "x": 287,
+                  "x": 230.4,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -254,7 +228,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -269,9 +243,9 @@
                 {
                   "name": "Files",
                   "type": "FRAME",
-                  "x": 380,
+                  "x": 343.6,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -280,7 +254,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -295,9 +269,9 @@
                 {
                   "name": "Mods",
                   "type": "FRAME",
-                  "x": 471,
+                  "x": 456.8,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -306,7 +280,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -321,9 +295,9 @@
                 {
                   "name": "Modpacks",
                   "type": "FRAME",
-                  "x": 569,
+                  "x": 570,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -332,7 +306,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -347,9 +321,9 @@
                 {
                   "name": "Players",
                   "type": "FRAME",
-                  "x": 669,
+                  "x": 683.2,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -358,7 +332,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -373,9 +347,9 @@
                 {
                   "name": "Backups",
                   "type": "FRAME",
-                  "x": 763,
+                  "x": 796.4,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -384,7 +358,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",
@@ -397,37 +371,11 @@
                   ]
                 },
                 {
-                  "name": "Capture",
-                  "type": "FRAME",
-                  "x": 856,
-                  "y": 4,
-                  "width": 88,
-                  "height": 32,
-                  "cornerRadius": 16,
-                  "children": [
-                    {
-                      "name": "Capture",
-                      "type": "TEXT",
-                      "x": 0,
-                      "y": 6,
-                      "width": 88,
-                      "height": 20,
-                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                      "layoutAlignSelf": "STRETCH",
-                      "text": "Capture",
-                      "font": ["Geist", 400, 14],
-                      "lineHeight": {"value": 20, "unit": "PIXELS"},
-                      "align": "CENTER",
-                      "variables": {"fontFamily": "typography/font-sans"}
-                    }
-                  ]
-                },
-                {
                   "name": "Access",
                   "type": "FRAME",
-                  "x": 948,
+                  "x": 909.6,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "fills": [{"type": "SOLID", "color": "#1D1B20"}],
                   "cornerRadius": 16,
@@ -437,7 +385,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                       "layoutAlignSelf": "STRETCH",
@@ -452,9 +400,9 @@
                 {
                   "name": "Settings",
                   "type": "FRAME",
-                  "x": 1040,
+                  "x": 1022.8,
                   "y": 4,
-                  "width": 88,
+                  "width": 105.2,
                   "height": 32,
                   "cornerRadius": 16,
                   "children": [
@@ -463,7 +411,7 @@
                       "type": "TEXT",
                       "x": 0,
                       "y": 6,
-                      "width": 88,
+                      "width": 105.2,
                       "height": 20,
                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                       "layoutAlignSelf": "STRETCH",

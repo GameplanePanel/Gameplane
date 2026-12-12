@@ -407,18 +407,14 @@ test.describe("All-Screens: Capture tab (Desktop — 1440x900) @screenshots", ()
     await useScreenshotDataset(page);
   });
 
-  test("Bbnga: Server Detail — Capture (Not enabled)", async ({ page }) => {
+  test("Bbnga: Server Detail — Overview (Capture disabled)", async ({ page }) => {
     await page.goto("/servers/test-server-capture-disabled");
     await expect(page.getByRole("heading", { name: "test-server-capture-disabled" })).toBeVisible({
       timeout: 10_000,
     });
 
-    // Try to navigate to Capture tab
-    const captureTab = page.getByRole("tab", { name: /capture|pcap|network/i });
-    if (await captureTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await captureTab.click();
-      await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-    }
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Capture", exact: true })).toHaveCount(0);
 
     await page.waitForTimeout(200);
     await capture(page, "Bbnga");
@@ -430,12 +426,7 @@ test.describe("All-Screens: Capture tab (Desktop — 1440x900) @screenshots", ()
       timeout: 10_000,
     });
 
-    const captureTab = page.getByRole("tab", { name: /capture|pcap|network/i });
-    if (await captureTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await captureTab.click();
-      // Wait for content to load
-      await page.locator("main").waitFor({ state: "visible", timeout: 10_000 });
-    }
+    await clickTab(page, "Capture");
 
     await page.waitForTimeout(200);
     await capture(page, "dBILX");

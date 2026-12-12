@@ -183,19 +183,7 @@
               },
               "layoutAlignSelf": "STRETCH",
               "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
-              "texts": [
-                "Overview",
-                "Events",
-                "Console",
-                "Logs",
-                "Files",
-                "Mods",
-                "Modpacks",
-                "Players",
-                "Backups",
-                "Capture",
-                "Settings"
-              ]
+              "texts": ["Overview", "Console", "Logs", "Files", "Mods", "Modpacks", "Players", "Backups", "Settings"]
             },
             {
               "id": "1:1493",

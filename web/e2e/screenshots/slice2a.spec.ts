@@ -40,6 +40,32 @@ async function clickTab(page: Page, name: string): Promise<void> {
   await tab.click();
 }
 
+async function useRestrictedServerAccess(page: Page, events: boolean): Promise<void> {
+  await page.addInitScript((maySeeEvents) => {
+    const fetchFromNetwork = window.fetch.bind(window);
+    const actions = ["logs.live", "logs.history", "logs.download", "files.list", "content.view", "players.count", "backups.view"];
+    if (maySeeEvents) actions.push("events.view");
+    window.fetch = async (resource, options) => {
+      const request = new Request(resource, options);
+      const path = new URL(request.url).pathname;
+      if (path === "/servers/mc-survival/access/preview" && request.method === "POST") {
+        const preview = await request.json() as { requests: { action: string }[] };
+        return Response.json(preview.requests.map(({ action }) => ({ status: actions.includes(action) ? "permitted" : "denied" })));
+      }
+      const response = await fetchFromNetwork(request);
+      if (path !== "/servers/mc-survival/access" || !response.ok) return response;
+      const access = await response.json() as object;
+      return Response.json({
+        ...access,
+        availableActions: actions,
+        canConsole: false,
+        fullSettings: true,
+        capture: { read: false, enabled: true, enable: false, disable: false, start: false },
+      });
+    };
+  }, events);
+}
+
 test.describe("Slice 2a: Servers + core tabs (Desktop — 1440x900) @screenshots", () => {
   test.use({
     viewport: { width: 1440, height: 900 },
@@ -147,30 +173,46 @@ test.describe("Slice 2a: Servers + core tabs (Desktop — 1440x900) @screenshots
     await capture(page, "o4LH8W");
   });
 
-  test("P08Uw: Server Detail — Events", async ({ page }) => {
+  test("P08Uw: Server Detail — Overview events", async ({ page }) => {
     await page.goto("/servers/mc-survival");
-    await clickTab(page, "Events");
-    await expect(page.getByText(/pulled|scheduled|started/i).first()).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Recent events" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("tab", { name: "Events", exact: true })).toHaveCount(0);
+    await expect(page.getByText(/successfully pulled image/i).first()).toBeVisible({
       timeout: 10_000,
     });
     await page.waitForTimeout(200);
     await capture(page, "P08Uw");
   });
 
+  test("akr4I: Server Detail — Overview without Events or Capture access", async ({ page }) => {
+    await useRestrictedServerAccess(page, false);
+    await page.goto("/servers/mc-survival");
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "Recent events" })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Capture", exact: true })).toHaveCount(0);
+    await capture(page, "akr4I");
+  });
+
   test("Xn5ns: Server Detail — Console", async ({ page }) => {
     await page.goto("/servers/mc-survival");
     await clickTab(page, "Console");
-    await expect(page.getByText("— connected —").first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("[Server thread/INFO] Preparing level world", { exact: true })).toBeVisible();
-    const older = page.getByRole("button", { name: "Load older" });
-    await expect(older).toBeEnabled();
+    await expect(page.getByRole("heading", { name: "Recent pod output" })).toBeVisible();
+    await expect(page.getByText("LIVE", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Starting minecraft server version/i).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load older" })).toHaveCount(0);
     await capture(page, "Xn5ns");
-    await older.click();
-    const history = page.locator("pre").filter({ hasText: "[Server thread/INFO] Loading properties" });
-    await expect(history).toHaveText("[Server thread/INFO] Loading properties\n[Server thread/INFO] Preparing level world");
-    await expect(history).toBeVisible();
-    await expect(older).toHaveCount(0);
-    await expect(page.getByText("— connected —").first()).toBeVisible();
+  });
+
+  test("1131070046-4: Server Detail — Console (read-only output)", async ({ page }) => {
+    await useRestrictedServerAccess(page, true);
+    await page.goto("/servers/mc-survival");
+    await clickTab(page, "Console");
+    await expect(page.getByRole("heading", { name: "Recent pod output" })).toBeVisible();
+    await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Starting minecraft server version/i).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+    await capture(page, "1131070046-4");
   });
 
   test("kPmoo: Server Detail — Logs", async ({ page }) => {
@@ -184,6 +226,12 @@ test.describe("Slice 2a: Servers + core tabs (Desktop — 1440x900) @screenshots
     await capture(page, "kPmoo");
     await earlier.click();
     await expect(page.getByText("[Server thread/INFO] Preparing level world", { exact: true })).toBeVisible();
+    const older = page.getByRole("button", { name: "Load older" });
+    await expect(older).toBeEnabled();
+    await older.click();
+    const history = page.locator("pre").filter({ hasText: "[Server thread/INFO] Loading properties" });
+    await expect(history).toHaveText("[Server thread/INFO] Loading properties\n[Server thread/INFO] Preparing level world");
+    await expect(older).toHaveCount(0);
     await expect(live).toBeVisible();
   });
 
