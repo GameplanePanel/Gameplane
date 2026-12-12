@@ -71,20 +71,21 @@ async function clickTab(page: Page, name: string): Promise<void> {
 async function useScheduleControls(page: Page, suspend: boolean): Promise<void> {
   await page.addInitScript((suspended) => {
     document.cookie = "e2e_server_schedule_actions=1; path=/";
+    const scheduleActions = ["schedules.view", "schedules.edit", "schedules.delete", "schedules.pause", "schedules.resume"];
     const fetchFromNetwork = window.fetch.bind(window);
     window.fetch = async (resource, options) => {
       const request = new Request(resource, options);
       const path = new URL(request.url).pathname;
       if (path === "/servers/mc-survival/access/preview" && request.method === "POST") {
         const preview = await request.json() as { requests: { action: string }[] };
-        const actions = new Set(["power.restart", "power.stop", "backups.create", "backups.download", "schedules.delete", "schedules.pause", "schedules.resume"]);
+        const actions = new Set(["power.restart", "power.stop", "backups.create", "backups.download", ...scheduleActions]);
         return Response.json(preview.requests.map(({ action }) => ({ status: actions.has(action) ? "permitted" : "denied" })));
       }
       const response = await fetchFromNetwork(request);
       if (!response.ok || request.method !== "GET") return response;
       if (path === "/servers/mc-survival/access") {
         const access = await response.json() as object;
-        return Response.json({ ...access, availableActions: ["events.view", "power.restart", "power.stop", "console.send", "logs.live", "files.list", "content.view", "players.count", "backups.view", "schedules.view", "schedules.pause", "schedules.resume"], fullSettings: true });
+        return Response.json({ ...access, availableActions: ["events.view", "power.restart", "power.stop", "console.send", "logs.live", "files.list", "content.view", "players.count", "backups.view", ...scheduleActions], fullSettings: true });
       }
       if (path === "/schedules" && suspended) {
         const schedules = await response.json() as { items: { metadata: { uid?: string }; spec: object; status?: object }[] };

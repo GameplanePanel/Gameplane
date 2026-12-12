@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,14 +9,28 @@ import { SecuritySettingsPanel } from "./SecuritySettingsPanel";
 
 const SWITCH_NAME = "Allow root overrides";
 const MISSING_TITLE = "Security settings missing";
+const eastManager = () => makeUser({
+  permissions: {},
+  permissionsByCluster: { east: { "*": [
+    "security:rootOverrides:read", "security:rootOverrides:enable", "security:rootOverrides:disable",
+  ] } },
+});
+const eastPolicy = { cluster: "east", present: true, canEnable: true, canDisable: true };
 
 describe("SecuritySettingsPanel", () => {
+  beforeEach(() => {
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(eastManager())),
+      http.get("/security-settings", () => HttpResponse.json({ ...eastPolicy, allowRootOverrides: false })),
+    );
+  });
+
   it("shows a loading state while the current user is pending", async () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     server.use(http.get("/users/me", async () => {
       await pending;
-      return HttpResponse.json(makeUser());
+      return HttpResponse.json(eastManager());
     }));
     renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
     expect(await screen.findByText("Loading permissions…")).toBeInTheDocument();
@@ -76,7 +90,7 @@ describe("SecuritySettingsPanel", () => {
     const reads: string[] = [];
     server.use(http.get("/security-settings", ({ request }) => {
       reads.push(request.url);
-      return HttpResponse.json({ cluster: "east", allowRootOverrides: true, present: true });
+      return HttpResponse.json({ ...eastPolicy, allowRootOverrides: true });
     }));
     renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
     const toggle = await screen.findByRole("switch", { name: SWITCH_NAME });
@@ -89,10 +103,13 @@ describe("SecuritySettingsPanel", () => {
 
   it("PUTs the toggled value for the cluster and shows the saved state", async () => {
     const puts: { url: string; body: unknown }[] = [];
-    server.use(http.put("/security-settings", async ({ request }) => {
-      puts.push({ url: request.url, body: await request.json() });
-      return HttpResponse.json({ cluster: "east", allowRootOverrides: true, present: true });
-    }));
+    server.use(
+      http.get("/security-settings", () => HttpResponse.json({ ...eastPolicy, allowRootOverrides: puts.length > 0 })),
+      http.put("/security-settings", async ({ request }) => {
+        puts.push({ url: request.url, body: await request.json() });
+        return HttpResponse.json({ ...eastPolicy, allowRootOverrides: true });
+      }),
+    );
     renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
     const toggle = await screen.findByRole("switch", { name: SWITCH_NAME });
     expect(toggle).not.toBeChecked();
@@ -105,7 +122,6 @@ describe("SecuritySettingsPanel", () => {
 
   it("shows the missing-settings alert when the save returns 409 security_settings_missing", async () => {
     server.use(
-      http.get("/security-settings", () => HttpResponse.json({ cluster: "east", allowRootOverrides: false, present: true })),
       http.put("/security-settings", () => HttpResponse.text("security settings missing", { status: 409 })),
     );
     renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
@@ -117,7 +133,6 @@ describe("SecuritySettingsPanel", () => {
 
   it("shows other save failures in an error banner and keeps the switch usable", async () => {
     server.use(
-      http.get("/security-settings", () => HttpResponse.json({ cluster: "east", allowRootOverrides: false, present: true })),
       http.put("/security-settings", () => HttpResponse.text("Cannot save root setting", { status: 500 })),
     );
     renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
@@ -127,10 +142,23 @@ describe("SecuritySettingsPanel", () => {
     expect(screen.getByRole("switch", { name: SWITCH_NAME })).toBeEnabled();
   });
 
-  it("disables the switch without config:manage", async () => {
+  it("disables the local switch without config:manage", async () => {
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({ permissions: { "*": ["config:read"] } }))),
-      http.get("/security-settings", () => HttpResponse.json({ cluster: "east", allowRootOverrides: true, present: true })),
+      http.get("/security-settings", () => HttpResponse.json({ cluster: "local", allowRootOverrides: true, present: true })),
+    );
+    renderWithQuery(<SecuritySettingsPanel clusterId="local" />);
+    const toggle = await screen.findByRole("switch", { name: SWITCH_NAME });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+  });
+
+  it("requires a matching disable permission on the remote cluster", async () => {
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        permissions: {}, permissionsByCluster: { east: { "*": ["security:rootOverrides:read"] } },
+      }))),
+      http.get("/security-settings", () => HttpResponse.json({ ...eastPolicy, allowRootOverrides: true })),
     );
     renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
     const toggle = await screen.findByRole("switch", { name: SWITCH_NAME });

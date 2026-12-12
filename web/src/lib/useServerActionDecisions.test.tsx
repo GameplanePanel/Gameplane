@@ -74,8 +74,9 @@ it("keeps the same decision through one transient refresh and clears it on denia
   await waitFor(() => expect(calls).toHaveBeenCalledTimes(2));
   expect(history).toBeEnabled();
   await act(async () => { await refresh; });
+  expect(calls).toHaveBeenCalledTimes(3);
   expect(history).toBeEnabled();
   await act(async () => { await client.invalidateQueries({queryKey: ["resource"]}); });
-  expect(history).toBeDisabled();
+  await waitFor(() => expect(history).toBeDisabled());
   expect(calls).toHaveBeenCalledTimes(4);
 });
