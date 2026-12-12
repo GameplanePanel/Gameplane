@@ -15,6 +15,14 @@ const local: ClusterRegistry = { name: "local", displayName: "Local", phase: "He
 function ClusterPage() { return <ClusterConfiguration cluster={local} />; }
 afterEach(() => { vi.restoreAllMocks(); navigate.mockReset(); setCurrentCluster("local"); });
 describe("ClusterConfiguration", () => {
+  it("shows only the selected cluster root policy to its scoped reader",async()=>{
+    server.use(http.get("/users/me",()=>HttpResponse.json(makeUser({role:"policy-reader",permissionsByCluster:{local:{"*":["security:rootOverrides:read"]}}}))),
+      http.get("/security-settings",()=>HttpResponse.json({allowRootOverrides:false,canEnable:false,canDisable:false})));
+    renderWithQuery(<ClusterConfiguration cluster={{...local,canViewInventory:false}}/>);
+    expect(await screen.findByRole("region",{name:"Security"})).toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:/download kubeconfig/i})).toBeNull();
+    expect(screen.queryByText(/backup destinations/i)).toBeNull();
+  });
   it.each([false, true, undefined])("honors clusterOps=%s while retaining compatibility with an unavailable info endpoint", async (clusterOps) => {
     server.use(http.get("/cluster/info", () => clusterOps === undefined ? HttpResponse.error() : HttpResponse.json({ clusterOps })));
     const { client } = renderWithQuery(<ClusterPage />);

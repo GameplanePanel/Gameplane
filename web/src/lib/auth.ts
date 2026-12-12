@@ -1,15 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
-import type { User } from "@/types";
+import type { User, Role } from "@/types";
+
+// Older API responses omit the server's selector-aware ceiling. Only offer ordinary
+// unqualified roles in that case; the write endpoint rechecks every selection.
+export function canTransferPanelRole(me: User | undefined, role: Role) {
+  if (!me) return false;
+  if (role.transferable !== undefined) return role.transferable;
+  if (can(me, "*")) return true;
+  const protectedKeys = ["*", "users:manage", "roles:manage", "config:manage", "cluster:manage"];
+  return role.permissions?.every(key => !protectedKeys.includes(key) && can(me,key) &&
+    !role.selections?.[key]?.length && key !== "servers:security");
+}
 
 // Total attempts for /users/me before the route guards give up and show a
 // retry card. Three covers a rolling API restart without stalling the UI.
 const ME_ATTEMPTS = 3;
 
-export function useMe() {
+export function useMe(refetchInterval?: number) {
   return useQuery({
     queryKey: ["me"],
     queryFn: () => api<User>("/users/me"),
+    refetchInterval,
     // A 401 is a definitive answer: retrying only delays the /login redirect.
     // Anything else (API rollout, proxy hiccup, a stalled DB connection) is
     // transient, and must not be mistaken for "you are not allowed here".
@@ -65,14 +77,10 @@ export function can(
   // backend's namespaced flag); control-plane checks pass neither.
   const namespaced = ns !== undefined || cluster !== undefined;
   if (!namespaced) {
-    // Control-plane perm (no namespace): any cluster's cluster-wide binding
-    // grants it.
-    for (const ck of Object.keys(perms)) {
-      if (cwHolds(ck)) {
-        return true;
-      }
-    }
-    return false;
+    // Installation-wide decisions use the current primary assignment. Only
+    // the primary administrator receives the virtual all-cluster wildcard.
+    return !!perms["*"]?.["*"]?.includes("*") ||
+      (perm !== "*" && !!perms.local?.["*"]?.includes(perm));
   }
 
   // Namespaced perm: gated by target cluster (or "*" wildcard cluster).
@@ -91,4 +99,15 @@ export function can(
     }
   }
   return false;
+}
+
+/** Older registries omit accessScopes. Use the caller's declared scopes in
+ * that case, including grants attached to the wildcard cluster. */
+export function readableAccessScopes(me: User | undefined, cluster: string, registryScopes?: string[]) {
+  const candidates = registryScopes ?? [...new Set(["*",
+    ...Object.keys(me?.permissionsByCluster?.[cluster] ?? {}),
+    ...Object.keys(me?.permissionsByCluster?.["*"] ?? {}),
+    ...Object.keys(me?.permissionsByCluster ? {} : me?.permissions ?? {}),
+  ])];
+  return candidates.filter(ns => can(me, "scopeRoles:read", ns, cluster) || can(me, "bindings:read", ns, cluster));
 }

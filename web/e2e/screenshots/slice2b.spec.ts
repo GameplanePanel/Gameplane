@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 //   Backups tab       -> pssCT  (Screen/Server Detail — Backups)
 //   Settings/General       -> uCA23  (Settings · General)
 //   Settings/Version       -> VctzT  (Settings · Version)
-//   Settings/Resources     -> VfB0Y  (Settings · Resource Limits)
+//   Access/Membership preview -> VfB0Y
 //   Settings/Networking    -> J5pjJ3 (Settings · Networking)
 //   Settings/EnvVars       -> iLm38  (Settings · Environment)
 //   Settings/Lifecycle     -> i1bLR  (Settings · Restart policy — closest
@@ -66,6 +66,36 @@ async function clickTab(page: Page, name: string): Promise<void> {
   const tab = page.getByRole("tab", { name: new RegExp(`^${name}$`, "i") });
   await expect(tab).toBeVisible({ timeout: 10_000 });
   await tab.click();
+}
+
+async function useScheduleControls(page: Page, suspend: boolean): Promise<void> {
+  await page.addInitScript((suspended) => {
+    document.cookie = "e2e_server_schedule_actions=1; path=/";
+    const scheduleActions = ["schedules.view", "schedules.edit", "schedules.delete", "schedules.pause", "schedules.resume"];
+    const fetchFromNetwork = window.fetch.bind(window);
+    window.fetch = async (resource, options) => {
+      const request = new Request(resource, options);
+      const path = new URL(request.url).pathname;
+      if (path === "/servers/mc-survival/access/preview" && request.method === "POST") {
+        const preview = await request.json() as { requests: { action: string }[] };
+        const actions = new Set(["power.restart", "power.stop", "backups.create", "backups.download", ...scheduleActions]);
+        return Response.json(preview.requests.map(({ action }) => ({ status: actions.has(action) ? "permitted" : "denied" })));
+      }
+      const response = await fetchFromNetwork(request);
+      if (!response.ok || request.method !== "GET") return response;
+      if (path === "/servers/mc-survival/access") {
+        const access = await response.json() as object;
+        return Response.json({ ...access, availableActions: ["events.view", "power.restart", "power.stop", "console.send", "logs.live", "files.list", "content.view", "players.count", "backups.view", ...scheduleActions], fullSettings: true });
+      }
+      if (path === "/schedules" && suspended) {
+        const schedules = await response.json() as { items: { metadata: { uid?: string }; spec: object; status?: object }[] };
+        return Response.json({ items: schedules.items.map((schedule) => schedule.metadata.uid === "daily-schedule"
+          ? { ...schedule, spec: { ...schedule.spec, suspend: true }, status: { ...schedule.status, nextScheduleTime: undefined } }
+          : schedule) });
+      }
+      return response;
+    };
+  }, suspend);
 }
 
 test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900) @screenshots", () => {
@@ -115,12 +145,13 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
   });
 
   test("pssCT: Server Detail — Backups", async ({ page }) => {
-    await page.addInitScript(() => { document.cookie = "e2e_server_schedule_actions=1; path=/"; });
+    await useScheduleControls(page, false);
     await page.goto("/servers/mc-survival");
     await clickTab(page, "Backups");
     await expect(page.getByRole("rowheader", { name: "mc-survival-nightly-0713" })).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await expect(page.getByText("14 KB added", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Pause schedule" })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
     const settings = page.getByRole("button", { name: "Managed by server settings" });
@@ -128,6 +159,15 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
     await capture(page, "pssCT");
     await settings.click();
     await expect(page.getByRole("tab", { name: "Scheduled backups" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("877666738-1009: Server Detail — Backups (paused schedule)", async ({ page }) => {
+    await useScheduleControls(page, true);
+    await page.goto("/servers/mc-survival");
+    await clickTab(page, "Backups");
+    await expect(page.getByRole("button", { name: "Resume schedule" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Pause schedule" })).toHaveCount(0);
+    await capture(page, "877666738-1009");
   });
 
   test("zhLZN: Backup detail drawer (open)", async ({ page }) => {
@@ -145,12 +185,21 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
     });
   });
 
-  test("VfB0Y: Server Detail — Settings · Resources", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await clickTab(page, "Settings");
-    await clickTab(page, "Resources");
-    await expect(page.getByText("Memory", { exact: true }).first()).toBeVisible({ timeout: 10_000 });
-    await page.waitForTimeout(200);
+  test("VfB0Y: Server Detail — Membership preview", async ({ page }) => {
+    await page.goto("/servers/mc-survival?access=members");
+    await page.getByRole("listitem", {name:"Alex"}).getByRole("button", {name:"Edit"}).click();
+    const oldRole = page.getByRole("checkbox", {name:"Power User"});
+    const newRole = page.getByRole("checkbox", {name:"Shift lead"});
+    await expect(oldRole).toBeChecked();
+    await oldRole.press("Space");
+    await newRole.press("Space");
+    await expect(oldRole).not.toBeChecked();
+    await expect(newRole).toBeChecked();
+    await page.getByRole("button", {name:"Preview impact"}).click();
+    const review = page.getByRole("region", {name:"Preview impact"});
+    await expect(review.getByText("Newly allowed (1)")).toBeVisible();
+    await expect(review.getByText("No longer allowed (1)")).toBeVisible();
+    await expect(review.getByText("Permissions with unchanged status (4)")).toBeVisible();
     await capture(page, "VfB0Y");
   });
 
@@ -260,11 +309,9 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
     await capture(page, "iLm38");
   });
 
-  test("QpEvu: Server Detail — Settings · RBAC & access", async ({ page }) => {
-    await page.goto("/servers/mc-survival");
-    await clickTab(page, "Settings");
-    await clickTab(page, "RBAC & access");
-    await expect(page.getByText(/^owner$/i)).toBeVisible({ timeout: 10_000 });
+  test("QpEvu: Server Detail — Access and members", async ({ page }) => {
+    await page.goto("/servers/mc-survival?access=members");
+    await expect(page.getByRole("heading",{name:/direct memberships/i})).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "QpEvu");
   });

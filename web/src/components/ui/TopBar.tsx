@@ -16,6 +16,7 @@ import { Auth } from "@/lib/endpoints";
 import type { User } from "@/types";
 import type { JSX } from "react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { panelRoleLabel } from "@/lib/panelRole";
 import { appURL } from "@/lib/appURL";
 
 export interface TopBarProps {
@@ -114,7 +115,7 @@ export function TopBar({
               <UserCircle className="h-4 w-4 text-muted" />
               <div className="flex flex-col">
                 <span className="font-semibold text-foreground">{name}</span>
-                <span className="text-xs text-muted">{user?.role ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</span>
+                <span className="text-xs text-muted">{user?.role ? panelRoleLabel(intl, user.role) : intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</span>
               </div>
             </div>
             <DropdownMenu className="w-48">

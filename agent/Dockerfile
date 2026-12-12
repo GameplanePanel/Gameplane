@@ -6,6 +6,9 @@ WORKDIR /src
 # and the build resolve them.
 COPY netguard/ ./netguard/
 COPY gameaction/ ./gameaction/
+COPY gp-module/ ./gp-module/
+COPY i18n/ ./i18n/
+COPY themepkg/ ./themepkg/
 COPY agent/go.mod agent/go.sum* ./agent/
 WORKDIR /src/agent
 RUN go mod download

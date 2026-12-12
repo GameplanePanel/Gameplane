@@ -22,6 +22,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // SFTPClusterMount wires the per-cluster SFTP endpoint routes (spec 040, US4). A nil Sessions skips them.
@@ -189,13 +190,26 @@ func LocalSFTPEndpointSource(m SFTPClusterMount, defaultCluster string) SFTPEndp
 	}
 }
 
-// sftpClusterView is the drawer payload: the endpoint and the active service tokens of one cluster.
+type sftpClusterCapabilities struct {
+	ViewEndpoint bool `json:"viewEndpoint"`
+	EditEndpoint bool `json:"editEndpoint"`
+	ViewTokens   bool `json:"viewTokens"`
+	IssueToken   bool `json:"issueToken"`
+	RevokeToken  bool `json:"revokeToken"`
+}
+
+type sftpRegistrationView struct {
+	Cluster      string                  `json:"cluster"`
+	Local        bool                    `json:"local"`
+	Tokens       []auth.SFTPServiceToken `json:"tokens,omitzero"`
+	Capabilities sftpClusterCapabilities `json:"capabilities"`
+}
+
+// sftpClusterView includes the nullable endpoint fields for endpoint readers.
 type sftpClusterView struct {
-	Cluster            string                  `json:"cluster"`
-	Local              bool                    `json:"local"`
-	Address            *string                 `json:"address"`
-	HostKeyFingerprint *string                 `json:"hostKeyFingerprint"`
-	Tokens             []auth.SFTPServiceToken `json:"tokens"`
+	sftpRegistrationView
+	Address            *string `json:"address"`
+	HostKeyFingerprint *string `json:"hostKeyFingerprint"`
 }
 
 // sftpTokenCreated is a new service token. Token is the only time the secret is returned.
@@ -224,7 +238,7 @@ func mountSFTPClusterRoutes(r chi.Router, d sftpClusterDeps) {
 }
 
 // cluster refuses token callers, checks the caller and the cluster name, and writes the error itself.
-func (h *sftpClusterHandler) cluster(w http.ResponseWriter, req *http.Request) (string, bool) {
+func (h *sftpClusterHandler) cluster(w http.ResponseWriter, req *http.Request, duties ...string) (string, bool) {
 	if refuseTokenCaller(w, req) {
 		return "", false
 	}
@@ -232,6 +246,14 @@ func (h *sftpClusterHandler) cluster(w http.ResponseWriter, req *http.Request) (
 		return "", false
 	}
 	name := chi.URLParam(req, "name")
+	for _, key := range duties {
+		if !rbac.SFTPRequestDuty(req.Context(), name, key) {
+			return "", accountDenied(w, req)
+		}
+	}
+	if len(duties) == 0 && !rbac.SFTPRequestDuty(req.Context(), name, "sftp:endpoint:read") && !rbac.SFTPRequestDuty(req.Context(), name, "sftp:tokens:read") {
+		return "", accountDenied(w, req)
+	}
 	known, err := h.d.exists(req.Context(), name)
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -268,34 +290,49 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ctx := req.Context()
-	address, fp, err := h.endpoint(ctx, name)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	tokens, err := h.d.sessions.ListSFTPServiceTokens(ctx, name)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	view := sftpClusterView{Cluster: name, Local: name == h.d.defaultCluster, Tokens: []auth.SFTPServiceToken{}}
-	if address != "" {
-		view.Address = &address
-	}
-	if fp != "" {
-		view.HostKeyFingerprint = &fp
-	}
-	for _, t := range tokens {
-		if t.RevokedAt == nil {
-			view.Tokens = append(view.Tokens, t)
+	view := sftpClusterView{sftpRegistrationView: sftpRegistrationView{Cluster: name, Local: name == h.d.defaultCluster}}
+	rights := &view.Capabilities
+	rights.ViewEndpoint = rbac.SFTPRequestDuty(ctx, name, "sftp:endpoint:read")
+	rights.ViewTokens = rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:read")
+	rights.EditEndpoint = rights.ViewEndpoint && !view.Local && rbac.SFTPRequestDuty(ctx, name, "sftp:endpoint:edit")
+	rights.IssueToken = rights.ViewTokens && rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:issue")
+	rights.RevokeToken = rights.ViewTokens && rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:revoke")
+	if rights.ViewEndpoint {
+		address, fp, err := h.endpoint(ctx, name)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
 		}
+		if address != "" {
+			view.Address = &address
+		}
+		if fp != "" {
+			view.HostKeyFingerprint = &fp
+		}
+	}
+	if rights.ViewTokens {
+		view.Tokens = []auth.SFTPServiceToken{}
+		tokens, err := h.d.sessions.ListSFTPServiceTokens(ctx, name)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		for _, t := range tokens {
+			if t.RevokedAt == nil {
+				view.Tokens = append(view.Tokens, t)
+			}
+		}
+	}
+	if !rights.ViewEndpoint {
+		writeJSON(w, view.sftpRegistrationView)
+		return
 	}
 	writeJSON(w, view)
 }
 
 // putEndpoint stores the address and host key fingerprint of a remote cluster's SFTP endpoint.
 func (h *sftpClusterHandler) putEndpoint(w http.ResponseWriter, req *http.Request) {
-	name, ok := h.cluster(w, req)
+	name, ok := h.cluster(w, req, "sftp:endpoint:read", "sftp:endpoint:edit")
 	if !ok {
 		return
 	}
@@ -331,7 +368,7 @@ func (h *sftpClusterHandler) putEndpoint(w http.ResponseWriter, req *http.Reques
 // createToken mints a service token for a cluster. The token is returned once. Two active tokens per cluster
 // at most, so rotation is create, roll the endpoint, then revoke the old one.
 func (h *sftpClusterHandler) createToken(w http.ResponseWriter, req *http.Request) {
-	name, ok := h.cluster(w, req)
+	name, ok := h.cluster(w, req, "sftp:tokens:read", "sftp:tokens:issue")
 	if !ok {
 		return
 	}
@@ -349,7 +386,7 @@ func (h *sftpClusterHandler) createToken(w http.ResponseWriter, req *http.Reques
 
 // revokeToken revokes one active service token of a cluster. Tokens of other clusters are not found.
 func (h *sftpClusterHandler) revokeToken(w http.ResponseWriter, req *http.Request) {
-	name, ok := h.cluster(w, req)
+	name, ok := h.cluster(w, req, "sftp:tokens:read", "sftp:tokens:revoke")
 	if !ok {
 		return
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 )
 
@@ -71,7 +72,7 @@ func telemetryReader() *auth.User {
 		ID:       200,
 		Username: "telemetry-reader",
 		Perms: map[string]map[string]map[string]struct{}{
-			"*": {"*": {"config:read": {}}},
+			scope.DefaultCluster: {"*": {"config:read": {}}},
 		},
 	}
 }

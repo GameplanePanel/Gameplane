@@ -1,5 +1,6 @@
 import { useResourceClient, useResourceTarget, type ResourceTarget, serverLink, resourceKey } from "@/lib/resourceTarget";
 import { useState } from "react";
+import { suggestedCloneName, useClonePreview } from "@/lib/useClonePreview";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -67,11 +68,13 @@ export function CloneServerDialog({
   });
   if (open !== resetFor.open || sourceName !== resetFor.sourceName) {
     setResetFor({ open, sourceName });
-    if (open) setNewName(`${sourceName.slice(0, 52)}-copy`);
+    if (open) setNewName(suggestedCloneName(sourceName));
   }
 
+  const preview = useClonePreview(resourceTarget, newName, open);
+  const permitted = !resourceTarget.uid || (!preview.isError && preview.data?.permitted === true);
   const clone = useMutation({
-    mutationFn: () => Servers.clone(sourceName, newName, ns),
+    mutationFn: () => Servers.clone(sourceName, newName, ns, preview.data?.sourceGeneration),
     onSuccess: async (created) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
       await qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "servers") });
@@ -127,7 +130,7 @@ export function CloneServerDialog({
               <Button
                 size="sm"
                 variant="primary"
-                isDisabled={!valid || clone.isPending}
+                isDisabled={!valid || !permitted || clone.isPending}
                 onPress={() => clone.mutate()}
               >
                 {clone.isPending ? intl.formatMessage({ id: "web.components.server.clone_server_dialog.cloning", defaultMessage: "Cloning…", description: "Clone server dialog: submit button label while the clone is created" }) : intl.formatMessage({ id: "web.components.server.clone_server_dialog.clone_server", defaultMessage: "Clone server", description: "Clone server dialog: heading and submit button label" })}

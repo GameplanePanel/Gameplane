@@ -7,6 +7,7 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // errPathOutOfRoot is the only "bad path" error safe to echo back to the
@@ -90,8 +92,13 @@ func (h *handler) readComponents(rel string) ([]string, error) {
 }
 
 type handler struct {
-	archiveLock sync.Mutex
-	root        string
+	policy          *sa.FilePolicy
+	shared          *handler
+	operation       string
+	ctx             context.Context
+	reviewRemaining *int // optional bound for a read-only directory inspection
+	archiveLock     sync.Mutex
+	root            string
 
 	// beforeOpen is a test seam. When non-nil it is called synchronously
 	// immediately before a path component is opened ("open"), before the
@@ -137,6 +144,7 @@ func Mount(r chi.Router, root string, opts ...Option) {
 	for _, opt := range opts {
 		opt(h)
 	}
+	h.mountScoped(r)
 	r.Route("/files", func(r chi.Router) {
 		// Transfers can legitimately outlive the ordinary operation timeout.
 		r.Get("/download", h.download)
@@ -146,10 +154,10 @@ func Mount(r chi.Router, root string, opts ...Option) {
 		r.Put("/stream", h.stream)
 		r.Group(func(bounded chi.Router) {
 			bounded.Use(middleware.Timeout(30 * time.Second))
+			bounded.Post("/write", h.write)
 			bounded.Get("/list", h.list)
 			bounded.Get("/stat", h.stat)
 			bounded.Get("/read", h.read)
-			bounded.Post("/write", h.write)
 			bounded.Post("/create", h.create)
 			bounded.Post("/mkdir", h.mkdir)
 			bounded.Post("/rename", h.rename)
@@ -191,6 +199,15 @@ func (h *handler) resolve(rel string) (string, error) {
 // components validates rel and returns its path components below the root
 // (nil for the root itself).
 func (h *handler) components(rel string) ([]string, error) {
+	if h.policy != nil {
+		p, ok := sa.CanonicalFilePath(rel)
+		if !ok {
+			return nil, errBadPath
+		}
+		if p == "." {
+			return nil, nil
+		}
+	}
 	p, err := h.resolve(rel)
 	if err != nil {
 		return nil, err
@@ -233,6 +250,20 @@ func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		h.fail(w, err)
 		return
+	}
+	if h.policy != nil {
+		visible := out[:0]
+		for _, entry := range out {
+			p := strings.TrimPrefix(entry.Path, "/")
+			if h.allowed(p, "list") {
+				visible = append(visible, entry)
+				continue
+			}
+			if entry.Dir && h.policy.Reachable("files.list", p) {
+				visible = append(visible, Entry{Name: entry.Name, Path: entry.Path, Dir: true})
+			}
+		}
+		out = visible
 	}
 	httpjson.Write(w, http.StatusOK, out)
 }
@@ -329,6 +360,12 @@ func (h *handler) create(w http.ResponseWriter, req *http.Request) {
 // storeRequest shares the bounded, atomic write path for create and replace.
 // Copy failures leave the destination untouched; body-limit failures are 413.
 func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createOnly bool) {
+	if deadline, ok := req.Context().Deadline(); ok {
+		rc := http.NewResponseController(w)
+		if err := rc.SetReadDeadline(deadline); err == nil {
+			defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+		}
+	}
 	comps, err := h.components(req.URL.Query().Get("path"))
 	if err != nil {
 		h.fail(w, err)
@@ -346,9 +383,20 @@ func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createO
 	}
 	err = store(comps, func(dst io.Writer) error {
 		_, copyErr := io.Copy(dst, body)
-		return copyErr
+		if copyErr != nil {
+			return copyErr
+		}
+		return req.Context().Err()
 	})
 	if err != nil {
+		if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
+			// chi's timeout middleware writes the gateway timeout on return.
+			return
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			http.Error(w, "file write timed out", http.StatusGatewayTimeout)
+			return
+		}
 		h.fail(w, err)
 		return
 	}
@@ -369,6 +417,14 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 	comps, err := h.components(req.URL.Query().Get("path"))
 	if err != nil {
 		h.fail(w, err)
+		return
+	}
+	if h.policy != nil {
+		if err := h.scopedUpload(mr, comps); err != nil {
+			h.fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if err := h.makeDirs(comps); err != nil {

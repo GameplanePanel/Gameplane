@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -202,6 +203,16 @@ func (h *podsHandler) listServerPods(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	if b, scoped := access.ServerFrom(req.Context()); scoped {
+		pod, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
+		out := corev1.PodList{Items: []corev1.Pod{}}
+		if err == nil {
+			item := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: pod.Name, Namespace: ns, UID: pod.UID}, Status: corev1.PodStatus{Phase: pod.Status.Phase}}
+			out.Items = append(out.Items, item)
+		}
+		writeJSON(w, out)
+		return
+	}
 	list, err := k.Typed.CoreV1().Pods(ns).List(req.Context(), metav1.ListOptions{
 		LabelSelector: serverInstanceLabel + "=" + name,
 	})
@@ -253,18 +264,41 @@ func (h *podsHandler) tailServerPodLog(w http.ResponseWriter, req *http.Request)
 		httperr.Write(w, req, err)
 		return
 	}
+	b, bound := access.ServerFrom(req.Context())
+	if bound {
+		owned, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
+		if err != nil || owned.Name != pod || owned.UID != obj.UID {
+			httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
+			return
+		}
+	}
 	if obj.Labels[serverInstanceLabel] != name {
 		httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
 		return
 	}
+	container := strings.TrimSpace(q.Get("container"))
+	if bound && !b.Snapshot.FullBaselineRead() {
+		if container != "" && container != "game" {
+			http.Error(w, "container unavailable", http.StatusForbidden)
+			return
+		}
+		container = "game"
+	}
 	body, truncated, err := readLogTail(req.Context(), k, ns, pod, corev1.PodLogOptions{
-		Container: strings.TrimSpace(q.Get("container")),
+		Container: container,
 		TailLines: &tail,
 		Previous:  previous,
 	})
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
+	}
+	if bound {
+		owned, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
+		if err != nil || owned.UID != obj.UID {
+			httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

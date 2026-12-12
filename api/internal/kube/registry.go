@@ -262,7 +262,7 @@ func (r *Registry) IDs() []string {
 }
 
 // GetServer fetches a GameServer from the named cluster, so callers like the
-// rbac middleware's owner/collaborator fallback can target the right cluster.
+// RBAC middleware can resolve the owner in the selected cluster.
 // Returns an error if the cluster is not registered.
 func (r *Registry) GetServer(ctx context.Context, cluster, ns, name string) (*unstructured.Unstructured, error) {
 	c, ok := r.Get(cluster)

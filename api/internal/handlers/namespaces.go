@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -32,6 +34,23 @@ func MountNamespaces(r chi.Router, reg *kube.Registry) {
 	r.Get("/namespaces", listNamespacesHandler(reg))
 }
 
+func visibleServerNamespace(ctx context.Context, u *auth.User, cl, ns string) bool {
+	rt := access.RuntimeFrom(ctx)
+	return rt != nil && u != nil && rt.VisibleServerInNamespace(ctx, u.ID, cl, ns)
+}
+
+func visibleServerCluster(ctx context.Context, u *auth.User, cl string) bool {
+	if u.CanDiscoverCluster(cl) {
+		return true
+	}
+	for _, ns := range scope.AllowedNamespaces {
+		if visibleServerNamespace(ctx, u, cl, ns) {
+			return true
+		}
+	}
+	return false
+}
+
 func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		cl, err := scope.ResolveCluster(req, reg)
@@ -40,12 +59,6 @@ func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 			return
 		}
 		u := auth.UserFromContext(req.Context())
-		// FR-021 (spec 037): a token caller with no grant on the cluster gets
-		// the same answer as for an unknown cluster ID.
-		if _, isToken := auth.MCPTokenFromContext(req.Context()); isToken && !u.CanDiscoverCluster(cl) {
-			httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))
-			return
-		}
 		perm, ok := rbac.ReadPermission("servers")
 		if !ok {
 			// No rule covers GET /servers: nothing is readable anywhere.
@@ -54,9 +67,13 @@ func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 		}
 		allowed := make([]string, 0, len(scope.AllowedNamespaces))
 		for _, ns := range scope.AllowedNamespaces {
-			if u.Can(perm, rbac.Namespaced(perm), cl, ns) {
+			if u.Can(perm, rbac.Namespaced(perm), cl, ns) || visibleServerNamespace(req.Context(), u, cl, ns) {
 				allowed = append(allowed, ns)
 			}
+		}
+		if _, isToken := auth.MCPTokenFromContext(req.Context()); isToken && len(allowed) == 0 && !u.CanDiscoverCluster(cl) {
+			httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))
+			return
 		}
 		writeJSON(w, namespacesResponse{Namespaces: allowed})
 	}

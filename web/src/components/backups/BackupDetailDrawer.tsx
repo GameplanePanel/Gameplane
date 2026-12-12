@@ -1,4 +1,5 @@
-import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
+import {httpAction, useServerActionDecisions} from "@/lib/useServerActionDecisions";
+import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, useResourceAccess, hasServerAction, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Drawer, Button } from "@heroui/react";
@@ -33,13 +34,20 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, t
   const permissions = useResourcePermissions(explicitPermissions);
   const qc = useQueryClient();
   const accessKey = useBackupAccessKey(resourceTarget, permissions, "backup");
-  const open = name !== null && resourceCan(permissions, "backups:read");
+  const access = useResourceAccess();
+  const open = name !== null && hasServerAction(access, "backups.view", resourceCan(permissions, "backups:read"));
   const { data: backupData, error } = useQuery({
     queryKey: [...resourceKey(resourceTarget, "backup", name, ns), "access", accessKey],
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Backups.get(name!, ns),
-    ...backupReadOptions(open && resourceCan(permissions, "backups:read"), 5000),
+    ...backupReadOptions(open, 5000),
   });
   const backup = open && !isAuthorizationError(error) ? backupData : undefined;
+  const resource = backup?.metadata.uid ? { name: backup.metadata.name, uid: backup.metadata.uid, generation: backup.metadata.generation } : undefined;
+  const allowed = useServerActionDecisions(resourceTarget, resource ? {
+    remove: { ...httpAction("backups.delete", "DELETE /backups/{name}"), resource },
+    download: { ...httpAction("backups.download", "GET /backups/{name}:download"), resource },
+  } : {});
+  const canRestore = hasServerAction(access, backup?.spec.strategy === "volume-snapshot" ? "restores.createNew" : "restores.applyExisting", resourceCan(permissions, "backups:restore"));
   const remove = useMutation({
     mutationFn: () => Backups.remove(name!, ns),
     onSuccess: () => {
@@ -50,10 +58,10 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, t
   });
 
   const restorable =
-    backup?.status?.phase === "Succeeded" && Boolean(backup.status.snapshotID);
+    backup?.status?.phase === "Succeeded" && !backupAwaitingSnapshot(backup.status);
   const consistency = useConditionMessage(backup?.status?.conditions?.find((c) => c.type === "Consistency"));
   const manifest = backup?.status?.captureManifest;
-  const offersDownload = Boolean(backup && onDownload && canDownloadBackups(permissions));
+  const offersDownload = Boolean(backup && onDownload && allowed("download", canDownloadBackups(permissions)));
   const snapshotBackup = offersDownload && backup !== undefined && isSnapshotBackup(backup);
   const downloadable = offersDownload && backup !== undefined && isDownloadableBackup(backup);
 
@@ -75,7 +83,7 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, t
               <Button
                 variant="ghost"
                 size="sm"
-                isDisabled={!restorable || !resourceCan(permissions, "backups:restore")}
+                isDisabled={!restorable || !canRestore}
                 onPress={() => backup && onRestore(backup)}
                 className="gap-1.5 shrink-0"
                 aria-label={intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.restore_backup", defaultMessage: "Restore backup", description: "Backup details drawer: screen-reader name of the restore button in the drawer header, read instead of its visible word Restore; not visible on screen" })}
@@ -148,7 +156,7 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, t
               <Button
                 variant="danger"
                 size="sm"
-                isDisabled={!backup || remove.isPending || !resourceCan(permissions, "backups:write")}
+                isDisabled={!backup || remove.isPending || !allowed("remove", resourceCan(permissions, "backups:write"))}
                 onPress={() => remove.mutate()}
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -163,7 +171,7 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, t
               <Button
                 variant="primary"
                 size="sm"
-                isDisabled={!restorable || !resourceCan(permissions, "backups:restore")}
+                isDisabled={!restorable || !canRestore}
                 onPress={() => backup && onRestore(backup)}
               >{intl.formatMessage({ id: "web.components.backups.backup_detail_drawer.restore", defaultMessage: "Restore", description: "Backup details drawer: visible text of the restore button in the drawer header and of the primary restore button in the footer; keep it short" })}</Button>
             </Drawer.Footer>

@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -9,7 +11,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // privilegedPermissions lead to full administrator access: managing users,
@@ -32,7 +33,7 @@ func isPrivilegedPermission(perm string) bool {
 
 // isFullAdmin reports whether u holds the "*" wildcard (the built-in admin role).
 func isFullAdmin(u *auth.User) bool {
-	return u != nil && (u.Role == rbac.RoleAdmin || u.Can("*", false, "", ""))
+	return u.IsPrimaryAdmin()
 }
 
 // roleIsPrivileged reports whether role grants a privileged permission.
@@ -47,38 +48,22 @@ func roleIsPrivileged(ctx context.Context, q db.Reader, role string) (bool, erro
 	return n > 0, nil
 }
 
-// userIsPrivileged reports whether any role binding of the user grants a
-// privileged permission.
+// SELECTs using this predicate alias the target users row as u.
+const privilegedPrimaryRole = `EXISTS (
+	SELECT 1 FROM user_role_bindings b JOIN role_permissions rp ON rp.role_name = b.role_name
+	WHERE b.user_id = u.id AND b.role_name = u.role AND b.binding_kind='primary'
+	  AND b.cluster='local' AND b.namespace='*'
+	  AND rp.permission IN ('*', 'users:manage', 'roles:manage', 'config:manage', 'cluster:manage')
+)`
+
 func userIsPrivileged(ctx context.Context, q db.Reader, userID int64) (bool, error) {
 	var n int
 	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM user_role_bindings b
-		 JOIN role_permissions rp ON rp.role_name = b.role_name
-		 WHERE b.user_id = ? AND rp.permission IN ('*', 'users:manage', 'roles:manage', 'config:manage', 'cluster:manage')`,
+		`SELECT COUNT(*) FROM users u WHERE u.id=? AND `+privilegedPrimaryRole,
 		userID).Scan(&n); err != nil {
 		return false, fmt.Errorf("check privileged user %d: %w", userID, err)
 	}
 	return n > 0, nil
-}
-
-// addsPrivileged reports whether perms contains a privileged permission that
-// role does not grant yet.
-func addsPrivileged(ctx context.Context, q db.Reader, role string, perms []string) (bool, error) {
-	for _, p := range perms {
-		if !isPrivilegedPermission(p) {
-			continue
-		}
-		var n int
-		if err := q.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM role_permissions WHERE role_name = ? AND permission = ?`,
-			role, p).Scan(&n); err != nil {
-			return false, fmt.Errorf("check permission %q on role %q: %w", p, role, err)
-		}
-		if n == 0 {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // allowRoleGrant answers 403 and returns false when a caller who is not a
@@ -99,23 +84,38 @@ func allowRoleGrant(w http.ResponseWriter, req *http.Request, q db.Reader, role 
 	return true
 }
 
-// allowTargetChange answers 403 and returns false when a caller who is not a
-// full administrator tries to change another account that holds a privileged
-// permission. Callers may still change their own account; the self-demotion
-// guards apply there.
+// allowTargetChange applies the primary-role ceiling to account mutations.
 func allowTargetChange(w http.ResponseWriter, req *http.Request, q db.Reader, targetID int64) bool {
-	u := auth.UserFromContext(req.Context())
-	if isFullAdmin(u) || (u != nil && u.ID == targetID) {
-		return true
-	}
-	privileged, err := userIsPrivileged(req.Context(), q, targetID)
+	return allowTargetChangeAs(w, req, q, targetID, auth.UserFromContext(req.Context()))
+}
+
+func allowTargetChangeAs(w http.ResponseWriter, req *http.Request, q db.Reader, targetID int64, u *auth.User) bool {
+	allowed, err := accountTargetEditable(req.Context(), q, targetID, u)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return false
 	}
-	if privileged {
-		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-		return false
+	if !allowed {
+		return accountDenied(w, req)
 	}
 	return true
+}
+
+func accountTargetEditable(ctx context.Context, q db.Reader, targetID int64, actor *auth.User) (bool, error) {
+	if actor == nil {
+		return false, nil
+	}
+	if actor.ID == targetID || actor.IsPrimaryAdmin() {
+		return true, nil
+	}
+	var role string
+	err := q.QueryRowContext(ctx, "SELECT role FROM users WHERE id=?", targetID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Leave missing-account handling to the caller's own lookup.
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read target account role: %w", err)
+	}
+	return panelRoleConveyable(ctx, q, role, actor)
 }

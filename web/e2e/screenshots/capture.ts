@@ -166,9 +166,9 @@ export async function captureLocator(page: Page, id: string, locator: Locator): 
   const handle = PSEUDO ? await locator.elementHandle() : null;
   if (PSEUDO && !handle) throw new Error(`${id}: element not found`);
   if (handle) await switchLanguage(page, "en-XA");
-  const buf = handle
-    ? await handle.screenshot({ animations: "disabled", caret: "hide" })
-    : await locator.screenshot({ animations: "disabled", caret: "hide" });
+  const element = handle ?? await locator.elementHandle();
+  if (!element) throw new Error(`${id}: element not found`);
+  const buf = await element.screenshot({animations:"disabled",caret:"hide"});
   const before = await sharp(buf).metadata();
   const trimmed = await sharp(buf).trim({ threshold: 0 }).toBuffer({ resolveWithObject: true });
   const overTrimmed =
@@ -232,6 +232,36 @@ export async function captureLocator(page: Page, id: string, locator: Locator): 
   }
 
   await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
+  // A centered dialog can sit between CSS pixels. If the ordinary backdrop
+  // strip still leaves a taller image than the measured element, repeat the
+  // crop at an integral origin. Keep it only when its size matches the DOM.
+  if (isDialogCapture) {
+    const painted = await element.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return {width:Math.round(box.width*devicePixelRatio),height:Math.round(box.height*devicePixelRatio)};
+    });
+    const size = await sharp(out).metadata();
+    const extra = (size.height ?? 0) - painted.height;
+    if (size.width===painted.width && extra>0 && extra<=2) {
+      const prior = await element.evaluate(el => {
+        const e=el as HTMLElement;
+        const box=e.getBoundingClientRect();
+        const transform=getComputedStyle(e).transform;
+        const matrix=new DOMMatrix(transform === "none" ? undefined : transform);
+        const original=e.style.transform;
+        matrix.e+=Math.round(box.x)-box.x;
+        matrix.f+=Math.round(box.y)-box.y;
+        e.style.transform=matrix.toString();
+        return original;
+      });
+      const aligned=await element.screenshot({animations:"disabled",caret:"hide"}).finally(
+        () => element.evaluate((el, transform) => {(el as HTMLElement).style.transform=transform;},prior),
+      );
+      const bounds=await sharp(aligned).metadata();
+      if (bounds.width===painted.width && bounds.height===painted.height) out=aligned;
+    }
+  }
+  if (!handle) await element.dispose();
   await fs.promises.writeFile(screenshotPath, out);
   if (handle) {
     await auditClipping(page, id, handle);

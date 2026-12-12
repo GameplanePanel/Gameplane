@@ -395,7 +395,7 @@ func TestSFTPSessions_PasswordSessionsSurviveKeyDelete(t *testing.T) {
 		t.Fatalf("password session revoked by key delete: %v", err)
 	}
 
-	// DeleteForUser (privilege change, user delete path) revokes every SFTP session.
+	// DeleteForUser revokes SFTP sessions alongside browser sessions.
 	if err := s.DeleteForUser(ctx, alice); err != nil {
 		t.Fatalf("DeleteForUser: %v", err)
 	}

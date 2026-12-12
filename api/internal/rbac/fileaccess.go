@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -49,9 +50,11 @@ type FileTarget struct {
 
 // ServerRef names one GameServer.
 type ServerRef struct {
+	UID       string
 	Cluster   string
 	Namespace string
 	Name      string
+	CanUpload bool
 }
 
 // FileAccess decides which servers a user may see and which file operations they may perform.
@@ -79,15 +82,16 @@ const (
 	filePermWrite = "servers:write"
 )
 
-// FileChecker is the current FileAccess implementation: the namespace permission first, then the
-// owner/collaborator grant on the exact server.
+// FileChecker enforces the bound per-server file policy. Callers without a
+// runtime can use a namespaced file permission or ownership of the live server.
 type FileChecker struct {
-	fetch ServerFetcher
-	list  ServerLister
+	fetch   ServerFetcher
+	list    ServerLister
+	Runtime *access.Runtime
 }
 
-// NewFileAccess returns the FileAccess used by the API. fetch resolves servers for the owner and
-// collaborator fallback; list enumerates servers for VisibleServers. Either may be nil, which
+// NewFileAccess returns the FileAccess used by the API. fetch resolves ownership
+// and list enumerates servers for VisibleServers. Either may be nil, which
 // disables the feature that needs it.
 func NewFileAccess(fetch ServerFetcher, list ServerLister) *FileChecker {
 	return &FileChecker{fetch: fetch, list: list}
@@ -112,10 +116,18 @@ func (c *FileChecker) Allow(ctx context.Context, user *auth.User, action FileAct
 	return err
 }
 
-// AllowBound is Allow that also returns the context carrying the bound owner/collaborator grant
-// (bindServerGrant), which the proxy and the stream revalidation need. When the grant comes from
-// the namespace permission, the returned context is the input context.
+// AllowBound returns the context used by the proxy and stream revalidation.
+// For an owner grant, it binds the context to the exact live server.
 func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action FileAction, target FileTarget) (context.Context, error) {
+	if policy, ok := BoundFilePolicy(ctx); ok {
+		if !filePathsAllowed(policy, action, target.Paths) {
+			return ctx, ErrFileAccessDenied
+		}
+		return ctx, nil
+	}
+	if c.Runtime != nil || access.RuntimeFrom(ctx) != nil {
+		return ctx, ErrFileAccessDenied
+	}
 	if user == nil {
 		return ctx, ErrFileAccessDenied
 	}
@@ -128,7 +140,7 @@ func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action Fi
 		if len(target.Paths) != 2 {
 			return ctx, ErrFileAccessDenied
 		}
-		// Delete on from, then write on to. Both are write-class today; spec 039 may split them.
+		// The compatibility adapter uses the historical write grant for both paths.
 		bound, err := c.allowOne(ctx, user, filePermWrite, target)
 		if err != nil {
 			return ctx, err
@@ -142,13 +154,13 @@ func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action Fi
 	return c.allowOne(ctx, user, perm, target)
 }
 
-// allowOne checks one permission on target, then the owner/collaborator fallback.
+// allowOne checks the namespaced permission and then ownership of the target.
 func (c *FileChecker) allowOne(ctx context.Context, user *auth.User, perm string, target FileTarget) (context.Context, error) {
 	if user.Can(perm, true, target.Cluster, target.Namespace) {
 		return ctx, nil
 	}
 	if c.fetch != nil {
-		if bound, ok := bindServerGrant(ctx, c.fetch, target.Cluster, target.Namespace, target.Server, user.ID, false); ok {
+		if bound, ok := bindServerGrant(ctx, c.fetch, target.Cluster, target.Namespace, target.Server, user.ID); ok {
 			return bound, nil
 		}
 	}
@@ -158,6 +170,9 @@ func (c *FileChecker) allowOne(ctx context.Context, user *auth.User, perm string
 // FilterEntries returns names unchanged (directory listings are not filtered per entry today). It
 // still fails when the user may not list the target.
 func (c *FileChecker) FilterEntries(ctx context.Context, user *auth.User, target FileTarget, names []string) ([]string, error) {
+	if policy, ok := BoundFilePolicy(ctx); ok {
+		return visibleFileNames(policy, target.Paths, names), nil
+	}
 	if err := c.Allow(ctx, user, FileList, target); err != nil {
 		return nil, err
 	}
@@ -185,6 +200,22 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 		for i := range items {
 			obj := &items[i]
 			if obj.GetDeletionTimestamp() != nil {
+				continue
+			}
+			if c.Runtime != nil {
+				srv, err := c.Runtime.Inspect(ctx, cluster, ns, obj)
+				if err != nil {
+					continue
+				}
+				snap, err := access.Load(ctx, c.Runtime.Store, user.ID, srv.Target)
+				if err != nil {
+					return nil, err
+				}
+				policy, ok := snap.FilePolicy(ctx, srv, true)
+				if !ok || !policy.Reachable("files.list", ".") {
+					continue
+				}
+				out = append(out, ServerRef{UID: srv.Target.UID, Cluster: cluster, Namespace: ns, Name: obj.GetName(), CanUpload: policy.Reachable("files.upload", ".") && (policy.Reachable("files.create", ".") || policy.Reachable("files.write", "."))})
 				continue
 			}
 			if !readAll && ownershipRole(obj, user.ID) == roleNone {
@@ -221,7 +252,7 @@ var fileRouteRe = regexp.MustCompile(`^/servers/([^/:]+)/files/([a-z]+)$`)
 // action yet; spec 039 decides it.
 var fileRouteActions = map[string]map[string]FileAction{
 	http.MethodGet: {
-		"list": FileList, "stat": FileStat, "read": FileRead,
+		"list": FileList, "review": FileList, "stat": FileStat, "read": FileRead,
 		"download": FileDownload, "archive": FileDownload,
 	},
 	http.MethodPost: {

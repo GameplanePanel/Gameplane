@@ -134,7 +134,7 @@ everything else in that row as it was (the other providers and the
 attempt.
 
 `bootstrap-admin --username <name> --force` resets that account's password,
-promotes it to `admin`, and ends every existing session of the account, the
+lifts its suspension, promotes it to `admin`, and ends every existing session of the account, the
 same way a dashboard password reset does.
 
 ### Client IP extraction from forwarded headers
@@ -267,48 +267,21 @@ named set of permissions, and a user is bound to roles **per namespace**.
   which the shipped SQLite DSN leaves off. An SSO user who is deleted and
   signs in again is provisioned as a new user.
 
-The middleware decides each request as follows:
+### Per-server access
 
-```mermaid
-flowchart TD
-  A["Authenticated request"] --> B{"Route in the permission table?"}
-  B -- no --> X["Refused (fail closed)"]
-  B -- yes --> C{"Route needs no permission?"}
-  C -- yes --> OK["Allowed"]
-  C -- no --> D["Resolve cluster (cluster selector) and namespace"]
-  D --> E{"Permission namespaced?"}
-  E -- no --> F{"Cluster-wide binding on any cluster?"}
-  E -- yes --> G{"Cluster-wide or same-namespace binding grants it?"}
-  F -- yes --> OK
-  F -- no --> X
-  G -- yes --> OK
-  G -- no --> X
-```
+The primary panel role controls panel administration. A cluster or namespace role can grant infrastructure duties and optionally include server roles. A direct membership grants access to one server UID. Server-role assignments reference their current definitions, so edits take effect for existing members and for future matching servers.
 
-### Per-GameServer access (owner + collaborators)
+The API evaluates the selected registration, namespace and server identities. It combines the primary role, verified scope grants, direct membership and ownership, then applies Blocks on that target. An operation requires `server.view` and its applicable view and selector. For example, someone who can restart Survival sees Survival in the server list. That membership reveals no sibling. A namespace inventory duty can expose its permitted inventory projection without granting server operation rights.
 
-In addition to namespace-based RBAC, GameServers support ownership and
-collaboration: the **owner** (who created the server) and any **collaborators**
-(managed via `PUT /servers/{name}:collaborators`) gain operational control over
-that specific server, regardless of their namespace role. This is purely additive
-— it does not override namespace bindings. Collaborators retain: read, console,
-WebSocket access, start/stop/restart/clone operations, and files/players/config
-subroutes. Destructive operations are owner-only: delete, wipe-data, ownership
-transfer, and collaborator list edits. Only the server's owner or an admin (a
-role holding `*` in the server's cluster and namespace) can perform owner-only
-operations. The namespace `servers:write` permission alone does not grant them,
-and a server with no recorded owner (for example one created with kubectl or
-GitOps) can be transferred, wiped or deleted only by an admin. Generic POST/PUT never take
-`metadata.ownerReferences` or `metadata.finalizers` from the client (POST clears
-them, PUT keeps the stored values), so the owner-only delete rule cannot be
-bypassed by planting a dangling ownerReference that makes the garbage collector
-delete the object, or a finalizer that blocks its deletion. The transfer,
-collaborator-edit and wipe patches are conditional on the server's
-`resourceVersion` as read by the ownership check: if the server changes in
-between (for example its ownership is transferred), the API re-reads it and
-repeats the check, so a caller who is no longer the owner is refused, and
-after three conflicting attempts the request fails with 409. Backups,
-restore jobs, schedules, and events remain namespace-gated in this release.
+A server owner or target administrator needs effective visibility to delete, wipe or transfer the server. A Block on `server.view` closes all three paths. The protected primary administrator can inspect and remove a Block in the panel access editor. Files and SFTP additionally check the paths reached. Long-running streams revalidate access within five seconds.
+
+The four shipped server roles are Viewer, Power User, Operator and Administrator. Each can be edited after an impact preview. Administrators can also create custom roles and select optional roles from a reviewed template. A retired custom role keeps its existing assignments. New invitations require an explicit choice.
+
+In **GameTemplate proposals**, a primary panel administrator can withdraw an approved addition or active recommendation for one named base. The preview shows which holders lose rights across verified installations and which keep them through an independent assignment. A recommendation stays available for withdrawal even when a later module release stops offering it. Approving a later declaration set can restore a withdrawn addition after the administrator reviews that gain.
+
+The operator records changes to each server’s effective template permission definitions, including while the panel is offline. If a reviewed command changes or disappears, rolling back the template leaves that command suspended on the affected server. A primary panel administrator can review its current meaning and affected users under **GameTemplate proposals**. Other servers still using the approved version keep it.
+
+The beta upgrade retires collaborator annotations and previous supplemental bindings installation-wide. The old collaborator endpoint returns 410. Operators can inspect what survived, review verified replacements and leave an item unassigned. [Upgrade and reassignment procedure](upgrades/per-server-access.md)
 
 Generic GameServer create/update requests cannot set or remove annotations in
 the `gameplane.local` domain or its subdomains, except the user-editable
@@ -677,24 +650,24 @@ installed until cleanup finishes. Disabling the deployment option deletes the
 diagnostics namespace and retained files. No games-namespace or RuntimeClass
 exemption is used.
 
-**Data sensitivity**: Captures contain binary game protocols, player IP addresses,
-and may include sensitive data like in-game chat or credentials. An admin with
-`captures:manage` permission can start a capture and read all traffic reaching
-that pod, including other players' packets. This access is admin-only and fully
-audited (every capture operation is logged). Default capture retention is 24 hours,
-reducing the exposure window for captured data.
+Captures contain player IP addresses and may contain chat or credentials. Exporting
+packet contents requires download and read permission on the capture's actual
+server or node backend. Collection, stopping and deletion have separate duties.
+The capture history exposes metadata to authorized readers and redacts packet
+filters in their granular view. The default retention window is 24 hours.
 
 ### Server security overrides
 
 A module sets default run-as ids, the filesystem group and the ownership check in
 `spec.security` of its `GameTemplate` (see [`module-authoring.md`](module-authoring.md#security-context)).
-A server owner can override these per server in `GameServer.spec.security`. An
-override never changes a running pod: the new values apply at the server's next
-start, and the dashboard shows the value as pending until then.
+A server editor with access to the relevant security fields can override these
+defaults in `GameServer.spec.security`. The new values apply at the server's next
+start. The dashboard shows the override as pending until then.
 
-**Who may override.** Writing `spec.security` needs the `servers:security`
-permission, which the admin role holds by default. A user without it gets 403 on
-create and update.
+**Who may override.** Changing an existing field requires its
+`settings.security.view` and `settings.security.edit` selectors. Creating,
+updating or cloning a server with protected overrides also requires the
+`servers:security` fleet permission for the selected fields at the destination.
 
 **The root rule.** A root value is `runAsUser` or `runAsGroup` set to `0` or to
 the image default, or `fsGroup` set to `0`. Root values are refused unless the
@@ -1850,6 +1823,13 @@ with status 403; the others with 200. The event is part of the audit hash chain 
 "Audit log integrity"). A sign-in whose rule result equals the stored role writes no
 event, as before, except when it moves an `sso_pending` user to `sso`
 (`result=unchanged`).
+
+Account creation, a primary role change, and a return to SSO control require a
+successful audit commit before sign-in can issue a session. The account change
+and its audit event share a transaction. For a decision that leaves authority
+unchanged, an audit failure logs a warning and the sign-in follows the original
+decision. An existing manual administrator can still sign in with their stored
+role during an audit-write failure.
 
 If no rule and no old-form mapping is configured for a provider, new OIDC users receive
 the fixed `viewer` role and existing users' roles are never re-evaluated.

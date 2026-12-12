@@ -1,0 +1,471 @@
+{
+  "file": "1676723502-1",
+  "name": "Screen/Cluster Details — Assign a scoped role",
+  "type": "FRAME",
+  "x": 3240,
+  "y": 122994,
+  "width": 1440,
+  "height": 900,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "HORIZONTAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["FIXED", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "App Sidebar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 260,
+      "height": 900,
+      "component": "Gameplane/App Sidebar",
+      "componentId": "1:234",
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+      "texts": [
+        "gameplane",
+        "homelab-01",
+        "GENERAL",
+        "Dashboard",
+        "Servers",
+        "Modules",
+        "Backups",
+        "ADMIN",
+        "Clusters",
+        "Nodes",
+        "Users & RBAC",
+        "Audit log",
+        "System logs",
+        "Settings",
+        "AD",
+        "admin",
+        "admin"
+      ]
+    },
+    {
+      "name": "Main",
+      "type": "FRAME",
+      "x": 260,
+      "y": 0,
+      "width": 1180,
+      "height": 900,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutGrow": 1,
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "Top Bar",
+          "type": "INSTANCE",
+          "x": 0,
+          "y": 0,
+          "width": 1180,
+          "height": 64,
+          "component": "Gameplane/Top Bar",
+          "componentId": "1:281",
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 32, 0, 32],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
+          "texts": ["gameplane", "Clusters  ›  Remote lab", "Search servers…", "AD"]
+        },
+        {
+          "name": "Body",
+          "type": "FRAME",
+          "x": 0,
+          "y": 64,
+          "width": 1180,
+          "height": 836,
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "children": [
+            {
+              "name": "Remote lab",
+              "type": "TEXT",
+              "x": 24,
+              "y": 20,
+              "width": 850,
+              "height": 39,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Remote lab",
+              "font": ["Geist", 600, 26],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+            },
+            {
+              "name": "remote-lab · Registered workload cluster",
+              "type": "TEXT",
+              "x": 24,
+              "y": 61,
+              "width": 1090,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "remote-lab · Registered workload cluster",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+            },
+            {
+              "name": "Overview",
+              "type": "FRAME",
+              "x": 24,
+              "y": 105,
+              "width": 94,
+              "height": 29,
+              "cornerRadius": 14,
+              "children": [
+                {
+                  "name": "Overview",
+                  "type": "TEXT",
+                  "x": 3,
+                  "y": 5,
+                  "width": 88,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Overview",
+                  "font": ["Geist", 400, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Nodes",
+              "type": "FRAME",
+              "x": 124,
+              "y": 105,
+              "width": 71.5,
+              "height": 29,
+              "cornerRadius": 14,
+              "children": [
+                {
+                  "name": "Nodes",
+                  "type": "TEXT",
+                  "x": 3,
+                  "y": 5,
+                  "width": 65.5,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Nodes",
+                  "font": ["Geist", 400, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Configuration",
+              "type": "FRAME",
+              "x": 201.5,
+              "y": 105,
+              "width": 131.5,
+              "height": 29,
+              "cornerRadius": 14,
+              "children": [
+                {
+                  "name": "Configuration",
+                  "type": "TEXT",
+                  "x": 3,
+                  "y": 5,
+                  "width": 125.5,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#A29BA9"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Configuration",
+                  "font": ["Geist", 400, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                }
+              ]
+            },
+            {
+              "name": "Roles & permissions",
+              "type": "FRAME",
+              "x": 339,
+              "y": 105,
+              "width": 176.5,
+              "height": 29,
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 14,
+              "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Roles & Permissions",
+                  "type": "TEXT",
+                  "x": 3,
+                  "y": 5,
+                  "width": 170.5,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Roles & Permissions",
+                  "font": ["Geist", 600, 13],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                }
+              ]
+            },
+            {
+              "name": "Divider",
+              "type": "FRAME",
+              "x": 24,
+              "y": 147,
+              "width": 1132,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#2C2932"}],
+              "variables": {"fills/0/color": "border/border"}
+            },
+            {
+              "name": "Assignments",
+              "type": "FRAME",
+              "x": 24,
+              "y": 171,
+              "width": 1132,
+              "height": 313,
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 16,
+              "variables": {"fills/0/color": "surface/surface", "strokes/0/color": "border/border"},
+              "children": [
+                {
+                  "name": "Assignments",
+                  "type": "TEXT",
+                  "x": 18,
+                  "y": 17,
+                  "width": 680,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Assignments",
+                  "font": ["Geist", 600, 16],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "remote-lab / games",
+                  "type": "TEXT",
+                  "x": 18,
+                  "y": 45,
+                  "width": 660,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#A7A1AE"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "remote-lab / games",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                },
+                {
+                  "name": "Exact username",
+                  "type": "TEXT",
+                  "x": 18,
+                  "y": 83,
+                  "width": 600,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Exact username",
+                  "font": ["Geist", 600, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Exact username input",
+                  "type": "FRAME",
+                  "x": 18,
+                  "y": 108,
+                  "width": 1096,
+                  "height": 40,
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 8,
+                  "clips": true,
+                  "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Morgan",
+                      "type": "TEXT",
+                      "x": 13,
+                      "y": 9,
+                      "width": 1020,
+                      "height": 21,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Morgan",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Role name",
+                  "type": "TEXT",
+                  "x": 18,
+                  "y": 163,
+                  "width": 600,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Role name",
+                  "font": ["Geist", 600, 14],
+                  "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "Role name input",
+                  "type": "FRAME",
+                  "x": 18,
+                  "y": 188,
+                  "width": 1096,
+                  "height": 40,
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 8,
+                  "clips": true,
+                  "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Match staff",
+                      "type": "TEXT",
+                      "x": 13,
+                      "y": 9,
+                      "width": 1020,
+                      "height": 21,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Match staff",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    },
+                    {
+                      "name": "⌄",
+                      "type": "TEXT",
+                      "x": 1063,
+                      "y": 7,
+                      "width": 20,
+                      "height": 26,
+                      "fills": [{"type": "SOLID", "color": "#A7A1AE"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "⌄",
+                      "font": ["Geist", 400, 17],
+                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Cancel",
+                  "type": "FRAME",
+                  "x": 847,
+                  "y": 259,
+                  "width": 100,
+                  "height": 36,
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 18,
+                  "clips": true,
+                  "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+                  "children": [
+                    {
+                      "name": "Cancel",
+                      "type": "TEXT",
+                      "x": 3,
+                      "y": 8,
+                      "width": 94,
+                      "height": 21,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Cancel",
+                      "font": ["Geist", 600, 14],
+                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Preview impact",
+                  "type": "FRAME",
+                  "x": 957,
+                  "y": 259,
+                  "width": 157,
+                  "height": 36,
+                  "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "cornerRadius": 18,
+                  "clips": true,
+                  "variables": {"fills/0/color": "accent/accent"},
+                  "children": [
+                    {
+                      "name": "Preview impact",
+                      "type": "TEXT",
+                      "x": 3,
+                      "y": 8,
+                      "width": 151,
+                      "height": 21,
+                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Preview impact",
+                      "font": ["Geist", 600, 14],
+                      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "surface/secondary"}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

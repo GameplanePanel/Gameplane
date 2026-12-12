@@ -9,6 +9,8 @@ WORKDIR /src
 COPY netguard/ ./netguard/
 COPY i18n/ ./i18n/
 COPY bundlefetch/ ./bundlefetch/
+COPY gp-module/ ./gp-module/
+COPY themepkg/ ./themepkg/
 COPY operator/go.mod operator/go.sum* ./operator/
 WORKDIR /src/operator
 RUN go mod download

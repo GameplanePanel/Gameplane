@@ -54,7 +54,7 @@ func secSetRouter(reg *kube.Registry) http.Handler {
 
 // secSetDo sends method with body to /security-settings and returns the response.
 func secSetDo(h http.Handler, method, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequestWithContext(context.Background(), method, "/security-settings", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(settingsAdminContext(context.Background()), method, "/security-settings", strings.NewReader(body))
 	req.Header.Set("Accept", "application/problem+json")
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -104,7 +104,6 @@ func TestSecuritySettingsDecode(t *testing.T) {
 	}{
 		{"true", `{"allowRootOverrides":true}`, true},
 		{"false", `{"allowRootOverrides":false}`, false},
-		{"unknown members dropped", `{"allowRootOverrides":true,"other":1}`, true},
 	}
 	for _, tc := range ok {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,6 +118,7 @@ func TestSecuritySettingsDecode(t *testing.T) {
 	}
 
 	bad := []string{
+		`{"allowRootOverrides":true,"other":1}`,
 		`{"allowRootOverrides":"true"}`,
 		`{"allowRootOverrides":1}`,
 		`{"allowRootOverrides":null}`,

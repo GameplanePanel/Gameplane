@@ -66,7 +66,14 @@ func (s *SessionStore) SeedSFTPServiceToken(ctx context.Context, cluster, raw st
 		return fmt.Errorf("seed sftp service token: lookup: %w", err)
 	}
 	if exists {
-		return nil
+		// Only the chart supplying the original seed may enroll its unbound
+		// pre-upgrade record. A revoked or previously pinned generation stays inert.
+		uid, err := s.sftpGeneration(ctx, cluster)
+		if err != nil {
+			return err
+		}
+		_, err = s.db.DB.ExecContext(ctx, `UPDATE sftp_service_tokens SET registration_uid=? WHERE digest=? AND seeded=1 AND cluster=? AND revoked_at IS NULL AND registration_uid=''`, uid, digest, cluster)
+		return err
 	}
 	if _, err := s.insertServiceToken(ctx, cluster, digest, raw[:sftpTokenPrefixLen], true); err != nil {
 		if errors.Is(err, ErrSFTPServiceTokenLimit) {

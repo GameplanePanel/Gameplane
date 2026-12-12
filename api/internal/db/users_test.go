@@ -99,6 +99,82 @@ func TestDeleteUser_UnknownIDIsNoOp(t *testing.T) {
 	}
 }
 
+func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
+	ctx := t.Context()
+	s := newShareLinksStore(t)
+	gone := insertTestUser(t, s, "deleted-blocked-person")
+	kept := insertTestUser(t, s, "other-blocked-person")
+	for _, row := range []struct {
+		name string
+		id   int64
+	}{{"deleted", gone}, {"kept", kept}} {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+			VALUES (?,?,'local','reg','games','ns','server.view','[]')`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO workload_preview_receipts(token,actor_id,proposal,reviewed,expires_at)
+			VALUES (?,?,'{}','{}',0)`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteUser(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"SELECT COUNT(*) FROM access_blocks WHERE subject_user=?", "SELECT COUNT(*) FROM workload_preview_receipts WHERE actor_id=?"} {
+		for _, check := range []struct {
+			id   int64
+			want int
+		}{{gone, 0}, {kept, 1}} {
+			var count int
+			if err := s.DB.QueryRowContext(ctx, query, check.id).Scan(&count); err != nil || count != check.want {
+				t.Fatalf("%s for %d returned %d, %v, want %d", query, check.id, count, err, check.want)
+			}
+		}
+	}
+}
+
+func TestDeleteUser_RemovesReceivedAndIssuedMemberInvitations(t *testing.T) {
+	ctx := t.Context()
+	s := newShareLinksStore(t)
+	gone := insertTestUser(t, s, "deleted-member")
+	recipient := insertTestUser(t, s, "recipient")
+	issuer := insertTestUser(t, s, "issuer")
+	unrelated := insertTestUser(t, s, "unrelated-member")
+
+	invitations := []struct{ recipient, issuer int64 }{
+		{recipient: gone, issuer: issuer},
+		{recipient: recipient, issuer: gone},
+		{recipient: unrelated, issuer: issuer},
+	}
+	for _, invite := range invitations {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO member_account_invitations
+			(user_id, issuer_id, registration_uid, namespace_uid, server_uid, email, session_epoch)
+			VALUES (?, ?, 'registration', 'namespace', 'server', '', 0)`, invite.recipient, invite.issuer); err != nil {
+			t.Fatalf("seed invitation: %v", err)
+		}
+	}
+	if err := s.DeleteUser(ctx, gone); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+
+	var affected int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE user_id = ? OR issuer_id = ?`, gone, gone).Scan(&affected); err != nil {
+		t.Fatalf("count invitations linked to deleted user: %v", err)
+	}
+	if affected != 0 {
+		t.Errorf("invitations linked to deleted user = %d, want 0", affected)
+	}
+	var kept int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE user_id = ? AND issuer_id = ?`, unrelated, issuer).Scan(&kept); err != nil {
+		t.Fatalf("count unrelated invitation: %v", err)
+	}
+	if kept != 1 {
+		t.Errorf("unrelated invitations = %d, want 1", kept)
+	}
+}
+
 func TestMigrate_AccountCleanupClearsRowsOfRemovedUsers(t *testing.T) {
 	s := newShareLinksStore(t)
 	ctx := context.Background()

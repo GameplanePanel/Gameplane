@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Tab, Tabs } from "@heroui/react";
@@ -13,22 +13,25 @@ import {
 } from "lucide-react";
 import { createResourceClient, type LifecycleVerb } from "@/lib/endpoints";
 import { useGameCodes } from "@/lib/useGameCodes";
+import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { useServerCapabilities } from "@/lib/useServerCapabilities";
+import { fileRequest } from "./tabs/fileActionPreview";
 import { resolveConsoleMode, serverHasMods, serverHasModpacks } from "@/lib/capabilities";
 import { getServerTemplate } from "@/lib/serverTemplate";
-import { useMe } from "@/lib/auth";
+import { can as hasPanelPermission, useMe } from "@/lib/auth";
 import { PhaseChip } from "@/components/ui/PhaseChip";
 import { GameIcon } from "@/components/ui/GameIcon";
 import { capitalize, formatUptime, ignoreRejection } from "@/lib/utils";
 import { ServerActionsMenu } from "@/components/server/ServerActionsMenu";
 import { CaptureWidget } from "@/components/CaptureWidget";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { ResourceTargetProvider, useResourceClient, useResourceTarget, useResourceAccess, resourceCan, resourceKey, serverLink, type ResourceTarget, type ServerAccessResponse } from "@/lib/resourceTarget";
+import { ResourceTargetProvider, useResourceClient, useResourceTarget, useResourceAccess, hasServerAction, resourceCan, resourceKey, serverLink, type ResourceTarget, type ServerAccessResponse } from "@/lib/resourceTarget";
 import { createRequestClient } from "@/lib/api";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import {ServerMembers} from "@/components/access/ServerMembers";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 
 import { OverviewTab } from "./tabs/Overview";
-import { EventsTab } from "./tabs/Events";
 import { LogsTab } from "./tabs/Logs";
 import { ModsTab } from "./tabs/Mods";
 import { ModpacksTab } from "./tabs/Modpacks";
@@ -48,11 +51,10 @@ const FilesTab = lazy(() =>
 );
 
 type TabKey =
-  | "overview" | "events" | "console" | "logs" | "files" | "mods" | "modpacks" | "players" | "backups" | "capture" | "settings";
+  | "overview" | "console" | "logs" | "files" | "mods" | "modpacks" | "players" | "backups" | "capture" | "access" | "settings";
 
 const TAB_LABELS = defineMessages({
   overview: { id: "web.routes.server_detail.tab_overview", defaultMessage: "Overview", description: "Server detail: label of the Overview tab" },
-  events: { id: "web.routes.server_detail.tab_events", defaultMessage: "Events", description: "Server detail: label of the Events tab" },
   console: { id: "web.routes.server_detail.tab_console", defaultMessage: "Console", description: "Server detail: label of the Console tab" },
   logs: { id: "web.routes.server_detail.tab_logs", defaultMessage: "Logs", description: "Server detail: label of the Logs tab" },
   files: { id: "web.routes.server_detail.tab_files", defaultMessage: "Files", description: "Server detail: label of the Files tab" },
@@ -61,12 +63,12 @@ const TAB_LABELS = defineMessages({
   players: { id: "web.routes.server_detail.tab_players", defaultMessage: "Players", description: "Server detail: label of the Players tab" },
   backups: { id: "web.routes.server_detail.tab_backups", defaultMessage: "Backups", description: "Server detail: label of the Backups tab" },
   capture: { id: "web.routes.server_detail.tab_capture", defaultMessage: "Capture", description: "Server detail: label of the Capture tab" },
+  access: {id:"web.access.person",defaultMessage:"Access",description:"View a person\u0027s three layers of access"},
   settings: { id: "web.routes.server_detail.tab_settings", defaultMessage: "Settings", description: "Server detail: label of the Settings tab" },
 });
 
 const tabs: Array<{ key: TabKey; label: MessageDescriptor }> = [
   { key: "overview", label: TAB_LABELS.overview },
-  { key: "events",   label: TAB_LABELS.events },
   { key: "console",  label: TAB_LABELS.console },
   { key: "logs",     label: TAB_LABELS.logs },
   { key: "files",    label: TAB_LABELS.files },
@@ -75,16 +77,17 @@ const tabs: Array<{ key: TabKey; label: MessageDescriptor }> = [
   { key: "players",  label: TAB_LABELS.players },
   { key: "backups",  label: TAB_LABELS.backups },
   { key: "capture",  label: TAB_LABELS.capture },
+  {key:"access",label:TAB_LABELS.access},
   { key: "settings", label: TAB_LABELS.settings },
 ];
 
 export function ServerDetailPage() {
   const { name } = useParams({ from: "/app-layout/servers/$name" });
-  const { ns, cluster = "local", file } = useSearch({ from: "/app-layout/servers/$name" });
-  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name])} target={{ cluster, namespace: ns, name }} file={file} />;
+  const { ns, cluster = "local", file, access, uid, tab } = useSearch({ from: "/app-layout/servers/$name" });
+  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name, access, uid, tab])} target={{ cluster, namespace: ns, name }} file={file} openMembers={access==="members"} openEvents={tab === "events"} expectedUid={uid} />;
 }
 
-function ResolveServerDetail({ target, file }: { target: ResourceTarget; file?: string }) {
+function ResolveServerDetail({ target, file, openMembers, openEvents, expectedUid }: { target: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean; expectedUid?:string }) {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
   const server = useQuery({
@@ -98,13 +101,14 @@ function ResolveServerDetail({ target, file }: { target: ResourceTarget; file?: 
       `/servers/${encodeURIComponent(target.name)}/access`,
     ),
     enabled: !!server.data,
+    refetchInterval: 5_000,
   });
   useEffect(() => {
     if (!target.namespace && server.data?.metadata.namespace) {
       const link = serverLink({ cluster: target.cluster, name: target.name, namespace: server.data.metadata.namespace });
-      void navigate({ ...link, search: { ...link.search, file }, replace: true });
+      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, uid: expectedUid, tab: openEvents ? "events" : undefined }, replace: true });
     }
-  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file]);
+  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file, openMembers, openEvents, expectedUid]);
   const retry = () => { void server.refetch(); void access.refetch(); };
   if (server.error || access.error) return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_could_not_be_loaded_at_its", defaultMessage: "This server could not be loaded at its recorded cluster. Check your access and the site's connection.", description: "Server detail: error card shown when the server or the user's access to it cannot be loaded at its recorded cluster; a retry button is on the card" })} onRetry={retry} /></div>;
   if (!server.data || !access.data) return <div className="p-6"><LoadingCard message={intl.formatMessage({ id: "web.routes.server_detail.loading_server", defaultMessage: "Loading server…", description: "Server detail: loading text shown while the server and the user's access to it are being fetched" })} /></div>;
@@ -112,14 +116,15 @@ function ResolveServerDetail({ target, file }: { target: ResourceTarget; file?: 
   if (authorized.cluster !== resolved.cluster || authorized.namespace !== resolved.namespace || authorized.name !== resolved.name || (resolved.uid && authorized.uid !== resolved.uid)) {
     return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_changed_while_it_was_being", defaultMessage: "This server changed while it was being loaded. Reload its current identity before continuing.", description: "Server detail: error card shown when the server's identity no longer matches the one the link was for; asks the user to reload its current identity" })} onRetry={retry} /></div>;
   }
+  if(expectedUid && expectedUid!==resolved.uid) return <ErrorCard message={intl.formatMessage({id:"web.access.uid_changed",defaultMessage:"This server identity has changed. Refresh the assignment before continuing.",description:"A saved server access link references a different UID"})}/>;
   return (
     <ResourceTargetProvider target={resolved} access={access.data}>
-      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} />
+      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} openMembers={openMembers} openEvents={openEvents} />
     </ResourceTargetProvider>
   );
 }
 
-function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget; file?: string }) {
+function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { lookupTarget: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean }) {
   const intl = useOptionalIntl();
   const target = useResourceTarget(lookupTarget);
   const clusterId = target.cluster;
@@ -128,9 +133,9 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
   const client = useResourceClient();
   const { Servers } = client;
   const access = useResourceAccess();
-  const [localTab, setTab] = useState<TabKey>("overview");
+  const [localTab, setTab] = useState<TabKey>(openMembers?"access":"overview");
   const [openScheduledBackups, setOpenScheduledBackups] = useState(false);
-  const tab = file !== undefined ? "files" : localTab;
+  const requestedTab = file !== undefined ? "files" : localTab;
   const [settingsDirty, setSettingsDirty] = useState(false);
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -154,12 +159,17 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
 
   const templateName = gs?.spec.templateRef.name;
   const { data: tmpl } = useQuery({
-    queryKey: resourceKey(target, "template", templateName),
-    queryFn: ({ signal }) => getServerTemplate(client.withSignal(signal), name, ns, templateName as string),
+    queryKey: resourceKey(target, "template", templateName, access?.availableActions),
+    queryFn: ({ signal }) => access?.availableActions !== undefined
+      ? client.withSignal(signal).Servers.effectiveTemplate(name, ns)
+      : getServerTemplate(client.withSignal(signal), name, ns, templateName as string),
     enabled: !!templateName,
   });
 
-  const { gameCodes } = useGameCodes(clusterId);
+  const catalogVisible = access?.availableActions === undefined || resourceCan(access.permissions ?? [], "templates:read");
+  const { gameCodes } = useGameCodes(clusterId, catalogVisible);
+  const directFile = file && !file.endsWith("/") && hasServerAction(access, "files.read", false) ? file : undefined;
+  const directFileAccess = useServerActionDecisions(target, directFile ? { read: fileRequest("read", directFile, "file") } : {});
 
   const act = useMutation({
     mutationFn: (verb: LifecycleVerb) => Servers.lifecycle(name, verb, ns, clusterId),
@@ -207,13 +217,9 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
   const version = gs?.status?.agent?.gameVersion;
   const uptime = formatUptime(gs?.status?.startedAt, intl);
 
-  // Tab visibility is driven by the template: a game with no console
-  // (consoleMode none / no RCON) hides the Console tab. Logs is always
-  // available — the tab streams the container's stdout (install/startup
-  // output) via the pod-log API, which needs no logPath; the configured
-  // game-log file is just an extra source the tab offers when logPath is
-  // set. While the template is still loading we show everything.
-  const consoleAvailable = !!access?.canConsole && (!tmpl || resolveConsoleMode(tmpl) !== "none");
+  const can = (action: string, fallback = true) => hasServerAction(access, action, fallback);
+  const consoleAvailable = (can("console.send", !!access?.canConsole) && (!tmpl || resolveConsoleMode(tmpl) !== "none")) ||
+    can("logs.live", false) || can("logs.history", false);
   // Mods only appears when this server actually has a mod directory — the
   // template declares the capability AND (for the per-loader model) the
   // active version's loader maps to one. Hidden for e.g. vanilla servers.
@@ -222,24 +228,44 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
   // version's loader can run one — hidden for vanilla and plugin loaders
   // (e.g. Paper), which can't load a Modrinth/Forge modpack.
   const modpacksAvailable = serverHasModpacks(tmpl, gs);
-  // Hide Capture only on a confirmed denial. While /users/me is loading or
-  // after it failed, permissions are unknown: keep the tab reachable so the
-  // widget can show its checking / identity-unavailable (retry) state, with
-  // the capture controls still closed.
-  const captureTabVisible = !me || resourceCan(access?.permissions ?? [], "captures:manage");
+  const canReadCapture = access?.capture?.read ?? resourceCan(access?.permissions ?? [], "captures:manage");
+  const serverCaptureEnabled = access?.capture ? access.capture.enabled === true : gs?.spec.capture?.enabled === true;
+  const captureCapabilities = useServerCapabilities(target, canReadCapture && serverCaptureEnabled);
+  const captureTabVisible = canReadCapture && serverCaptureEnabled && captureCapabilities.isSuccess &&
+    captureCapabilities.data.state === "ready" && captureCapabilities.data.enabled;
   const visibleTabs = tabs.filter((t) => {
     if (t.key === "console") return consoleAvailable;
-    if (t.key === "mods") return modsAvailable;
-    if (t.key === "modpacks") return modpacksAvailable;
+    if (t.key === "logs") return can("logs.live") || can("logs.history");
+    if (t.key === "files") return can("files.list") || (!!directFile && directFileAccess("read"));
+    if (t.key === "players") return can("players.count") || can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
+    if (t.key === "backups") return can("backups.view") || can("restores.view") || can("schedules.view");
+    if (t.key === "mods") return modsAvailable && (can("content.view") || can("content.browse"));
+    if (t.key === "modpacks") return modpacksAvailable && can("content.view");
     if (t.key === "capture") return captureTabVisible;
+    if (t.key === "access") return can("members.view", access?.canViewMembers === true);
+    if (t.key === "settings" && access?.availableActions) {
+      return access.fullSettings || access.canDelete || canReadCapture || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
+    }
     return true;
   });
 
-  // If the active tab gets hidden once the template resolves, fall back
-  // to Overview so the content area never goes blank. Adjusted directly
-  // during render (not in an effect) — "overview" is always visible, so
-  // this can't loop.
-  if (!visibleTabs.some((t) => t.key === tab)) setTab("overview");
+  // A stale deep link or a role change can hide the selected tab.
+  const tab = visibleTabs.some((t) => t.key === requestedTab) ? requestedTab : "overview";
+  const tabListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    // A deep link can select a tab beyond the horizontal viewport on mobile.
+    const revealSelected = () => {
+      if (list.scrollWidth > list.clientWidth) {
+        list.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+    };
+    revealSelected();
+    const observer = new ResizeObserver(revealSelected);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [tab, visibleTabs.length]);
 
   // A freshly-created server is provisioning — land the user on Logs so
   // they can watch the install stream, rather than an empty Overview.
@@ -251,7 +277,8 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
   if (!autoTabApplied && gs) {
     setAutoTabApplied(true);
     const st = gs.status;
-    if ((st?.phase === "Pending" || st?.phase === "Starting") && !st.startedAt) {
+    if (!openMembers && !openEvents && file === undefined && requestedTab === "overview" && can("logs.live") &&
+      (st?.phase === "Pending" || st?.phase === "Starting") && !st.startedAt) {
       setTab("logs");
     }
   }
@@ -264,7 +291,7 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
             <GameIcon
               game={gs?.spec.templateRef.name}
               icon={tmpl?.spec.icon}
-              code={gameCodes.get(gs?.spec.templateRef.name ?? "")}
+              code={catalogVisible ? gameCodes.get(gs?.spec.templateRef.name ?? "") : undefined}
               accentColor={tmpl?.spec.accentColor}
               size="lg"
             />
@@ -301,14 +328,14 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
               variant="outline"
               className="rounded-full"
               onPress={() => act.mutate("restart")}
-              isDisabled={!access?.canControl || !running || act.isPending}
+              isDisabled={!can("power.restart", !!access?.canControl) || !running || act.isPending}
             >
               <RotateCw className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.restart", defaultMessage: "Restart", description: "Server detail: header button that restarts the running server; disabled without control access; keep it short" })}</Button>
             <Button
               variant="outline"
               className="rounded-full"
               onPress={() => act.mutate("stop")}
-              isDisabled={!access?.canControl || (!running && !asleep && !provisioning) || act.isPending}
+              isDisabled={!can("power.stop", !!access?.canControl) || (!running && !asleep && !provisioning) || act.isPending}
             >
               <Square className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.stop", defaultMessage: "Stop", description: "Server detail: header button that stops the running server, or puts a sleeping server to sleep fully; keep it short" })}</Button>
             {asleep && (
@@ -316,7 +343,7 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
                 variant="primary"
                 className="rounded-full"
                 onPress={() => act.mutate("wake")}
-                isDisabled={!access?.canControl || act.isPending}
+                isDisabled={!can("power.wake", !!access?.canControl) || act.isPending}
               >
                 <Sunrise className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.wake", defaultMessage: "Wake", description: "Server detail: header button that wakes a sleeping server; disabled without control access; keep it short" })}</Button>
             )}
@@ -325,7 +352,7 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
                 variant="outline"
                 className="rounded-full"
                 onPress={() => act.mutate("start")}
-                isDisabled={act.isPending}
+                isDisabled={!can("power.start", !!access?.canControl) || act.isPending}
               >
                 <Play className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.start", defaultMessage: "Start", description: "Server detail: header button that starts a stopped server; keep it short" })}</Button>
             )}
@@ -364,7 +391,7 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
             onSelectionChange={(key) => selectTab(key as TabKey)}
             className="w-full"
           >
-            <Tabs.List aria-label={intl.formatMessage({ id: "web.routes.server_detail.server_detail_tabs", defaultMessage: "Server detail tabs", description: "Server detail: accessible label of the row of server tabs, read by screen readers; not shown as text" })} className="server-detail-tabs flex w-full gap-1 overflow-x-auto">
+            <Tabs.List ref={tabListRef} aria-label={intl.formatMessage({ id: "web.routes.server_detail.server_detail_tabs", defaultMessage: "Server detail tabs", description: "Server detail: accessible label of the row of server tabs, read by screen readers; not shown as text" })} className="server-detail-tabs flex w-full gap-1 overflow-x-auto">
               {visibleTabs.map((t) => (
                 <Tab key={t.key} id={t.key}>
                   {intl.formatMessage(t.label)}
@@ -383,11 +410,10 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
               name={name}
               tmpl={tmpl}
               ns={ns}
-              onViewAllEvents={() => setTab("events")}
+              revealEvents={openEvents}
               onOpenConsole={consoleAvailable ? () => setTab("console") : undefined}
             />
           )}
-          {tab === "events"   && <EventsTab name={name} ns={ns} gs={gs} />}
           {tab === "console"  && <ConsoleTab name={name} ns={ns} />}
           {tab === "logs"     && (
             <LogsTab
@@ -407,6 +433,11 @@ function ServerDetailView({ lookupTarget, file }: { lookupTarget: ResourceTarget
             setTab("settings");
           }} />}
           {tab === "capture"  && <CaptureWidget name={name} ns={ns} gs={gs} />}
+          {tab === "access" && (
+            <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
+              <ServerMembers target={target} templateForReview={me?.role === "admin" && hasPanelPermission(me,"*") && target.uid && gs?.metadata.uid === target.uid ? templateName : undefined}/>
+            </div>
+          )}
           {tab === "settings" && (
             <SettingsTab gs={gs} name={name} ns={ns} initialSection={openScheduledBackups ? "backups" : "general"} onDirtyChange={setSettingsDirty} />
           )}

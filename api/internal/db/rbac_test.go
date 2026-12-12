@@ -170,6 +170,18 @@ func TestUserManagesUsersAndManagerCount(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("user-manager count = %d, want 1 (admin only)", n)
 	}
+	if _, err := s.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", adminID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.UserManagesUsers(ctx, adminID); err != nil || ok {
+		t.Fatalf("suspended administrator manages users = %v, err = %v", ok, err)
+	}
+	if n, err := s.UserManagerCount(ctx); err != nil || n != 0 {
+		t.Fatalf("managers with suspended administrator = %d, err = %v", n, err)
+	}
+	if n, err := s.UserManagerCountExcludingRole(ctx, "viewer"); err != nil || n != 0 {
+		t.Fatalf("managers outside viewer with suspended administrator = %d, err = %v", n, err)
+	}
 }
 
 func TestRBACReads_ClosedDB(t *testing.T) {

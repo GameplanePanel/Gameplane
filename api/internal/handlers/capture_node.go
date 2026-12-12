@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,6 +50,10 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("server is terminating"))
 		return
 	}
+	if rbac.ValidateServerIdentity(req.Context(), scope.RequestedCluster(req), ns, name, string(gs.GetUID())) != nil {
+		http.NotFound(w, req)
+		return
+	}
 	reason := "node_diagnostics_opt_out"
 	if enabled {
 		reason = "node_diagnostics_opt_in_host_privileges"
@@ -70,7 +76,12 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if !enabled {
-		if err := h.stopActiveCaptures(req.Context(), k, ns, name); err != nil {
+		target := access.Target{UID: string(gs.GetUID()), Name: name, Namespace: ns}
+		active, err := activeCapturesForDisable(req.Context(), k, target, nil, true)
+		if err == nil {
+			err = stopActiveCaptures(req.Context(), k, active)
+		}
+		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}

@@ -30,6 +30,9 @@ function router(url: RequestInfo | URL): Promise<Response> {
   if (u.includes("/auth/login")) {
     return Promise.resolve(loginResponse());
   }
+  if (u.includes("/auth/accept-invitation")) {
+    return Promise.resolve(new Response(null, { status: 204 }));
+  }
   return Promise.resolve(new Response("{}", { status: 200 }));
 }
 
@@ -45,7 +48,14 @@ beforeEach(() => {
     );
   fetchMock.mockImplementation(router);
   vi.stubGlobal("fetch", fetchMock);
-  vi.stubGlobal("location", { assign: assignMock });
+  // Record hard navigations while keeping URL fields backed by browser history.
+  const documentLocation = document.location;
+  vi.stubGlobal("location", {
+    assign: assignMock,
+    get hash() { return documentLocation.hash; },
+    get pathname() { return documentLocation.pathname; },
+    get search() { return documentLocation.search; },
+  });
   vi.mocked(useNavigate).mockReturnValue(navigateMock);
   navigateMock.mockResolvedValue(undefined);
 });
@@ -111,6 +121,36 @@ describe("LoginPage", () => {
     expect(screen.queryByText(/contact your administrator/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Forgot?" }));
     expect(screen.getByText(/contact your administrator to reset/i)).toBeInTheDocument();
+  });
+
+  it("uses the invitation fragment for password setup and immediately clears it from the URL", async () => {
+    const originalURL = document.location.href;
+    const originalState = window.history.state;
+    const state = { retained: true };
+    window.history.replaceState(state, "", "/login?source=email#invite=opaque%2Btoken");
+    try {
+      renderWithQuery(<LoginPage />);
+      expect(screen.getByRole("heading", { name: "Set up your Gameplane account" })).toBeVisible();
+      expect(screen.queryByLabelText(/email or username/i)).not.toBeInTheDocument();
+      expect(document.location.pathname + document.location.search + document.location.hash).toBe("/login?source=email");
+      expect(window.history.state).toEqual(state);
+
+      const password = "member-test-password";
+      fireEvent.change(screen.getByLabelText("New password"), { target: { value: password } });
+      fireEvent.click(screen.getByRole("button", { name: "Set password" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Your password is ready");
+      expect(fetchMock).toHaveBeenCalledWith("/auth/accept-invitation", expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ token: "opaque+token", password }),
+      }));
+      expect(navigateMock).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Go to sign in" }));
+      expect(screen.getByRole("heading", { name: "Sign in" })).toBeVisible();
+      expect(document.location.hash).toBe("");
+    } finally {
+      window.history.replaceState(originalState, "", originalURL);
+    }
   });
 
   it("shows the OIDC button only when configured, using its label", async () => {

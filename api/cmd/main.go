@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -78,6 +79,12 @@ func main() {
 		switch args[0] {
 		case "serve":
 			args = args[1:]
+		case "access-reset":
+			if err := runAccessReset(ctx, args[1:], os.Stdin, os.Stdout); err != nil {
+				logger.Error("access-reset", "err", err)
+				os.Exit(1)
+			}
+			return
 		case "gateway":
 			if err := runGateway(ctx, args[1:]); err != nil {
 				logger.Error("gateway", "err", err)
@@ -208,7 +215,7 @@ func main() {
 	if cfg.allowNewerSchema {
 		logger.Warn("--allow-newer-schema is set: starting on a database schema newer than this binary; use only for an emergency rollback")
 	}
-	if err := store.Migrate(ctx); err != nil {
+	if err := store.PrepareServing(ctx); err != nil {
 		logger.Error("migrate", "err", err)
 		os.Exit(1)
 	}
@@ -220,6 +227,7 @@ func main() {
 	}
 
 	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
 	localAuth := auth.NewLocal(store)
 	// The Helm-flag OIDC provider (if any) is built once at startup; the
 	// registry lists it as the read-only "helm" provider next to the
@@ -252,6 +260,9 @@ func main() {
 		logger.Error("oidc disabled", "err", err)
 	}
 	credentialsNS, moduleConfigMapNS := cfg.managementNamespaces()
+	if oidcAuth != nil {
+		store.HelmOIDCIssuer = cfg.oidcIssuer
+	}
 	// The security settings ConfigMap of the home cluster lives here (the
 	// operator's control-plane namespace). Remote clusters use their own.
 	reg.SetControlPlaneNamespace(moduleConfigMapNS)
@@ -318,16 +329,17 @@ func main() {
 		}
 	}
 	auditor := audit.New(store, auditOpts...)
+	handlers.WarnInsecureMemberInvitations()
 	// Wire every OIDC provider to the auditor for role-assignment audit events (FR-014):
 	// the Helm-flag provider directly, and the dashboard-managed providers through the
 	// registry, which attaches the func to each provider it builds.
 	// auth must not import audit (audit imports auth), so the dependency is inverted here
-	// via the concrete auditor's WriteSync method value.
+	// via a committer that records the decision in the provider's SQL transaction.
 	if oidcAuth != nil {
-		oidcAuth.AttachAuditWriteSyncFunc(auditor.WriteSync)
+		oidcAuth.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
 		oidcAuth.SetProviderName(auth.HelmProviderName)
 	}
-	authRegistry.AttachAuditWriteSyncFunc(auditor.WriteSync)
+	authRegistry.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
 	sessions.AttachMCPAudit(auditor.WriteSync)
 	sessions.AttachSFTPAudit(auditor.WriteSync)
 	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
@@ -412,6 +424,7 @@ func main() {
 		// single-core CPU per attempt, so an unlimited path invites a
 		// trivial DoS.
 		r.With(auth.LoginLimiter.Middleware).Post("/login", localAuth.HandleLogin(sessions, authRegistry))
+		r.With(auth.LoginLimiter.Middleware).Post("/accept-invitation", handlers.AcceptMemberInvitation(store, authRegistry))
 		r.Post("/logout", sessions.HandleLogout())
 		// Dashboard-managed providers, resolved live per request. The
 		// callback triggers an IdP token exchange + DB write per hit; cap
@@ -469,25 +482,45 @@ func main() {
 		// pegging the DB or k8s API. Reads go through unlimited (the main
 		// bottleneck there is the dashboard's own polling).
 		p.Use(mutationRateLimit)
-		p.Use(rbac.MiddlewareWithFiles(reg, fileAccess))
+		serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: cfg.namespace}
+		fileAccess.Runtime = serverRuntime
+		p.Use(rbac.MiddlewareWithServerAccess(serverRuntime, fileAccess, auditor))
 		// Every long stream (WebSocket, SSE, file and log transfers) is re-checked on SQLite and
 		// PostgreSQL alike, so logout, expiry, a password reset or a removed permission or server
 		// grant closes a console, log or file stream that is already open.
 		p.Use(revalidateStreams(sessions, reg, streamRecheckInterval))
 
-		handlers.MountResources(p, reg, store, auditor)
+		// Precedence: a runtime, admin-configured key (DB row + labelled
+		// Secret, resolved lazily per registry.DBKeyFunc) always wins over
+		// the startup --curseforge-api-key flag, so adding/rotating a key
+		// via /admin/registries/{provider}/secret takes effect without a
+		// redeploy. The flag is consulted only when no DB key exists, so
+		// air-gapped/GitOps installs that never touch admin config keep
+		// working exactly as before.
+		regSet := registry.NewSet(Version, registry.FallbackKeys(
+			registry.DBKeyFunc(store, registry.NewK8sSecretReader(k8s, credentialsNS)),
+			registry.StaticKeys(map[string]string{"curseforge": cfg.curseforgeAPIKey}),
+		))
+		handlers.MountResourcesWithContent(p, reg, store, auditor, regSet, credentialsNS)
+		handlers.MountServerSettingsWithContent(p, reg, auditor, regSet, handlers.RegistryOptions{Home: k8s, ControlNS: credentialsNS})
 		handlers.MountFleet(p, reg, store)
 		handlers.MountNamespaces(p, reg)
 		handlers.MountPodEvents(p, reg)
 		handlers.MountPods(p, reg, cfg.namespace)
 		handlers.MountLifecycle(p, reg, auditor)
 		handlers.MountShareLinks(p, reg, store)
-		handlers.MountOwnership(p, reg, store)
-		handlers.MountUsers(p, store, sessions, reg)
+		handlers.MountOwnership(p, reg, store, auditor)
+		handlers.MountUsers(p, store, sessions, reg, auditor)
 		handlers.MountThemes(p, store, themeSvc)
 		handlers.MountInstalledThemes(p, store, themeSvc)
 		handlers.MountSFTPServers(p, fileAccess)
-		handlers.MountRolesWithHelm(p, store, helmPolicy)
+		handlers.MountAuditedRoles(p, store, helmPolicy, reg, auditor)
+		handlers.MountServerRoles(p, store, auditor)
+		handlers.MountServerMembers(p, store, auditor)
+		handlers.MountMemberOptions(p, store)
+		handlers.MountAccessBlocks(p, store, auditor)
+		handlers.MountAccessReview(p, store, auditor, reg, credentialsNS)
+		handlers.MountTemplateReview(p, store, auditor)
 		handlers.MountAudit(p, auditor)
 		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)
@@ -528,17 +561,6 @@ func main() {
 		handlers.MountRegistryShareWithOptions(p, k8s, credentialsNS, handlers.RegistryShareOptions{
 			StartupKeySet: cfg.curseforgeAPIKey != "",
 		})
-		// Precedence: a runtime, admin-configured key (DB row + labelled
-		// Secret, resolved lazily per registry.DBKeyFunc) always wins over
-		// the startup --curseforge-api-key flag, so adding/rotating a key
-		// via /admin/registries/{provider}/secret takes effect without a
-		// redeploy. The flag is consulted only when no DB key exists, so
-		// air-gapped/GitOps installs that never touch admin config keep
-		// working exactly as before.
-		regSet := registry.NewSet(Version, registry.FallbackKeys(
-			registry.DBKeyFunc(store, registry.NewK8sSecretReader(k8s, credentialsNS)),
-			registry.StaticKeys(map[string]string{"curseforge": cfg.curseforgeAPIKey}),
-		))
 		handlers.MountRegistryWithOptions(p, reg, regSet, handlers.RegistryOptions{
 			Audit:     auditor,
 			Home:      k8s,
@@ -569,6 +591,7 @@ func main() {
 			MaxUploadBytes:       cfg.backupsMaxUploadBytes,
 		})
 		ws.MountWithPlayerNames(p, reg, cfg.agentCABundle, cfg.agentClientCert, cfg.agentClientKey, playerNames, ws.AgentGatewayOptions{
+			ResolveContent: handlers.ContentResolver(regSet),
 			Namespace:      credentialsNS,
 			Files:          fileAccess,
 			MaxUploadBytes: cfg.filesMaxUploadBytes,
@@ -1155,12 +1178,23 @@ func mutationRateLimit(next http.Handler) http.Handler {
 // write lands after the deadline already fired. nginx in front of this
 // already gives these routes a much longer read timeout, so the
 // app-layer cap is simply the wrong layer for them — they get no
-// deadline here at all, same as before chi.Timeout was ever wired in.
+// deadline here. File-editor writes have their own shorter limit.
 func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 	timeoutMW := middleware.Timeout(d)
 	return func(next http.Handler) http.Handler {
 		timedNext := timeoutMW(next)
+		writeLimit := min(d, 30*time.Second)
+		writeNext := middleware.Timeout(writeLimit)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodPost && strings.HasPrefix(req.URL.Path, "/servers/") && strings.HasSuffix(req.URL.Path, "/files/write") {
+				// A context deadline alone cannot interrupt a stalled request-body read.
+				rc := http.NewResponseController(w)
+				if err := rc.SetReadDeadline(time.Now().Add(writeLimit)); err == nil {
+					defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+				}
+				writeNext.ServeHTTP(w, req)
+				return
+			}
 			if isStreamingRequest(req) {
 				next.ServeHTTP(w, req)
 				return
@@ -1172,7 +1206,9 @@ func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 
 // streamRecheckInterval is how long an open stream can outlive the session,
 // permissions or server grant it was opened with.
-const streamRecheckInterval = 5 * time.Second
+// A tick and its bounded SQL/Kubernetes revalidation together fit the
+// five-second revocation deadline, including slow or failed reads.
+const streamRecheckInterval = 2500 * time.Millisecond
 
 // revalidateStreams re-checks every streaming request (isStreamingRequest) each
 // interval, on every database driver: the session or SFTP session it was opened
@@ -1182,11 +1218,8 @@ func revalidateStreams(sessions *auth.SessionStore, fetch rbac.ServerFetcher, in
 	return sessions.RevalidateStreams(isStreamingRequest, interval, rbac.StreamGrantValidator(fetch))
 }
 
-// isStreamingRequest reports whether req is a long-lived stream that must
-// not be cut off by the app-wide request timeout: a WebSocket upgrade
-// (every route under ws.Mount, plus the PTY console-pty and pod-log
-// routes) or the SSE /events feed (handlers.MountEvents mounts it at
-// exactly this GET path).
+// isStreamingRequest includes all streams requiring active revalidation,
+// including bounded file writes.
 func isStreamingRequest(req *http.Request) bool {
 	if strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
 		return true
@@ -1227,6 +1260,8 @@ func isLargeTransferPath(method, path string) bool {
 		return true
 	}
 	if method == http.MethodPost && strings.HasPrefix(path, "/servers/") {
+		// Editor saves stay here for stream revalidation. requestTimeout
+		// applies their separate 30s deadline before the stream exemption.
 		// Uploads stream their body on req.Context(). URL installs also
 		// wait for the agent's download and extraction, which may exceed 60s.
 		return strings.HasSuffix(path, "/files/upload") ||

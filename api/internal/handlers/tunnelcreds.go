@@ -12,8 +12,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
@@ -43,6 +45,23 @@ func MountTunnelCredentials(r chi.Router, reg *kube.Registry) {
 
 type tunnelCredsHandler struct {
 	reg *kube.Registry
+}
+
+func tunnelServer(w http.ResponseWriter, req *http.Request, k *kube.Client, ns, name string) (*unstructured.Unstructured, bool) {
+	obj, ok := authorizedServer(w, req, k, ns, name)
+	if !ok {
+		return nil, false
+	}
+	query := req.URL.Query()
+	if uid := query.Get("expectedUid"); uid != "" && uid != string(obj.GetUID()) {
+		http.NotFound(w, req)
+		return nil, false
+	}
+	if rv := query.Get("resourceVersion"); rv != "" && rv != obj.GetResourceVersion() {
+		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
+		return nil, false
+	}
+	return obj, true
 }
 
 // putReq is the request body for PUT /servers/{name}:tunnel-credentials.
@@ -92,7 +111,7 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Check the authorized GameServer before accessing its credentials.
-	gs, ok := authorizedServer(w, req, k, ns, name)
+	gs, ok := tunnelServer(w, req, k, ns, name)
 	if !ok {
 		return
 	}
@@ -195,7 +214,7 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Check the authorized GameServer before reading its credential reference.
-	gs, ok := authorizedServer(w, req, k, ns, name)
+	gs, ok := tunnelServer(w, req, k, ns, name)
 	if !ok {
 		return
 	}
@@ -209,6 +228,10 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 
 	if !ok || secretRef == "" {
 		// Not configured.
+		if _, bound := access.ServerFrom(req.Context()); bound {
+			writeJSON(w, map[string]bool{"configured": false})
+			return
+		}
 		writeJSON(w, getResp{
 			Configured: false,
 			SecretName: "",
@@ -217,6 +240,16 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if _, bound := access.ServerFrom(req.Context()); bound {
+		// A reference alone does not identify a credential belonging to this UID.
+		configured := false
+		if secretRef == name+"-tunnel-auth" {
+			sec, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
+			configured = err == nil && isServerOwnedSecretObject(sec, name, gs.GetUID())
+		}
+		writeJSON(w, map[string]bool{"configured": configured})
+		return
+	}
 	// Check if the Secret exists and infer the provider from its keys.
 	secret, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
 	if err != nil {
@@ -263,7 +296,7 @@ func (h *tunnelCredsHandler) delete(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Check the authorized GameServer before accessing its credentials.
-	gs, ok := authorizedServer(w, req, k, ns, name)
+	gs, ok := tunnelServer(w, req, k, ns, name)
 	if !ok {
 		return
 	}

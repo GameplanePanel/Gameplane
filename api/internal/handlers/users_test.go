@@ -56,13 +56,13 @@ func seedUser(t *testing.T, store *db.Store, username, role, password string) in
 		}
 		hash = h
 	}
-	res, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?,?,?,?,?)`,
-		username, username, username+"@example.com", role, hash)
+	var id int64
+	err := store.DB.QueryRowContext(t.Context(),
+		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?,?,?,?,?) RETURNING id`,
+		username, username, username+"@example.com", role, hash).Scan(&id)
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	id, _ := res.LastInsertId()
 	return id
 }
 
@@ -98,7 +98,7 @@ func TestUsers_CreateValidatesPassword(t *testing.T) {
 }
 
 func TestUsers_CreatePersistsAndLists(t *testing.T) {
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, _, _ := newAdminUsersServer(t)
 	in := map[string]any{
 		"username":    "alice",
 		"displayName": "Alice",
@@ -126,7 +126,7 @@ func TestUsers_CreatePersistsAndLists(t *testing.T) {
 	if err := json.Unmarshal(body, &listed); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if len(listed) != 1 || listed[0].Username != "alice" {
+	if len(listed) != 2 || listed[1].Username != "alice" {
 		t.Fatalf("unexpected list: %+v", listed)
 	}
 }
@@ -134,7 +134,7 @@ func TestUsers_CreatePersistsAndLists(t *testing.T) {
 // POST /users must return createdAt as RFC 3339 like GET and PATCH do,
 // not the empty string the DTO zero value produced before.
 func TestUsers_CreateReturnsRFC3339CreatedAt(t *testing.T) {
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, _, _ := newAdminUsersServer(t)
 	status, body := doReq(t, "POST", srv.URL+"/users", map[string]any{
 		"username": "carol",
 		"password": "longenoughpw1",
@@ -160,7 +160,7 @@ func TestUsers_CreateReturnsRFC3339CreatedAt(t *testing.T) {
 	if err := json.Unmarshal(body, &listed); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if len(listed) != 1 || listed[0].CreatedAt != created.CreatedAt {
+	if len(listed) != 2 || listed[1].CreatedAt != created.CreatedAt {
 		t.Fatalf("list createdAt = %+v, want %q", listed, created.CreatedAt)
 	}
 }
@@ -168,7 +168,7 @@ func TestUsers_CreateReturnsRFC3339CreatedAt(t *testing.T) {
 // Creating a user mirrors their primary role into a cluster-wide ("*")
 // role binding — without it the user would resolve to no permissions.
 func TestUsers_CreateBindsClusterRole(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	status, body := doReq(t, "POST", srv.URL+"/users", map[string]any{
 		"username": "ivy",
 		"password": "longenoughpw1",
@@ -192,7 +192,7 @@ func TestUsers_CreateBindsClusterRole(t *testing.T) {
 
 // A custom role can be assigned to a user once it exists in the roles table.
 func TestUsers_CreateAcceptsCustomRole(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO roles(name, builtin) VALUES ('support', 0)`); err != nil {
 		t.Fatalf("seed role: %v", err)
 	}
@@ -206,13 +206,33 @@ func TestUsers_CreateAcceptsCustomRole(t *testing.T) {
 	}
 }
 
-// Deleting the only user who can manage users is refused.
+// An account deleter can remove a subordinate account but cannot remove the sole manager.
 func TestUsers_DeleteLastManagerRejected(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
-	id := seedUser(t, store, "onlyadmin", "admin", "longenoughpw1")
-	status, body := doReq(t, "DELETE", srv.URL+"/users/"+strconv.FormatInt(id, 10), nil)
-	if status != 400 {
-		t.Fatalf("want 400 deleting last manager got %d body=%s", status, body)
+	caller := &auth.User{}
+	srv, store, _ := newUsersServer(t, caller)
+	seedRole(t, store, "directory-deleter", "users:delete", "users:profile:read")
+	caller.ID = seedUser(t, store, "directory-deleter", "directory-deleter", "longenoughpw1")
+	bindAccountActor(t, store, caller, "directory-deleter")
+	manager := seedUser(t, store, "onlyadmin", "admin", "longenoughpw1")
+	pgBind(t, store, manager, "admin")
+	subordinate := seedUser(t, store, "subordinate", assignedServersOnly, "longenoughpw1")
+	pgBind(t, store, subordinate, assignedServersOnly)
+
+	status, body := doReq(t, http.MethodDelete, srv.URL+"/users/"+strconv.FormatInt(subordinate, 10), nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("deleting subordinate: want 204, got %d body=%s", status, body)
+	}
+	status, body = doReq(t, http.MethodDelete, srv.URL+"/users/"+strconv.FormatInt(manager, 10), nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("deleting last manager: want 403, got %d body=%s", status, body)
+	}
+	manages, err := store.UserManagesUsers(t.Context(), manager)
+	if err != nil || !manages {
+		t.Fatalf("sole manager lost user-management privileges: manages=%t, err=%v", manages, err)
+	}
+	count, err := store.UserManagerCount(t.Context())
+	if err != nil || count != 1 {
+		t.Fatalf("want exactly one manager after deletion attempts, got %d (err %v)", count, err)
 	}
 }
 
@@ -222,32 +242,32 @@ func TestUsers_RoleBindings(t *testing.T) {
 	t.Cleanup(func() { scope.AllowedNamespaces = saved })
 	scope.AllowedNamespaces = []string{scope.DefaultNamespace, "team-a"}
 
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newBindingTestServer(t)
 	id := seedUser(t, store, "ned", "viewer", "longenoughpw1")
 	base := srv.URL + "/users/" + strconv.FormatInt(id, 10) + "/bindings"
 
-	// Cluster-wide ("*") is reserved for the primary role.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "*"}); status != 400 {
+	// A role containing panel permissions is invalid on the whole local workload.
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "*"}); status != 400 {
 		t.Fatalf("'*' namespace want 400 got %d", status)
 	}
 	// Unknown namespace rejected.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "nope"}); status != 400 {
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "workload-reader", "namespace": "nope"}); status != 400 {
 		t.Fatalf("unknown ns want 400 got %d", status)
 	}
 	// Unknown role rejected.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "ghost", "namespace": "team-a"}); status != 400 {
-		t.Fatalf("unknown role want 400 got %d", status)
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "ghost", "namespace": "team-a"}); status != 404 {
+		t.Fatalf("unknown role want 404 got %d", status)
 	}
 	// Valid grant.
-	if status, body := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "team-a"}); status != 201 {
+	if status, body := doBindingReq(t, "POST", base, map[string]any{"roleName": "workload-reader", "namespace": "team-a"}); status != 201 {
 		t.Fatalf("add binding want 201 got %d body=%s", status, body)
 	}
 	// Duplicate rejected.
-	if status, _ := doReq(t, "POST", base, map[string]any{"roleName": "operator", "namespace": "team-a"}); status != 409 {
+	if status, _ := doBindingReq(t, "POST", base, map[string]any{"roleName": "workload-reader", "namespace": "team-a"}); status != 409 {
 		t.Fatalf("duplicate binding want 409 got %d", status)
 	}
 	// List shows it.
-	status, body := doReq(t, "GET", base, nil)
+	status, body := doBindingReq(t, "GET", base, nil)
 	if status != 200 {
 		t.Fatalf("list want 200 got %d", status)
 	}
@@ -255,20 +275,20 @@ func TestUsers_RoleBindings(t *testing.T) {
 	if err := json.Unmarshal(body, &bindings); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(bindings) != 1 || bindings[0].RoleName != "operator" || bindings[0].Namespace != "team-a" {
+	if len(bindings) != 1 || bindings[0].RoleName != "workload-reader" || bindings[0].Namespace != "team-a" {
 		t.Fatalf("unexpected bindings: %+v", bindings)
 	}
 	// Delete it.
-	if status, _ := doReq(t, "DELETE", base+"/operator/team-a", nil); status != 204 {
+	if status, _ := doBindingReq(t, "DELETE", base+"/workload-reader/team-a", nil); status != 204 {
 		t.Fatalf("delete binding want 204 got %d", status)
 	}
-	if status, _ := doReq(t, "DELETE", base+"/operator/team-a", nil); status != 404 {
+	if status, _ := doBindingReq(t, "DELETE", base+"/workload-reader/team-a", nil); status != 404 {
 		t.Fatalf("delete missing binding want 404 got %d", status)
 	}
 }
 
 func TestUsers_PatchEditsAllFields(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "bob", "viewer", "longenoughpw1")
 
 	status, body := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(id, 10), map[string]any{
@@ -289,7 +309,7 @@ func TestUsers_PatchEditsAllFields(t *testing.T) {
 }
 
 func TestUsers_PatchRejectsInvalidRole(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "carol", "viewer", "longenoughpw1")
 	status, _ := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(id, 10), map[string]any{
 		"role": "superadmin",
@@ -305,6 +325,7 @@ func TestUsers_PatchRejectsInvalidRole(t *testing.T) {
 func TestUsers_PatchSelfDemoteRejected(t *testing.T) {
 	store := newTestStore(t)
 	id := seedUser(t, store, "evan", "admin", "longenoughpw1")
+	pgBind(t, store, id, "admin")
 	sessions := auth.NewSessionStore(store)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -330,18 +351,39 @@ func TestUsers_PatchSelfDemoteRejected(t *testing.T) {
 func TestUsers_PatchRoleKeepsSessions(t *testing.T) {
 	store := newTestStore(t)
 	target := seedUser(t, store, "trish", "operator", "longenoughpw1")
+	pgBind(t, store, target, "operator")
+	actorID := seedUser(t, store, "acting-admin", "admin", "account-admin-password")
+	pgBind(t, store, actorID, "admin")
 	sessions := auth.NewSessionStore(store)
-	if _, _, err := sessions.Create(context.Background(), target); err != nil {
+	token, _, err := sessions.Create(t.Context(), target)
+	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 	if got := sessionCount(t, store, target); got != 1 {
 		t.Fatalf("seed sanity: session count = %d, want 1", got)
 	}
+	checkSession := func(role string, canWrite bool) {
+		t.Helper()
+		var user *auth.User
+		h := sessions.Authenticate(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			user = auth.UserFromContext(req.Context())
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/users/me", nil)
+		r.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent || user == nil || user.ID != target || user.Role != role ||
+			user.Can("servers:write", true, scope.DefaultCluster, scope.DefaultNamespace) != canWrite {
+			t.Fatalf("existing session status=%d user=%+v, want %s with server write=%t", w.Code, user, role, canWrite)
+		}
+	}
+	checkSession("operator", true)
 
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 999, Role: "admin"})))
+			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: actorID, Role: "admin"})))
 		})
 	})
 	MountUsers(r, store, sessions, testClusterLister{})
@@ -357,6 +399,7 @@ func TestUsers_PatchRoleKeepsSessions(t *testing.T) {
 	if got := sessionCount(t, store, target); got != 1 {
 		t.Fatalf("expected session kept, got %d", got)
 	}
+	checkSession("viewer", false)
 }
 
 func TestUsers_DeleteSelfRejected(t *testing.T) {
@@ -403,10 +446,12 @@ func TestUsers_ResetPasswordHashesAndInvalidatesSessions(t *testing.T) {
 		t.Fatalf("seed sanity: session count = %d, want 1", got)
 	}
 
+	caller := &auth.User{ID: seedUser(t, store, "recovery-admin", "admin", "")}
+	bindAccountActor(t, store, caller, "admin")
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 999, Role: "admin"})))
+			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), caller)))
 		})
 	})
 	MountUsers(r, store, sessions, testClusterLister{})
@@ -438,11 +483,11 @@ func TestUsers_ResetPasswordHashesAndInvalidatesSessions(t *testing.T) {
 
 func TestAddBinding_RejectWildcardCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, newTestStore(t), "alice", "viewer", "pw")
-	status, _ := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
+	status, _ := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			"cluster":   "*",
 		})
@@ -453,11 +498,11 @@ func TestAddBinding_RejectWildcardCluster(t *testing.T) {
 
 func TestAddBinding_RejectUnknownCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, newTestStore(t), "alice", "viewer", "pw")
-	status, _ := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
+	status, _ := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			"cluster":   "unknown-cluster",
 		})
@@ -468,11 +513,11 @@ func TestAddBinding_RejectUnknownCluster(t *testing.T) {
 
 func TestAddBinding_DefaultsAndReturnsCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newBindingTestServer(t)
 	alice := seedUser(t, store, "alice", "viewer", "pw")
-	status, body := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	status, body := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			// Omit cluster; should default to "local"
 		})
@@ -491,18 +536,18 @@ func TestAddBinding_DefaultsAndReturnsCluster(t *testing.T) {
 	err := store.DB.QueryRowContext(t.Context(),
 		`SELECT role_name FROM user_role_bindings WHERE user_id = ? AND cluster = ? AND namespace = ?`,
 		alice, scope.DefaultCluster, "team-a").Scan(&role)
-	if err != nil || role != "operator" {
+	if err != nil || role != "workload-reader" {
 		t.Fatalf("persisted binding: role=%q err=%v", role, err)
 	}
 }
 
 func TestAddBinding_ExplicitCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newBindingTestServer(t)
 	alice := seedUser(t, store, "alice", "viewer", "pw")
-	status, body := doReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
+	status, body := doBindingReq(t, "POST", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings",
 		map[string]any{
-			"roleName":  "operator",
+			"roleName":  "workload-reader",
 			"namespace": "team-a",
 			"cluster":   "local",
 		})
@@ -520,15 +565,15 @@ func TestAddBinding_ExplicitCluster(t *testing.T) {
 
 func TestListBindings_IncludesCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, store, "alice", "operator", "pw")
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
 	// Insert an explicit binding with cluster.
 	if _, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, ?)`,
-		alice, "viewer", "local", "team-a"); err != nil {
+		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind, registration_uid, namespace_uid) VALUES (?, ?, ?, ?, 'workload', 'local-generation', 'uid-team-a')`,
+		alice, "workload-reader", "local", "team-a"); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}
-	status, body := doReq(t, "GET", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings", nil)
+	status, body := doBindingReq(t, "GET", srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings", nil)
 	if status != 200 {
 		t.Fatalf("want 200, got %d", status)
 	}
@@ -538,7 +583,7 @@ func TestListBindings_IncludesCluster(t *testing.T) {
 	}
 	found := false
 	for _, b := range bindings {
-		if b.Cluster == "local" && b.Namespace == "team-a" && b.RoleName == "viewer" {
+		if b.Cluster == "local" && b.Namespace == "team-a" && b.RoleName == "workload-reader" {
 			found = true
 			break
 		}
@@ -550,10 +595,10 @@ func TestListBindings_IncludesCluster(t *testing.T) {
 
 func TestDeleteBinding_RejectWildcardCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, _, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, newTestStore(t), "alice", "viewer", "pw")
-	status, _ := doReq(t, "DELETE",
-		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/operator/team-a?cluster=*", nil)
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
+	status, _ := doBindingReq(t, "DELETE",
+		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/workload-reader/team-a?cluster=*", nil)
 	if status != 400 {
 		t.Fatalf("want 400 for wildcard cluster, got %d", status)
 	}
@@ -561,17 +606,17 @@ func TestDeleteBinding_RejectWildcardCluster(t *testing.T) {
 
 func TestDeleteBinding_DefaultsAndDeletesCluster(t *testing.T) {
 	allowTeamA(t)
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
-	alice := seedUser(t, store, "alice", "operator", "pw")
+	srv, store, _ := newBindingTestServer(t)
+	alice := seedUser(t, store, "alice", "viewer", "pw")
 	// Insert a binding with cluster.
 	if _, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, ?)`,
-		alice, "viewer", "local", "team-a"); err != nil {
+		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind, registration_uid, namespace_uid) VALUES (?, ?, ?, ?, 'workload', 'local-generation', 'uid-team-a')`,
+		alice, "workload-reader", "local", "team-a"); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}
 	// Delete without specifying cluster (should default to "local").
-	status, _ := doReq(t, "DELETE",
-		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/viewer/team-a", nil)
+	status, _ := doBindingReq(t, "DELETE",
+		srv.URL+"/users/"+strconv.FormatInt(alice, 10)+"/bindings/workload-reader/team-a", nil)
 	if status != 204 {
 		t.Fatalf("want 204, got %d", status)
 	}
@@ -589,7 +634,7 @@ func TestDeleteBinding_DefaultsAndDeletesCluster(t *testing.T) {
 // removes the account's SSO link, preferences, sessions and bindings, and
 // revokes the share links it created.
 func TestUsers_DeleteRemovesAccountRows(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "leaving-user", "viewer", "longenoughpw1")
 	ctx := t.Context()
 	for _, stmt := range []string{
@@ -633,7 +678,7 @@ func TestUsers_DeleteRemovesAccountRows(t *testing.T) {
 }
 
 func TestUsers_ListReturnsRFC3339Timestamps(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	// Seed a user to ensure created_at is present
 	id := seedUser(t, store, "alice", "viewer", "pw")
 
@@ -667,7 +712,7 @@ func TestUsers_ListReturnsRFC3339Timestamps(t *testing.T) {
 }
 
 func TestUsers_FetchByIDReturnsRFC3339(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "bob", "viewer", "pw")
 
 	status, body := doReq(t, "PATCH", srv.URL+"/users/"+strconv.FormatInt(id, 10), map[string]any{

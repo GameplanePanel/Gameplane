@@ -2419,6 +2419,150 @@ spec:
                   requires an advertised port. Only a template with no advertised port
                   keeps the legacy namespace-wide sentinel allowances.
                 type: boolean
+              serverAccess:
+                description: |-
+                  ServerAccess proposes permissions for panel review. Installing a template
+                  does not approve its declarations or give anyone access.
+                properties:
+                  baseRoleAdditions:
+                    description: BaseRoleAdditions take effect together when the panel
+                      approves the declarations.
+                    items:
+                      description: |-
+                        TemplateBaseContribution targets only the named base, irrespective of the
+                        cumulative common seed actions of the four shipped roles.
+                      properties:
+                        baseRole:
+                          enum:
+                          - viewer
+                          - power-user
+                          - operator
+                          - administrator
+                          type: string
+                        permissions:
+                          items:
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - baseRole
+                      - permissions
+                      type: object
+                    maxItems: 4
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - baseRole
+                    x-kubernetes-list-type: map
+                  baseRoleRecommendations:
+                    description: BaseRoleRecommendations require a separate activation
+                      for each base.
+                    items:
+                      description: |-
+                        TemplateBaseContribution targets only the named base, irrespective of the
+                        cumulative common seed actions of the four shipped roles.
+                      properties:
+                        baseRole:
+                          enum:
+                          - viewer
+                          - power-user
+                          - operator
+                          - administrator
+                          type: string
+                        permissions:
+                          items:
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - baseRole
+                      - permissions
+                      type: object
+                    maxItems: 4
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - baseRole
+                    x-kubernetes-list-type: map
+                  permissions:
+                    description: Permissions map local IDs to ordinary server actions
+                      and explicit targets.
+                    items:
+                      description: TemplatePermission maps one stable local ID to
+                        one canonical server action.
+                      properties:
+                        action:
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                        id:
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                          type: string
+                        selector:
+                          description: |-
+                            TemplatePermissionSelector identifies a field, one named command, or a data path.
+                            The panel qualifies a selector with the verified effective template on approval.
+                          properties:
+                            actionId:
+                              maxLength: 63
+                              type: string
+                            field:
+                              maxLength: 253
+                              type: string
+                            mode:
+                              enum:
+                              - exact
+                              - subtree
+                              type: string
+                            path:
+                              maxLength: 512
+                              type: string
+                          type: object
+                      required:
+                      - action
+                      - id
+                      type: object
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - id
+                    x-kubernetes-list-type: map
+                  roles:
+                    description: Roles become available for explicit assignment after
+                      publication.
+                    items:
+                      description: TemplateServerRole is an optional named bundle
+                        of local permission references.
+                      properties:
+                        displayName:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        id:
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                          type: string
+                        permissions:
+                          items:
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - displayName
+                      - id
+                      - permissions
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - id
+                    x-kubernetes-list-type: map
+                type: object
               srv:
                 description: |-
                   SRV declares DNS SRV records Gameplane publishes for servers of this

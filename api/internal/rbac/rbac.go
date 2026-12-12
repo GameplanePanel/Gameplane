@@ -8,14 +8,8 @@
 // for the rest. The built-in admin/operator/viewer roles are seeded so
 // this reproduces the historical role matrix exactly.
 //
-// Owner and collaborator access is an additional fallback: when a
-// namespace permission is denied and the request targets a specific
-// GameServer, the middleware fetches the server and grants access if
-// the caller is the owner or a collaborator. The owner-only operations
-// (:transfer, :collaborators, :wipe-data and DELETE of the server) are
-// never granted to collaborators, and they need the server's owner or an
-// admin ("*" in the resolved cluster and namespace) even when the caller
-// holds the namespace permission.
+// Ownership grants apply to the concrete live server. Retired collaborator
+// annotations grant no permissions.
 package rbac
 
 import (
@@ -26,16 +20,16 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// ServerFetcher fetches a GameServer so the middleware can evaluate
-// owner/collaborator access, and lists the registered cluster IDs so the
-// middleware can validate the `?cluster=` selector. nil disables the
-// fallback (and cluster validation defaults to scope.DefaultCluster).
+// ServerFetcher resolves the live owner of a GameServer and lists registered
+// cluster IDs for the request's cluster selector. Without a fetcher, cluster
+// validation uses scope.DefaultCluster and no owner grant is available.
 // *kube.Registry satisfies this.
 type ServerFetcher interface {
 	GetServer(ctx context.Context, cluster, ns, name string) (*unstructured.Unstructured, error)
@@ -52,29 +46,14 @@ const (
 // Ownership role constants for server access fallback.
 const (
 	roleOwner = iota
-	roleCollaborator
 	roleNone
 )
 
-// Middleware blocks requests the caller isn't permitted to make. It
-// finds the matching rule, resolves the target namespace for namespaced
-// permissions, and checks the caller's permission set. When that check
-// fails on a namespaced permission and a concrete GameServer is
-// extractable from the path, it fetches the server and allows the
-// request if the caller is owner or collaborator. Owner-only operations
-// (verb :transfer, :collaborators, :wipe-data, or DELETE on bare /servers/{name})
-// are denied to collaborators, and when the permission check passes they
-// still need the server's owner or an admin ("*" in the resolved cluster
-// and namespace). Invalid paths (trailing segments after a verb,
-// e.g. /servers/a:transfer/extra) fail closed — the fallback does not apply.
-// No matching rule means deny (fail-closed).
-//
-// For namespaced permissions, the `?cluster=` selector is also validated
-// against fetch.IDs() (when fetch is non-nil) so the owner/collaborator
-// fallback fetches from the right cluster; an unknown cluster is a 400.
-// The cluster selector ALSO gates the permission check (u.Can): a binding on
-// one cluster never grants access to another — this prevents cross-cluster
-// privilege escalation.
+// Middleware resolves the route, cluster and namespace before checking the
+// caller's permissions. Without a policy runtime, the adapter also recognizes
+// ownership on the concrete live server for eligible operations. Transfer,
+// wipe and deletion require ownership or administrative authority at that
+// target. An unmatched route or malformed server path is denied.
 func Middleware(fetch ServerFetcher) func(http.Handler) http.Handler {
 	return MiddlewareWithFiles(fetch, NewFileAccess(fetch, nil))
 }
@@ -91,6 +70,10 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 			u := auth.UserFromContext(req.Context())
 			if u == nil {
 				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+				return
+			}
+			if workloadRouteCandidate(u, req.Method, req.URL.Path) || sftpDutyRoute(u, req.Method, req.URL.Path) {
+				next.ServeHTTP(w, req)
 				return
 			}
 			if action, server, isFile := FileActionForRoute(req.Method, req.URL.Path); isFile {
@@ -144,13 +127,13 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 				}
 			}
 			if !allow(u, req.Method, req.URL.Path, cl, ns) {
-				// Try owner/collaborator fallback for namespaced server permissions.
+				// Check the live owner for eligible namespaced server permissions.
 				if Namespaced(r.perm) && fetch != nil &&
 					(r.perm == "servers:read" || r.perm == "servers:write" || r.perm == "servers:console") {
-					name, verb, isExact, ok := parseServerPath(req.URL.Path)
+					name, _, isExact, ok := parseServerPath(req.URL.Path)
 					if ok {
 						// Generic server mutations on the exact server object (e.g. PUT /servers/{name})
-						// are denied on ownership/collaborator fallback. Full-object server updates
+						// are denied on ownership fallback. Full-object server updates
 						// require explicit servers:write permission. Only GET (read) and DELETE
 						// (owner-only deletion) are permitted on the exact server path.
 						// Sub-resource writes (files, players, mods) continue through ownership fallback.
@@ -158,7 +141,7 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 							httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 							return
 						}
-						if ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID, ownerOnlyOperation(req.Method, verb, isExact)); granted {
+						if ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID); granted {
 							next.ServeHTTP(w, req.WithContext(ctx))
 							return
 						}
@@ -178,7 +161,7 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 			// the caller holds the route's namespace permission.
 			if Namespaced(r.perm) && !u.Can("*", true, cl, ns) {
 				if name, verb, isExact, ok := parseServerPath(req.URL.Path); ok && ownerOnlyOperation(req.Method, verb, isExact) {
-					ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID, true)
+					ctx, granted := bindServerGrant(req.Context(), fetch, cl, ns, name, u.ID)
 					if !granted {
 						httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 						return
@@ -212,7 +195,12 @@ func serveFileRoute(w http.ResponseWriter, req *http.Request, next http.Handler,
 			return
 		}
 	}
-	ctx, err := files.AllowBound(req.Context(), u, action, FileTarget{Cluster: cl, Namespace: ns, Server: server})
+	ctx := req.Context()
+	if b, ok := access.ServerFrom(ctx); ok {
+		ctx, err = bindFileRequest(ctx, req, b, action)
+	} else {
+		ctx, err = files.AllowBound(ctx, u, action, FileTarget{Cluster: cl, Namespace: ns, Server: server})
+	}
 	if err != nil {
 		if _, isToken := auth.MCPTokenFromContext(req.Context()); isToken && !u.CanDiscoverCluster(cl) {
 			httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))
@@ -245,8 +233,22 @@ type rule struct {
 }
 
 var rules = []rule{
+	// Each handler checks the protected primary identity in the current SQL snapshot.
+	{method: "GET", segment: "access", prefix: "/access/roles", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/blocks", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/templates/", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/templates/", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/templates/", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/people/", perm: "*"},
+	{method: "GET", segment: "access", prefix: "/access/review", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/review/", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/review/", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/blocks/", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/blocks/", perm: "*"},
+	{method: "PUT", segment: "access", prefix: "/access/roles/", perm: "*"},
+	{method: "POST", segment: "access", prefix: "/access/roles/", perm: "*"},
 	// Fleet handlers filter every scope and object themselves, including
-	// owner/collaborator-only servers. No collection-wide grant is inferred.
+	// individually assigned or owned servers. No collection-wide grant is inferred.
 	{method: "GET", segment: "fleet", suffix: "/fleet/servers", perm: ""},
 	{method: "GET", segment: "fleet", suffix: "/fleet/backups", perm: ""},
 	{method: "GET", segment: "fleet", suffix: "/fleet/schedules", perm: ""},
@@ -289,6 +291,9 @@ var rules = []rule{
 	{method: "GET", segment: "users", suffix: "/sftp", perm: "users:manage"},
 	{method: "DELETE", segment: "users", contains: "/sftp/keys/", perm: "users:manage"},
 	{method: "DELETE", segment: "users", suffix: "/sftp/password", perm: "users:manage"},
+	{method: "GET", segment: "users", suffix: "/profile", perm: "users:profile:read"},
+	{method: "POST", segment: "users", suffix: "/disable", perm: "users:disable"},
+	{method: "POST", segment: "users", suffix: "/enable", perm: "users:enable"},
 	{method: "GET", segment: "users", perm: "users:read"},
 	{segment: "users", perm: "users:manage"},
 
@@ -533,30 +538,11 @@ func ownerOnlyOperation(method, verb string, isExact bool) bool {
 		(method == http.MethodDelete && isExact)
 }
 
-// ownershipRole returns the ownership role of a user in the server:
-// owner (annotation gameplane.local/owner-id matches), collaborator
-// (user ID in comma-separated gameplane.local/collaborators), or none.
+// ownershipRole resolves the independently preserved GameServer owner.
 func ownershipRole(obj *unstructured.Unstructured, userID int64) int {
-	ann := obj.GetAnnotations()
-	if ann == nil {
-		return roleNone
-	}
-	// Check owner
-	ownerIDStr := ann["gameplane.local/owner-id"]
-	if ownerID, ok := parseUserID(ownerIDStr); ok && ownerID == userID {
-		return roleOwner
-	}
-	// Check collaborators (comma-separated IDs)
-	collabsStr := ann["gameplane.local/collaborators"]
-	if collabsStr != "" {
-		for _, id := range strings.Split(collabsStr, ",") {
-			id = strings.TrimSpace(id)
-			if id == "" {
-				continue
-			}
-			if collabID, ok := parseUserID(id); ok && collabID == userID {
-				return roleCollaborator
-			}
+	if userID > 0 && obj != nil {
+		if owner, ok := parseUserID(obj.GetAnnotations()["gameplane.local/owner-id"]); ok && owner == userID {
+			return roleOwner
 		}
 	}
 	return roleNone
@@ -579,10 +565,52 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 	if r.perm == "" {
 		return true
 	}
+	p := strings.TrimSuffix(path, "/")
+	if method == http.MethodPost && p == "/roles/permissions/issuance-preview" {
+		return u.Can("roles:read", false, "", "") && (u.Can("roles:manage", false, "", "") || u.Can("roles:create", false, "", "") || u.Can("roles:edit", false, "", ""))
+	}
+	if r.perm == "roles:manage" && (p == "/roles" || strings.HasPrefix(p, "/roles/")) {
+		duty := map[string]string{http.MethodPost: "roles:create", http.MethodPatch: "roles:edit", http.MethodDelete: "roles:delete"}[method]
+		return duty != "" && u.Can("roles:read", false, "", "") && (u.Can("roles:manage", false, "", "") || u.Can(duty, false, "", ""))
+	}
+	if method == http.MethodPost && (p == "/users/invitations" || p == "/users/invitations/preview") {
+		// Combined account invitations require exact directory lookup as well as the handler’s per-server transfer checks.
+		return u.Can("users:lookup", false, "", "") || u.Can("users:read", false, "", "")
+	}
+	if p == "/users" && method == http.MethodGet {
+		return u.Can("users:list", false, "", "") || u.Can("users:read", false, "", "")
+	}
+	if p == "/users" && method == http.MethodPost {
+		// The create handler distinguishes a pending invitation from an
+		// account with a local credential and rechecks after locking.
+		return u.Can("users:manage", false, "", "") || u.Can("users:create", false, "", "") || u.Can("users:invite", false, "", "")
+	}
+	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if len(parts) >= 3 && parts[0] == "users" && parts[1] != "me" {
+		switch {
+		case len(parts) == 3 && parts[2] == "reset-password" && method == http.MethodPost:
+			return u.Can("users:manage", false, "", "") || u.Can("users:resetPassword", false, "", "")
+		case len(parts) == 3 && parts[2] == "mcp-tokens" && method == http.MethodGet:
+			return u.Can("users:read", false, "", "") || u.Can("userTokens:read", false, "", "")
+		case len(parts) == 4 && parts[2] == "mcp-tokens" && method == http.MethodDelete:
+			return u.Can("users:manage", false, "", "") || u.Can("userTokens:revoke", false, "", "")
+		}
+	}
+	if method == http.MethodGet && (p == "/users/lookup" || r.perm == "users:profile:read") {
+		return u.Can("users:read", false, "", "") || p == "/users/lookup" && u.Can("users:lookup", false, "", "") || r.perm == "users:profile:read" && u.Can(r.perm, false, "", "")
+	}
+	if strings.HasPrefix(p, "/users/") && !strings.Contains(strings.TrimPrefix(p, "/users/"), "/") {
+		switch method {
+		case http.MethodPatch:
+			return u.Can("users:manage", false, "", "") || u.Can("users:assignRole", false, "", "") || u.Can("users:edit", false, "", "")
+		case http.MethodDelete:
+			return u.Can("users:manage", false, "", "") || u.Can("users:delete", false, "", "")
+		}
+	}
 	if clusterInventoryRead(method, path) {
 		// Empty namespace allows only cluster-wide grants on this cluster
 		// or the wildcard cluster, never grants scoped to a game namespace.
-		return u.Can(r.perm, true, cluster, "")
+		return u.InventoryOn(cluster).Allows(path)
 	}
 	return u.Can(r.perm, Namespaced(r.perm), cluster, ns)
 }

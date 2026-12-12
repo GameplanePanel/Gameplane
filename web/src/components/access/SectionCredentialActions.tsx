@@ -1,0 +1,283 @@
+import { useState } from "react";
+import { Button, Card, Input } from "@heroui/react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { defineMessages } from "react-intl";
+import { can, useMe } from "@/lib/auth";
+import {
+  ModRegistries,
+  Notifications,
+  type SinkSecretBody,
+} from "@/lib/endpoints";
+import type {
+  ModRegistryEntry,
+  NotifSink,
+  NotificationsCfg,
+  ModRegistriesCfg,
+} from "@/lib/config";
+import { useOptionalIntl } from "@/lib/i18n/format";
+import { accessMessages } from "./accessMessages";
+
+const labels = defineMessages({
+  replace: {
+    id: "web.access.replace_credential",
+    defaultMessage: "Replace credential",
+    description:
+      "Replace the write-only credential for this saved registration or sink",
+  },
+  remove: {
+    id: "web.access.remove_credential",
+    defaultMessage: "Remove credential",
+    description:
+      "Remove the managed credential for this saved registration or sink",
+  },
+  test: {
+    id: "web.access.test_delivery",
+    defaultMessage: "Test delivery",
+    description: "Send one test notification using its saved settings",
+  },
+  apiKey: {
+    id: "web.access.api_key",
+    defaultMessage: "API key",
+    description: "Write-only mod provider key",
+  },
+  url: {
+    id: "web.access.endpoint_url",
+    defaultMessage: "Endpoint URL",
+    description: "Write-only notification destination URL",
+  },
+  authorization: {
+    id: "web.access.authorization_header",
+    defaultMessage: "Authorization header",
+    description: "Optional authorization header for a notification endpoint",
+  },
+  token: {
+    id: "web.access.credential_token",
+    defaultMessage: "Token",
+    description: "Optional notification service token",
+  },
+  host: {
+    id: "web.access.smtp_host",
+    defaultMessage: "SMTP host",
+    description: "SMTP server hostname",
+  },
+  port: {
+    id: "web.access.smtp_port",
+    defaultMessage: "SMTP port",
+    description: "Optional SMTP server port",
+  },
+  username: {
+    id: "web.access.smtp_user",
+    defaultMessage: "SMTP username",
+    description: "Optional SMTP account username",
+  },
+  password: {
+    id: "web.access.smtp_password",
+    defaultMessage: "SMTP password",
+    description: "Optional write-only SMTP password",
+  },
+  from: {
+    id: "web.access.smtp_from",
+    defaultMessage: "Sender address",
+    description: "Sender email address for SMTP delivery",
+  },
+  to: {
+    id: "web.access.smtp_to",
+    defaultMessage: "Recipient address",
+    description: "Recipient email address for SMTP delivery",
+  },
+  tls: {
+    id: "web.access.smtp_tls",
+    defaultMessage: "TLS mode",
+    description: "Optional SMTP encryption mode",
+  },
+  done: {
+    id: "web.access.operation_saved",
+    defaultMessage: "Operation completed",
+    description: "The scoped credential operation completed successfully",
+  },
+});
+type Field = Exclude<keyof SinkSecretBody, "kind"> | "apiKey";
+type Target =
+  | { name: string; sink: NotifSink }
+  | { name: string; registry: ModRegistryEntry };
+function fields(target: Target): Field[] {
+  if ("registry" in target) return ["apiKey"];
+  if (target.sink.kind === "smtp")
+    return ["host", "port", "username", "password", "from", "to", "tls"];
+  if (target.sink.kind === "webhook") return ["url", "authorization"];
+  return target.sink.kind === "ntfy" ? ["url", "token"] : ["url"];
+}
+
+export function SectionCredentialActions({
+  notifications,
+  registries,
+}: {
+  notifications?: NotificationsCfg;
+  registries?: ModRegistriesCfg;
+}) {
+  return (
+    <>
+      {notifications?.sinks.map((s) => (
+        <TargetActions key={s.name} target={{ name: s.name, sink: s }} />
+      ))}
+      {registries?.registries.map((r) => (
+        <TargetActions
+          key={r.provider}
+          target={{ name: r.provider, registry: r }}
+        />
+      ))}
+    </>
+  );
+}
+
+function TargetActions({ target }: { target: Target }) {
+  const { data: me } = useMe();
+  const section = "sink" in target ? "notifications" : "modRegistries";
+  const able = (action: string) => can(me, "config:" + section + ":" + action);
+  const replace = able("replaceCredential");
+  const remove = able("removeCredential");
+  const test = "sink" in target && able("test");
+  if (!replace && !remove && !test) return null;
+  const kind = "sink" in target ? target.sink.kind : target.registry.provider;
+  return <CredentialForm key={[kind, replace, remove, test].join("/")} target={target} replace={replace} remove={remove} test={test} />;
+}
+
+function CredentialForm({ target, replace, remove, test }: {
+  target: Target;
+  replace: boolean;
+  remove: boolean;
+  test: boolean;
+}) {
+  const intl = useOptionalIntl();
+  const client = useQueryClient();
+  const [form, setForm] = useState<"replace" | "remove">(),
+    [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
+  const mutation = useMutation({
+    mutationFn: async (op: "replace" | "remove" | "test") => {
+      if ("sink" in target) {
+        if (op === "test") {
+          await Notifications.test(target.name);
+          return;
+        }
+        if (op === "remove") {
+          await Notifications.deleteSecret(target.name);
+          return;
+        }
+        await Notifications.putSecret(target.name, {
+          kind: target.sink.kind,
+          ...draft,
+        });
+      } else if (op === "remove")
+        await ModRegistries.deleteSecret(target.registry.provider);
+      else
+        await ModRegistries.putSecret(
+          target.registry.provider,
+          draft.apiKey ?? "",
+        );
+    },
+    onSuccess: async () => {
+      setDraft({});
+      setForm(undefined);
+      await client.invalidateQueries({ queryKey: ["config"] });
+    },
+  });
+  const begin = (op: "replace" | "remove" | undefined) => {
+    mutation.reset();
+    setDraft({});
+    setForm(op);
+  };
+  return (
+    <Card className="space-y-2 p-4">
+      <strong>{target.name}</strong>
+      {!form && (
+        <div className="flex flex-wrap gap-2">
+          {test && (
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={mutation.isPending}
+              onPress={() => mutation.mutate("test")}
+            >
+              {intl.formatMessage(labels.test)}
+            </Button>
+          )}
+          {replace && (
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={mutation.isPending}
+              onPress={() => begin("replace")}
+            >
+              {intl.formatMessage(labels.replace)}
+            </Button>
+          )}
+          {remove && (
+            <Button
+              size="sm"
+              variant="ghost"
+              isDisabled={mutation.isPending}
+              onPress={() => begin("remove")}
+            >
+              {intl.formatMessage(labels.remove)}
+            </Button>
+          )}
+        </div>
+      )}
+      {form && (
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            mutation.mutate(form);
+          }}
+        >
+          {form === "replace" ? (
+            fields(target).map((k) => (
+              <label key={k} className="block">
+                {intl.formatMessage(labels[k])}
+                <Input
+                  type={
+                    [
+                      "password",
+                      "url",
+                      "token",
+                      "apiKey",
+                      "authorization",
+                    ].includes(k)
+                      ? "password"
+                      : "text"
+                  }
+                  autoComplete="off"
+                  value={draft[k] ?? ""}
+                  required={["host", "from", "to", "url", "apiKey"].includes(k)}
+                  onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+                />
+              </label>
+            ))
+          ) : (
+            <p>
+              {intl.formatMessage(accessMessages.labelDetail, {label:intl.formatMessage(labels.remove),detail:target.name})}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              isDisabled={mutation.isPending}
+              onPress={() => begin(undefined)}
+            >
+              {intl.formatMessage(accessMessages.cancel)}
+            </Button>
+            <Button type="submit" size="sm" isDisabled={mutation.isPending}>
+              {intl.formatMessage(accessMessages.confirm)}
+            </Button>
+          </div>
+        </form>
+      )}
+      {mutation.error && <p role="alert">{mutation.error.message}</p>}
+      {mutation.isSuccess && (
+        <p role="status">{intl.formatMessage(labels.done)}</p>
+      )}
+    </Card>
+  );
+}

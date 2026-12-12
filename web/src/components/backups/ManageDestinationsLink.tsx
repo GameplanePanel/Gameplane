@@ -1,13 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import { can, useMe } from "@/lib/auth";
-import { DESTINATION_NAMESPACE } from "@/lib/destinations";
+import { useMe } from "@/lib/auth";
+import { destinationPermissions, DESTINATION_NAMESPACE } from "@/lib/destinations";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
 export function ManageDestinationsLink({ cluster, namespace = DESTINATION_NAMESPACE }: { cluster: string; namespace?: string }) {
   const identity = useMe();
   const intl = useOptionalIntl();
-  if (!can(identity.data, "destinations:read", namespace, cluster) ||
-      !can(identity.data, "destinations:manage", namespace, cluster)) return null;
+  const access = destinationPermissions(identity.data, cluster, namespace);
+  if (!access.create && !access.edit && !access.replaceCredential && !access.remove) return null;
 
   return (
     <Link to="/clusters/$clusterId" params={{ clusterId: cluster }} search={{ tab: "configuration", ns: namespace }}

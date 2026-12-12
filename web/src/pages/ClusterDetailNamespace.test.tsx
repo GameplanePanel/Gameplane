@@ -26,6 +26,13 @@ describe("ClusterDetailPage control-plane namespace", () => {
     expect(screen.getByText("Control-plane namespace").nextElementSibling).toHaveTextContent("gameplane");
   });
 
+  it("keeps the namespace hidden when the current API redacts it", async () => {
+    server.use(http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", phase: "", canViewHealth: false, canViewInventory: false }] })));
+    renderWithQuery(<ClusterDetailPage />);
+    expect(await screen.findByText("Registration ID")).toBeInTheDocument();
+    expect(screen.queryByText("Control-plane namespace")).not.toBeInTheDocument();
+  });
+
   it("hides the control-plane namespace for the local cluster", async () => {
     route.clusterId = "local";
     server.use(http.get("/clusters", () => HttpResponse.json({ items: [{ name: "local", displayName: "local", phase: "Healthy", canViewInventory: false, controlPlaneNamespace: "gameplane" }] })));

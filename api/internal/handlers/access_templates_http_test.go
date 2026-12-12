@@ -1,0 +1,397 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+)
+
+const publicationIdentity = "oci:registry.example/games/arena#spki-sha256:publisher"
+const publicationOperatorNS = "gameplane-system"
+
+func publicationClient(t *testing.T, cluster, alias string) (*kube.Client, *unstructured.Unstructured) {
+	t.Helper()
+	spec := map[string]any{
+		"game": "cs2", "image": "registry.example/arena:stable",
+		"rcon":         map[string]any{"protocol": "source"},
+		"capabilities": map[string]any{"actions": []any{map[string]any{"id": "pause-match", "transport": "rcon", "command": "mp_pause_match"}}},
+		"configSchema": []any{map[string]any{"name": "message", "type": "string"}},
+		"serverAccess": map[string]any{
+			"permissions": []any{
+				map[string]any{"id": "pause", "action": "actions.run", "selector": map[string]any{"actionId": "pause-match"}},
+				map[string]any{"id": "field", "action": "settings.game.view", "selector": map[string]any{"field": "message"}},
+			},
+			"baseRoleAdditions": []any{map[string]any{"baseRole": sa.Operator, "permissions": []any{"pause", "field"}}},
+			"roles":             []any{map[string]any{"id": "referee", "displayName": "Referee", "permissions": []any{"pause"}}},
+		},
+	}
+	obj := fleetObject("GameTemplate", "", alias, "tpl-"+cluster)
+	obj.Object["spec"] = spec
+	controller := true
+	owner := metav1.OwnerReference{APIVersion: obj.GetAPIVersion(), Kind: "Module", Name: alias, UID: types.UID("module-" + cluster), Controller: &controller}
+	obj.SetOwnerReferences([]metav1.OwnerReference{owner})
+	digest, err := provenance.SpecDigest(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := provenance.TemplateProof{Identity: publicationIdentity, Bundle: "sha256:bundle", TemplateUID: string(obj.GetUID()), ModuleUID: string(owner.UID), SpecDigest: digest}
+	obj.SetAnnotations(map[string]string{provenance.ProofAnnotation: proof.Name()})
+	raw, err := json.Marshal(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := fleetObject("GameServer", scope.DefaultNamespace, "arena", "server-"+cluster)
+	server.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": alias}}
+	client := fleetTestClient(obj, server)
+	for name, uid := range map[string]string{metav1.NamespaceSystem: "reg-" + cluster, scope.DefaultNamespace: "ns-" + cluster} {
+		if _, err := client.Typed.CoreV1().Namespaces().Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: proof.Name(), Namespace: publicationOperatorNS, OwnerReferences: []metav1.OwnerReference{owner}}, Immutable: &controller, Data: map[string]string{"proof.json": string(raw)}}
+	if _, err := client.Typed.CoreV1().ConfigMaps(publicationOperatorNS).Create(t.Context(), cm, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return client, obj
+}
+
+func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
+	store := newTestStore(t)
+	admin := bindingTestAdmin(t, store)
+	member := seedUser(t, store, "member", "@assigned-servers-only", "")
+	serverAdmin := seedUser(t, store, "server-admin", "@assigned-servers-only", "")
+	author := seedUser(t, store, "author", "@assigned-servers-only", "")
+	seedRole(t, store, "template-author", "templates:write")
+	local, installed := publicationClient(t, "local", "local-release")
+	remote, _ := publicationClient(t, "away", "renamed-release")
+	reg := kube.NewRegistry("local")
+	reg.Set("local", local)
+	registration := newCluster("away", nil, nil)
+	registration.SetUID("reg-away")
+	if _, err := local.Clusters().Create(t.Context(), registration, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reg.SetWithUID("away", "reg-away", remote)
+	templates := local.Dynamic.Resource(kube.GVRs["templates"])
+	copiedTemplate := installed.DeepCopy()
+	copiedTemplate.SetName("copied")
+	copiedTemplate.SetUID("copy-uid")
+	if _, err := templates.Create(t.Context(), copiedTemplate, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, cl := range []string{"local", "away"} {
+		if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants) VALUES (?,?,?,'arena',?,?,?,'[]')`, member, cl, scope.DefaultNamespace, "reg-"+cl, "ns-"+cl, "server-"+cl); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES (?,?,?,?,?)`, member, "reg-"+cl, "ns-"+cl, "server-"+cl, sa.Operator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid) VALUES (?,'template-author','local','*','workload','reg-local')`, author); err != nil {
+		t.Fatal(err)
+	}
+	sessions := auth.NewSessionStore(store)
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES (?,'local',?,'arena','reg-local','ns-local','server-local','[]')`, serverAdmin, scope.DefaultNamespace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id)
+		VALUES (?,'reg-local','ns-local','server-local','administrator')`, serverAdmin); err != nil {
+		t.Fatal(err)
+	}
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	perms, err := sessions.LoadPerms(t.Context(), author)
+	if err != nil || !(&auth.User{Perms: perms}).Can("templates:write", false, "local", "") {
+		t.Fatalf("fixture cannot author templates: %v", err)
+	}
+	adminToken, adminCSRF, err := sessions.Create(t.Context(), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorToken, authorCSRF, err := sessions.Create(t.Context(), author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	serverAdminToken, serverAdminCSRF, err := sessions.Create(t.Context(), serverAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditor := audit.New(store)
+	router.Use(audit.Middleware(auditor))
+	router.Use(sessions.Authenticate)
+	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg, OperatorNamespace: publicationOperatorNS}, rbac.NewFileAccess(reg, reg)))
+	MountTemplateReview(router, store, auditor)
+	MountServerRoles(router, store, auditor)
+	call := func(token, csrf, method, path string, body any, status int, out any) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(raw))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, res.Code, status, res.Body)
+		}
+		if out != nil {
+			if err := json.Unmarshal(res.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const path = "/access/templates/local-release"
+	change := map[string]string{"operation": "approve"}
+	var before struct {
+		Candidate sa.Candidate
+		Policy    access.Publication
+	}
+	call(adminToken, adminCSRF, "GET", path, nil, 200, &before)
+	if before.Candidate.Identity != publicationIdentity || len(before.Candidate.Permissions) != 2 || len(before.Policy.Permissions) != 0 {
+		t.Fatalf("unexpected installed candidate: %+v", before)
+	}
+	var preview struct {
+		Targets             []policyTarget
+		Usernames           map[int64]string
+		Installations       []templateInstallation
+		MatchingServers     []templateMatch
+		AffectedServerCount int
+		Future, Partial     bool
+		Preview             string
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", member); err != nil {
+		t.Fatal(err)
+	}
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	foundDormant := false
+	for _, target := range preview.Targets {
+		if target.UserID == member && target.Suspended && len(target.Decisions) != 0 {
+			foundDormant = true
+		}
+	}
+	if !foundDormant {
+		t.Fatal("missing suspended member's reactivation impact")
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=0 WHERE id=?", member); err != nil {
+		t.Fatal(err)
+	}
+	dormantToken := preview.Preview
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	if preview.Preview == dormantToken {
+		t.Fatal("suspension status must be part of the reviewed impact")
+	}
+	if preview.Preview == "" || !preview.Future || preview.Partial {
+		t.Fatalf("incomplete preview: %+v", preview)
+	}
+	if len(preview.Installations) != 2 || preview.Installations[0].Template != "renamed-release" ||
+		preview.Installations[1].Template != "local-release" || len(preview.MatchingServers) != 2 || preview.AffectedServerCount != 2 {
+		t.Fatalf("expected distinct verified aliases and targets: %+v", preview)
+	}
+	seen := map[string]map[string]bool{}
+	if preview.Usernames[member] != "member" {
+		t.Fatal("missing account name in template impact preview")
+	}
+	affectedUsers := map[int64]bool{}
+	for _, target := range preview.Targets {
+		affectedUsers[target.UserID] = true
+		if target.UserID != member {
+			continue
+		}
+		if target.UID != "server-"+target.Cluster || target.Namespace != scope.DefaultNamespace {
+			t.Fatalf("unverified preview target: %+v", target)
+		}
+		seen[target.Cluster] = map[string]bool{}
+		for _, d := range target.Decisions {
+			req := d.After.Request
+			if d.Before.Status == access.Permitted || d.After.Status != access.Permitted || req.Selector.Template != publicationIdentity || req.Selector.Definition == "" {
+				continue
+			}
+			if req.Action == "actions.run" && req.Selector.ActionID == "pause-match" || req.Action == "settings.game.view" && req.Selector.Field == "message" {
+				seen[target.Cluster][req.Action] = true
+			}
+		}
+	}
+	for _, cl := range []string{"local", "away"} {
+		if len(seen[cl]) != 2 {
+			t.Fatalf("%s action/field transitions missing: %+v", cl, seen)
+		}
+	}
+	if len(preview.Usernames) != len(affectedUsers) {
+		t.Fatal("preview included names outside its affected accounts")
+	}
+	change["preview"] = preview.Preview
+	call(authorToken, authorCSRF, "GET", path, nil, 403, nil)
+	call(authorToken, authorCSRF, "POST", path+"/preview", change, 403, nil)
+	call(authorToken, authorCSRF, "PUT", path, change, 403, nil)
+	call(serverAdminToken, serverAdminCSRF, "POST", path+"/preview", change, 403, nil)
+	call(serverAdminToken, serverAdminCSRF, "PUT", path, change, 403, nil)
+	changed := installed.DeepCopy()
+	if err := unstructured.SetNestedField(changed.Object, "registry.example/arena:changed", "spec", "image"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := templates.Update(t.Context(), changed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call(adminToken, adminCSRF, "PUT", path, change, 409, nil)
+	var read struct {
+		Candidate sa.Candidate
+		Policy    access.Publication
+	}
+	const alias = "/access/templates/renamed-release?cluster=away"
+	call(adminToken, adminCSRF, "GET", alias, nil, 200, &read)
+	if read.Policy.Identity != publicationIdentity || len(read.Policy.Permissions) != 0 {
+		t.Fatalf("stale preview published shared policy: %+v", read.Policy)
+	}
+	if _, err := templates.Update(t.Context(), installed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	delete(change, "preview")
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	change["preview"] = preview.Preview
+	call(adminToken, adminCSRF, "PUT", path, change, 204, nil)
+	var records int
+	var reason string
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*),MIN(reason) FROM audit_events WHERE method='PUT' AND path=? AND status=204", path).Scan(&records, &reason); err != nil || records != 1 {
+		t.Fatalf("publication audit records=%d err=%v", records, err)
+	}
+	var event struct {
+		Reviewer    int64              `json:"reviewerId"`
+		OperationID string             `json:"operationId"`
+		After       access.Publication `json:"after"`
+		Changes     []policyTarget     `json:"changes"`
+	}
+	if json.Unmarshal([]byte(reason), &event) != nil || event.Reviewer != admin || event.OperationID != preview.Preview ||
+		event.After.Identity != publicationIdentity || len(event.After.Permissions) != 2 || len(event.Changes) != len(preview.Targets) {
+		t.Fatal("publication audit omitted the confirmed qualified semantics or effective action changes")
+	}
+	call(adminToken, adminCSRF, "GET", alias, nil, 200, &read)
+	if read.Candidate.Identity != publicationIdentity || read.Policy.LastDecision != "approve" || len(read.Policy.Permissions) != 2 {
+		t.Fatalf("verified alias did not share publication: %+v", read)
+	}
+	var library struct {
+		TemplateGrants     []sa.Grant
+		RoleTemplateGrants map[string][]sa.Grant
+		Roles              []db.LiveServerRole
+	}
+	call(authorToken, authorCSRF, "GET", "/access/roles", nil, 403, nil)
+	call(adminToken, adminCSRF, "GET", "/access/roles", nil, 200, &library)
+	if len(library.TemplateGrants) != 2 {
+		t.Fatalf("reusable role choices: %+v", library.TemplateGrants)
+	}
+	referee := sa.TemplateRoleID(publicationIdentity, "referee")
+	conditional := library.RoleTemplateGrants[referee]
+	if len(conditional) != 1 || conditional[0].TemplatePermission == nil || conditional[0].TemplatePermission.ID != "pause" ||
+		conditional[0].TemplatePermission.Template != publicationIdentity || len(library.RoleTemplateGrants[sa.Operator]) != 2 {
+		t.Fatalf("role library lost the template role or its additions to a built-in: %+v", library.RoleTemplateGrants)
+	}
+	for _, role := range library.Roles {
+		for _, grant := range role.Grants {
+			if grant.TemplatePermission != nil {
+				t.Fatalf("contributed grant leaked into the editable role definition: %+v", role)
+			}
+		}
+	}
+	pause := library.TemplateGrants[1]
+	if pause.TemplatePermission == nil || pause.TemplatePermission.ID != "pause" ||
+		pause.TemplatePermission.Template != publicationIdentity || len(pause.Selectors) != 1 || pause.Selectors[0].ActionID != "pause-match" {
+		t.Fatalf("published command missing its reviewed definition: %+v", pause)
+	}
+	const rolePath = "/access/roles/arena-lead"
+	roleChange := db.ServerRoleChange{Operation: "create", Name: "Arena lead"}
+	var reviewed struct{ Preview string }
+	writeRole := func() {
+		t.Helper()
+		call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 200, &reviewed)
+		call(adminToken, adminCSRF, "PUT", rolePath, struct {
+			db.ServerRoleChange
+			Preview string `json:"preview"`
+		}{roleChange, reviewed.Preview}, 200, nil)
+	}
+	wrong := pause
+	wrong.Selectors = []sa.Selector{pause.Selectors[0]}
+	wrong.Selectors[0].ActionID = "other-command"
+	roleChange.Grants = []sa.Grant{wrong}
+	call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 400, nil)
+	roleChange.Grants = []sa.Grant{pause, pause}
+	call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 400, nil)
+	roleChange.Grants = []sa.Grant{pause, {Action: pause.Action, Selectors: pause.Selectors}}
+	writeRole()
+	var copied struct {
+		Candidate sa.Candidate
+		Policy    access.Publication
+	}
+	call(adminToken, adminCSRF, "GET", "/access/templates/copied", nil, 200, &copied)
+	if copied.Candidate.Identity != "installation:reg-local/copy-uid" || len(copied.Policy.Permissions) != 0 {
+		t.Fatalf("copied template shared provenance: %+v", copied)
+	}
+	independent, err := db.Open(t.Context(), "sqlite", filepath.Join(t.TempDir(), "independent-panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = independent.Close() })
+	if err := independent.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	otherPanel, err := access.ReadPublication(t.Context(), independent.DB, publicationIdentity)
+	if err != nil || len(otherPanel.Permissions) != 0 || len(otherPanel.Declared) != 0 {
+		t.Fatal("independent panel reused this panel's approval", err)
+	}
+	source := map[string]string{"operation": "withdraw-declared", "base": sa.Operator}
+	call(authorToken, authorCSRF, "POST", path+"/preview", source, 403, nil)
+	call(adminToken, adminCSRF, "POST", path+"/preview", source, 200, &preview)
+	if preview.AffectedServerCount != 2 {
+		t.Fatalf("declared source withdrawal omitted a matching installation: %+v", preview)
+	}
+	source["preview"] = preview.Preview
+	call(adminToken, adminCSRF, "PUT", path, source, 204, nil)
+	var remaining struct{ Policy access.Publication }
+	call(adminToken, adminCSRF, "GET", alias, nil, 200, &remaining)
+	if len(remaining.Policy.Declared) != 0 || len(remaining.Policy.Permissions) != 2 {
+		t.Fatalf("source withdrawal altered separately published permissions: %+v", remaining.Policy)
+	}
+	withdraw := map[string]string{"operation": "withdraw"}
+	call(adminToken, adminCSRF, "POST", "/access/templates/renamed-release/preview?cluster=away", withdraw, 200, &preview)
+	withdraw["preview"] = preview.Preview
+	call(adminToken, adminCSRF, "PUT", alias, withdraw, 204, nil)
+	library.RoleTemplateGrants = nil
+	call(adminToken, adminCSRF, "GET", "/access/roles", nil, 200, &library)
+	if len(library.TemplateGrants) != 0 || len(library.RoleTemplateGrants) != 0 {
+		t.Fatal("withdrawn definitions still appear as published permissions")
+	}
+	call(adminToken, adminCSRF, "POST", "/access/roles/new-lead/preview", roleChange, 400, nil)
+	roleChange.Operation, roleChange.Name = "edit", "Renamed lead"
+	writeRole() // Retain a dormant selection during an unrelated edit.
+	roleChange.Grants = roleChange.Grants[1:]
+	writeRole()
+	roleChange.Grants = append(roleChange.Grants, pause)
+	call(adminToken, adminCSRF, "POST", rolePath+"/preview", roleChange, 400, nil)
+	for _, route := range []string{alias, path} {
+		var state struct{ Policy access.Publication }
+		call(adminToken, adminCSRF, "GET", route, nil, 200, &state)
+		if len(state.Policy.Permissions) != 0 || state.Policy.LastDecision != "withdraw" {
+			t.Fatalf("withdrawal did not reach %s: %+v", route, state.Policy)
+		}
+	}
+}

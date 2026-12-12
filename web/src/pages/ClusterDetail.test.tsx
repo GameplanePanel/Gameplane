@@ -13,6 +13,24 @@ import { ClusterDetailPage } from "./ClusterDetail";
 
 afterEach(() => { navigate.mockReset(); route.clusterId = "east"; route.tab = "overview"; route.ns = undefined; setCurrentCluster("local"); });
 describe("ClusterDetailPage", () => {
+  it("opens the first readable scope for a namespace-only operator and queries only assigned duties", async () => {
+    route.tab = "access";
+    const roles = vi.fn(({ request }: { request: Request }) => {
+      const params = new URL(request.url).searchParams;
+      return HttpResponse.json([{ name: params.get("cluster") + "/" + params.get("namespace"), permissions: [], serverRoles: [] }]);
+    });
+    const unexpected = vi.fn(() => new HttpResponse(null, { status: 403 }));
+    server.use(
+      http.get("/users/me", () => HttpResponse.json({ id: 23, permissionsByCluster: { east: { games: ["scopeRoles:read"] } } })),
+      http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", displayName: "East", accessScopes: ["games"] }] })),
+      http.get("/scope-roles", roles), http.get("/scope-bindings", unexpected), http.get("/scope-roles/options", unexpected),
+    );
+    renderWithQuery(<ClusterDetailPage />);
+    expect(await screen.findByRole("tab", { name: "Roles & Permissions" })).toBeVisible();
+    expect(await screen.findByText("east/games")).toBeVisible();
+    expect(roles).toHaveBeenCalledTimes(1);
+    expect(unexpected).not.toHaveBeenCalled();
+  });
   it("uses its route registration independently of remembered selection", async () => {
     setCurrentCluster("west");
     server.use(http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", displayName: "East", phase: "Healthy", canViewInventory: true }] })));

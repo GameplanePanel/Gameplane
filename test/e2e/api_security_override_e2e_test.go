@@ -12,6 +12,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // securityServerBody builds a GameServer request body for POST and PUT.
@@ -93,7 +94,7 @@ func TestAPI_SecurityOverride_PermissionAndRootRule(t *testing.T) {
 	roleResp, roleBody, err := admin.Post("/roles", map[string]any{
 		"name":        roleName,
 		"description": "Server writer for the security override test",
-		"permissions": []string{"servers:read", "servers:write"},
+		"permissions": []string{"servers:read", "servers:write", "templates:read"},
 	})
 	if err != nil {
 		t.Fatalf("create role: %v", err)
@@ -174,16 +175,29 @@ func TestAPI_SecurityOverride_PermissionAndRootRule(t *testing.T) {
 		return user.Do(http.MethodPut, "/servers/"+gs+"?namespace="+ns, securityServerBody(ns, gs, tmpl, runAs))
 	})
 
-	// Grant servers:security to the role. The same user can now set an override.
+	// The primary role can set exactly two fields on the provisioned server.
 	expect("grant servers:security", http.StatusOK, func() (*http.Response, []byte, error) {
 		return admin.Patch("/roles/"+roleName, map[string]any{
-			"permissions": []string{"servers:read", "servers:write", "servers:security"},
+			"permissions": []string{"servers:read", "servers:write", "templates:read", "servers:security"},
+			"selections":  map[string][]string{"servers:security": {"runAsUser", "fsGroup"}},
 		})
 	})
 
 	expect("granted user update with override", http.StatusOK, func() (*http.Response, []byte, error) {
 		return user.Do(http.MethodPut, "/servers/"+gs+"?namespace="+ns, securityServerBody(ns, gs, tmpl, runAs))
 	})
+	mixed := map[string]any{"runAsUser": map[string]any{"value": int64(2002)}, "runAsGroup": map[string]any{"value": int64(2002)}}
+	expect("mixed selected and unselected security fields", http.StatusForbidden, func() (*http.Response, []byte, error) {
+		return user.Do(http.MethodPut, "/servers/"+gs+"?namespace="+ns, securityServerBody(ns, gs, tmpl, mixed))
+	})
+	live, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), gs, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, present, err := unstructured.NestedInt64(live.Object, "spec", "security", "runAsUser", "value")
+	if err != nil || !present || uid != 1001 {
+		t.Fatalf("mixed write changed the stored runAsUser: %d %v %v", uid, present, err)
+	}
 
 	// Root rule: a root value is refused while the cluster switch is off.
 	root := map[string]any{"fsGroup": map[string]any{"value": int64(0)}}

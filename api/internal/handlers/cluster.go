@@ -18,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8srest "k8s.io/client-go/rest"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -31,9 +32,42 @@ import (
 // the RBAC rules in api/internal/rbac).
 func MountCluster(r chi.Router, reg *kube.Registry, store *db.Store, gameplaneVersion string, clusterOps bool, updateChannel string) {
 	h := &clusterHandler{reg: reg, store: store, gameplaneVersion: gameplaneVersion, clusterOps: clusterOps, updateChannel: updateChannel, podCounts: &podCountCache{entries: map[string]podCountEntry{}}}
-	r.Get("/cluster", h.view)
-	r.Get("/cluster/info", h.info)
-	r.Get("/cluster/stats", h.stats)
+	r.Get("/cluster", h.inventoryRoute(h.view))
+	r.Get("/cluster/info", h.inventoryRoute(h.info))
+	r.Get("/cluster/stats", h.inventoryRoute(h.stats))
+}
+
+func (h *clusterHandler) inventoryRoute(full http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		actor := auth.UserFromContext(req.Context())
+		if actor == nil {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+		allowed := actor.InventoryOn(scope.RequestedCluster(req))
+		if !allowed.Allows(req.URL.Path) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if allowed.Full {
+			full(w, req)
+			return
+		}
+		h, ok := h.forRequest(w, req)
+		if !ok {
+			return
+		}
+		out, err := h.inventorySections(req.Context(), allowed, req.URL.Path, 0)
+		if err != nil {
+			h.writeError(w, req, err)
+			return
+		}
+		if req.URL.Path == "/cluster/stats" {
+			writeJSON(w, out.Stats)
+			return
+		}
+		writeJSON(w, out.View)
+	}
 }
 
 type podCountEntry struct {

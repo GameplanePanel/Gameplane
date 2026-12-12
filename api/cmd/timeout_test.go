@@ -52,6 +52,16 @@ func TestIsStreamingRequest(t *testing.T) {
 	}
 }
 
+func TestRequestTimeout_FileWrite(t *testing.T) {
+	h := requestTimeout(time.Minute)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) > 30*time.Second || !isStreamingRequest(r) {
+			t.Fatal("writes must be revalidated and bounded to 30 seconds")
+		}
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/servers/a/files/write", nil))
+}
+
 // TestIsUploadPath pins the bodyLimit exemption set (F-075): only the
 // large-body upload routes under /servers/ skip the 1 MiB cap.
 func TestIsUploadPath(t *testing.T) {

@@ -266,6 +266,9 @@ api:
   credentialsNamespace: ""
   # One replica with Recreate unless native PostgreSQL HA is enabled.
   replicas: 1
+  # Hold all API pods at zero during a fenced access-reset window. Keep the
+  # normal replica setting so reopening restores the configured topology.
+  accessMaintenance: false
   postgresHA:
     # Requires a Secret-backed PostgreSQL DSN, 2+ eligible workers and one
     # API replica per worker. Stage the current image at one replica first.

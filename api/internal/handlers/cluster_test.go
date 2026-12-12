@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -73,7 +74,7 @@ func TestCluster_View(t *testing.T) {
 	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rr.Code, rr.Body.String())
 	}
@@ -116,7 +117,7 @@ func TestCluster_Stats(t *testing.T) {
 	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster/stats", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/stats", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rr.Code, rr.Body.String())
 	}
@@ -177,7 +178,7 @@ func TestCluster_Info_NilStore(t *testing.T) {
 	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster/info", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/info", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -210,7 +211,7 @@ func TestCluster_Info_ReportsClusterOpsAndChannel(t *testing.T) {
 	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", true, "edge")
 
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster/info", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/info", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -278,7 +279,7 @@ func TestCluster_View_MetricsAvailable(t *testing.T) {
 	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rr.Code, rr.Body.String())
 	}
@@ -322,7 +323,7 @@ func TestCluster_View_MetricsAbsent(t *testing.T) {
 	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rr.Code, rr.Body.String())
 	}
@@ -389,7 +390,7 @@ func TestCluster_PodCount(t *testing.T) {
 	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rr.Code, rr.Body.String())
 	}

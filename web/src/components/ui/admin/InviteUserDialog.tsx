@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Modal,
   ModalBackdrop,
@@ -12,11 +12,9 @@ import {
   Input,
   Label,
   Description,
-  Select,
-  ListBox,
-  ListBoxItem,
 } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
 
 const MIN_PASSWORD_LEN = 12;
 
@@ -37,6 +35,8 @@ export interface InviteUserDialogProps {
    * signature — this keeps every pre-existing caller/test unaffected.
    */
   roles?: string[];
+  canInvitePending?: boolean;
+  canSetInitialPassword?: boolean;
   /**
    * When true, display name/email/password are optional (matching the
    * "create a local account, leave password blank for an OIDC invite"
@@ -55,6 +55,8 @@ export interface InviteUserDialogProps {
   /** Error text from an external (API) failure, shown alongside client validation. */
   apiError?: string;
   submitLabel?: string;
+  extraContent?: ReactNode;
+  selectionIncomplete?: boolean;
 }
 
 export function InviteUserDialog({
@@ -63,10 +65,14 @@ export function InviteUserDialog({
   onInvite,
   isLoading = false,
   roles,
+  canInvitePending = true,
+  canSetInitialPassword = true,
   contactFieldsOptional = false,
   disableSubmitUntilValid = false,
   apiError,
   submitLabel,
+  extraContent,
+  selectionIncomplete = false,
 }: InviteUserDialogProps) {
   const intl = useOptionalIntl();
   const hasRoles = !!roles && roles.length > 0;
@@ -74,13 +80,15 @@ export function InviteUserDialog({
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState(roles?.includes("viewer") ? "viewer" : (roles?.[0] ?? "viewer"));
+  const [role, setRole] = useState("");
   const [error, setError] = useState<string>("");
 
   const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LEN;
   const liveError = disableSubmitUntilValid && passwordTooShort ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.at_least_characters", defaultMessage: "At least {min} characters.", description: "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN }) : "";
   const submitDisabled =
-    isLoading || (disableSubmitUntilValid && (!username.trim() || passwordTooShort));
+    isLoading || selectionIncomplete || (hasRoles && !roles?.includes(role)) ||
+    (!canInvitePending && !password) || (!canSetInitialPassword && !!password) ||
+    (disableSubmitUntilValid && (!username.trim() || passwordTooShort));
 
   const handleInvite = () => {
     setError("");
@@ -111,6 +119,7 @@ export function InviteUserDialog({
       return;
     }
     if (hasRoles) {
+      if (!roles?.includes(role)) return;
       onInvite?.(username, displayName, email, password, role);
     } else {
       onInvite?.(username, displayName, email, password);
@@ -122,7 +131,7 @@ export function InviteUserDialog({
     setDisplayName("");
     setEmail("");
     setPassword("");
-    setRole(roles?.includes("viewer") ? "viewer" : (roles?.[0] ?? "viewer"));
+    setRole("");
     setError("");
     onOpenChange(false);
   };
@@ -189,34 +198,25 @@ export function InviteUserDialog({
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_hint", defaultMessage: "At least {min} characters", description: "Invite user dialog: password field placeholder; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN })}
                 type="password"
-                disabled={isLoading}
+                disabled={isLoading || !canSetInitialPassword}
               />
             </div>
 
             {hasRoles && (
               <div>
-                <Select className="flex flex-col gap-1.5" value={role} onChange={(v) => setRole(String(v))} isDisabled={isLoading}>
-                  <Label htmlFor="invite-role" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.role", defaultMessage: "Role", description: "Invite user dialog: label above the role dropdown, shown only when roles are available" })}</Label>
-                  <Select.Trigger
-                    id="invite-role"
-                    className="w-full items-center rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80"
-                  >
-                    <Select.Value className="text-[var(--field-placeholder)]" />
-                    <Select.Indicator className="ml-auto h-4 w-4" />
-                  </Select.Trigger>
-                  <Select.Popover className="rounded border border-border">
-                    <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.role", defaultMessage: "Role", description: "Invite user dialog: label above the role dropdown, shown only when roles are available" })}>
-                      {roles?.map((r) => (
-                        <ListBoxItem key={r} id={r}>
-                          {r}
-                        </ListBoxItem>
-                      ))}
-                    </ListBox>
-                  </Select.Popover>
-                </Select>
+                <PanelRoleSelect
+                  id="invite-role"
+                  label={intl.formatMessage({ id: "web.access.panel_access", defaultMessage: "Panel access", description: "Access supplied by a person's primary panel role" })}
+                  roles={roles ?? []}
+                  value={role}
+                  onChange={setRole}
+                  disabled={isLoading}
+                  placeholder={intl.formatMessage({ id: "web.access.choose_access", defaultMessage: "Choose access", description: "Placeholder before selecting a person's access" })}
+                />
               </div>
             )}
 
+            {extraContent}
             {displayError && (<p className="text-xs text-danger" role="alert">{displayError}</p>)}
           </ModalBody>
 

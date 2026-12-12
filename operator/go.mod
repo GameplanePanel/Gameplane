@@ -4,6 +4,7 @@ go 1.27.0
 
 require (
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
+	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
 	github.com/go-git/go-git/v5 v5.19.4
@@ -12,7 +13,7 @@ require (
 	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.7.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/robfig/cron/v3 v3.0.1
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/mod v0.43.0
 	golang.org/x/sys v0.50.0
 	k8s.io/api v0.37.3
@@ -156,7 +157,7 @@ require (
 	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
@@ -171,6 +172,7 @@ require (
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 	k8s.io/apiextensions-apiserver v0.37.0 // indirect
 	k8s.io/code-generator v0.37.0 // indirect
 	k8s.io/gengo/v2 v2.0.0-20260408192533-25e2208e0dc3 // indirect
@@ -194,5 +196,9 @@ replace github.com/GameplanePanel/gameplane/bundlefetch => ../bundlefetch
 // i18n is an in-repo module (no published version); resolve it locally
 // both inside the go.work workspace and in standalone/Docker builds.
 replace github.com/GameplanePanel/gameplane/i18n => ../i18n
+
+replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
+
+replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
 
 tool sigs.k8s.io/controller-tools/cmd/controller-gen

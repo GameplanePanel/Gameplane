@@ -28,6 +28,9 @@ const postgresDSNEnv = "GAMEPLANE_TEST_POSTGRES_DSN"
 // exercising components that import db.
 var NewPostgresTestStore = newPostgresStore
 
+// NewAccessUpgradeSchema exposes an empty isolated CI schema to the reset rehearsal.
+var NewAccessUpgradeSchema = openPostgresSchema
+
 // newPostgresStore opens a migrated Store on a fresh schema of the test
 // database and drops the schema when the test ends.
 func newPostgresStore(t *testing.T) *Store {

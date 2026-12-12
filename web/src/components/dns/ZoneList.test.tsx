@@ -334,7 +334,7 @@ describe("ZoneList", () => {
     expect(await screen.findByText("No DNS zones yet")).toBeInTheDocument();
   });
 
-  it("asks only the clusters the user administers", async () => {
+  it("does not query DNS for a workload-scoped wildcard", async () => {
     const seen: Array<string | null> = [];
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({
@@ -355,13 +355,9 @@ describe("ZoneList", () => {
       }),
     );
     renderWithQuery(<ZoneList />);
-    expect(await screen.findAllByTestId("dns-zone-row")).toHaveLength(1);
-    expect(seen).toEqual(["homelab-01"]);
-    // The cluster the user does not administer is not offered for a new zone either.
-    await userEvent.click(screen.getByRole("button", { name: "Add zone" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("checkbox", { name: "Homelab" })).toBeInTheDocument();
-    expect(within(dialog).queryByRole("checkbox", { name: "remote-lab" })).toBeNull();
+    expect(await screen.findByText(/Only administrators of a cluster/)).toBeInTheDocument();
+    expect(seen).toEqual([]);
+    expect(screen.queryByTestId("dns-zone-row")).toBeNull();
   });
 
   it("creates a provider zone in several clusters with one request", async () => {

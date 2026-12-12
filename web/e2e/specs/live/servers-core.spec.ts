@@ -122,7 +122,7 @@ test.describe("live: servers core (list + detail)", () => {
     await page.keyboard.press("Escape");
   });
 
-  test("server detail: all six core tabs render", async ({ page }) => {
+  test("server detail: core tabs and Overview events render", async ({ page }) => {
     const detail = new ServerDetailPage(page);
     await detail.goto(serverName);
     await expect(page.getByRole("heading", { name: serverName })).toBeVisible({ timeout: 20_000 });
@@ -137,11 +137,8 @@ test.describe("live: servers core (list + detail)", () => {
       await expect(page.getByText("Connection")).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
 
-    await detail.clickTab("Events");
-    await expect(detail.tablist.getByRole("tab", { name: /^events$/i })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(page.getByRole("heading", {name: "Recent events"})).toBeVisible();
+    await expect(detail.tablist.getByRole("tab", {name: "Events", exact: true})).toHaveCount(0);
 
     await detail.clickTab("Console");
     await expect(detail.tablist.getByRole("tab", { name: /^console$/i })).toHaveAttribute(

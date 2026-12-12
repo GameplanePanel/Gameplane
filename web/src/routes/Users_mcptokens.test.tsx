@@ -26,7 +26,8 @@ vi.mock("@/lib/api", async (orig) => ({
   revokeUserMcpToken: (userId: number, tokenId: number) => revokeUserMcpToken(userId, tokenId),
 }));
 
-const canMock = vi.fn((_me: unknown, perm: string) => perm !== "users:manage");
+const tokenReader = (_me: unknown, perm: string) => ["users:read","userTokens:read"].includes(perm);
+const canMock = vi.fn(tokenReader);
 vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth")>()),
   useMe: () => ({
@@ -93,7 +94,7 @@ beforeEach(() => {
   usersList.mockResolvedValue([collaborator]);
   listUserMcpTokens.mockResolvedValue({ items: tokens });
   revokeUserMcpToken.mockResolvedValue(undefined);
-  canMock.mockImplementation((_me: unknown, perm: string) => perm !== "users:manage");
+  canMock.mockImplementation(tokenReader);
 });
 
 afterEach(() => {
@@ -113,7 +114,7 @@ describe("UsersPage MCP tokens dialog", () => {
     expect(within(dialog).getAllByText("Last used never")).toHaveLength(2);
   });
 
-  it("hides Revoke without users:manage", async () => {
+  it("hides Revoke from a token metadata reader", async () => {
     await openTokensDialog();
     const dialog = await screen.findByRole("dialog", { name: "MCP tokens for smoke-collab" });
     await within(dialog).findByText("collab-cli");

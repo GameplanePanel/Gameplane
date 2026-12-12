@@ -205,7 +205,7 @@ Resource usage env vars (set by the operator):
 | `/files/list` | GET | List directory entries; query param `path` (default `/`) |
 | `/files/read` | GET | Read file inline (small files only); query param `path` |
 | `/files/download` | GET | Download file as attachment; query param `path` |
-| `/files/write` | POST | Overwrite or create file; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without changing an existing file or leaving a new file. |
+| `/files/write` | POST | Save an editor change at query parameter `path` within 30 seconds. The raw body is capped at 64 MiB. An oversized request returns 413. A failed body read leaves the previous file intact. Use `/files/upload` for longer transfers. |
 | `/files/create` | POST | Create only; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without publishing the file. Atomically refuses any existing final entry with 409 `file already exists`, including directories, symlinks and concurrent creators. Shares rooted traversal and 0644/no inherited access-ACL new-file policy; cleans temporary files on failure and fails closed if atomic no-replace is unsupported. Older agents return 404; clients must never fall back to `/files/write`. |
 | `/files/upload` | POST | Upload one or more files to a directory; query param `path`; body is `multipart/form-data` with `files[]`; returns HTTP 400 if the destination directory or a destination file name is, or is reached through, a symlink |
 | `/files/stat` | GET | One `Entry` (`name, path, size, mode, dir, modTime`) for query param `path`; a symlink is reported as itself, never followed; 404 when missing; dotfiles 400. 30 s bounded group. |
@@ -365,6 +365,15 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 
 
 ## Versioned gateway targets
+
+Panel file requests use `/v1/targets/{uid}/scoped/files/{operation}`. The
+panel sends the effective path selectors for that server over mTLS. The agent
+filters listings, returns minimal ancestor directory entries, and checks the
+source, destination and file type at the descriptor that performs the I/O.
+Uploads validate all multipart destinations before writing the selected files.
+Each recursive deletion and archive checks the entries it visits. Directory
+moves also require subtree rights covering new children that a running game
+could create before the rename. Older agents return 404 on the scoped route.
 
 The optional private cluster gateway uses `/v1/targets/{uid}` followed by an
 existing protected agent route. These endpoints apply the same authentication,

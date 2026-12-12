@@ -1,0 +1,505 @@
+{
+  "file": "877666738-1865",
+  "name": "Screen/Server Detail — Member invited (Email sent)",
+  "type": "FRAME",
+  "x": 3280,
+  "y": 135100,
+  "width": 1440,
+  "height": 900,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "HORIZONTAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["FIXED", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Gameplane/App Sidebar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 260,
+      "height": 900,
+      "component": "Gameplane/App Sidebar",
+      "componentId": "1:234",
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+      "texts": [
+        "gameplane",
+        "homelab-01",
+        "GENERAL",
+        "Dashboard",
+        "Servers",
+        "Modules",
+        "Backups",
+        "ADMIN",
+        "Clusters",
+        "Nodes",
+        "Users & RBAC",
+        "Audit log",
+        "System logs",
+        "Settings",
+        "AD",
+        "admin",
+        "admin"
+      ]
+    },
+    {
+      "name": "Main",
+      "type": "FRAME",
+      "x": 260,
+      "y": 0,
+      "width": 1180,
+      "height": 900,
+      "fills": [{"type": "SOLID", "color": "#121114"}],
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutGrow": 1,
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "background/background"},
+      "children": [
+        {
+          "name": "Gameplane/Top Bar",
+          "type": "INSTANCE",
+          "x": 0,
+          "y": 0,
+          "width": 1180,
+          "height": 64,
+          "component": "Gameplane/Top Bar",
+          "componentId": "1:281",
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 32, 0, 32],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
+          "texts": ["gameplane", "mc-survival", "Search servers…", "AD"]
+        },
+        {
+          "name": "Body",
+          "type": "FRAME",
+          "x": 0,
+          "y": 64,
+          "width": 1180,
+          "height": 836,
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background"},
+          "children": [
+            {
+              "name": "Detail Header",
+              "type": "INSTANCE",
+              "x": 0,
+              "y": 16,
+              "width": 1180,
+              "height": 86,
+              "component": "Gameplane/Server Detail Header",
+              "componentId": "1:447",
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [16, 24, 16, 24],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "background/background"},
+              "texts": [
+                "MI",
+                "mc-survival",
+                "Running",
+                "site: local  ·  minecraft-java  ·  1.21.4-fabric  ·  ns: gameplane-games  ·  up 3m",
+                "Restart",
+                "Stop",
+                "Open console"
+              ]
+            },
+            {
+              "name": "Server Detail tabs · Access",
+              "type": "FRAME",
+              "x": 24,
+              "y": 116,
+              "width": 1132,
+              "height": 40,
+              "fills": [{"type": "SOLID", "color": "#17151A"}],
+              "cornerRadius": 20,
+              "children": [
+                {
+                  "name": "Overview",
+                  "type": "FRAME",
+                  "x": 4,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Overview",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Overview",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Console",
+                  "type": "FRAME",
+                  "x": 117.2,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Console",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Console",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Logs",
+                  "type": "FRAME",
+                  "x": 230.4,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Logs",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Logs",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Files",
+                  "type": "FRAME",
+                  "x": 343.6,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Files",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Files",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Mods",
+                  "type": "FRAME",
+                  "x": 456.8,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Mods",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Mods",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Modpacks",
+                  "type": "FRAME",
+                  "x": 570,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Modpacks",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Modpacks",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Players",
+                  "type": "FRAME",
+                  "x": 683.2,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Players",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Players",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Backups",
+                  "type": "FRAME",
+                  "x": 796.4,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Backups",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Backups",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Access",
+                  "type": "FRAME",
+                  "x": 909.6,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Access",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Access",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Settings",
+                  "type": "FRAME",
+                  "x": 1022.8,
+                  "y": 4,
+                  "width": 105.2,
+                  "height": 32,
+                  "cornerRadius": 16,
+                  "children": [
+                    {
+                      "name": "Settings",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 105.2,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Settings",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "Server Detail tab divider",
+              "type": "FRAME",
+              "x": 0,
+              "y": 172,
+              "width": 1180,
+              "height": 1,
+              "fills": [{"type": "SOLID", "color": "#2C2932"}]
+            },
+            {
+              "name": "Member invitation result",
+              "type": "FRAME",
+              "x": 102,
+              "y": 197,
+              "width": 976,
+              "height": 127,
+              "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "cornerRadius": 12,
+              "children": [
+                {
+                  "name": "Casey",
+                  "type": "TEXT",
+                  "x": 20,
+                  "y": 14,
+                  "width": 940,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Casey",
+                  "font": ["Geist", 600, 20],
+                  "lineHeight": {"value": 24, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "The password setup link was emailed to the new member. It expires in one hour.",
+                  "type": "TEXT",
+                  "x": 20,
+                  "y": 51,
+                  "width": 928,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "The password setup link was emailed to the new member. It expires in one hour.",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Done",
+                  "type": "FRAME",
+                  "x": 878,
+                  "y": 80,
+                  "width": 77,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "cornerRadius": 7,
+                  "children": [
+                    {
+                      "name": "Done",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 77,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Done",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

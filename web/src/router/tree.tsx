@@ -1,5 +1,5 @@
 import {
-  Navigate, RootRoute, Route, Outlet, useSearch,
+  Navigate, RootRoute, Route, Outlet, useNavigate, useSearch,
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
@@ -13,7 +13,7 @@ import { ClusterPage } from "@/routes/Cluster";
 import { NodesPage } from "@/pages/Nodes";
 import { ClusterDetailPage } from "@/pages/ClusterDetail";
 import { ClustersPage } from "@/routes/Clusters";
-import { UsersPage } from "@/routes/Users";
+import { UsersPage, type UsersLocation } from "@/routes/Users";
 import { AdminSettingsPage } from "@/routes/AdminSettings";
 import { ThemeSettingsPage } from "@/routes/ThemeSettings";
 import { ThemeCatalogPage } from "@/routes/ThemeCatalog";
@@ -71,13 +71,13 @@ const serverDetailRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/servers/$name",
   component: ServerDetailPage,
-  validateSearch: (search: Record<string, unknown>): { ns?: string; cluster?: string; file?: string } => {
+  validateSearch: (search: Record<string, unknown>): { ns?: string; cluster?: string; file?: string; access?: "members"; uid?: string; tab?: "events" } => {
     for (const key of ["cluster", "ns"] as const) {
       if (search[key] !== undefined && (typeof search[key] !== "string" || !search[key])) throw new Error(`Invalid server ${key}`);
     }
     const file = search.file;
     if (file !== undefined && (typeof file !== "string" || !file.startsWith("/") || file.split("/").some(part => part === "." || part === ".."))) throw new Error("Invalid file path");
-    return { ns: search.ns as string | undefined, cluster: search.cluster as string | undefined, file: file as string | undefined };
+    return { ns: search.ns as string | undefined, cluster: search.cluster as string | undefined, file: file as string | undefined, access: search.access === "members" ? "members" : undefined, uid: typeof search.uid === "string" ? search.uid : undefined, tab: search.tab === "events" ? "events" : undefined };
   },
 });
 
@@ -120,12 +120,12 @@ const clusterDetailRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/clusters/$clusterId",
   component: ClusterDetailPage,
-  validateSearch: (search: Record<string, unknown>): { tab?: "overview" | "nodes" | "configuration"; ns?: string } => {
+  validateSearch: (search: Record<string, unknown>): { tab?: "overview" | "nodes" | "configuration" | "access"; ns?: string } => {
     const ns = search.ns;
     if (ns !== undefined && (typeof ns !== "string" || !/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(ns))) {
       throw new Error("Invalid destination namespace");
     }
-    return { tab: search.tab === "nodes" || search.tab === "configuration" ? search.tab : "overview", ns };
+    return { tab: search.tab === "nodes" || search.tab === "configuration" || search.tab === "access" ? search.tab : "overview", ns };
   },
 });
 
@@ -138,12 +138,26 @@ const clustersRoute = new Route({
 const usersRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/users",
-  component: () => (
-    <RequirePermission perm="users:manage">
-      <UsersPage />
-    </RequirePermission>
-  ),
+  validateSearch: (search: Record<string,unknown>): UsersLocation => {
+    const tab = search.tab;
+    if (tab === "template-roles") return {tab,
+      cluster:typeof search.cluster === "string" && search.cluster ? search.cluster : undefined,
+      template:typeof search.template === "string" && search.template ? search.template : undefined,
+    };
+    return tab === "roles" || tab === "service" || tab === "idp" || tab === "library" || tab === "blocks" ? {tab} : {};
+  },
+  component: RoutedUsersPage,
 });
+
+function RoutedUsersPage() {
+  const location = useSearch({from:"/app-layout/users"});
+  const navigate = useNavigate();
+  return (
+    <RequirePermission perm={["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read","users:lookup","userTokens:read","userSftp:read"]}>
+      <UsersPage location={location} onNavigate={next => void navigate({to:"/users",search:next.tab === "users" ? {} : next})}/>
+    </RequirePermission>
+  );
+}
 
 const adminRoute = new Route({
   getParentRoute: () => appLayoutRoute,
@@ -154,7 +168,7 @@ const adminRoute = new Route({
     section: typeof search.section === "string" ? search.section : undefined,
   }),
   component: () => (
-    <RequirePermission perm="config:manage">
+    <RequirePermission perm={["config:manage","config:read","config:general:read","config:i18n:read","config:notifications:read","config:telemetry:read","config:modRegistries:read","config:auth:read"]}>
       <AdminSettingsPage />
     </RequirePermission>
   ),

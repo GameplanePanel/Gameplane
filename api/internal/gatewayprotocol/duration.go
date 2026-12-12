@@ -1,11 +1,17 @@
 package gatewayprotocol
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // LongRunningOperation identifies streams and transfers whose response headers
 // may arrive only after lengthy work. Caller cancellation and gateway lifetime
 // limits still apply; ordinary operations keep their short timeouts.
 func LongRunningOperation(method, path string) bool {
+	if strings.HasPrefix(path, "/scoped/files/") || path == "/scoped/mods/upload" || path == "/scoped/mods/install" {
+		path = strings.TrimPrefix(path, "/scoped")
+	}
 	if path == "/files/archive" {
 		return method == http.MethodGet || method == http.MethodPost
 	}

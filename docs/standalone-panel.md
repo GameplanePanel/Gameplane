@@ -59,6 +59,45 @@ the dashboard on an ordinary remote HTTP origin will not work.
 Run exactly one `gameplane-api` container. Do not scale it through Compose or
 start another API process against the same database, including PostgreSQL.
 
+### Member invitations
+
+In a server's **Access** tab, select **Invite member** and enter a username.
+Inviting an existing account requires `users:lookup` or `users:read` alongside
+the server invitation permission. Panel directory readers can also choose a
+matching account as they type. Creating a new account additionally requires
+`users:invite` or `users:manage`.
+**Preview impact** shows the proposed access. **Confirm change** creates the
+new **Assigned servers only** account, if applicable, and grants the reviewed
+access to that server in the same transaction. Canceling the preview leaves
+the account directory and email delivery untouched.
+
+To enable password setup, enable local sign-in and set
+`GAMEPLANE_INVITE_PUBLIC_URL` on `gameplane-api` to the public HTTPS dashboard
+origin, such as `https://panel.example.org`. Give every API replica the same
+configuration. The API disables setup links and logs a startup warning if the
+configured origin uses HTTP.
+
+| API environment variable | Purpose |
+| --- | --- |
+| `GAMEPLANE_INVITE_SMTP_HOST` | SMTP relay for invitation mail |
+| `GAMEPLANE_INVITE_SMTP_FROM` | Sender's email address |
+| `GAMEPLANE_INVITE_SMTP_PORT` | SMTP port, default 587 |
+| `GAMEPLANE_INVITE_SMTP_TLS` | `starttls` (default) or `implicit`. The API disables invitation mail and logs a startup warning if the configured mode cannot use TLS. |
+| `GAMEPLANE_INVITE_SMTP_USERNAME`, `GAMEPLANE_INVITE_SMTP_PASSWORD` | Optional relay credentials. Supply these through deployment secrets. |
+
+With email configured, an inviter can enter an address. After confirmation,
+Gameplane sends the recipient a one-time link to choose a password. An inviter with
+`users:create` or `users:manage` can leave the email blank and share the link
+privately. Without either delivery method, the account stays pending. An
+authorized administrator can open **Account setup** on the direct member to
+issue a link later.
+
+Links expire after one hour. To replace an expired link, use **Account setup**
+on the originating server. The original inviter or a primary administrator
+must still have the relevant account and server permissions. Renewals use the
+original delivery method and email. Once the password is set, the member signs
+in with their username.
+
 Create the first administrator using the same database volume. This Bash example
 reads the password without including it in shell history or process arguments:
 
@@ -362,37 +401,31 @@ deleting and re-registering a cluster just to replace its kubeconfig.
 
 ## Grant workload access
 
-Registration does not grant workload access, including to the bootstrap admin.
-Its initial role administers the central panel. In **Users**, use the **Roles**
-tab to create a custom role containing the target permissions you need:
+The built-in primary panel administrator already covers new registrations.
+To delegate access, wait for the registration to connect and open the cluster's
+**Access** tab. Choose the whole cluster for inventory, modules and templates,
+or select a game namespace for narrower duties. Create or select a role with
+the permissions the person needs.
 
 - `cluster:read` for node inventory.
 - `modules:read` and `modules:manage` for the catalog, sources, and module installation.
-- `templates:read` and `templates:write` for game templates.
+- `templates:read` with `templates:create`, `templates:edit` or `templates:delete` for the corresponding template operations. The historical `templates:write` covers all three. Creation and edits beyond display name, description, categories, icon and accent color also require `templates:admin` on that cluster.
 - The server, backup, and other namespace permissions needed for your workloads.
 
-Open your user in the Users tab, then under **Cluster &
-namespace grants**, select the remote cluster and that role. Choose a game
-namespace for a namespace grant, or **All namespaces** for an allowed role that
-should apply across that remote cluster, and click **Add**. Inventory, module,
-and template permissions need an **All namespaces** grant on that target; a grant
-limited to one game namespace does not grant those cluster-wide operations.
-Adding a grant ends that user's sessions; sign in again to use it. Grant other
-users access the same way. Do not remove the bootstrap user's primary role to
-add remote access.
-
-Remote grants cannot include central administration permissions or the built-in
-admin wildcard. Use a custom workload role rather than assigning the built-in
-admin role to all namespaces. Wait for the registration to connect before adding
-a target grant; registration metadata can appear before its client is loaded.
+Leave server-role inheritance empty for infrastructure-only work. Inherited
+server roles apply to current and future matching servers. Remote roles cannot
+include central administration permissions or the built-in admin wildcard.
+Choose **Assign role**, select the person, review the affected scope and
+confirm the assignment. The current session picks up the change on its next
+request. See [User access](multicluster-ui.md#user-access) for identity checks.
 
 On **Modules**, select the remote cluster before installing a module or opening
 **Manage sources**. Module managers can edit sources there without central
-`config:manage` permission. Under **Admin settings → Backup destinations**, select
-the workload cluster before adding a repository. Those credentials remain in
-that cluster's game namespace. Creating a destination also requires
-`destinations:manage` on the target namespace; the panel's primary admin role
-alone does not grant it. Switching clusters discards an open destination form.
+`config:manage` permission. In the cluster's **Configuration** tab, select
+the namespace under **Backup destinations** before adding a repository. Those credentials remain in
+that cluster's game namespace. Creating a destination requires
+`destinations:read` and either `destinations:create` or `destinations:manage`
+on that namespace. Switching clusters discards an open destination form.
 
 ## Configure remote agent access
 

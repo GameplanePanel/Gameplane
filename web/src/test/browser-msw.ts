@@ -14,7 +14,7 @@
 import { http, HttpResponse, passthrough } from "msw";
 import { setupWorker } from "msw/browser";
 import { handlers, buildScreenshotHandlers, buildSsoOnlyHandlers } from "./handlers";
-import { makeConfig, makeFileEntry } from "./factories";
+import { makeBackup, makeConfig, makeFileEntry, makeServer } from "./factories";
 import type { TelemetryInfo, TelemetryPreview } from "@/lib/api";
 
 let noticePending = true;
@@ -30,6 +30,19 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
       }
       if (dataset === "sso-only") {
         return buildSsoOnlyHandlers();
+      }
+      if (dataset === "restore") {
+        const backup = makeBackup({metadata: {name: "alpha-2026-05-07", namespace: "gameplane-games", uid: "backup-uid"}});
+        const failed = makeBackup({metadata: {name: "alpha-2026-05-06", namespace: "gameplane-games", uid: "failed-uid"}, status: {phase: "Failed"}});
+        return [
+          http.get("/servers", () => HttpResponse.json({items: [makeServer({metadata: {name: "alpha", uid: "server-uid"}})]})),
+          http.get("/backups", () => HttpResponse.json({items: [backup, failed]})),
+          http.post("/servers/alpha/access/preview", async ({request}) => {
+            const query = await request.json() as {expectedUid: string; requests: {action: string; resource?: {uid: string}}[]};
+            return HttpResponse.json(query.requests.map(r => ({status: query.expectedUid === "server-uid" && r.action === "restores.applyExisting" && r.resource?.uid === "backup-uid" ? "permitted" : "denied"})));
+          }),
+          ...handlers,
+        ];
       }
       if (dataset === "typescript-file") {
         const content = 'const port: number = "25565";';

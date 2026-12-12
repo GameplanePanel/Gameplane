@@ -18,6 +18,7 @@ export interface ConsoleAttachment {
   onData: (d: string) => void;
   // Fired after the socket (re)opens — e.g. PTY sends an initial resize.
   onSocketOpen?: () => void;
+  onSocketClose?: () => void;
   // Fired when xterm reports a geometry change — e.g. PTY sends a resize.
   onTermResize?: () => void;
   // Send a single line entered in the command bar.
@@ -25,19 +26,19 @@ export interface ConsoleAttachment {
 }
 
 export interface ConsoleProtocol {
-  // WebSocket path; also the session identity the lifecycle effect keys on.
-  wsPath: string;
+  // Command transport and optional read-only pod log transport.
+  wsPath?: string;
+  outputPath?: string;
+  loadHistory?: (signal: AbortSignal) => Promise<string>;
   // Server name, used for the downloaded log filename.
   name: string;
-  // Status lines written once per connect/disconnect transition.
-  connectLabel: string;
-  disconnectLabel: string;
   attach: (term: Terminal, send: Send) => ConsoleAttachment;
 }
 
 export interface ConsoleHandle {
   hostRef: RefObject<HTMLDivElement | null>;
   status: WSStatus;
+  historyStatus?: "loading" | "failed";
   clear: () => void;
   download: () => void;
   toggleFullscreen: () => void;
@@ -47,12 +48,9 @@ export interface ConsoleHandle {
 export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const sockRef = useRef<{ send: Send; close: () => void } | null>(null);
   const attRef = useRef<ConsoleAttachment | null>(null);
-  const disposedRef = useRef(false);
   // Keep the latest protocol reachable from the lifecycle effect without
-  // re-running it (the effect keys only on wsPath). Assigning ref.current
+  // re-running it (the effect keys on the socket paths). Assigning ref.current
   // must not happen during render, so this runs in a layout effect —
   // synchronously after commit, before the lifecycle effect below (layout
   // effects always run before passive effects) and before any paint.
@@ -61,18 +59,21 @@ export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
     protoRef.current = proto;
   });
 
-  const [status, setStatus] = useState<WSStatus>("connecting");
+  const {wsPath, outputPath} = proto;
+  const [status, setStatus] = useState<WSStatus>(() => wsPath || outputPath ? "connecting" : "closed");
+  const [historyStatus, setHistoryStatus] = useState<ConsoleHandle["historyStatus"]>(() => proto.loadHistory ? "loading" : undefined);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    disposedRef.current = false;
+    let disposed = false;
 
     const term = new Terminal({
       theme: { background: "#0b0b0d" },
       fontFamily: "JetBrains Mono, monospace",
       fontSize: 13,
       cursorBlink: true,
+      disableStdin: !wsPath,
       // A sane default; the first fit() (and PTY resize frames) override it.
       cols: 100,
       rows: 30,
@@ -81,14 +82,13 @@ export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
     term.loadAddon(fit);
     term.open(host);
     termRef.current = term;
-    fitRef.current = fit;
 
     // B1: fit() reaches into the renderer's dimensions, which are undefined
     // before the renderer is ready or after dispose(). Guard every call so
     // a stale ResizeObserver/rAF firing during StrictMode remount or a tab
     // switch can't throw "Cannot read properties of undefined".
     const safeFit = () => {
-      if (disposedRef.current) return;
+      if (disposed) return;
       if (!term.element?.isConnected) return;
       try {
         fit.fit();
@@ -104,59 +104,81 @@ export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
     const ro = new ResizeObserver(safeFit);
     ro.observe(host);
 
-    const send: Send = (d) => sockRef.current?.send(d);
-
-    // B2: write a status line only on a connected<->disconnected edge so an
-    // unreachable agent doesn't flood the buffer; the ongoing "reconnecting"
-    // state is surfaced via `status` to the chrome instead.
-    let prevConnected: boolean | null = null;
-    const sock = openWS(proto.wsPath, {
-      onMessage: (data) => {
-        if (typeof data === "string") attRef.current?.onMessage(data);
-      },
-      onStatus: (s) => {
-        // A reconnect/close can land after teardown (sock.close() during
-        // cleanup fires onclose); don't touch a disposed terminal or set
-        // state on an unmounted component.
-        if (disposedRef.current) return;
-        setStatus(s);
-        if (s === "open" && prevConnected !== true) {
-          term.writeln(`\x1b[90m${protoRef.current.connectLabel}\x1b[0m`);
-          prevConnected = true;
-        } else if ((s === "reconnecting" || s === "closed") && prevConnected === true) {
-          term.writeln(`\x1b[31m${protoRef.current.disconnectLabel}\x1b[0m`);
-          prevConnected = false;
-        }
-      },
-      onOpen: () => attRef.current?.onSocketOpen?.(),
+    let sock: ReturnType<typeof openWS> | undefined;
+    let commandConnected = false;
+    const att = protoRef.current.attach(term, (data) => {
+      // Never let an initial connect or reconnect replay terminal input.
+      if (commandConnected) sock?.send(data);
     });
-    sockRef.current = sock;
-
-    const att = protoRef.current.attach(term, send);
     attRef.current = att;
+    const controller = new AbortController();
+    const loadHistory = protoRef.current.loadHistory;
+    let pendingHistory = !!loadHistory;
+    let queuedChars = 0;
+    const pendingFrames: string[] = [];
+    const finishHistory = (text?: string) => {
+      if (disposed) return;
+      if (text) writePodOutput(term, text);
+      pendingHistory = false;
+      for (const frame of pendingFrames) att.onMessage(frame);
+      pendingFrames.length = 0;
+      setHistoryStatus(text === undefined ? "failed" : undefined);
+    };
+    if (loadHistory) void loadHistory(controller.signal).then(finishHistory, () => finishHistory());
 
-    const dataDisp = term.onData((d) => att.onData(d));
+    const reportStatus = (next: WSStatus) => { if (!disposed) setStatus(next); };
+    if (wsPath) sock = openWS(wsPath, {
+      onMessage: (data) => {
+        if (disposed || typeof data !== "string") return;
+        if (!pendingHistory) {
+          att.onMessage(data);
+          return;
+        }
+        pendingFrames.push(data);
+        queuedChars += data.length;
+        // Keep the opening snapshot in order without accumulating unbounded
+        // live frames if the history request is slow.
+        while (queuedChars > 256_000) queuedChars -= pendingFrames.shift()!.length;
+      },
+      onStatus: (next) => {
+        if (commandConnected && next !== "open") att.onSocketClose?.();
+        commandConnected = next === "open";
+        reportStatus(next);
+      },
+      onOpen: () => {
+        commandConnected = true;
+        att.onSocketOpen?.();
+      },
+    });
+    const output = outputPath ? openWS(outputPath, {
+      onMessage: (data) => { if (!disposed && typeof data === "string") writePodOutput(term, data); },
+      onStatus: wsPath ? undefined : reportStatus,
+    }) : undefined;
+
+    const dataDisp = term.onData((d) => { if (commandConnected && !pendingHistory) att.onData(d); });
     const resizeDisp = term.onResize(() => att.onTermResize?.());
 
     return () => {
       // Mark disposed first so any in-flight rAF/observer callback no-ops.
-      disposedRef.current = true;
+      disposed = true;
+      commandConnected = false;
+      controller.abort();
       cancelAnimationFrame(raf);
       ro.disconnect();
       dataDisp.dispose();
       resizeDisp.dispose();
-      sock.close();
+      sock?.close();
+      output?.close();
       term.dispose();
       termRef.current = null;
-      fitRef.current = null;
-      sockRef.current = null;
       attRef.current = null;
     };
-  }, [proto.wsPath]);
+  }, [wsPath, outputPath]);
 
   return {
     hostRef,
     status,
+    historyStatus,
     clear: () => termRef.current?.clear(),
     download: () => {
       const term = termRef.current;
@@ -183,6 +205,18 @@ export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
         void host.requestFullscreen();
       }
     },
-    sendCommand: (line: string) => attRef.current?.sendCommand(line),
+    sendCommand: (line: string) => {
+      if (status === "open" && historyStatus !== "loading") attRef.current?.sendCommand(line);
+    },
   };
+}
+
+// Pod logs are plain text, not terminal escape sequences. PTY output keeps
+// its controls and travels through the separate console attachment.
+function writePodOutput(term: Terminal, text: string) {
+  const safe = Array.from(text).filter((char) => {
+    const code = char.charCodeAt(0);
+    return char === "\n" || char === "\r" || char === "\t" || (code >= 32 && (code < 127 || code >= 160));
+  }).join("").replace(/\r\n?|\n/g, "\r\n");
+  term.write(safe.endsWith("\r\n") || safe === "" ? safe : safe + "\r\n");
 }

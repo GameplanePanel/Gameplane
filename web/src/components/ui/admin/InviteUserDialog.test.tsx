@@ -203,7 +203,7 @@ describe("InviteUserDialog", () => {
         roles={["admin", "operator", "viewer"]}
       />,
     );
-    expect(screen.getByText("Role")).toBeInTheDocument();
+    expect(screen.getByText("Panel access")).toBeInTheDocument();
   });
 
   it("does not render a role select when roles are omitted", () => {
@@ -213,7 +213,7 @@ describe("InviteUserDialog", () => {
         onOpenChange={() => {}}
       />,
     );
-    expect(screen.queryByText("Role")).not.toBeInTheDocument();
+    expect(screen.queryByText("Panel access")).not.toBeInTheDocument();
   });
 
   it("passes the selected role to onInvite when roles are provided", async () => {
@@ -232,6 +232,9 @@ describe("InviteUserDialog", () => {
     await user.type(inputs[1], "Alice Operator");
     await user.type(inputs[2], "alice@example.com");
     await user.type(inputs[3], "SecurePass123");
+    expect(screen.getByRole("button", { name: /Invite user/i })).toBeDisabled();
+    await user.click(document.getElementById("invite-role")!);
+    await user.click(await screen.findByRole("option", { name: "viewer" }));
     await user.click(screen.getByRole("button", { name: /Invite user/i }));
     expect(onInvite).toHaveBeenCalledWith(
       "alice",

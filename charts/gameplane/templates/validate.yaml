@@ -107,6 +107,9 @@
 {{- fail "api.postgresHA.enabled requires at least two integer api.replicas" }}
 {{- end }}
 {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace "gameplane-api" }}
+{{- if and $live (eq (int $live.spec.replicas) 0) (ne (index ($live.spec.strategy | default dict) "type") "RollingUpdate") }}
+{{- fail "Reopen and verify the PostgreSQL singleton after maintenance before enabling additional writers" }}
+{{- end }}
 {{- if and $live (ne (index ($live.spec.template.metadata.annotations | default dict) "gameplane.local/postgres-ha-protocol") "1") }}
 {{- fail "First upgrade at api.replicas=1 with api.postgresHA.enabled=false and the new PostgreSQL API image, then wait for the singleton rollout before enabling HA" }}
 {{- end }}

@@ -7,6 +7,7 @@ import type { Backup } from "@/types";
 interface Props {
   backup: Backup;
   permissions: readonly string[];
+  allowed?: boolean;
   onDownload: (backup: Backup) => void;
 }
 
@@ -15,9 +16,9 @@ interface Props {
 // dash with a note, because they stay inside the storage system (FR-002).
 // Rows that are not downloadable yet, and users without backups:read, get
 // nothing (FR-018).
-export function DownloadAction({ backup, permissions, onDownload }: Props) {
+export function DownloadAction({ backup, permissions, onDownload, allowed }: Props) {
   const intl = useOptionalIntl();
-  if (!canDownloadBackups(permissions)) return null;
+  if (!(allowed ?? canDownloadBackups(permissions))) return null;
   if (isSnapshotBackup(backup)) {
     const note = intl.formatMessage({ id: "web.components.backups.download_action.snapshot_note", defaultMessage: "Snapshot backups stay inside the storage system.", description: "Backups list: tooltip on the dash shown instead of a Download button for a volume snapshot backup" });
     return <span title={note} aria-label={note} className="px-2 text-muted">{intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</span>;

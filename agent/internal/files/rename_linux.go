@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 
 	"golang.org/x/sys/unix"
 )
@@ -36,6 +37,10 @@ func (h *handler) rename(w http.ResponseWriter, req *http.Request) {
 	}
 	if len(fromComps) == 0 || len(toComps) == 0 {
 		http.Error(w, "refusing to rename root", http.StatusBadRequest)
+		return
+	}
+	if !h.allowed(relative(fromComps), "rename", "delete") || !h.allowed(relative(toComps), "rename") {
+		h.fail(w, os.ErrPermission)
 		return
 	}
 	if err := h.renamePath(fromComps, toComps, body.Overwrite); err != nil {
@@ -71,6 +76,43 @@ func (h *handler) renamePath(from, to []string, overwrite bool) error {
 		return fmt.Errorf("stat %q: %w", srcName, err)
 	}
 	h.fire("commit", parentsOf(to), dstName)
+	if h.policy != nil {
+		if err := h.entryEffects(srcDir, parentsOf(from), srcName, relative(to), true); err != nil {
+			return err
+		}
+		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+			// The kernel moves the whole directory in one syscall. Require
+			// coverage for children that a game process adds during the walk.
+			for _, id := range []string{"rename", "delete", "read", "list"} {
+				if !h.policy.AllowsTree("files."+id, relative(from)) {
+					return os.ErrPermission
+				}
+			}
+			for _, id := range []string{"rename", "create", "mkdir", "list"} {
+				if !h.policy.AllowsTree("files."+id, relative(to)) {
+					return os.ErrPermission
+				}
+			}
+		}
+		var victim unix.Stat_t
+		err := unix.Fstatat(dstDir, dstName, &victim, unix.AT_SYMLINK_NOFOLLOW)
+		switch {
+		case errors.Is(err, unix.ENOENT):
+			overwrite = false
+		case err != nil:
+			return err
+		case !overwrite:
+			return errFileExists
+		case victim.Mode&unix.S_IFMT == unix.S_IFDIR:
+			if !h.allowed(relative(to), "delete", "list") {
+				return os.ErrPermission
+			}
+		default:
+			if !h.allowed(relative(to), "write", "read") {
+				return os.ErrPermission
+			}
+		}
+	}
 	if overwrite {
 		err = unix.Renameat(srcDir, srcName, dstDir, dstName)
 	} else {

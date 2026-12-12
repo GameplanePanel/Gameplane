@@ -129,10 +129,12 @@ service-account token; bootstraps an admin; checks empty clusters and fleet with
 no `local` cluster, `/admin/installation` (standalone, and 401 when anonymous) and
 the 501 from system logs; refuses plain-HTTP, disallowed-destination and
 unverified-TLS kubeconfigs; registers the Kind cluster with a ServiceAccount token;
-creates a GameServer through the panel and waits for the operator's StatefulSet;
+checks that registration adds no binding for the primary administrator; creates
+a GameServer with that administrator's existing session and waits for the
+operator's StatefulSet;
 replaces the kubeconfig, revokes the first token and reads the server again;
 restarts the API pod and reads it again; then deletes the server and the
-registration. The panel has its own database, key and login limiter (3 logins),
+registration. The panel has its own database, key and login limiter (2 logins),
 so it spends none of the shared panel's login budget.
 
 ### Panel recovery drill
@@ -149,17 +151,18 @@ recovery-point age/RTO and acceptance evidence are uploaded as JSON, with no key
 credential, cookie, share token or raw SQL rows. It does not stop the installed
 panel/operator or claim PostgreSQL PITR coverage. Initial scoped grants wait for
 Healthy cluster discovery so the asynchronous registry has loaded the connection.
-The locally bootstrapped administrator receives an explicit fixture-cluster/gameplane-games
-grant and logs in again after that change invalidates its session. Both administrator
-and reader cookies are accepted before backup and rejected through `/users/me` after
-offline recovery; remote server UID and share checks retain their scoped authorization.
+The locally bootstrapped primary administrator uses the registered cluster through the
+existing session. The reader gets an explicit fixture-cluster/gameplane-games grant
+after login and uses the same session for remote reads. Both cookies are accepted before
+backup and rejected through `/users/me` after offline recovery. Remote server UID and
+share checks retain their authorization requirements.
 Because API-token issuance and Bearer authentication are not implemented, the drill
 seeds one row in the reserved `api_tokens` table offline after stopping the API.
 It requires that row in the archive and zero API-token rows after restoration.
 The JSON bearer-invalidation result combines that database check with the actual
 administrator/reader session and share-link HTTP rejection results.
 The Kubernetes-created game initially has no panel owner: the drill requires share
-creation to fail for the scoped administrator until the authorized transfer endpoint
+creation to fail for the primary administrator until the authorized transfer endpoint
 assigns that administrator ownership, then creates the share used for recovery checks.
 See `docs/panel-recovery.md`.
 

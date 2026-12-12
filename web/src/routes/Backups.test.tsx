@@ -6,7 +6,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
-import { makeBackup, makeSchedule, makeRestore } from "@/test/factories";
+import { makeBackup, makeSchedule, makeRestore, makeUser } from "@/test/factories";
 
 vi.mock("@tanstack/react-router", () => ({
   useLocation: () => useTestLocation(),
@@ -511,6 +511,26 @@ describe("BackupsPage", () => {
     await navigateTestSearch({ search: () => ({ tab: "destinations" }) });
     renderWithQuery(<BackupsPage />);
     expect(await screen.findByText("No clusters available.")).toBeInTheDocument();
+  });
+
+  it("opens a destination-only namespace even when the fleet has no servers or backups", async () => {
+    const reads: string[] = [];
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: {
+        east: { tournament: ["destinations:read", "destinations:create"] },
+      } }))),
+      http.get("/fleet/:kind", () => HttpResponse.json({ items: [], scopes: [], partial: false, issues: [], totalReturned: 0 })),
+      http.get("/backup-destinations", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        reads.push(params.get("cluster") + "/" + params.get("namespace"));
+        return HttpResponse.json({ items: [] });
+      }),
+    );
+    await navigateTestSearch({ search: () => ({ tab: "destinations" }) });
+    renderWithQuery(<BackupsPage />);
+    const panel = await screen.findByRole("region", { name: "east / tournament" });
+    expect(await within(panel).findByRole("button", { name: "Add destination" })).toBeInTheDocument();
+    await waitFor(() => expect(reads).toEqual(["east/tournament"]));
   });
 
   it("shows a loading line on the Destinations tab until the clusters are known", async () => {

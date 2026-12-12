@@ -197,6 +197,7 @@ export const handlers = [
   http.get("/users/me/servers", ({ cookies }) => HttpResponse.json({ items: cookies.e2e_shared_server === "1"
     ? [makeServer({ metadata: { name: "team-a-shared", namespace: "team-a" } })]
     : [] })),
+  http.get(/\/servers\/[^/]+:shares$/, () => HttpResponse.json([])),
   http.post("/servers", async ({ request }) => {
     const body = (await request.json().catch(() => null)) as {
       metadata?: { name?: string };
@@ -857,6 +858,11 @@ const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(
 
 export function buildScreenshotHandlers() {
   const data = getScreenshotData();
+  const survivalUID = data.servers.find(server => server.metadata.name === "mc-survival")?.metadata.uid;
+  const survivalRoles = [
+    {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
+    {id:"shift-lead", name:"Shift lead", grants:[{action:"server.view"}, {action:"logs.download"}]},
+  ];
   const shareWakePermissions = new Map<string, boolean>();
   const nightlyBackup = makeBackup({
     metadata: { name: "mc-survival-nightly-0713", namespace: "default" },
@@ -873,6 +879,33 @@ export function buildScreenshotHandlers() {
   return [
     ...fleetHandlers,
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
+    http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
+      uid: survivalUID,
+      management:{view:true,invite:true,lookupAccounts:true,edit:true,remove:true,createRole:true}, grants:[{action:"server.view"}], roles:survivalRoles,
+      inherited:[
+        {username:"admin", role:"admin", kind:"panel", scope:"local/*", bindingRole:"admin"},
+        {username:"morgan", role:"Viewer", kind:"cluster", scope:"local/*", bindingRole:"local-observers"},
+        {username:"casey", role:"Maintenance editor", kind:"namespace", scope:"local/gameplane-games", bindingRole:"local-maintenance"},
+      ],
+      owner:{username:"Baylem",scope:"local / gameplane-games"},
+    })),
+    http.get("/servers/mc-survival/access/members",()=>HttpResponse.json([{userId:2,username:"Alex",assignment:{roleIds:["power-user"],grants:[]}}])),
+    http.post("/servers/mc-survival/access/members/preview", async ({request}) => {
+      const assignment = await request.json() as {operation:string; userId:number; roleIds:string[]; grants:{action:string}[]};
+      if (assignment.operation !== "edit" || assignment.userId !== 2) return new HttpResponse(null, {status:400});
+      const before = {roleIds:["power-user"], grants:[]};
+      const after = {roleIds:assignment.roleIds, grants:assignment.grants};
+      const decision = (action:string, selected:typeof after) => {
+        const sources = survivalRoles.filter(role => selected.roleIds.includes(role.id) && role.grants.some(grant => grant.action === action));
+        const allowed = sources.length > 0 || selected.grants.some(grant => grant.action === action);
+        return {request:{action}, status:allowed ? "permitted" : "denied", grants:sources.map(role => ({kind:"serverRole", id:role.id, role:role.name}))};
+      };
+      return HttpResponse.json({uid:survivalUID, before, after, preview:"screenshot-review",
+        decisions:["logs.download","power.restart","server.view","power.stop","files.write","backups.download"].map(action => ({
+          before:decision(action,before), after:decision(action,after),
+        })),
+      });
+    }),
     // The Servers page asks which namespaces to list before listing servers.
     http.get("/namespaces", () => HttpResponse.json({ namespaces: ["gameplane-games"] })),
     // Pre-auth instance default language (spec 019).
@@ -1622,7 +1655,8 @@ export function buildScreenshotHandlers() {
     http.delete("/users/:id", () => new HttpResponse(null, { status: 204 })),
     http.post("/users/:id/reset-password", () => new HttpResponse(null, { status: 204 })),
 
-    // Roles + permissions
+    // The visual fixture includes a granular operator role and the broader
+    // compatibility grants available to the panel administrator.
     http.get("/roles", () =>
       HttpResponse.json([
         {
@@ -1635,7 +1669,7 @@ export function buildScreenshotHandlers() {
           name: "operator",
           description: "Manage game servers, backups, templates, and schedules.",
           builtin: true,
-          permissions: ["servers:read", "servers:write"],
+          permissions: ["servers:inventory", "servers:create"],
         },
         {
           name: "viewer",
@@ -1652,21 +1686,26 @@ export function buildScreenshotHandlers() {
             resource: "servers",
             label: "Game servers",
             permissions: [
-              { key: "servers:read", label: "View servers", namespaced: true },
-              { key: "servers:write", label: "Manage servers", namespaced: true },
+              { key: "servers:inventory", label: "View server inventory", namespaced: true, broad: false },
+              { key: "servers:create", label: "Create a server from a permitted template", namespaced: true, broad: false },
+              { key: "servers:read", label: "View servers", namespaced: true, broad: true, overlaps: ["servers:inventory"] },
+              { key: "servers:write", label: "Manage servers", namespaced: true, broad: true, overlaps: ["servers:create"] },
             ],
           },
           {
             resource: "captures",
             label: "Network captures",
             permissions: [
-              { key: "captures:manage", label: "Enable, start, stop, download, and delete packet captures", namespaced: true },
+              { key: "captures:manage", label: "Enable, start, stop, download, and delete packet captures", namespaced: true, broad: true },
             ],
           },
           {
             resource: "users",
             label: "Users",
-            permissions: [{ key: "users:manage", label: "Manage users", namespaced: false }],
+            permissions: [
+              { key: "users:lookup", label: "Select an account by exact username", namespaced: false, broad: false },
+              { key: "users:manage", label: "Manage users", namespaced: false, broad: true },
+            ],
           },
         ],
       }),

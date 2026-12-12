@@ -21,28 +21,24 @@ import (
 func remoteBindingFixture(t *testing.T) (http.Handler, *db.Store, *auth.SessionStore, int64) {
 	t.Helper()
 	store := newTestStore(t)
-	sessions := auth.NewSessionStore(store)
 	id := seedUser(t, store, "remote-reader", "viewer", "")
 	if err := store.SetClusterRoleBinding(t.Context(), nil, id, "local", "viewer"); err != nil {
 		t.Fatal(err)
 	}
-	reg := clusterTestRegistry(fakeKubeClient())
-	reg.Set("remote", fakeKubeClient())
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			caller := inventoryUser("local", "*", "*")
-			caller.ID, caller.Role = 999, "admin"
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), caller)))
-		})
-	})
-	r.Use(rbac.Middleware(reg))
-	MountUsers(r, store, sessions, reg)
-	MountRoles(r, store)
+	r, sessions := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
 	return r, store, sessions, id
 }
 
 func remoteBindingRequest(t *testing.T, r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	path, body = withBindingPreview(method, path, body, func(p string, b any) (int, []byte) {
+		reply := rawBindingRequest(t, r, http.MethodPost, p, b)
+		return reply.Code, reply.Body.Bytes()
+	})
+	return rawBindingRequest(t, r, method, path, body)
+}
+
+func rawBindingRequest(t *testing.T, r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -75,9 +71,27 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 	r, store, sessions, id := remoteBindingFixture(t)
 	createRemoteRole(t, r, "cluster-reader", []string{"cluster:read", "servers:read"})
 	path := "/users/" + strconv.FormatInt(id, 10) + "/bindings"
-	if _, _, err := sessions.Create(t.Context(), id); err != nil {
+	token, _, err := sessions.Create(t.Context(), id)
+	if err != nil {
 		t.Fatal(err)
 	}
+	reg := clusterTestRegistry(fakeKubeClient())
+	reg.Set("remote", inventoryClient("remote-node", "v1.31.2", "7Gi"))
+	readRouter := chi.NewRouter()
+	readRouter.Use(sessions.Authenticate)
+	readRouter.Use(rbac.Middleware(reg))
+	MountCluster(readRouter, reg, store, "test", false, "")
+	readInventory := func(want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster?cluster=remote", nil)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		reply := httptest.NewRecorder()
+		readRouter.ServeHTTP(reply, req)
+		if reply.Code != want {
+			t.Fatalf("existing session inventory status=%d want=%d body=%s", reply.Code, want, reply.Body)
+		}
+	}
+	readInventory(http.StatusForbidden)
 	rr := remoteBindingRequest(t, r, http.MethodPost, path, addBindingReq{RoleName: "cluster-reader", Namespace: "*", Cluster: "remote"})
 	if rr.Code != http.StatusCreated || sessionCount(t, store, id) != 1 {
 		t.Fatalf("grant: status=%d body=%s", rr.Code, rr.Body)
@@ -86,15 +100,7 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 	if !u.Can("cluster:read", true, "remote", "") || !u.Can("servers:read", true, "remote", "gameplane-games") || u.Can("cluster:read", true, "other", "") || u.Can("users:manage", false, "", "") {
 		t.Fatal("scoped grant did not resolve to the intended remote permissions")
 	}
-	// The supported API grant must be sufficient for the actual inventory route.
-	reg := clusterTestRegistry(fakeKubeClient())
-	reg.Set("remote", inventoryClient("remote-node", "v1.31.2", "7Gi"))
-	readRouter := chi.NewRouter()
-	readRouter.Use(rbac.Middleware(reg))
-	MountCluster(readRouter, reg, store, "test", false, "")
-	if got := inventoryRequest(t, readRouter, u, http.MethodGet, "/cluster?cluster=remote"); got.Code != http.StatusOK {
-		t.Fatalf("granted inventory: status=%d body=%s", got.Code, got.Body)
-	}
+	readInventory(http.StatusOK)
 	rr = remoteBindingRequest(t, r, http.MethodGet, path, nil)
 	var bindings []bindingDTO
 	if err := json.Unmarshal(rr.Body.Bytes(), &bindings); err != nil {
@@ -113,20 +119,15 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 			t.Fatalf("primary removal: status=%d", rr.Code)
 		}
 	}
-	if _, _, err := sessions.Create(t.Context(), id); err != nil {
-		t.Fatal(err)
-	}
 	rr = remoteBindingRequest(t, r, http.MethodDelete, path+"/cluster-reader/*?cluster=remote", nil)
-	if rr.Code != http.StatusNoContent || sessionCount(t, store, id) != 2 {
+	if rr.Code != http.StatusNoContent || sessionCount(t, store, id) != 1 {
 		t.Fatalf("revoke: status=%d body=%s", rr.Code, rr.Body)
 	}
 	u = loadedBindingUser(t, sessions, id)
 	if u.Can("cluster:read", true, "remote", "") || !u.Can("cluster:read", true, "local", "") {
 		t.Fatal("revocation changed the wrong cluster")
 	}
-	if got := inventoryRequest(t, readRouter, u, http.MethodGet, "/cluster?cluster=remote"); got.Code != http.StatusForbidden {
-		t.Fatalf("revoked inventory status=%d", got.Code)
-	}
+	readInventory(http.StatusForbidden)
 	var primary string
 	if err := store.DB.QueryRowContext(t.Context(), `SELECT role FROM users WHERE id = ?`, id).Scan(&primary); err != nil || primary != "viewer" {
 		t.Fatalf("primary=%s err=%v", primary, err)
@@ -148,8 +149,6 @@ func TestRemoteBindings_RejectGlobalRolesAndNonRemoteTargets(t *testing.T) {
 		{RoleName: "global-roles", Namespace: "*", Cluster: "remote"},
 		{RoleName: "global-config", Namespace: "*", Cluster: "remote"},
 		{RoleName: "global-cluster", Namespace: "*", Cluster: "remote"},
-		{RoleName: "cluster-reader", Namespace: "*", Cluster: "local"},
-		{RoleName: "cluster-reader", Namespace: "*", Cluster: ""},
 		{RoleName: "cluster-reader", Namespace: "*", Cluster: "*"},
 		{RoleName: "cluster-reader", Namespace: "*", Cluster: "missing"},
 	} {
@@ -161,12 +160,12 @@ func TestRemoteBindings_RejectGlobalRolesAndNonRemoteTargets(t *testing.T) {
 	if loadedBindingUser(t, sessions, id).Can("cluster:read", true, "remote", "") {
 		t.Fatal("rejected grant persisted")
 	}
-	// Unsafe legacy remote-wide bindings were not removable before this change.
+	// A historical row cannot be targeted by the new workload revoke API.
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, 'admin', 'remote', '*')`, id); err != nil {
 		t.Fatal(err)
 	}
 	rr := remoteBindingRequest(t, r, http.MethodDelete, path+"/admin/*?cluster=remote", nil)
-	if rr.Code != http.StatusBadRequest {
+	if rr.Code != http.StatusNotFound {
 		t.Fatalf("legacy global removal status=%d", rr.Code)
 	}
 }
@@ -298,19 +297,20 @@ func TestRemoteBindings_ConcurrentRoleChangesCannotEscalate(t *testing.T) {
 				}()
 				close(start)
 				wg.Wait()
-				if grant.Code == http.StatusCreated {
-					want := http.StatusBadRequest
-					if action == "delete-recreate" {
-						want = http.StatusConflict
+				if action == "widen" {
+					// A verified assignment rejects an incompatible edit with 400.
+					// If it appeared after the editor verified scopes, the edit
+					// refuses the newly unverified scope with 403 instead.
+					grantWon := grant.Code == http.StatusCreated &&
+						(change.Code == http.StatusBadRequest || change.Code == http.StatusForbidden)
+					editWon := change.Code == http.StatusOK && grant.Code == http.StatusBadRequest
+					if !grantWon && !editWon {
+						t.Fatalf("unexpected widening race result: grant=%d %s, edit=%d %s", grant.Code, grant.Body, change.Code, change.Body)
 					}
-					if change.Code != want {
-						t.Fatalf("grant succeeded alongside unsafe change: grant=%d change=%d", grant.Code, change.Code)
-					}
-				} else if grant.Code != http.StatusBadRequest {
-					t.Fatalf("grant failed unexpectedly: status=%d body=%s", grant.Code, grant.Body)
-				}
-				if action == "delete-recreate" && change.Code == http.StatusNoContent {
+				} else if change.Code == http.StatusNoContent && grant.Code == http.StatusNotFound {
 					createRemoteRole(t, r, role, []string{"users:manage"})
+				} else if grant.Code != http.StatusCreated || change.Code != http.StatusConflict {
+					t.Fatalf("unexpected deletion race result: grant=%d %s, delete=%d %s", grant.Code, grant.Body, change.Code, change.Body)
 				}
 				if loadedBindingUser(t, sessions, id).Can("users:manage", false, "", "") {
 					t.Fatal("concurrent role change escalated supplemental grant")

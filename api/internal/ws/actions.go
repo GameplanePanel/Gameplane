@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/gameaction"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // actionsBodyLimit caps the /actions/run request body — plenty for an
@@ -35,8 +38,9 @@ type stdinWriter interface {
 }
 
 type actionRunReq struct {
-	ID     string            `json:"id"`
-	Params map[string]string `json:"params,omitempty"`
+	ID         string            `json:"id"`
+	Definition string            `json:"definition,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
 }
 
 type actionRunResp struct {
@@ -52,6 +56,10 @@ type actionRunResp struct {
 // agent does for RCON actions, so validation is never skipped just
 // because a UI layer already checked.
 func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
+	p.runActionFor(w, req, "")
+}
+
+func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common string) {
 	if p.k == nil {
 		http.Error(w, "kube client not configured", http.StatusServiceUnavailable)
 		return
@@ -85,7 +93,16 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 	// leave req.Body drained for that second read.
 	req.Body = io.NopCloser(bytes.NewReader(raw))
 
-	server, tmpl, err := p.k.LoadServerAndTemplate(req.Context(), ns, name)
+	var server, tmpl *unstructured.Unstructured
+	b, scoped := access.ServerFrom(req.Context())
+	if scoped {
+		server, err = p.k.GetServer(req.Context(), ns, name)
+		if err == nil {
+			tmpl, err = p.k.EffectiveGameTemplate(req.Context(), server)
+		}
+	} else {
+		server, tmpl, err = p.k.LoadServerAndTemplate(req.Context(), ns, name)
+	}
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -105,6 +122,34 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if scoped {
+		allowed := gameOperation(req.Context(), b, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
+		if common != "" {
+			verb := strings.TrimPrefix(common, "players.")
+			allowed = b.Snapshot.MappedModeration(b.Server, common) == body.ID && gameOperation(req.Context(), b, common, "POST", "/players/"+verb, sa.Selector{})
+		}
+		if b.Server.Target.UID != string(server.GetUID()) || !b.Server.SameCommand(tmpl, body.ID) || !allowed {
+			http.Error(w, "command unavailable", http.StatusForbidden)
+			return
+		}
+		if effect, _ := b.Server.NamedCommand(body.ID); strings.HasPrefix(effect, "players.") {
+			if !p.preparePlayerAction(w, req, b, effect, body.Params) {
+				return
+			}
+		}
+		if _, err := gameaction.Resolve(actionParams(action), body.Params); err != nil {
+			http.Error(w, "invalid command parameters", http.StatusBadRequest)
+			return
+		}
+		body.Definition = gameaction.Definition(actionCommands(action), actionParams(action))
+		data, err := json.Marshal(body)
+		if err != nil {
+			http.Error(w, "invalid command", http.StatusBadRequest)
+			return
+		}
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		req.ContentLength = int64(len(data))
+	}
 	actionTransport, _ := action["transport"].(string)
 	rconProtocol, _, _ := unstructured.NestedString(tmpl.Object, "spec", "rcon", "protocol")
 	transport := resolveTransport(actionTransport, rconProtocol)
@@ -114,11 +159,37 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 		// resolution as every other /servers/{name}/... route. Nothing
 		// about the request other than its body-read state has changed,
 		// and that was restored above.
+		if _, scoped := access.ServerFrom(req.Context()); scoped {
+			result, ok := gameResult(req, p.httpProxy("/scoped/actions/run"))
+			if !ok {
+				http.Error(w, "command unavailable", gameErrorStatus(result.status))
+				return
+			}
+			command, _ := action["command"].(string)
+			writeJSON(w, scopedActionReply(command, result.body.Bytes()))
+			return
+		}
 		p.httpProxy("/actions/run")(w, req)
 		return
 	}
 
 	p.runStdinAction(w, req, ns, name, action, body.Params)
+}
+
+func (p *proxy) preparePlayerAction(w http.ResponseWriter, req *http.Request, b access.Binding, effect string, params map[string]string) bool {
+	body := moderationRequest{Name: params["player"], Target: params["target"]}
+	if !body.hasOneTarget() {
+		http.Error(w, "invalid player target", http.StatusBadRequest)
+		return false
+	}
+	target, ok := p.currentTarget(req, b, effect, body)
+	if !ok {
+		http.Error(w, "target unavailable", http.StatusForbidden)
+		return false
+	}
+	delete(params, "target")
+	params["player"] = target
+	return true
 }
 
 // resolveTransport picks how an action's commands reach the game: the
@@ -274,11 +345,24 @@ func (p *proxy) runStdinAction(w http.ResponseWriter, req *http.Request, ns, nam
 			fmt.Errorf("write stdin to pod %s/%s: %w", ns, pod, err))
 		return
 	}
-	writeJSON(w, http.StatusOK, actionRunResp{OK: true})
+	writeJSON(w, actionRunResp{OK: true})
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+func scopedActionReply(command string, body []byte) actionRunResp {
+	response := actionRunResp{OK: true}
+	var ack actionRunResp
+	if command == "save-all flush" && json.Unmarshal(body, &ack) == nil && ack.OK {
+		reply := strings.TrimSpace(ack.Raw)
+		reply = strings.TrimSpace(strings.TrimPrefix(reply, "Saving the game (this may take a moment!)"))
+		if reply == "Saved the game" {
+			response.Raw = reply
+		}
+	}
+	return response
+}
+
+func writeJSON(w http.ResponseWriter, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(body)
 }

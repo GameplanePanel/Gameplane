@@ -8,6 +8,7 @@ import {
   seedBackupDestination,
   cleanupServerBackups,
   apiSend,
+  seedHeaders,
 } from "./_seed";
 import type { Seeded } from "./_seed";
 import { ServerDetailPage } from "../../pages/ServerDetailPage";
@@ -15,18 +16,14 @@ import { ServerDetailPage } from "../../pages/ServerDetailPage";
 // Live: backup and restore a real GameServer through the dashboard against the
 // shared restic repository. The happy path backs up a running busybox server,
 // writes a marker file, restores the backup and asserts the marker is gone.
-// The error path deletes the target server while the Restore dialog is open and
-// asserts the operator marks the Restore Failed with "target server ... not found".
+// The second case deletes the selected destination during review and checks both
+// the dialog and the persisted Restore collection.
 //
 // PREMISE NOTE (destination): the GameServer does not reference the restic Secret.
 // The Backup references it through spec.repoRef, and the Backups tab only enables
 // "Back up now" when exactly one labelled backup destination exists. The fixture
 // Secret e2e-restic-creds is not labelled, so this spec seeds its own destination
 // pointing at the same restic repository.
-//
-// PREMISE NOTE (error path): restoring onto a deleted server shows no toast. POST
-// /restores succeeds and the operator reports the failure on the Restore status,
-// visible on /backups?tab=restores.
 //
 // The shared restic repository and its warm-up Job are created by
 // TestE2E_ResticRepoReady, which the e2e-web-live CI job runs before Playwright.
@@ -194,7 +191,7 @@ test.describe("live: backup and restore a running server", () => {
     }).toPass({ timeout: 60_000 });
   });
 
-  test("restoring onto a server deleted mid-dialog is marked Failed on the Restores tab", async ({
+  test("withdraws a deleted restore destination and rejects its reviewed UID", async ({
     page,
     request,
   }) => {
@@ -205,13 +202,17 @@ test.describe("live: backup and restore a running server", () => {
     const backupsRes = await request.get("/backups", { headers: { Accept: "application/json" } });
     const backups = backupsRes.ok()
       ? ((await backupsRes.json()) as {
-          items?: Array<{ spec: { serverRef: { name: string } }; status?: { phase?: string } }>;
+          items?: Array<{metadata: {name: string; uid: string}; spec: {serverRef: {name: string}}; status?: {phase?: string}}>;
         })
       : { items: [] };
-    const hasSucceeded = (backups.items ?? []).some(
-      (b) => b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded",
-    );
-    test.skip(!hasSucceeded, "no Succeeded backup for this server (happy path did not run)");
+    const backup = backups.items?.find(b => b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
+    test.skip(!backup, "the happy path did not produce a Succeeded backup");
+    const destination = await seedServer(request, {name: serverName + "-target", template: tmplName});
+    cleanups.unshift(destination.cleanup);
+    const response = await request.get("/servers/" + destination.name, {headers: {Accept: "application/json"}});
+    expect(response.ok()).toBeTruthy();
+    const target = (await response.json()) as {metadata: {uid: string}};
+    expect(target.metadata.uid).toBeTruthy();
 
     // Open the Restore dialog from the global Backups page and pick the target
     // server explicitly, since the dialog has no default target outside a server tab.
@@ -227,34 +228,38 @@ test.describe("live: backup and restore a running server", () => {
     await page
       .getByRole("listbox", { name: "Select target server" })
       .getByRole("option")
-      .filter({ hasText: serverName })
+      .filter({hasText: destination.name})
       .click();
+    const confirm = dialog.getByRole("button", {name: "Restore", exact: true});
+    await expect(confirm).toBeEnabled();
 
     // Delete the target while the dialog is still open. Restoring onto a server
     // that is being deleted reports a different message, so wait until the server
     // is fully gone.
-    const del = await apiSend(request, "DELETE", `/servers/${serverName}`);
+    const del = await apiSend(request, "DELETE", `/servers/${destination.name}`);
     expect(del.ok()).toBeTruthy();
     await expect
       .poll(
         async () =>
-          (await request.get(`/servers/${serverName}`, { headers: { Accept: "application/json" } })).status(),
+          (await request.get(`/servers/${destination.name}`, { headers: { Accept: "application/json" } })).status(),
         { timeout: 120_000 },
       )
       .toBe(404);
 
-    // POST /restores succeeds even though the target is gone. The operator fails it later.
-    await dialog.getByRole("button", { name: "Restore", exact: true }).click();
-    await expect(dialog).toBeHidden({ timeout: 30_000 });
+    await expect(confirm).toBeDisabled({timeout: 30_000});
+    await expect(dialog.locator("#target-server")).toHaveText(/Select a server/, {timeout: 30_000});
+    await dialog.locator("#target-server").click();
+    await expect(page.getByRole("listbox").getByRole("option", {name: destination.name, exact: true})).toHaveCount(0);
 
-    await page.goto("/backups?tab=restores");
-    const restoresTable = page.getByRole("grid", { name: "Restores" });
-    // The happy path's Succeeded restore targets the same server, so match the Failed row itself.
-    const failedRow = restoresTable
-      .getByRole("row")
-      .filter({ hasText: serverName })
-      .filter({ has: page.getByText("Failed", { exact: true }) });
-    await expect(failedRow).toBeVisible({ timeout: 90_000 });
-    await expect(failedRow.getByText(/target server .* not found/)).toBeVisible({ timeout: 10_000 });
+    const restoreName = "e2e-stale-" + stamp;
+    const denied = await request.post("/restores", {
+      headers: {...await seedHeaders(request), "X-Gameplane-Server-UID": target.metadata.uid, "X-Gameplane-Backup-UID": backup!.metadata.uid},
+      data: {apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: {name: restoreName},
+        spec: {backupRef: {name: backup!.metadata.name}, serverRef: {name: destination.name}}},
+    });
+    expect(denied.status()).toBe(403);
+    const context = `kind-${process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e"}`;
+    const persisted = execFileSync("kubectl", ["--context", context, "-n", "gameplane-games", "get", "restores.gameplane.local", restoreName, "--ignore-not-found", "-o", "name"], {encoding: "utf8"});
+    expect(persisted.trim()).toBe("");
   });
 });

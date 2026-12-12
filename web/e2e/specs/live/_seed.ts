@@ -53,7 +53,7 @@ export interface Seeded {
 // (mirrors test/e2e's applyBusyboxTemplate). `sleep` keeps the pod alive so
 // agent-backed screens have a live sidecar to read from. Cluster-scoped, so
 // no namespace is needed.
-export async function seedTemplate(request: APIRequestContext, name: string): Promise<Seeded> {
+export async function seedTemplate(request: APIRequestContext, name: string, serverAccess?:Record<string,unknown>): Promise<Seeded> {
   const res = await request.post("/templates", {
     headers: await seedHeaders(request),
     data: {
@@ -62,6 +62,7 @@ export async function seedTemplate(request: APIRequestContext, name: string): Pr
       metadata: { name },
       spec: {
         displayName: `E2E live ${name}`,
+        ...(serverAccess?{serverAccess}:{}),
         game: "busybox",
         version: "1",
         image: "busybox:1.36",

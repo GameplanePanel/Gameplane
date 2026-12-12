@@ -6,6 +6,7 @@ import { LoadingCard } from "@/components/ui/LoadingCard";
 import { SecuritySettings } from "@/lib/endpoints";
 import { APIError } from "@/lib/api";
 import { useMe, can } from "@/lib/auth";
+import type { User } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { ClusterSection } from "./ClusterSection";
 
@@ -16,17 +17,23 @@ function isMissingError(err: unknown): boolean {
   return err instanceof APIError && (err.status === 409 || err.messageId === MISSING_MESSAGE_ID);
 }
 
+export function canReadClusterSecurity(user: User | undefined, cluster: string): boolean {
+  return cluster === "local"
+    ? can(user, "config:read") || can(user, "security:rootOverrides:read", "*", cluster)
+    : user?.permissionsByCluster !== undefined && can(user, "security:rootOverrides:read", "*", cluster);
+}
+
 export function SecuritySettingsPanel({ clusterId }: { clusterId: string }) {
   const intl = useOptionalIntl();
   const identity = useMe();
   if (identity.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.clusters.security_loading_permissions", defaultMessage: "Loading permissions…", description: "Cluster security settings: identity loading state" })} />;
   if (identity.isError && (!identity.data || (identity.error instanceof APIError && identity.error.status === 401))) return <ErrorCard message={intl.formatMessage({ id: "web.clusters.security_permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster security settings: identity loading failure" })} onRetry={() => void identity.refetch()} />;
   const title = intl.formatMessage({ id: "web.clusters.security_title", defaultMessage: "Security", description: "Cluster security settings: title of the section card for one cluster" });
-  if (!can(identity.data, "config:read")) return <ClusterSection title={title} subtitle={intl.formatMessage({ id: "web.clusters.security_subtitle", defaultMessage: "How game servers on this cluster may run.", description: "Cluster security settings: subtitle under the Security section title" })}><p className="text-sm text-muted">{intl.formatMessage({ id: "web.clusters.security_denied", defaultMessage: "You don't have permission to view this cluster's security settings.", description: "Cluster security settings: access denied when the user cannot read configuration" })}</p></ClusterSection>;
-  return <>{identity.isError && <ErrorCard message={intl.formatMessage({ id: "web.clusters.security_permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster security settings: identity loading failure" })} onRetry={() => void identity.refetch()} />}<ClusterSecuritySection key={clusterId} cluster={clusterId} canManage={can(identity.data, "config:manage")} /></>;
+  if (!canReadClusterSecurity(identity.data, clusterId)) return <ClusterSection title={title} subtitle={intl.formatMessage({ id: "web.clusters.security_subtitle", defaultMessage: "How game servers on this cluster may run.", description: "Cluster security settings: subtitle under the Security section title" })}><p className="text-sm text-muted">{intl.formatMessage({ id: "web.clusters.security_denied", defaultMessage: "You don't have permission to view this cluster's security settings.", description: "Cluster security settings: access denied when the user cannot read configuration" })}</p></ClusterSection>;
+  return <>{identity.isError && <ErrorCard message={intl.formatMessage({ id: "web.clusters.security_permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster security settings: identity loading failure" })} onRetry={() => void identity.refetch()} />}<ClusterSecuritySection key={clusterId} cluster={clusterId} user={identity.isError ? undefined : identity.data} /></>;
 }
 
-function ClusterSecuritySection({ cluster, canManage }: { cluster: string; canManage: boolean }) {
+function ClusterSecuritySection({ cluster, user }: { cluster: string; user: User | undefined }) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const queryKey = ["security-settings", cluster];
@@ -39,6 +46,7 @@ function ClusterSecuritySection({ cluster, canManage }: { cluster: string; canMa
     mutationFn: (allowRootOverrides: boolean) => SecuritySettings.put(allowRootOverrides, cluster),
     onSuccess: (data) => {
       qc.setQueryData(queryKey, data);
+      if (data.allowRootOverrides && data.canDisable !== undefined) void qc.invalidateQueries({ queryKey });
     },
   });
 
@@ -51,6 +59,11 @@ function ClusterSecuritySection({ cluster, canManage }: { cluster: string; canMa
   const current = query.data;
   const missing = query.data?.present === false || isMissingError(query.error) || isMissingError(save.error);
   const saveFailure = save.error && !isMissingError(save.error) ? save.error : null;
+  const direction = current?.allowRootOverrides ? "disable" : "enable";
+  const allowed = direction === "disable" ? current?.canDisable : current?.canEnable;
+  const canChange = cluster === "local"
+    ? !!user && (allowed ?? can(user, "config:manage"))
+    : allowed === true && can(user, `security:rootOverrides:${direction}`, "*", cluster);
 
   return <ClusterSection title={title} subtitle={subtitle}>
     {missing && <Alert status="warning">
@@ -66,7 +79,7 @@ function ClusterSecuritySection({ cluster, canManage }: { cluster: string; canMa
       </div>
       <Switch
         isSelected={current?.allowRootOverrides === true}
-        isDisabled={!canManage || save.isPending || missing || !current}
+        isDisabled={!canChange || save.isPending || missing || !current}
         onChange={(next: boolean) => save.mutate(next)}
         aria-label={intl.formatMessage({ id: "web.clusters.security_root_label", defaultMessage: "Allow root overrides", description: "Cluster security settings: label of the switch that allows game servers to run as root or the image default user" })}
       >
@@ -78,6 +91,7 @@ function ClusterSecuritySection({ cluster, canManage }: { cluster: string; canMa
       </Switch>
     </div>
     <p className="text-xs text-muted">{intl.formatMessage({ id: "web.clusters.security_root_note", defaultMessage: "Turning this off does not stop running servers on this cluster. Stopped servers that hold a root override will not start until the override is cleared or this is turned back on.", description: "Cluster security settings: note explaining that disabling root overrides does not stop running servers but blocks stopped servers with a root override from starting" })}</p>
+    {current?.restartImpact && <p className="text-sm">{intl.formatMessage({ id: "web.clusters.security_restart_impact", defaultMessage: "{count, plural, one {# visible server has} other {# visible servers have}} a root override that will block the next start.", description: "Effect of disabling the cluster root policy, counting only authorized settings" }, { count: current.restartImpact.visibleServers })} {current.restartImpact.partial && intl.formatMessage({ id: "web.access.partial_inventory", defaultMessage: "Some workload scopes are unavailable.", description: "The impact preview includes an unknown or offline scope" })}</p>}
     {saveFailure && <ErrorBanner err={saveFailure} />}
   </ClusterSection>;
 }

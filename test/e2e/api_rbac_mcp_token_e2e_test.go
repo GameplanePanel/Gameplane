@@ -19,10 +19,9 @@ import (
 // reset each cut the token off. Budget: two logins (the
 // e2e-admin fixture and the throwaway user).
 func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
-	t.Parallel()
-
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	admin.retryMutationLimit = true
 	defer admin.Close()
 
 	suffix := time.Now().UnixNano()
@@ -79,24 +78,15 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 		}
 	})
 
-	resp, body, err = admin.Post("/users/"+userID+"/bindings", map[string]any{
-		"roleName":  readerRole,
-		"namespace": grantedNS,
-	})
-	if err != nil {
-		t.Fatalf("add namespace binding: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("add namespace binding: status=%d body=%s", resp.StatusCode, body)
-	}
+	assignE2EWorkloadRole(t, admin, userID, readerRole, "local", grantedNS)
 
 	// Log in after the binding (binding changes keep existing sessions).
 	user := envInstance.APIClient(t, userName, userPW)
+	user.retryMutationLimit = true
 	defer user.Close()
 
-	// Create all tokens while the session is valid; the admin's later
-	// binding removal and password reset end that session.
+	// Create all tokens before exercising their responses to binding
+	// removal, explicit token revocation, and password reset.
 	readID, tokenRead := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-read-%d", suffix))
 	revokeID, tokenRevoke := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-revoke-%d", suffix))
 	_, tokenReset := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-reset-%d", suffix))
@@ -159,14 +149,7 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 	}
 
 	// --- Admin removes the namespace grant -----------------------------------
-	resp, body, err = admin.Delete("/users/" + userID + "/bindings/" + readerRole + "/" + grantedNS)
-	if err != nil {
-		t.Fatalf("remove binding: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("remove binding: status=%d want 204 body=%s", resp.StatusCode, body)
-	}
+	revokeE2EWorkloadRole(t, admin, userID, readerRole, "local", grantedNS)
 	status, b = mcpTokenReadsCall(t, user.BaseURL, tokenRead, http.MethodGet, "/pods?namespace="+grantedNS)
 	// With no grant left on the cluster, the token gets the unknown-cluster
 	// answer (FR-021: 400 cluster not permitted).

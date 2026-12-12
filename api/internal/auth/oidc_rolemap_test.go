@@ -294,11 +294,8 @@ func TestHandleCallback_NoMappingKeepsManualPromotion(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_ResyncKeepsLastUserManager — the sole admin's IdP
-// groups now map only to viewer; the resync must SKIP the demotion (the
-// install would otherwise lose its last user-manager) while the login
-// itself still succeeds.
-func TestHandleCallback_ResyncKeepsLastUserManager(t *testing.T) {
+// The sole admin's verified IdP groups now grant only viewer.
+func TestHandleCallback_ResyncDemotesFinalSSOAdmin(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.groups = []string{"gp-admins"}
 
@@ -339,8 +336,8 @@ func TestHandleCallback_ResyncKeepsLastUserManager(t *testing.T) {
 		WHERE u.email = ? AND b.namespace = '*'`, idp.email).Scan(&bindingRole); err != nil {
 		t.Fatalf("binding: %v", err)
 	}
-	if role != "admin" || bindingRole != "admin" {
-		t.Fatalf("role=%q binding=%q, last user-manager must keep admin", role, bindingRole)
+	if role != "viewer" || bindingRole != "viewer" {
+		t.Fatalf("role=%q binding=%q, want viewer after IdP demotion", role, bindingRole)
 	}
 }
 
@@ -1262,22 +1259,20 @@ func TestHandleCallback_HelmOverrideMappingsReEvaluateWithoutHelmMappings(t *tes
 		t.Fatalf("login 1: audit events = %d (%v), want 1", len(rec.reasons), rec.reasons)
 	}
 
-	// Login 2: the group is gone at the IdP, but the user is the install's
-	// only user-manager, so the demotion is skipped and audited as guard_last_manager.
+	// Login 2 removes the only admin using the authoritative IdP mapping.
 	idp.groups = []string{"unmapped"}
 	idp.nonce = "nonce-ovr-2"
 	if rr := callbackViaIDP(t, o, sessions, "nonce-ovr-2"); rr.Code != http.StatusFound {
 		t.Fatalf("login 2: code=%d body=%q", rr.Code, rr.Body)
 	}
-	if role, binding := roleOf("login 2"); role != "admin" || binding != "admin" {
-		t.Fatalf("login 2: role=%q binding=%q, last user-manager must keep admin", role, binding)
+	if role, binding := roleOf("login 2"); role != "viewer" || binding != "viewer" {
+		t.Fatalf("login 2: role=%q binding=%q, want viewer/viewer", role, binding)
 	}
 	if len(rec.reasons) != 2 {
 		t.Fatalf("login 2: audit events = %d (%v), want 2", len(rec.reasons), rec.reasons)
 	}
 
-	// Login 3: another user-manager exists now, so the re-evaluation
-	// applies the default role and audits the change.
+	// Login 3 keeps the already applied mapping without another change event.
 	seedUser(t, store, "backup-admin", "pw-backup-admin", "admin")
 	idp.nonce = "nonce-ovr-3"
 	if rr := callbackViaIDP(t, o, sessions, "nonce-ovr-3"); rr.Code != http.StatusFound {
@@ -1286,11 +1281,11 @@ func TestHandleCallback_HelmOverrideMappingsReEvaluateWithoutHelmMappings(t *tes
 	if role, binding := roleOf("login 3"); role != "viewer" || binding != "viewer" {
 		t.Fatalf("login 3: role=%q binding=%q, want viewer/viewer", role, binding)
 	}
-	if len(rec.reasons) != 3 {
-		t.Fatalf("login 3: audit events = %d (%v), want 3", len(rec.reasons), rec.reasons)
+	if len(rec.reasons) != 2 {
+		t.Fatalf("login 3: audit events = %d (%v), want 2", len(rec.reasons), rec.reasons)
 	}
-	if want := "oidc role decision: provider=helm rule=default group=- role=viewer source=sso result=applied"; rec.reasons[2] != want {
-		t.Fatalf("login 3: audit reason = %q, want %q", rec.reasons[2], want)
+	if want := "oidc role decision: provider=helm rule=default group=- role=viewer source=sso result=applied"; rec.reasons[1] != want {
+		t.Fatalf("demotion audit reason = %q, want %q", rec.reasons[1], want)
 	}
 }
 
@@ -1367,7 +1362,9 @@ func TestHandleCallback_AuditEventRecordsCorrectPath(t *testing.T) {
 	// Test emitRoleDecisionAudit directly with a per-provider path.
 	rec2 := &auditWriteRecorder{}
 	o.AttachAuditWriteSyncFunc(rec2.write)
-	o.emitRoleDecisionAudit(context.Background(), user, perProviderPath, "testuser@example.com", outcome)
+	if err := o.emitRoleDecisionAudit(t.Context(), user, perProviderPath, "testuser@example.com", outcome, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(rec2.paths) != 1 {
 		t.Fatalf("direct call paths=%v, want 1", rec2.paths)
@@ -1380,7 +1377,9 @@ func TestHandleCallback_AuditEventRecordsCorrectPath(t *testing.T) {
 	legacyPath := "/auth/oidc/callback"
 	rec3 := &auditWriteRecorder{}
 	o.AttachAuditWriteSyncFunc(rec3.write)
-	o.emitRoleDecisionAudit(context.Background(), user, legacyPath, "testuser@example.com", outcome)
+	if err := o.emitRoleDecisionAudit(t.Context(), user, legacyPath, "testuser@example.com", outcome, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(rec3.paths) != 1 {
 		t.Fatalf("legacy paths=%v, want 1", rec3.paths)

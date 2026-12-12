@@ -49,7 +49,7 @@ type standalonePanel struct {
 // created through the panel and reconciled by the remote operator, kubeconfig
 // replacement with the old credential revoked, an API restart, and removal.
 // The panel has its own database, key and login limiter, so it spends none of
-// the shared panel's login budget (3 logins against its own limiter).
+// the shared panel's login budget (2 logins against its own limiter).
 func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 	t.Parallel()
 	e := envInstance
@@ -108,12 +108,12 @@ func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 		"kubeconfig": standaloneKubeconfig(t, "https://kubernetes.default.svc", first, false),
 	}, http.StatusCreated)
 	p.waitHealthy(admin)
+	// The primary administrator's existing session reaches this registration
+	// immediately, with zero remote binding rows.
 	adminID := extractIntField(string(p.expect(admin, http.MethodGet, "/users/me", nil, http.StatusOK)), "id")
-	p.expect(admin, http.MethodPost, "/users/"+adminID+"/bindings", map[string]any{"roleName": "admin", "cluster": standaloneCluster, "namespace": standaloneGames}, http.StatusCreated)
-	// Log in again after the binding (the old session would also still work).
-	admin.Close()
-	admin = p.login()
-	defer admin.Close()
+	if bindings := p.expect(admin, http.MethodGet, "/users/"+adminID+"/bindings", nil, http.StatusOK); strings.Contains(string(bindings), standaloneCluster) {
+		t.Fatal("registration added an administrator binding")
+	}
 
 	// Step 4: create a GameServer through the panel; the remote operator
 	// reconciles it.

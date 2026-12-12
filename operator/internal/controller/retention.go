@@ -158,6 +158,9 @@ func (r *BackupScheduleReconciler) liveServerUID(
 	if err != nil {
 		return "", fmt.Errorf("get server %s: %w", sched.Spec.ServerRef.Name, err)
 	}
+	if !matchesAccessPin(sched.Annotations, accessServerUID, &gs) {
+		return "", nil
+	}
 	if owner := metav1.GetControllerOf(sched); owner != nil &&
 		owner.Kind == "GameServer" && owner.UID != gs.UID {
 		return "", nil

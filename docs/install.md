@@ -1103,12 +1103,11 @@ default manager (`kubectl`). The hook takes those fields over with
 
 ### RBAC and permissions
 
-Registering a cluster grants no dashboard user access to its workloads. The
-central API stores user roles and cluster/namespace grants in its database.
-In **Users & RBAC**, create a custom workload role, then add a grant for the
-intended user and remote cluster. Use **All namespaces** for inventory, module,
-and template permissions, or a specific game namespace for namespaced access.
-Changing a user's grants ends their sessions; they must sign in again.
+The built-in primary panel administrator can reach newly registered clusters.
+To grant someone else workload access, open the cluster's **Access** tab.
+Choose the whole cluster for inventory, module and template permissions or a
+game namespace for narrower access. Select a role, preview the assignment and
+confirm it. The user's current session picks up the change on its next request.
 
 Remote roles cannot contain central administration permissions or the built-in
 admin wildcard. Keep the user's primary panel role when adding remote grants.

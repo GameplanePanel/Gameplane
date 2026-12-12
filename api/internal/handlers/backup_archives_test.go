@@ -352,6 +352,58 @@ func TestBackupDownloadMidStreamFailureAbortsAndCorrectsAudit(t *testing.T) {
 	}
 }
 
+type revokingArchiveWriter struct {
+	*httptest.ResponseRecorder
+	revoke context.CancelFunc
+}
+
+func (w revokingArchiveWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(p)
+	w.revoke()
+	return n, err
+}
+
+func TestBackupDownloadRevokedBeforeCleanEOF(t *testing.T) {
+	for _, tc := range []struct{ name, tail string }{
+		{"clean end", ""},
+		{"buffered bytes", "more"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			store := newTestStore(t)
+			k := fakeBackupClient(newBackupFixture("b1", "Succeeded", ""))
+			h := newBackupTestHandler(t, store, k, 3)
+			src, err := loadBackupSource(ctx, k, scope.DefaultNamespace, "b1")
+			if err != nil || src == nil {
+				t.Fatalf("load backup fixture: %v", err)
+			}
+			const path = "/backups/b1:download"
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+			w := revokingArchiveWriter{httptest.NewRecorder(), cancel}
+			// Drop access after the first write. The worker returns a clean
+			// EOF, possibly with another buffered chunk, without a read error.
+			body := io.MultiReader(strings.NewReader("part"), strings.NewReader(tc.tail))
+			resp := &http.Response{Body: io.NopCloser(body)}
+			defer func() { _ = resp.Body.Close() }()
+			defer func() {
+				got := recover()
+				if err, ok := got.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
+					t.Fatalf("recovered %v, want http.ErrAbortHandler", got)
+				}
+				if got := w.Body.String(); got != "part" {
+					t.Fatalf("downloaded %q after revocation, want only the first chunk", got)
+				}
+				rows := readBackupAuditRows(t, store)
+				if len(rows) != 1 || rows[0].Status != http.StatusBadGateway {
+					t.Fatalf("audit rows %+v, want one stream failure correction", rows)
+				}
+			}()
+			h.stream(w, req, resp, src, backupArchiveFormatTarGz, path, "b1:tar.gz")
+		})
+	}
+}
+
 func TestBackupDownloadRemoteRoutesThroughGateway(t *testing.T) {
 	store := newTestStore(t)
 	home := fakeBackupClient()

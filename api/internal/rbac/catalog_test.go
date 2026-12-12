@@ -1,6 +1,9 @@
 package rbac
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestValidPermission(t *testing.T) {
 	for _, k := range []string{"servers:read", "users:manage", "audit:read", "config:manage", "cluster:manage"} {
@@ -59,6 +62,29 @@ func TestCatalog_Wellformed(t *testing.T) {
 	}
 	if len(seen) == 0 {
 		t.Fatal("catalog is empty")
+	}
+}
+
+func TestEditorCatalogBroadGrants(t *testing.T) {
+	want := map[string]string{
+		"captures:manage": "captures:server:delete",
+		"roles:manage":    "roles:edit",
+		"cluster:manage":  "sftp:tokens:issue",
+		"modules:manage":  "moduleSources:create",
+		"servers:write":   "servers:create",
+	}
+	for _, group := range EditorCatalog {
+		for _, p := range group.Permissions {
+			if narrow, ok := want[p.Key]; ok {
+				if !p.Broad || !slices.Contains(p.Overlaps, narrow) {
+					t.Errorf("%s should identify overlap with %s", p.Key, narrow)
+				}
+				delete(want, p.Key)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing catalog entries %v", want)
 	}
 }
 

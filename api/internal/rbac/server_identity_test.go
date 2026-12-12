@@ -39,7 +39,7 @@ func TestOwnershipGrantBindsExactServerIdentity(t *testing.T) {
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, req)
 				expected := http.StatusNoContent
-				if observedUID != "original-uid" {
+				if observedUID != "original-uid" || annotation != "gameplane.local/owner-id" {
 					expected = http.StatusForbidden
 				}
 				if response.Code != expected {

@@ -28,7 +28,7 @@ function renderTab() {
 // A checked plain archive waiting for the user, with the given upload status.
 function reviewOf(upload: RestoreUploadStatus): Restore {
   return makeRestore({
-    metadata: { name: "restore-up-1", namespace: "games", generation: 4 },
+    metadata: { name: "restore-up-1", namespace: "games", generation: 4,uid:"uid-restore-1" },
     spec: { serverRef: { name: "alpha" }, upload: { fileName: "world.zip", format: "zip", declaredBytes: 10, confirmedTemplate: "minecraft-vanilla" } },
     status: { phase: "AwaitingConfirmation", upload },
   });
@@ -96,7 +96,7 @@ describe("BackupsTab upload backup: top folder choice", () => {
     const { u, dialog } = await sendFile();
     await u.click(await within(dialog).findByRole("radio", { name: /^keep the folder/i }));
     await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
-    await waitFor(() => expect(confirmed).toEqual({ generation: 4, dropTopFolder: false }));
+    await waitFor(() => expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1", dropTopFolder: false }));
   });
 
   it("sends dropTopFolder true when only the contents are used", async () => {
@@ -106,7 +106,7 @@ describe("BackupsTab upload backup: top folder choice", () => {
     await u.click(await within(dialog).findByRole("radio", { name: /^use the folder's contents/i }));
     expect(within(dialog).getByRole("radio", { name: /^use the folder's contents/i })).toBeChecked();
     await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
-    await waitFor(() => expect(confirmed).toEqual({ generation: 4, dropTopFolder: true }));
+    await waitFor(() => expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1", dropTopFolder: true }));
   });
 
   it("asks nothing and sends no choice for a plain archive without a top folder", async () => {
@@ -117,7 +117,7 @@ describe("BackupsTab upload backup: top folder choice", () => {
     expect(within(dialog).queryByRole("radio")).not.toBeInTheDocument();
     expect(confirm).toBeEnabled();
     await u.click(confirm);
-    await waitFor(() => expect(confirmed).toEqual({ generation: 4 }));
+    await waitFor(() => expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1" }));
   });
 
   it("ignores a top folder reported for a Gameplane archive", async () => {

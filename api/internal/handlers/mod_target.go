@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -53,9 +54,16 @@ func updateModTarget(ctx context.Context, target *modTarget, apply func(*unstruc
 				return false, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), original.GetName())
 			}
 			if !reflect.DeepEqual(fresh.Object["spec"], original.Object["spec"]) ||
-				fresh.GetAnnotations()[ownerIDAnnotation] != original.GetAnnotations()[ownerIDAnnotation] ||
-				fresh.GetAnnotations()[collaboratorsAnnotation] != original.GetAnnotations()[collaboratorsAnnotation] {
+				fresh.GetAnnotations()[ownerIDAnnotation] != original.GetAnnotations()[ownerIDAnnotation] {
 				return false, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), original.GetName(), errors.New("server configuration or ownership changed"))
+			}
+			if b, bound := access.ServerFrom(ctx); bound {
+				if b.Revalidate == nil || !b.Revalidate(ctx, b.Snapshot.UserID) {
+					return false, lastConflict
+				}
+			} else if fresh.GetAnnotations()[collaboratorsAnnotation] != original.GetAnnotations()[collaboratorsAnnotation] {
+				// Legacy mounts have no live policy binding to revalidate.
+				return false, lastConflict
 			}
 			current = fresh.DeepCopy()
 		}
@@ -123,7 +131,15 @@ func loadModTarget(w http.ResponseWriter, req *http.Request, clients *kube.Regis
 	target := &modTarget{cluster: cluster, k: k, namespace: ns, server: gs}
 	templateName, _, _ := unstructured.NestedString(gs.Object, "spec", "templateRef", "name")
 	if templateName != "" {
-		target.template, err = k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), templateName, metav1.GetOptions{})
+		if binding, scoped := access.ServerFrom(req.Context()); scoped {
+			target.template = binding.Server.ContentTemplate()
+			if target.template == nil {
+				http.Error(w, "module unavailable", http.StatusConflict)
+				return nil, false
+			}
+		} else {
+			target.template, err = k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), templateName, metav1.GetOptions{})
+		}
 		if err != nil {
 			httperr.Write(w, req, err)
 			return nil, false

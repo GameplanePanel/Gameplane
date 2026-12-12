@@ -1,0 +1,153 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+)
+
+const assignedServersOnly = "@assigned-servers-only"
+
+func panelCan(actor *auth.User, keys ...string) bool {
+	for _, key := range keys {
+		if actor.Can(key, false, "", "") {
+			return true
+		}
+	}
+	return false
+}
+
+func accountDenied(w http.ResponseWriter, req *http.Request) bool {
+	httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+	return false
+}
+
+// Reload privileges after acquiring the same writer lock used to change primary
+// roles. A role reassignment racing an invitation must not lend a stale grant.
+func primaryActor(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*auth.User, bool) {
+	user := auth.UserFromContext(req.Context())
+	if user == nil {
+		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+		return nil, false
+	}
+	perms, err := auth.LoadPrimaryPerms(req.Context(), tx, user.ID)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return nil, false
+	}
+	actor := *user
+	actor.Perms = perms
+	return &actor, true
+}
+
+func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reader, role string, actor *auth.User) bool {
+	allowed, err := panelRoleConveyable(req.Context(), q, role, actor)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	if !allowed {
+		return accountDenied(w, req)
+	}
+	return true
+}
+
+func panelRoleConveyable(ctx context.Context, q db.Reader, role string, actor *auth.User) (bool, error) {
+	if actor.IsPrimaryAdmin() {
+		return true, nil
+	}
+	grants, err := roleColumn(ctx, q, "SELECT permission FROM role_permissions WHERE role_name=? ORDER BY permission", role)
+	if err != nil {
+		return false, fmt.Errorf("read permissions for account ceiling: %w", err)
+	}
+	choices, err := readTargetSelections(ctx, q, role)
+	if err != nil {
+		return false, fmt.Errorf("read target selections for account ceiling: %w", err)
+	}
+	return canConveyPanelGrants(ctx, q, actor, grants, choices)
+}
+
+// canConveyPanelGrants also drives the dashboard role picker. Writes recheck it under their policy lock.
+func canConveyPanelGrants(ctx context.Context, q db.Reader, actor *auth.User, grants []string, choices panelChoiceSet) (bool, error) {
+	if actor.IsPrimaryAdmin() {
+		return true, nil
+	}
+	for _, grant := range grants {
+		if isPrivilegedPermission(grant) || !panelCan(actor, grant) {
+			return false, nil
+		}
+		if panelWorkloadChoice(grant) || registrationSelectionKey(grant) || grant == "cluster:register" {
+			values := choices[grant]
+			if grant == "servers:security" && len(values) == 0 {
+				def, _ := rbac.LookupFleetPermission(grant)
+				values = def.Selection.Fields
+			}
+			ok, err := panelChoiceCeiling(ctx, q, actor, grant, values)
+			if err != nil {
+				return false, fmt.Errorf("check account role selection: %w", err)
+			}
+			if !ok {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+// Accept exactly one explicit primary choice. JSON decoders normally collapse
+// repeated object keys to their last value, which can hide conflicting choices.
+func decodeManualAccount(body io.Reader, account *createUserReq) bool {
+	dec := json.NewDecoder(body)
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return false
+	}
+	fields := map[string]*string{
+		"username": &account.Username, "displayName": &account.DisplayName,
+		"email": &account.Email, "password": &account.Password, "role": &account.Role,
+	}
+	for dec.More() {
+		token, err := dec.Token()
+		name, ok := token.(string)
+		dst := fields[name]
+		if err != nil || !ok || dst == nil || dec.Decode(dst) != nil {
+			return false
+		}
+		delete(fields, name)
+	}
+	end, err := dec.Token()
+	return err == nil && end == json.Delim('}') && dec.Decode(new(any)) == io.EOF && account.Role != ""
+}
+
+func (h *userHandler) exactAccount(w http.ResponseWriter, req *http.Request) {
+	if !panelCan(auth.UserFromContext(req.Context()), "users:lookup", "users:read") {
+		accountDenied(w, req)
+		return
+	}
+	names := req.URL.Query()["username"]
+	if len(names) != 1 || !identifierRE.MatchString(names[0]) {
+		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
+		return
+	}
+	var id int64
+	err := h.db.DB.QueryRowContext(req.Context(), "SELECT id FROM users WHERE username=?", names[0]).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	writeJSON(w, map[string]any{"id": id, "username": names[0]})
+}

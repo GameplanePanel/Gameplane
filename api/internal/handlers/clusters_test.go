@@ -24,7 +24,30 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestRegisteredClusterAccessScopesFollowReadDuties(t *testing.T) {
+	home := fakeKubeClientWithClusters(newCluster("east", nil, nil), newCluster("west", nil, nil))
+	reg := kube.NewRegistry("local")
+	reg.Set("local", home)
+	r := mountClustersRouter(home, reg)
+	u := inventoryUser("east", scope.DefaultNamespace, "bindings:read")
+	u.Perms["west"] = map[string]map[string]struct{}{"*": {"cluster:read": {}}}
+	rr := inventoryRequest(t, r, u, http.MethodGet, "/clusters/")
+	var result clustersListResp
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); rr.Code != http.StatusOK || err != nil || len(result.Items) != 2 {
+		t.Fatalf("expected both visible registrations: %d %s", rr.Code, rr.Body)
+	}
+	if scopes := result.Items[0].AccessScopes; len(scopes) != 1 || scopes[0] != scope.DefaultNamespace || len(result.Items[1].AccessScopes) != 0 {
+		t.Fatalf("unexpected scopes for exact grant: %+v", result.Items)
+	}
+	u.Perms["east"]["*"] = map[string]struct{}{"scopeRoles:read": {}}
+	rr = inventoryRequest(t, r, u, http.MethodGet, "/clusters/")
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); rr.Code != http.StatusOK || err != nil || len(result.Items) != 2 || len(result.Items[0].AccessScopes) != 1+len(scope.AllowedNamespaces) || result.Items[0].AccessScopes[0] != "*" {
+		t.Fatalf("missing whole cluster or managed namespaces: %s", rr.Body)
+	}
+}
 
 // fakeKubeClientWithClusters builds a kube.Client with custom GVR mappings
 // for both dynamic and typed surfaces, including cluster CRDs.

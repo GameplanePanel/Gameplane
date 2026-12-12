@@ -58,11 +58,11 @@ func TestLifecycleSuspendRetriesOnlyUnchangedTarget(t *testing.T) {
 				a[ownerIDAnnotation] = "99"
 				gs.SetAnnotations(a)
 			}, http.StatusConflict},
-			{"collaborator", func(gs *unstructured.Unstructured) {
+			{"retired annotation", func(gs *unstructured.Unstructured) {
 				a := gs.GetAnnotations()
 				delete(a, collaboratorsAnnotation)
 				gs.SetAnnotations(a)
-			}, http.StatusConflict},
+			}, http.StatusAccepted},
 			{"replacement", func(gs *unstructured.Unstructured) { gs.SetUID("replacement-uid") }, http.StatusNotFound},
 			{"deleting", func(gs *unstructured.Unstructured) { now := metav1.Now(); gs.SetDeletionTimestamp(&now) }, http.StatusNotFound},
 		} {
@@ -104,9 +104,8 @@ func TestLifecycleSuspendRetriesOnlyUnchangedTarget(t *testing.T) {
 					}
 					return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("resourceVersion changed"))
 				})
-				// Exercise real UID-bound collaborator authorization, including
-				// revocation between the initial patch and its retry.
-				response := doWithUser(t, lifecycleBoundRouter(k), http.MethodPost, "/servers/alpha:"+verb, nil, &auth.User{ID: 43})
+				// Exercise the UID-bound owner's grant during a conditional retry.
+				response := doWithUser(t, lifecycleBoundRouter(k), http.MethodPost, "/servers/alpha:"+verb, nil, &auth.User{ID: 42})
 				wantAttempts := 1
 				if test.want == http.StatusAccepted {
 					wantAttempts = 2

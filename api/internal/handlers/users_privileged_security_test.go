@@ -14,8 +14,11 @@ import (
 // A delegated manager may create accounts with an ordinary role but not with
 // a role that carries a privileged permission; a full admin may do both.
 func TestUsersPriv_CreateRoleGrantGate(t *testing.T) {
-	caller := pgUser(501, "users:manage")
+	caller := &auth.User{}
 	srv, store, _ := newUsersServer(t, caller)
+	seedRole(t, store, "account-manager", "users:manage", "users:lookup", "roles:read", "servers:read")
+	caller.ID = seedUser(t, store, "delegated-manager", "account-manager", "")
+	bindAccountActor(t, store, caller, "account-manager")
 	seedRole(t, store, "up-create-priv", "users:manage")
 	seedRole(t, store, "up-create-plain", "servers:read")
 
@@ -33,8 +36,7 @@ func TestUsersPriv_CreateRoleGrantGate(t *testing.T) {
 		t.Fatalf("delegated manager creating plain-role user: want 200 got %d body=%s", status, body)
 	}
 
-	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	bindAccountActor(t, store, caller, rbac.RoleAdmin)
 	status, body = doReq(t, "POST", srv.URL+"/users", map[string]any{
 		"username": "up-new-admin", "password": "longenoughpw1", "role": "up-create-priv",
 	})
@@ -48,7 +50,9 @@ func TestUsersPriv_CreateRoleGrantGate(t *testing.T) {
 func TestUsersPriv_UpdateGates(t *testing.T) {
 	caller := pgUser(0, "users:manage", "roles:manage")
 	srv, store, _ := newUsersServer(t, caller)
-	caller.ID = seedUser(t, store, "up-upd-manager", "viewer", "")
+	seedRole(t, store, "profile-manager", "users:manage", "roles:manage", "users:profile:read", "roles:read")
+	caller.ID = seedUser(t, store, "up-upd-manager", "profile-manager", "")
+	bindAccountActor(t, store, caller, "profile-manager")
 	seedRole(t, store, "up-upd-priv", "users:manage")
 	seedRole(t, store, "up-upd-plain", "servers:read")
 	privTarget := seedUser(t, store, "up-upd-target", "viewer", "")
@@ -110,10 +114,9 @@ func TestUsersPriv_DeleteResetAndBindingGates(t *testing.T) {
 
 // A full administrator passes the same gates on a privileged account.
 func TestUsersPriv_FullAdminChangesPrivilegedAccount(t *testing.T) {
-	caller := &auth.User{ID: 1, Role: rbac.RoleAdmin}
-	srv, store, _ := newUsersServer(t, caller)
+	srv, store, _ := newAdminUsersServer(t)
 	seedRole(t, store, "up-admin-priv", "users:manage")
-	target := seedUser(t, store, "up-admin-target", "viewer", "")
+	target := seedUser(t, store, "up-admin-target", "viewer", "initial-password")
 	pgBind(t, store, target, "up-admin-priv")
 	base := srv.URL + "/users/" + strconv.FormatInt(target, 10)
 
@@ -129,8 +132,7 @@ func TestUsersPriv_FullAdminChangesPrivilegedAccount(t *testing.T) {
 // A password reset ends every session the target had, so a session token
 // that worked before the reset is rejected afterwards.
 func TestUsersPriv_ResetPasswordRevokesOldSession(t *testing.T) {
-	caller := &auth.User{ID: 1, Role: rbac.RoleAdmin}
-	srv, store, _ := newUsersServer(t, caller)
+	srv, store, _ := newAdminUsersServer(t)
 	target := seedUser(t, store, "up-reset-target", "viewer", "originalpassword")
 
 	sessions := auth.NewSessionStore(store)

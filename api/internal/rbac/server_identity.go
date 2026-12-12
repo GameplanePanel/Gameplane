@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// ServerIdentity is the exact resource that granted owner/collaborator access.
+// ServerIdentity identifies the concrete resource that supplied access.
 type ServerIdentity struct {
 	Cluster   string
 	Namespace string
@@ -19,23 +20,18 @@ type serverIdentityKey struct{}
 
 type serverGrant struct {
 	ServerIdentity
-	ownerOnly bool
 }
 
-func (g serverGrant) permits(obj *unstructured.Unstructured, userID int64) bool {
-	if obj == nil {
-		return false
-	}
-	role := ownershipRole(obj, userID)
-	return role == roleOwner || (!g.ownerOnly && role == roleCollaborator)
+func (serverGrant) permits(obj *unstructured.Unstructured, userID int64) bool {
+	return ownershipRole(obj, userID) == roleOwner
 }
 
-func bindServerGrant(ctx context.Context, fetch ServerFetcher, cluster, ns, name string, userID int64, ownerOnly bool) (context.Context, bool) {
+func bindServerGrant(ctx context.Context, fetch ServerFetcher, cluster, ns, name string, userID int64) (context.Context, bool) {
 	if fetch == nil {
 		return ctx, false
 	}
 	obj, err := fetch.GetServer(ctx, cluster, ns, name)
-	grant := serverGrant{ownerOnly: ownerOnly}
+	grant := serverGrant{}
 	if err != nil || !grant.permits(obj, userID) {
 		return ctx, false
 	}
@@ -47,6 +43,9 @@ func bindServerGrant(ctx context.Context, fetch ServerFetcher, cluster, ns, name
 // A namespace-wide SQL permission needs no additional Kubernetes lookup.
 func StreamGrantValidator(fetch ServerFetcher) func(context.Context, int64) bool {
 	return func(ctx context.Context, userID int64) bool {
+		if binding, ok := access.ServerFrom(ctx); ok {
+			return binding.Revalidate != nil && binding.Revalidate(ctx, userID)
+		}
 		grant, bound := ctx.Value(serverIdentityKey{}).(serverGrant)
 		if !bound {
 			return true
@@ -67,6 +66,10 @@ var ErrServerIdentityChanged = errors.New("authorized server identity changed")
 // Namespace-wide permissions remain unbound unless an owner-only operation also
 // requires ownership of the individual server.
 func BoundServerIdentity(ctx context.Context) (ServerIdentity, bool) {
+	if binding, ok := access.ServerFrom(ctx); ok {
+		t := binding.Server.Target
+		return ServerIdentity{Cluster: t.Cluster, Namespace: t.Namespace, Name: t.Name, UID: t.UID}, true
+	}
 	grant, ok := ctx.Value(serverIdentityKey{}).(serverGrant)
 	return grant.ServerIdentity, ok
 }

@@ -121,7 +121,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	if agentPath == "/files/stream" {
+	if agentPath == "/files/stream" || agentPath == "/scoped/files/stream" {
 		maxBody = h.cfg.FilesMaxUploadBytes
 	}
 	upgrade := req.Header.Get("Upgrade")
@@ -162,6 +162,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = host
 			clean := make(http.Header)
+			if strings.HasPrefix(agentPath, "/scoped/files/") {
+				clean.Set("X-Gameplane-File-Policy", pr.In.Header.Get("X-Gameplane-File-Policy"))
+			}
 			for _, key := range []string{"Accept", "Accept-Encoding", "Content-Type", "Content-Encoding", "Content-Disposition", "Range", "If-None-Match", "If-Modified-Since", "Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Protocol"} {
 				if values := pr.Out.Header.Values(key); len(values) > 0 {
 					clean[key] = values

@@ -1,0 +1,188 @@
+# Concrete route gates at aa3b64f9. Each path is a request example with fixture object names.
+# Columns: permission, HTTP method, path, credential or ownership condition (optional).
+# Authenticated browser sessions are the default. mcp/sftp also allow that credential here.
+# 'owner' is the additional owner-or-target-admin check in RBAC. Handler checks are tested separately.
+servers:read GET /servers mcp
+servers:read GET /servers/srv mcp
+servers:read GET /servers/srv/access
+servers:read GET /servers/srv/template
+servers:read GET /servers/srv/status
+servers:read GET /servers/srv/capabilities
+servers:read GET /servers/srv/events mcp
+servers:read GET /servers/srv/pods mcp
+servers:read GET /servers/srv/logs/download
+servers:read GET /servers/srv/logs/history
+servers:read GET /servers/srv/logs/pod/history
+servers:read GET /servers/srv/logs/pod/tail mcp
+servers:read GET /ws/servers/srv/logs
+servers:read GET /ws/servers/srv/logs/pod
+servers:read GET /servers/srv/files/list sftp
+servers:read GET /servers/srv/files/stat sftp
+servers:read GET /servers/srv/files/read
+servers:read GET /servers/srv/files/download sftp
+servers:read GET /servers/srv/files/archive
+servers:read GET /servers/srv/players
+servers:read GET /servers/srv/players/banned
+servers:read GET /servers/srv/players/operators
+servers:read GET /servers/srv/players/whitelist
+servers:read GET /servers/srv/mods
+servers:read GET /servers/srv/mods/ids
+servers:read GET /servers/srv/mods/updates
+servers:read GET /servers/srv/mods/registry/providers
+servers:read GET /servers/srv/mods/registry/search
+servers:read GET /servers/srv/mods/registry/projects/game/versions
+servers:read GET /servers/srv/mods/registry/projects/game/modpack
+servers:read GET /servers/srv/modpack
+servers:read GET /servers/srv:tunnel-credentials
+servers:read GET /servers/srv:shares
+servers:read GET /pods mcp
+servers:read GET /pods/pod mcp
+servers:read GET /kube-events mcp
+servers:read GET /events
+servers:write POST /servers
+servers:write PUT /servers/srv
+servers:write DELETE /servers/srv owner
+servers:write POST /servers/srv:start
+servers:write POST /servers/srv:stop
+servers:write POST /servers/srv:restart
+servers:write POST /servers/srv:wake
+servers:write POST /servers/srv:clone
+servers:write POST /servers/srv:wipe-data owner
+servers:write POST /servers/srv:transfer owner
+servers:write PUT /servers/srv:collaborators owner
+servers:write POST /servers/srv:shares
+servers:write PATCH /servers/srv/shares/1
+servers:write DELETE /servers/srv/shares/1
+servers:write PUT /servers/srv:tunnel-credentials
+servers:write DELETE /servers/srv:tunnel-credentials
+servers:write POST /servers/srv/files/archive
+servers:write POST /servers/srv/files/write
+servers:write POST /servers/srv/files/create
+servers:write POST /servers/srv/files/upload
+servers:write POST /servers/srv/files/mkdir sftp
+servers:write POST /servers/srv/files/rename sftp
+servers:write PUT /servers/srv/files/stream sftp
+servers:write DELETE /servers/srv/files/delete sftp
+servers:write POST /servers/srv/players/kick
+servers:write POST /servers/srv/players/ban
+servers:write POST /servers/srv/players/unban
+servers:write POST /servers/srv/players/whitelist/add
+servers:write POST /servers/srv/players/whitelist/remove
+servers:write POST /servers/srv/actions/run
+servers:write POST /servers/srv/mods/install
+servers:write POST /servers/srv/mods/upload
+servers:write DELETE /servers/srv/mods
+servers:write PUT /servers/srv/mods/ids
+servers:write POST /servers/srv/modpack
+servers:write DELETE /servers/srv/modpack
+servers:console GET /ws/servers/srv/console
+servers:console GET /ws/servers/srv/console-pty
+backups:read GET /backups mcp
+backups:read GET /backups/snapshot mcp
+backups:read GET /backups/snapshot:download
+backups:read GET /restores mcp
+backups:read GET /restores/load mcp
+backups:write POST /backups
+backups:write PUT /backups/snapshot
+backups:write DELETE /backups/snapshot
+backups:restore POST /restores
+backups:restore PUT /restores/load
+backups:restore DELETE /restores/load
+backups:restore POST /restores:upload
+backups:restore POST /restores/load:confirm
+schedules:read GET /schedules mcp
+schedules:read GET /schedules/daily mcp
+schedules:write POST /schedules
+schedules:write PUT /schedules/daily
+schedules:write DELETE /schedules/daily
+templates:read GET /templates mcp
+templates:read GET /templates/game mcp
+templates:write POST /templates
+templates:write PUT /templates/game
+templates:write DELETE /templates/game
+modules:read GET /modules mcp
+modules:read GET /modules/catalog
+modules:read GET /modules/game mcp
+modules:read GET /modules/game/locales/en
+modules:read GET /modules/sources mcp
+modules:read GET /modules/builder/archetypes
+modules:manage POST /modules
+modules:manage PATCH /modules/game
+modules:manage DELETE /modules/game
+modules:manage POST /modules/sources
+modules:manage PUT /modules/sources/repository
+modules:manage DELETE /modules/sources/repository
+modules:manage POST /modules/sources/repository/upload
+modules:manage DELETE /modules/sources/repository/upload/game
+modules:manage POST /modules/builder/scaffold
+modules:manage POST /modules/builder/validate
+modules:manage POST /modules/builder/preview
+modules:manage POST /modules/builder/export
+destinations:read GET /backup-destinations
+destinations:read GET /backup-destinations/repository
+destinations:manage POST /backup-destinations
+destinations:manage DELETE /backup-destinations/repository
+cluster:read GET /cluster
+cluster:read GET /cluster/info
+cluster:read GET /cluster/stats
+cluster:manage POST /cluster/nodes:join
+cluster:manage POST /cluster/kubeconfig
+cluster:manage POST /clusters
+cluster:manage DELETE /clusters/remote
+cluster:manage PUT /clusters/remote/kubeconfig
+cluster:manage PUT /clusters/remote/gateway
+cluster:manage DELETE /clusters/remote/gateway
+cluster:manage GET /clusters/remote/sftp
+cluster:manage PUT /clusters/remote/sftp
+cluster:manage POST /clusters/remote/sftp-token
+cluster:manage DELETE /clusters/remote/sftp-token/1
+users:read GET /users
+users:read GET /users/12/mcp-tokens
+users:read GET /users/12/bindings
+users:manage POST /users
+users:manage PATCH /users/12
+users:manage DELETE /users/12
+users:manage POST /users/12/reset-password
+users:manage POST /users/12/bindings
+users:manage DELETE /users/12/bindings/operator/gameplane
+users:manage DELETE /users/12/mcp-tokens/1
+users:manage GET /users/12/sftp
+users:manage DELETE /users/12/sftp/keys/7
+users:manage DELETE /users/12/sftp/password
+roles:read GET /roles
+roles:read GET /roles/permissions
+roles:manage POST /roles
+roles:manage PATCH /roles/staff
+roles:manage DELETE /roles/staff
+audit:read GET /admin/audit
+audit:read GET /admin/audit/verify
+audit:read GET /admin/audit/export
+config:read GET /admin/config
+config:read GET /admin/telemetry
+config:read GET /admin/telemetry/notice
+config:read GET /security-settings
+config:manage PUT /admin/config/general
+config:manage PUT /admin/config/i18n
+config:manage PUT /admin/config/notifications
+config:manage PUT /admin/config/telemetry
+config:manage PUT /admin/config/modRegistries
+config:manage POST /admin/notifications/sinks/alerts/test
+config:manage PUT /admin/notifications/sinks/alerts/secret
+config:manage DELETE /admin/notifications/sinks/alerts/secret
+config:manage PUT /admin/registries/curseforge/secret
+config:manage DELETE /admin/registries/curseforge/secret
+config:manage GET /admin/registries/curseforge/share
+config:manage PUT /admin/registries/curseforge/share
+config:manage POST /admin/telemetry/notice
+config:manage POST /admin/telemetry/install-id
+config:manage PUT /security-settings
+captures:manage POST /servers/srv:capture-enable
+captures:manage POST /servers/srv:capture-disable
+captures:manage POST /servers/srv:capture-node-enable
+captures:manage POST /servers/srv:capture-node-disable
+captures:manage POST /servers/srv:capture-start
+captures:manage POST /servers/srv:capture-stop
+captures:manage GET /servers/srv:captures
+captures:manage GET /servers/srv:capture
+captures:manage GET /servers/srv:capture-file
+captures:manage DELETE /servers/srv:capture

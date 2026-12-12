@@ -1,3 +1,5 @@
+import {hasServerAction} from "@/lib/resourceTarget";
+import {httpAction, useServerActionDecisions} from "@/lib/useServerActionDecisions";
 import { useResourceClient, useResourceTarget, resourceKey, useResourceAccess } from "@/lib/resourceTarget";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -84,7 +86,8 @@ export function ModpacksTab({
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const access = useResourceAccess();
-  const canManage = access?.canControl === true;
+  const legacy = access?.canControl === true;
+  const canBrowse = hasServerAction(access, "content.browse", true);
 
   const providers = tmpl?.spec.capabilities?.mods?.registry?.providers ?? [];
   const declFor = (p: string) => providers.find((x) => x.provider === p);
@@ -170,6 +173,9 @@ export function ModpacksTab({
   });
 
   const activePack = view?.active ?? null;
+  const packAction = activePack ? "content.packReplace" : "content.packInstall";
+  const canChange = hasServerAction(access, packAction, legacy);
+  const canRemove = hasServerAction(access, "content.packRemove", legacy);
 
   // The active pack's version is only a valid "older than" reference for the
   // same project, and only when it could be read.
@@ -225,13 +231,21 @@ export function ModpacksTab({
       ? { from: currentVersion?.displayName || currentVersion?.id || server?.spec.version || "", to: confirm.version.serverVersionName || switchTo }
       : undefined;
 
+  const packBody = confirm ? {provider: confirm.provider, project: confirm.project, version: confirm.version.id, serverVersion: switchTo} : {};
+  const operation = confirmRemove ? "DELETE /servers/{name}/modpack" : "POST /servers/{name}/modpack";
+  const packRequest = httpAction(confirmRemove ? "content.packRemove" : packAction, operation);
+  const allowed = useServerActionDecisions(resourceTarget, confirmRemove || confirm ? {
+    change: {...packRequest, value: {...packBody, backupFirst:false}},
+    withBackup: {...packRequest, value:{...packBody, backupFirst:true}},
+  } : {});
   return (
     <div className="flex h-full flex-col gap-4 p-6">
       {view?.active && (
         <ModpackActiveCard
           view={view}
           mcLabel={mcLabel}
-          canManage={canManage}
+          canManage={canChange}
+          canRemove={canRemove}
           onChangeVersion={openChangeVersion}
           onRemove={openRemove}
         />
@@ -268,7 +282,7 @@ export function ModpacksTab({
       )}
 
       <div className="min-h-0 flex-1">
-        <RegistryBrowser
+        {canBrowse && <RegistryBrowser
           name={name}
           ns={ns}
           type="modpack"
@@ -279,6 +293,7 @@ export function ModpacksTab({
           hasAllLoaders={(p) => !!declFor(p)?.modpacks?.refEnv}
           renderItem={(p, provider) => {
             const envMode = !!declFor(provider)?.modpacks?.refEnv;
+            const canManage = envMode ? canChange : hasServerAction(access, "content.installUrl", legacy);
             return (
               <Card className="flex flex-row items-center gap-3 p-4">
                 <div className="shrink-0">
@@ -313,7 +328,7 @@ export function ModpacksTab({
               </Card>
             );
           }}
-        />
+        />}
       </div>
 
       {picker && (
@@ -336,7 +351,7 @@ export function ModpacksTab({
         />
       )}
 
-      {confirm && (
+      {confirm && canChange && (
         <ModpackConfirmDialog
           open
           onOpenChange={(o) => {
@@ -348,7 +363,8 @@ export function ModpacksTab({
           versionName={versionNameOf(confirm.version)}
           fromVersionName={confirm.mode === "install" ? undefined : activePack?.versionName}
           serverName={name}
-          backupAvailable={view?.backupAvailable === true}
+          backupAvailable={allowed("withBackup", view?.backupAvailable === true)}
+          canConfirm={allowed("change", true)}
           backupDestination={view?.backupDestination}
           pending={installMut.isPending}
           error={installMut.error ? errMsg(installMut.error, intl) : undefined}
@@ -368,7 +384,7 @@ export function ModpacksTab({
         />
       )}
 
-      {confirmRemove && activePack && (
+      {confirmRemove && activePack && canRemove && (
         <ModpackConfirmDialog
           open
           onOpenChange={(o) => {
@@ -378,7 +394,8 @@ export function ModpacksTab({
           packTitle={activePack.title}
           providerLabel={providerLabel(activePack.provider)}
           serverName={name}
-          backupAvailable={view?.backupAvailable === true}
+          backupAvailable={allowed("withBackup", view?.backupAvailable === true)}
+          canConfirm={allowed("change", true)}
           backupDestination={view?.backupDestination}
           pending={removeMut.isPending}
           error={confirmErrorText(removeMut.error)}

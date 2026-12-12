@@ -14,6 +14,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/agent/internal/caps"
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
+	"github.com/GameplanePanel/gameplane/gameaction"
 )
 
 type fakeRcon struct {
@@ -91,6 +92,34 @@ func run(t *testing.T, srv *httptest.Server, body any) (int, []byte) {
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, out
+}
+
+func TestScopedRunVerifiesDeployedCommandBeforeUse(t *testing.T) {
+	rc := &fakeRcon{}
+	router := chi.NewRouter()
+	Mount(router, rc, "game", []caps.ServerAction{{ID: "save", Command: "save-all flush"}})
+	for _, tc := range []struct {
+		digest string
+		status int
+	}{
+		{"", http.StatusConflict},
+		{gameaction.Definition([]string{"save-all"}, nil), http.StatusConflict},
+		{gameaction.Definition([]string{"save-all flush"}, nil), http.StatusOK},
+	} {
+		body, err := json.Marshal(runReq{ID: "save", Definition: tc.digest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/scoped/actions/run", bytes.NewReader(body))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.status || w.Code != http.StatusOK && rc.last() != "" {
+			t.Fatalf("status %d calls %v", w.Code, rc.calls)
+		}
+	}
+	if rc.last() != "save-all flush" {
+		t.Fatalf("fresh mapping did not dispatch: %v", rc.calls)
+	}
 }
 
 func TestRun_NoParams(t *testing.T) {

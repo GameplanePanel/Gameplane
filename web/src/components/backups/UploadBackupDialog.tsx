@@ -1,3 +1,4 @@
+import {httpAction, useServerActionDecisions} from "@/lib/useServerActionDecisions";
 import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,7 +22,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, RotateCcw, Upload } from "luc
 import { APIError, confirmRestore, uploadRestore } from "@/lib/api";
 import { archiveFormatFromName } from "@/lib/backupArchives";
 import { errorTextIntl } from "@/lib/errors";
-import { useResourceClient, useResourceTarget, type ResourceTarget } from "@/lib/resourceTarget";
+import {hasServerAction, useResourceAccess, useResourceClient, useResourceTarget, type ResourceTarget } from "@/lib/resourceTarget";
 import { formatBytes } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { ArchiveFormat, Restore } from "@/types";
@@ -34,6 +35,7 @@ const CONFIRMATION_TIMEOUT_MESSAGE = "confirmation timed out";
 
 interface Props {
   serverName: string;
+  stagedRestore?: string;
   target?: ResourceTarget;
   ns?: string;
   onClose: () => void;
@@ -61,11 +63,12 @@ const UNCONFIRMED_RESTORE_PHASES: ReadonlySet<string | undefined> = new Set([und
 
 const ACTIVE_RESTORE_PHASES: ReadonlySet<string | undefined> = new Set([undefined, "Pending", "Receiving", "AwaitingConfirmation", "Suspending", "Running", "Resuming"]);
 
-export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onClose }: Props) {
+export function UploadBackupDialog({ serverName, stagedRestore, target: explicitTarget, ns, onClose }: Props) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: serverName, namespace: ns }, explicitTarget);
   const resourceClient = useResourceClient(resourceTarget);
   const qc = useQueryClient();
+  const access = useResourceAccess();
   const fileInput = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -76,7 +79,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
   const [sendError, setSendError] = useState<unknown>(null);
   // Whether to keep a plain archive's single top folder; nothing is chosen at first.
   const [topFolderChoice, setTopFolderChoice] = useState<"" | "keep" | "drop">("");
-  const restoreName = upload.kind === "sent" ? upload.restore : null;
+  const restoreName = stagedRestore ?? (upload.kind === "sent" ? upload.restore : null);
 
   const { data: templates } = useQuery({
     queryKey: ["resource", resourceTarget.cluster, "templates"],
@@ -101,13 +104,20 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
     refetchInterval: (query) => (ACTIVE_RESTORE_PHASES.has(query.state.data?.status?.phase) ? UPLOAD_POLL_MS : false),
   });
 
+  const choice = restore?.status?.upload?.topFolder && topFolderChoice ? topFolderChoice === "drop" : undefined;
+  const allowed = useServerActionDecisions(resourceTarget, {
+    stage: {...httpAction("restores.upload", "POST /restores:upload"), resource:{name:serverName,uid:resourceTarget.uid ?? ""}},
+    ...(restore?.metadata.uid ? {confirm: {...httpAction("restores.applyExisting", "POST /restores/{name}:confirm"), resource:{
+      name: restore.metadata.name, uid:restore.metadata.uid, generation:restore.metadata.generation, dropTopFolder:choice,
+    }}} : {}),
+  });
+  const canConfirm = allowed("confirm", true);
   const confirm = useMutation({
     mutationFn: (current: Restore) => {
-      const generation = current.metadata.generation ?? 0;
+      const {uid,generation}=current.metadata;
+      if(!uid || !generation) throw new Error(intl.formatMessage({id:"web.components.backups.upload_backup_dialog.confirm_failed",defaultMessage:"The restore could not be confirmed.",description:"Upload dialog: fallback error when confirming fails"}));
       // The choice is sent only for an archive that has a top folder.
-      return current.status?.upload?.topFolder && topFolderChoice !== ""
-        ? confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation, topFolderChoice === "drop")
-        : confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, generation);
+      return confirmRestore(resourceTarget.cluster, resourceTarget.namespace, current.metadata.name, uid, generation, choice);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["resource", resourceTarget.cluster, resourceTarget.namespace ?? "", "upload-restore", restoreName] }),
   });
@@ -120,10 +130,10 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
   };
 
   const format: ArchiveFormat | null = file ? archiveFormatFromName(file.name) : null;
-  const canStart = file !== null && format !== null && (!plain || chosenTemplate !== "");
+  const canStart = allowed("stage", true) && file !== null && format !== null && (!plain || chosenTemplate !== "");
 
   const start = async () => {
-    if (!file || !format) return;
+    if (!canStart || !file || !format) return;
     const controller = new AbortController();
     abort.current = controller;
     setSendError(null);
@@ -174,7 +184,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
   const unconfirmed = restoreName !== null && UNCONFIRMED_RESTORE_PHASES.has(restore?.status?.phase) && !(restoreError && !restore);
   const cancel = () => {
     if (discard.isPending) return;
-    if (unconfirmed && restoreName !== null && !confirm.isPending && !confirm.isSuccess) {
+    if (!stagedRestore && !access?.availableActions && unconfirmed && restoreName !== null && !confirm.isPending && !confirm.isSuccess) {
       discard.mutate(restoreName);
       return;
     }
@@ -215,7 +225,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
 
   const phase = restore?.status?.phase;
   const uploadStatus = restore?.status?.upload;
-  const fileName = restore?.spec.upload?.fileName ?? "";
+  const fileName = restore?.spec?.upload?.fileName ?? "";
   const nothingChanged = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.nothing_changed", defaultMessage: "Nothing was changed", description: "Upload dialog: subtitle of an outcome screen saying the server was not touched" });
 
   if (upload.kind === "rejected") {
@@ -248,8 +258,8 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
       </div>
     );
     footer = <Button variant="ghost" onPress={close}>{cancelLabel}</Button>;
-  } else if (upload.kind === "sent") {
-    const serverLabel = restore?.spec.serverRef.name ?? serverName;
+  } else if (upload.kind === "sent" || stagedRestore) {
+    const serverLabel = restore?.spec?.serverRef?.name ?? serverName;
     if (restoreError && !restore) {
       outcome({
         title: uploadTitle,
@@ -273,7 +283,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
           heading: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.timed_out", defaultMessage: "Confirmation timed out", description: "Upload dialog: subtitle when the user did not confirm in time" }),
           text: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.timed_out_hint", defaultMessage: "Nothing was restored. The partial upload was deleted and the server is running as before.", description: "Upload dialog: text under the timed-out heading" }),
         });
-      } else if (restore?.spec.upload?.confirmed) {
+      } else if (restore?.spec?.upload?.confirmed) {
         outcome({
           title: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed", defaultMessage: "Restore failed", description: "Upload dialog: title of the screen shown when the restore failed after it started" }),
           subtitle: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_subtitle", defaultMessage: "Data may be partly replaced", description: "Upload dialog: subtitle saying the server's data may have been partly overwritten" }),
@@ -296,7 +306,7 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
       const rows: Array<[string, string]> = isPlain
         ? [
             [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.source", defaultMessage: "Source", description: "Upload dialog: review row label for where the archive came from" }), intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.source_plain", defaultMessage: "Plain archive, no Gameplane manifest", description: "Upload dialog: review value for an archive without a Gameplane manifest" })],
-            [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.game", defaultMessage: "Game", description: "Upload dialog: review row label for the game the archive is for" }), templateLabel(restore?.spec.upload?.confirmedTemplate)],
+            [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.game", defaultMessage: "Game", description: "Upload dialog: review row label for the game the archive is for" }), templateLabel(restore?.spec?.upload?.confirmedTemplate)],
             [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.restores_onto", defaultMessage: "Restores onto", description: "Upload dialog: review row label for where the archive is written" }), intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.primary_volume", defaultMessage: "Primary data volume", description: "Upload dialog: review value, the server's main data volume" })],
           ]
         : [
@@ -367,11 +377,11 @@ export function UploadBackupDialog({ serverName, target: explicitTarget, ns, onC
       );
       footer = (
         <>
-          <Button variant="ghost" onPress={cancel} isDisabled={confirm.isPending || discard.isPending}>{cancelLabel}</Button>
-          <Button variant="danger" isDisabled={confirm.isPending || confirm.isSuccess || discard.isPending || (topFolder !== "" && topFolderChoice === "")} onPress={() => confirm.mutate(restore)}>
+          <Button variant="ghost" onPress={cancel} isDisabled={confirm.isPending || discard.isPending}>{access?.availableActions ? closeLabel : cancelLabel}</Button>
+          {hasServerAction(access, "restores.applyExisting", true) && <Button variant="danger" isDisabled={!canConfirm || !restore.metadata.uid || !restore.metadata.generation || confirm.isPending || confirm.isSuccess || discard.isPending || (topFolder !== "" && topFolderChoice === "")} onPress={() => confirm.mutate(restore)}>
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             {intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.confirm", defaultMessage: "Confirm restore", description: "Upload dialog: button that confirms and starts the restore; keep it short" })}
-          </Button>
+          </Button>}
         </>
       );
     } else if (phase === "Suspending" || phase === "Running" || phase === "Resuming") {

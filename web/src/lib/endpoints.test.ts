@@ -28,16 +28,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-interface FetchInit {
-  method?: string;
-  headers?: Record<string, string>;
-  body?: BodyInit;
-}
-
-function called(): { url: string; init: FetchInit } {
+function called(): { url: string; init: RequestInit } {
   const last = fetchMock.mock.calls.at(-1);
   expect(last).toBeDefined();
-  return { url: last![0] as string, init: last![1] as FetchInit };
+  return { url: last![0] as string, init: last![1] as RequestInit };
 }
 
 describe("endpoints", () => {
@@ -156,7 +150,7 @@ describe("endpoints", () => {
         "/servers/mc-survival/files/write?path=%2Fserver.properties",
       );
       expect(c.init.method).toBe("POST");
-      expect(c.init.headers?.["Content-Type"]).toBe("application/octet-stream");
+      expect(new Headers(c.init.headers).get("Content-Type")).toBe("application/octet-stream");
       expect(c.init.body).toBe("k=v\n");
     });
 
@@ -166,7 +160,7 @@ describe("endpoints", () => {
       const c = called();
       expect(c.url).toBe("/servers/mc-survival/files/create?path=%2Fnew%20%23%3F.txt&namespace=team-c");
       expect(c.init.method).toBe("POST");
-      expect(c.init.headers?.["Content-Type"]).toBe("application/octet-stream");
+      expect(new Headers(c.init.headers).get("Content-Type")).toBe("application/octet-stream");
       expect(c.init.body).toBe("");
       expect(fetchMock.mock.calls.at(-1)?.[1]?.credentials).toBe("include");
     });
@@ -185,7 +179,7 @@ describe("endpoints", () => {
         const client = createResourceClient({ cluster: "remote", namespace: "team-c" });
         await client.Files.create("mc-survival", "/new.txt", "");
         expect(called().url).toBe("/servers/mc-survival/files/create?path=%2Fnew.txt&namespace=team-c&cluster=remote");
-        expect(called().init.headers?.["X-Gameplane-CSRF"]).toBe("create-token");
+        expect(new Headers(called().init.headers).get("X-Gameplane-CSRF")).toBe("create-token");
       } finally {
         document.cookie = "gameplane_csrf=; Max-Age=0; path=/";
       }
@@ -425,9 +419,11 @@ describe("Files.uploadStream", () => {
   });
 
   it("sends the server UID header for a scoped client", () => {
-    const client = createResourceClient({ cluster: "local", uid: "uid-1" });
+    const client = createResourceClient({ cluster: "local", name: "mc-survival", uid: "uid-1" });
     void client.Files.uploadStream("mc-survival", "/", new File(["x"], "a.bin"));
     expect(lastXHR().headers["X-Gameplane-Server-UID"]).toBe("uid-1");
+    void client.Files.uploadStream("other-server", "/", new File(["x"], "a.bin"));
+    expect(lastXHR().headers["X-Gameplane-Server-UID"]).toBeUndefined();
   });
 
   it("reports upload progress from the XHR upload events", () => {

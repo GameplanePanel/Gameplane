@@ -68,7 +68,8 @@ func TestGameServer_Squad_RCON(t *testing.T) {
 				"port":        int64(21114),
 				"passwordEnv": "RCON_PASSWORD",
 			},
-			"consoleMode": "rcon",
+			"consoleMode":  "rcon",
+			"serverAccess": fixtureCommandDeclaration("broadcast"),
 			"capabilities": map[string]any{
 				"actions": []any{
 					map[string]any{
@@ -122,6 +123,7 @@ func TestGameServer_Squad_RCON(t *testing.T) {
 
 	requireAgentReady(t, ns, gsName)
 	waitAgentReachable(t, cli, gsName)
+	approveFixtureCommand(t, cli, "local", ns, gsName, tmplName)
 
 	resp, body, err := cli.Post(
 		fmt.Sprintf("/servers/%s/actions/run", gsName),

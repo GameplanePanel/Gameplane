@@ -1,0 +1,137 @@
+{
+  "file": "877666738-49",
+  "name": "Screen/Invitation setup — Invalid link (Light)",
+  "type": "FRAME",
+  "x": 3280,
+  "y": 131800,
+  "width": 1440,
+  "height": 900,
+  "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+  "children": [
+    {
+      "name": "Invitation setup",
+      "type": "FRAME",
+      "x": 496,
+      "y": 316,
+      "width": 448,
+      "height": 268,
+      "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+      "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+      "strokeWeight": 1,
+      "cornerRadius": 12,
+      "children": [
+        {
+          "name": "Set up your Gameplane account",
+          "type": "TEXT",
+          "x": 24,
+          "y": 24,
+          "width": 400,
+          "height": 28,
+          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Set up your Gameplane account",
+          "font": ["Geist", 600, 20],
+          "lineHeight": {"value": 28, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "New password",
+          "type": "TEXT",
+          "x": 24,
+          "y": 65,
+          "width": 400,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "New password",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "New password field",
+          "type": "FRAME",
+          "x": 24,
+          "y": 90,
+          "width": 400,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+          "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+          "strokeWeight": 1,
+          "cornerRadius": 7,
+          "children": [
+            {
+              "name": "••••••••••••••",
+              "type": "TEXT",
+              "x": 12,
+              "y": 9,
+              "width": 376,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#2A0F1E"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "••••••••••••••",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Use at least 12 characters.",
+          "type": "TEXT",
+          "x": 24,
+          "y": 132,
+          "width": 400,
+          "height": 16,
+          "fills": [{"type": "SOLID", "color": "#6E5262"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Use at least 12 characters.",
+          "font": ["Geist", 400, 12],
+          "lineHeight": {"value": 16, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "This setup link is unavailable or has expired. Ask the person who invited you for a new link.",
+          "type": "TEXT",
+          "x": 24,
+          "y": 161,
+          "width": 400,
+          "height": 42,
+          "fills": [{"type": "SOLID", "color": "#DC2828"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "This setup link is unavailable or has expired. Ask the person who invited you for a new link.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Set password",
+          "type": "FRAME",
+          "x": 24,
+          "y": 208,
+          "width": 119,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#DB2777"}],
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Set password",
+              "type": "TEXT",
+              "x": 0,
+              "y": 8,
+              "width": 119,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Set password",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

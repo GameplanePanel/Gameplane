@@ -3,7 +3,2068 @@ openapi: 3.1.0
 info:
   title: Gameplane API
   version: 1.0.0
+components:
+  parameters:
+    Cluster:
+      name: "cluster"
+      in: "query"
+      description: "Workload cluster registration. The configured default applies when omitted."
+      schema: { type: "string" }
+    Namespace:
+      name: "namespace"
+      in: "query"
+      description: "Workload namespace. Defaults to gameplane-games."
+      schema: { type: "string" }
+  schemas:
+    SftpRegistrationView:
+      type: object
+      required: [cluster, local, capabilities]
+      properties:
+        cluster: { type: string }
+        local: { type: boolean }
+        address:
+          type: [string, "null"]
+          description: Present for endpoint readers.
+        hostKeyFingerprint:
+          type: [string, "null"]
+          description: Present for endpoint readers.
+        tokens:
+          type: array
+          description: Active service-token metadata visible to token readers.
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              prefix: { type: string }
+        capabilities:
+          type: object
+          required: [viewEndpoint, editEndpoint, viewTokens, issueToken, revokeToken]
+          properties:
+            viewEndpoint: { type: boolean }
+            editEndpoint: { type: boolean }
+            viewTokens: { type: boolean }
+            issueToken: { type: boolean }
+            revokeToken: { type: boolean }
+    PlayerProjection:
+      type: "object"
+      properties:
+        displayName: { type: "string" }
+        steamId: { type: "string" }
+        name: { type: "string" }
+        uuid: { type: "string" }
+        faction: { type: "string" }
+        reason: { type: "string" }
+        source: { type: "string" }
+        targets:
+          type: "object"
+          additionalProperties: { type: "string" }
+    RosterProjection:
+      type: "object"
+      properties:
+        online: { type: "integer" }
+        max: { type: "integer" }
+        players:
+          type: "array"
+          items: { type: "string" }
+        entries:
+          type: "array"
+          items: { "$ref": "#/components/schemas/PlayerProjection" }
+        capabilities:
+          type: "object"
+          additionalProperties: { type: "boolean" }
+    PlayerTarget:
+      type: "object"
+      properties:
+        name: { type: "string" }
+        target: { type: "string" }
+        reason: { type: "string" }
+      oneOf:
+        -
+          required: ["name"]
+        -
+          required: ["target"]
+    FileEntry:
+      type: "object"
+      properties:
+        name: { type: "string" }
+        path: { type: "string" }
+        size: { type: "integer", format: "int64" }
+        mode: { type: "string" }
+        dir: { type: "boolean" }
+        modTime: { type: "string" }
+    RoleOption:
+      type: "object"
+      required: ["id","name"]
+      properties:
+        id: { type: "string" }
+        name: { type: "string" }
+        templateIdentity: { type: "string" }
+        templateName: { type: "string", description: "Display name of a matching template installation visible to this scope role editor." }
+        serverOnly: { type: "boolean", description: "True for a role defined on this exact server." }
+        grants:
+          type: [array, "null"]
+          description: "Permissions the role grants on this server, including approved template contributions. Included in member options."
+          items: { "$ref": "#/components/schemas/ServerGrant" }
+    MemberSource:
+      type: "object"
+      required: ["username","scope"]
+      properties:
+        username: { type: "string" }
+        scope: { type: "string" }
+        role: { type: "string" }
+        kind: { type: "string", enum: ["panel","cluster","namespace"], description: "Where the inherited assignment was made." }
+        bindingRole: { type: "string", description: "Panel or workload role that supplies the server permissions." }
+    MemberOptions:
+      type: "object"
+      required: ["uid","roles","grants","decisions","management","inherited"]
+      properties:
+        uid: { type: "string" }
+        roles:
+          type: "array"
+          items: { "$ref": "#/components/schemas/RoleOption" }
+        unassignableLocalRoles:
+          type: "array"
+          description: "Server-only definitions this reviewer can remove but cannot assign, for example after a template grant is withdrawn."
+          items: { "$ref": "#/components/schemas/RoleOption" }
+        grants:
+          type: "array"
+          items: { "$ref": "#/components/schemas/ServerGrant" }
+        decisions:
+          type: "array"
+          items: { "$ref": "#/components/schemas/AccessDecision" }
+        management:
+          type: "object"
+          properties:
+            view: { type: "boolean" }
+            invite: { type: "boolean" }
+            listAccounts: { type: "boolean", description: "Can search the panel username directory." }
+            lookupAccounts: { type: "boolean", description: "Can identify an existing account by exact username or ID for an invitation." }
+            inviteAccounts: { type: "boolean", description: "Can create a new pending panel account when confirming an invitation." }
+            setupLinks: { type: "boolean", description: "Can issue a setup link for private handoff." }
+            emailInvites: { type: "boolean", description: "Can send the setup link to the original email address." }
+            createRole: { type: "boolean" }
+            edit: { type: "boolean" }
+            remove: { type: "boolean" }
+        owner: { "$ref": "#/components/schemas/MemberSource" }
+        inherited:
+          type: "array"
+          items: { "$ref": "#/components/schemas/MemberSource" }
+    AccountProfile:
+      type: "object"
+      required: ["id","username","displayName","email","suspended"]
+      properties:
+        id: { type: "integer", format: "int64" }
+        username: { type: "string" }
+        displayName: { type: "string" }
+        email: { type: "string" }
+        suspended: { type: "boolean" }
+        primaryRole: { type: "string", description: "Present for an authorized role manager." }
+        localCredential: { type: "boolean", description: "Present for an authorized credential manager." }
+    FleetTargetOption:
+      type: "object"
+      required: ["id","name"]
+      properties:
+        id: { type: "string" }
+        name: { type: "string" }
+        namespace: { type: "string" }
+    DutySelections:
+      type: "object"
+      description: "Keys are selector-bearing duties. Each array contains the concrete targets the caller can assign."
+      additionalProperties:
+        type: "array"
+        items: { "$ref": "#/components/schemas/FleetTargetOption" }
+    ScopeRoleOptions:
+      type: "object"
+      required: ["permissions","serverRoles"]
+      properties:
+        unavailableSelections:
+          type: "array"
+          description: "Duties whose target choices the workload cluster refused to list. Other choices remain available."
+          items: { type: "string" }
+        permissions:
+          type: "array"
+          items: { type: "string" }
+        groups:
+          type: "array"
+          description: "The same delegable permissions grouped by resource, with display labels."
+          items:
+            type: "object"
+            required: ["resource", "label", "permissions"]
+            properties:
+              resource: { type: "string" }
+              label: { type: "string" }
+              permissions:
+                type: "array"
+                items:
+                  type: "object"
+                  required: ["key", "label", "namespaced"]
+                  properties:
+                    key: { type: "string" }
+                    label: { type: "string" }
+                    namespaced: { type: "boolean" }
+                    broad: { type: "boolean", description: "Historical grant which can cover more than one duty." }
+                    overlaps: { type: "array", items: { type: "string" }, description: "Visible individual duties that this broad grant can also authorize on some routes or targets." }
+        selections: { "$ref": "#/components/schemas/DutySelections" }
+        serverRoles:
+          type: "array"
+          items: { "$ref": "#/components/schemas/RoleOption" }
+    AccessSelector:
+      type: "object"
+      properties:
+        field: { type: "string" }
+        path: { type: "string" }
+        mode:
+          type: "string"
+          enum: ["exact","subtree"]
+        actionId: { type: "string" }
+        template: { type: "string" }
+        definition: { type: "string" }
+    TemplatePermissionRef:
+      type: "object"
+      required: ["template","id","definition"]
+      properties:
+        template: { type: "string" }
+        id: { type: "string" }
+        definition: { type: "string" }
+    ServerGrant:
+      type: "object"
+      required: ["action"]
+      properties:
+        action: { type: "string" }
+        selectors:
+          type: "array"
+          items: { "$ref": "#/components/schemas/AccessSelector" }
+        templatePermission: { "$ref": "#/components/schemas/TemplatePermissionRef" }
+    ServerOperation:
+      type: "object"
+      required: ["transport","name"]
+      properties:
+        transport:
+          type: "string"
+          enum: ["HTTP","WebSocket","SSE","SFTP","MCP"]
+        name: { type: "string" }
+    ServerRequest:
+      type: "object"
+      required: ["action","operation"]
+      properties:
+        action: { type: "string" }
+        selector: { "$ref": "#/components/schemas/AccessSelector" }
+        operation: { "$ref": "#/components/schemas/ServerOperation" }
+    DecisionSource:
+      type: "object"
+      properties:
+        kind: { type: "string" }
+        id: { type: "string" }
+        role: { type: "string" }
+        scope: { type: "string" }
+        template: { type: "string", description: "Trusted template identity for a published permission." }
+        permission: { type: "string", description: "Stable local permission ID." }
+        definition: { type: "string", description: "Reviewed meaning of the selected permission." }
+    AccessDecision:
+      type: "object"
+      required: ["request","status"]
+      properties:
+        request: { "$ref": "#/components/schemas/ServerRequest" }
+        status:
+          type: "string"
+          enum: ["permitted","denied","unavailable"]
+        availabilityHint:
+          type: "string"
+          enum: ["wake-disabled","console","template","path","member","request"]
+          description: "Member options only. Explains a feature requirement or information needed to evaluate an action when it is used."
+        missing:
+          type: "array"
+          items: { type: "string" }
+        grants:
+          type: "array"
+          items: { "$ref": "#/components/schemas/DecisionSource" }
+        blocks:
+          type: "array"
+          items: { "$ref": "#/components/schemas/DecisionSource" }
+        needed:
+          type: "array"
+          items: { "$ref": "#/components/schemas/AccessDecision" }
+    PolicyImpact:
+      type: "object"
+      required: ["preview"]
+      properties:
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+      additionalProperties: true
+    ScopeCount:
+      description: "A current count within the reviewer's authority. Partial counts are verified lower bounds. An unknown count has no numeric value."
+      oneOf:
+        - type: object
+          required: [state, count]
+          properties:
+            state: { const: exact }
+            count: { type: integer, minimum: 0 }
+        - type: object
+          required: [state, count]
+          properties:
+            state: { const: partial }
+            count: { type: integer, minimum: 1 }
+        - type: object
+          required: [state]
+          properties:
+            state: { const: unknown }
+          additionalProperties: false
+    TemplateMatchCount:
+      type: object
+      required: [templateIdentity, installations, matches]
+      properties:
+        templateIdentity: { type: string, description: "Verified identity of the effective game template." }
+        installations: { type: array, items: { type: string }, description: "Observed installation names sharing the verified identity." }
+        matches: { "$ref": "#/components/schemas/ScopeCount" }
+    InheritedRoleCounts:
+      type: object
+      required: [matches, templates, roles]
+      properties:
+        matches: { "$ref": "#/components/schemas/ScopeCount", description: "Distinct servers matched by at least one selected role." }
+        templates: { type: array, items: { "$ref": "#/components/schemas/TemplateMatchCount" } }
+        roles:
+          type: array
+          items:
+            type: object
+            required: [id, name, matches, templates]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              templateIdentity: { type: string, description: "If present, this role applies only to current and future servers with a verified match. Game-neutral roles cover all in-scope servers." }
+              matches: { "$ref": "#/components/schemas/ScopeCount" }
+              templates: { type: array, items: { "$ref": "#/components/schemas/TemplateMatchCount" } }
+    ScopeImpact:
+      allOf:
+        - { "$ref": "#/components/schemas/PolicyImpact" }
+        - type: object
+          required: [counts, coverage, targets, partial, future]
+          properties:
+            counts:
+              type: object
+              required: [servers, newlyVisible, losingVisibility, before, after]
+              properties:
+                servers: { "$ref": "#/components/schemas/ScopeCount" }
+                newlyVisible: { "$ref": "#/components/schemas/ScopeCount", description: "Distinct servers gaining visibility for at least one affected assignee." }
+                losingVisibility: { "$ref": "#/components/schemas/ScopeCount", description: "Distinct servers losing visibility for at least one affected assignee." }
+                before: { "$ref": "#/components/schemas/InheritedRoleCounts" }
+                after: { "$ref": "#/components/schemas/InheritedRoleCounts" }
+            coverage:
+              type: array
+              items:
+                type: object
+                required: [cluster, namespace, server, uid, beforeRoleIds, afterRoleIds]
+                properties:
+                  cluster: { type: string }
+                  namespace: { type: string }
+                  server: { type: string }
+                  uid: { type: string }
+                  beforeRoleIds: { type: array, items: { type: string } }
+                  afterRoleIds: { type: array, items: { type: string } }
+                  templateIdentity: { type: string }
+                  templateName: { type: string }
+                  visibility:
+                    type: array
+                    items:
+                      type: object
+                      required: [userId, change]
+                      properties:
+                        userId: { type: integer, format: int64 }
+                        change:
+                          type: object
+                          required: [before, after]
+                          properties:
+                            before: { "$ref": "#/components/schemas/AccessDecision" }
+                            after: { "$ref": "#/components/schemas/AccessDecision" }
+            targets: { type: array, items: { type: object }, description: "Authorized effective decision changes per assignee and target UID." }
+            partial: { type: boolean }
+            future: { type: boolean }
+    UnverifiedScope:
+      type: object
+      description: "The workload identity could not be verified. No confirmation token is issued."
+      required: [status, counts]
+      properties:
+        status: { const: 503 }
+        counts:
+          type: object
+          required: [servers]
+          properties:
+            servers:
+              type: object
+              required: [state]
+              properties:
+                state: { const: unknown }
+              additionalProperties: false
+    DirectAssignment:
+      type: "object"
+      properties:
+        roleIds:
+          type: "array"
+          items: { type: "string" }
+        grants:
+          type: "array"
+          items: { "$ref": "#/components/schemas/ServerGrant" }
+    MemberChange:
+      type: "object"
+      properties:
+        operation:
+          type: "string"
+          enum: ["invite","edit","remove"]
+        subject: { type: "string" }
+        newAccount:
+          type: object
+          additionalProperties: false
+          description: "Include subject and the same newAccount object in preview and confirmation, with X-Gameplane-Server-UID. Confirmation creates an assigned-servers-only account if the reviewed username is still unused."
+          properties:
+            email: { type: string, format: email, description: "Optional recipient for a one-time password setup link." }
+        userId: { type: "integer", format: "int64" }
+        reviewId: { type: "string" }
+        roleIds:
+          type: "array"
+          items: { type: "string" }
+        grants:
+          type: "array"
+          items: { "$ref": "#/components/schemas/ServerGrant" }
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+      required: ["operation"]
+      description: "Identify the account by username (subject) or userId. A user ID in the path supplies the same identity. Invitations require exact panel account lookup and edits and removals resolve the target only among direct members. Invite and edit require exactly one nonempty roleIds or grants list. Remove accepts neither."
+    MemberEnrollment:
+      type: object
+      required: [status]
+      properties:
+        userId: { type: integer, format: int64, description: "Omitted for a preview of a new account." }
+        status: { type: string, enum: [new, existing, pending, manual, emailed, emailFailed, sending] }
+        setupUrl: { type: string, format: uri, description: "One-time HTTPS URL returned after confirmation or renewal for an authorized manual handoff." }
+    LibraryRoleChange:
+      type: "object"
+      required: ["operation"]
+      properties:
+        operation:
+          type: "string"
+          enum: ["create","edit","retire","delete"]
+        name: { type: "string" }
+        grants:
+          type: "array"
+          items: { "$ref": "#/components/schemas/ServerGrant" }
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    ScopeRoleChange:
+      type: "object"
+      properties:
+        operation:
+          type: "string"
+          enum: ["create","edit","delete"]
+        name: { type: "string" }
+        description: { type: "string" }
+        permissions:
+          type: "array"
+          items: { type: "string" }
+        selections:
+          type: "object"
+          additionalProperties:
+            type: "array"
+            items: { type: "string" }
+        serverRoleIds:
+          type: "array"
+          items: { type: "string" }
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    BindingChange:
+      type: "object"
+      required: ["roleName","cluster","namespace"]
+      properties:
+        roleName: { type: "string" }
+        namespace: { type: "string" }
+        cluster: { type: "string" }
+        kind:
+          type: "string"
+          enum: ["workload"]
+        replaceRole: { type: "string" }
+        rebind: { type: "boolean" }
+        operation:
+          type: "string"
+          enum: ["assign","revoke"]
+        reviewId: { type: "string" }
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    BlockRule:
+      type: "object"
+      required: ["cluster","namespace","registrationUid","namespaceUid","action"]
+      properties:
+        id: { type: "string" }
+        subjectUser: { type: "integer", format: "int64" }
+        subjectRole: { type: "string" }
+        cluster: { type: "string" }
+        registrationUid: { type: "string" }
+        namespace: { type: "string" }
+        namespaceUid: { type: "string" }
+        server: { type: "string" }
+        serverUid: { type: "string" }
+        action: { type: "string" }
+        selectors:
+          type: "array"
+          items: { "$ref": "#/components/schemas/AccessSelector" }
+    BlockChange:
+      type: "object"
+      required: ["operation"]
+      properties:
+        operation:
+          type: "string"
+          enum: ["create","edit","remove","rebind"]
+        rule: { "$ref": "#/components/schemas/BlockRule" }
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    TemplatePolicyChange:
+      type: "object"
+      required: ["operation"]
+      properties:
+        operation:
+          type: "string"
+          enum: ["approve","reject","publish-permission","reapprove","publish-role","activate-recommendation","withdraw-recommendation","withdraw-declared","withdraw"]
+        base: { type: "string" }
+        id: { type: "string" }
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    KeepRemoved:
+      type: "object"
+      required: ["operation"]
+      properties:
+        operation:
+          type: "string"
+          enum: ["keep-removed"]
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    Confirmation:
+      type: "object"
+      properties:
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    SettingsProjection:
+      type: "object"
+      required: ["uid","resourceVersion","fields"]
+      properties:
+        uid: { type: "string" }
+        resourceVersion: { type: "string" }
+        fields: { type: "object", additionalProperties: true }
+        securityStatus: { type: "object", additionalProperties: true }
+    SettingsWrite:
+      type: "object"
+      required: ["uid","resourceVersion","fields"]
+      properties:
+        uid: { type: "string" }
+        resourceVersion: { type: "string" }
+        fields: { type: "object", additionalProperties: true }
+    DecisionPreview:
+      type: "object"
+      required: ["requests"]
+      properties:
+        expectedUid: { type: "string", description: "Immutable UID of the server displayed when the controls were loaded." }
+        requests:
+          type: "array"
+          minItems: 1
+          maxItems: 256
+          items:
+            type: "object"
+            required: ["action","operation"]
+            properties:
+              action: { type: "string" }
+              selector: { "$ref": "#/components/schemas/AccessSelector" }
+              operation: { "$ref": "#/components/schemas/ServerOperation" }
+              value: { description: "Proposed setting value or complete recovery object. For a file intent supply file, directory, new or browse-targets along with the exact path selector. The worker checks the actual entry and all touched paths during execution." }
+              resource:
+                type: "object"
+                description: "For recovery actions, identify the existing Backup, Restore or Schedule. Archive confirmation also takes the reviewed generation and any required top-folder choice. Staging uses the server in the URL."
+                required: ["name","uid"]
+                properties:
+                  name: { type: "string" }
+                  uid: { type: "string" }
+                  generation: { type: "integer", format: "int64", minimum: 1 }
+                  dropTopFolder: { type: "boolean" }
+    ServerActivity:
+      type: "object"
+      required: ["id","ts","actor","operation","status"]
+      properties:
+        id: { type: "integer", format: "int64" }
+        ts: { type: "string" }
+        actor: { type: "string" }
+        operation: { type: "string" }
+        status: { type: "integer" }
+    Invitation:
+      type: "object"
+      required: ["targets"]
+      properties:
+        username: { type: "string" }
+        account: { type: "object", additionalProperties: true }
+        targets:
+          type: "array"
+          items:
+            type: "object"
+            required: ["cluster","namespace","name","uid"]
+            properties:
+              cluster: { type: "string" }
+              namespace: { type: "string" }
+              name: { type: "string" }
+              uid: { type: "string" }
+              roleIds:
+                type: "array"
+                items: { type: "string" }
+              grants:
+                type: "array"
+                items: { "$ref": "#/components/schemas/ServerGrant" }
+        preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    RestoreConfirmation:
+      type: "object"
+      required: ["uid","generation"]
+      properties:
+        uid: { type: "string" }
+        generation: { type: "integer", format: "int64" }
+        dropTopFolder: { type: "boolean" }
+    PersonalTokenRequest:
+      type: "object"
+      required: ["name"]
+      properties:
+        name: { type: "string" }
+        expiresInDays: { type: "integer" }
+    TokenMetadata:
+      type: "object"
+      properties:
+        id: { type: "integer", format: "int64" }
+        name: { type: "string" }
+        prefix: { type: "string" }
+        createdAt: { type: "string", format: "date-time" }
+        expiresAt: { type: "string", format: "date-time" }
 paths:
+  '/servers/{name}/files/stat':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read one authorized entry's metadata"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "path"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+      responses:
+        "200":
+          description: "Entry metadata with a confined server-relative path"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/FileEntry" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/files/create':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Create a file at an authorized parent"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "path"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+      responses:
+        "204": { description: "File created" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Destination already exists" }
+      requestBody:
+        required: true
+        content:
+          "application/octet-stream":
+            schema: { type: "string", format: "binary" }
+  '/servers/{name}/files/rename':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Move a confined file or directory"
+      description: "Checks source, destination and affected descendants. Overwriting an existing entry also checks authority on that entry."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["from","to"]
+              properties:
+                from: { type: "string" }
+                to: { type: "string" }
+                overwrite: { type: "boolean" }
+      responses:
+        "204": { description: "Entry moved" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/files/stream':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Write or resume an authorized file stream"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "path"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+        -
+          name: "offset"
+          in: "query"
+          schema: { type: "integer", minimum: 0 }
+      responses:
+        "204": { description: "Upload completed" }
+        "404": { description: "Target is unavailable or hidden" }
+        "413": { description: "Upload exceeds the server limit" }
+      requestBody:
+        required: true
+        content:
+          "application/octet-stream":
+            schema: { type: "string", format: "binary" }
+  '/access/blocks':
+    get:
+      summary: "List administrator Blocks"
+      responses:
+        "200":
+          description: "Administrator Block inventory"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { type: "object", additionalProperties: true }
+  '/access/blocks/{id}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Apply a Block change"
+      description: "Supply exactly one subject. Bind a server rule to the registration, namespace and GameServer UIDs. A namespace rule has no server UID."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/BlockChange" }
+      responses:
+        "204": { description: "Reviewed policy saved" }
+        "403": { description: "Required management duty is missing" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/access/blocks/{id}/preview':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Preview a Block change"
+      description: "Supply exactly one subject. Bind a server rule to the registration, namespace and GameServer UIDs. A namespace rule has no server UID."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/BlockChange" }
+      responses:
+        "200":
+          description: "Before and after policy impact with a confirmation digest"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+        "403": { description: "Required management duty is missing" }
+  '/access/people/{id}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Inspect the access sources for one account"
+      responses:
+        "200":
+          description: "Primary panel administrator view of the account profile, access sources and target coverage. roleNames maps assigned role IDs to display names for the visible memberships."
+          content:
+            "application/json":
+              schema:
+                type: object
+                additionalProperties: true
+                required: [profile, primary, bindings, memberships]
+                properties:
+                  profile:
+                    type: object
+                    required: [id, username, createdAt, suspended, providers, activeSessions]
+                    properties:
+                      id: { type: integer, format: int64 }
+                      username: { type: string }
+                      displayName: { type: string }
+                      email: { type: string }
+                      givenName: { type: string, description: "Explicit name from a linked identity provider." }
+                      familyName: { type: string, description: "Explicit family name from the same linked identity." }
+                      avatarUrl: { type: string, format: uri, description: "Optional HTTPS picture on the verified issuer's origin. Clients can fall back to initials." }
+                      createdAt: { type: string, format: date-time }
+                      lastSignInAt: { type: string, format: date-time, description: "Latest recorded successful browser sign-in. Omitted when no historical timestamp is available." }
+                      suspended: { type: boolean }
+                      activeSessions: { type: integer, minimum: 0, description: "Unexpired browser sessions valid for the account's current credential epoch." }
+                      providers:
+                        type: array
+                        description: "Linked sign-in methods. Empty for accounts awaiting setup."
+                        items:
+                          type: object
+                          required: [kind]
+                          properties:
+                            kind: { type: string, enum: [local, oidc] }
+                            label: { type: string, description: "Administrator-configured provider display label, when available." }
+        "403": { description: "The caller is not a current primary panel administrator." }
+  '/access/review':
+    get:
+      summary: "List retained evidence from the access cutover"
+      responses:
+        "200":
+          description: "Administrator review inventory"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+  '/access/review/{id}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Apply a keep-removed review decision"
+      description: "Resolve a retained record without activating a grant."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/KeepRemoved" }
+      responses:
+        "204": { description: "Reviewed policy saved" }
+        "403": { description: "Required management duty is missing" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/access/review/{id}/preview':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Preview a keep-removed review decision"
+      description: "Resolve a retained record without activating a grant."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/KeepRemoved" }
+      responses:
+        "200":
+          description: "Before and after policy impact with a confirmation digest"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+        "403": { description: "Required management duty is missing" }
+  '/access/review/{id}/returning':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Apply an inventory observation"
+      description: "Recheck the connected registration before recording the identities that returned."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/Confirmation" }
+      responses:
+        "204": { description: "Reviewed policy saved" }
+        "403": { description: "Required management duty is missing" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/access/review/{id}/returning/preview':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Preview an inventory observation"
+      description: "Recheck the connected registration before recording the identities that returned."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/Confirmation" }
+      responses:
+        "200":
+          description: "Before and after policy impact with a confirmation digest"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+        "403": { description: "Required management duty is missing" }
+  '/access/roles':
+    get:
+      summary: "Read the server role library and action catalog"
+      responses:
+        "200":
+          description: "Live role definitions, canonical actions and individually selectable published GameTemplate permissions"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  roles:
+                    type: "array"
+                    items: { type: "object", additionalProperties: true }
+                  actions:
+                    type: "array"
+                    items:
+                      type: "object"
+                      additionalProperties: true
+                      properties:
+                        id: { type: "string" }
+                        fields:
+                          type: "array"
+                          description: "Platform-defined fields accepted by this action. Template-qualified fields require a reviewed template definition."
+                          items: { type: "string" }
+                  templateGrants:
+                    type: "array"
+                    items: { "$ref": "#/components/schemas/ServerGrant" }
+                  roleTemplateGrants:
+                    type: "object"
+                    description: "Permissions contributed by approved templates, keyed by server role ID. Each applies on matching installations and stays separate from the editable role definition."
+                    additionalProperties:
+                      type: "array"
+                      items: { "$ref": "#/components/schemas/ServerGrant" }
+        "403": { description: "Protected policy management requires a primary administrator" }
+  '/access/roles/{id}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Apply a server role change"
+      description: "The primary administrator reviews affected current and future assignments before changing the shared definition."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/LibraryRoleChange" }
+      responses:
+        "200": { description: "Reviewed policy saved" }
+        "403": { description: "Required management duty is missing" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/access/roles/{id}/preview':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Preview a server role change"
+      description: "The primary administrator reviews affected current and future assignments before changing the shared definition."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/LibraryRoleChange" }
+      responses:
+        "200":
+          description: "Before and after policy impact with a confirmation digest"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+        "403": { description: "Required management duty is missing" }
+  '/access/templates/{template}':
+    parameters:
+      -
+        name: "template"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Inspect installed template declarations"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "server"
+          in: "query"
+          schema: { type: "string" }
+      responses:
+        "200":
+          description: "Verified candidate and currently published policy"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "404": { description: "Target is unavailable or hidden" }
+    put:
+      summary: "Apply a template publication decision"
+      description: "The primary administrator reviews the implementation on the effective target. The optional server query selects a pinned installation."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "server"
+          in: "query"
+          schema: { type: "string" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/TemplatePolicyChange" }
+      responses:
+        "204": { description: "Reviewed policy saved" }
+        "403": { description: "Required management duty is missing" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/access/templates/{template}/preview':
+    parameters:
+      -
+        name: "template"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Preview a template publication decision"
+      description: "The primary administrator reviews the implementation on the effective target. The optional server query selects a pinned installation."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "server"
+          in: "query"
+          schema: { type: "string" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/TemplatePolicyChange" }
+      responses:
+        "200":
+          description: "Before and after policy impact with a confirmation digest. The usernames map names only accounts present in targets. A target may reflect a change in the source of an existing permission."
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+        "403": { description: "Required management duty is missing" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/backups/{name}:download':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Download a restic backup archive"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "format"
+          in: "query"
+          schema:
+            type: "string"
+            enum: ["tar.gz","zip"]
+      responses:
+        "200":
+          description: "Streamed archive"
+          content:
+            "application/gzip":
+              schema: { type: "string", format: "binary" }
+            "application/zip":
+              schema: { type: "string", format: "binary" }
+        "400": { description: "Unsupported format or volume-snapshot source" }
+        "403": { description: "Archive download is denied" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/clusters/{name}/gateway':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Configure the gateway on a selected registration"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["url","caCert","clientCert","clientKey"]
+              properties:
+                url: { type: "string" }
+                caCert: { type: "string" }
+                clientCert: { type: "string" }
+                clientKey: { type: "string" }
+      responses:
+        "204": { description: "Gateway configuration saved" }
+    delete:
+      summary: "Remove the selected registration gateway"
+      responses:
+        "204": { description: "Gateway removed" }
+  '/clusters/{name}/kubeconfig':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Replace the selected registration credential"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["kubeconfig"]
+              properties:
+                kubeconfig: { type: "string" }
+      responses:
+        "204": { description: "Replacement credential recorded" }
+  '/clusters/{name}/sftp':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read the registration's SFTP endpoint"
+      responses:
+        "200":
+          description: "Endpoint detail and permitted token metadata"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/SftpRegistrationView" }
+    put:
+      summary: "Update the registration's SFTP endpoint"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["address","hostKeyFingerprint"]
+              properties:
+                address: { type: "string" }
+                hostKeyFingerprint: { type: "string" }
+      responses:
+        "200":
+          description: "Updated endpoint"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+  '/clusters/{name}/sftp-token':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Issue an SFTP service token for this registration"
+      responses:
+        "201":
+          description: "Token metadata and one-time plaintext credential"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+  '/clusters/{name}/sftp-token/{id}':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    delete:
+      summary: "Revoke a registration's SFTP service token"
+      responses:
+        "204": { description: "Token revoked" }
+  '/restores:upload':
+    post:
+      summary: "Stage an archive for a verified destination"
+      description: "The request must have a positive Content-Length within the deployment upload limit. Upload permission stages bytes. Applying the archive requires separate authorization on the destination."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "server"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+        -
+          name: "format"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            enum: ["tar.gz","zip"]
+        -
+          name: "fileName"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+        -
+          name: "template"
+          in: "query"
+          schema: { type: "string" }
+      responses:
+        "202":
+          description: "Restore name for tracking validation and confirmation"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  restore: { type: "string" }
+        "403": { description: "Upload is denied" }
+        "404": { description: "Target is unavailable or hidden" }
+        "411": { description: "Positive Content-Length required" }
+        "413": { description: "Archive exceeds the configured limit" }
+      requestBody:
+        required: true
+        content:
+          "application/octet-stream":
+            schema: { type: "string", format: "binary" }
+  '/restores/{name}:confirm':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Confirm a staged restore onto the destination"
+      description: "Use the current Restore UID and generation while it is awaiting confirmation. Supply dropTopFolder when validation found one enclosing directory."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/RestoreConfirmation" }
+      responses:
+        "202":
+          description: "Restore accepted for application"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: ["restore"]
+                properties:
+                  restore: { type: "string" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Restore phase or generation changed" }
+  '/roles/permissions/options':
+    get:
+      summary: "Read panel role selector options"
+      responses:
+        "200":
+          description: "Visible template, backup destination, security field and registration targets"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/DutySelections" }
+  '/scope-audit':
+    get:
+      summary: "Read redacted audit history in a verified scope"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "before"
+          in: "query"
+          schema: { type: "integer", format: "int64" }
+        -
+          name: "limit"
+          in: "query"
+          schema: { type: "integer", maximum: 200 }
+      responses:
+        "200":
+          description: "Visible count and newest entries"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  items:
+                    type: "array"
+                    items: { type: "object", additionalProperties: true }
+                  total: { type: "integer", format: "int64" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/scope-bindings':
+    get:
+      summary: "List assignments in a verified workload scope"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Visible workload bindings"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { type: "object", additionalProperties: true }
+        "404": { description: "Target is unavailable or hidden" }
+  '/scope-roles':
+    get:
+      summary: "List eligible scoped role definitions"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Current definitions"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { type: "object", additionalProperties: true }
+        "404": { description: "Target is unavailable or hidden" }
+    post:
+      summary: "Create the reviewed workload role"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/ScopeRoleChange" }
+      responses:
+        "201":
+          description: "New role"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "403": { description: "The role or selected effects exceed the caller's delegation authority" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/scope-roles/{role}':
+    parameters:
+      -
+        name: "role"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    put:
+      summary: "Update a scoped role"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/ScopeRoleChange" }
+      responses:
+        "200":
+          description: "Updated role"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "403": { description: "The role or selected effects exceed the caller's delegation authority" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Policy or identity changed since preview" }
+    delete:
+      summary: "Delete an unused scoped role"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "preview"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+      responses:
+        "204": { description: "Role deleted" }
+        "403": { description: "The role or selected effects exceed the caller's delegation authority" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/scope-roles/options':
+    get:
+      summary: "Read delegable scoped role options"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Selectable duties, server roles and permitted targets"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/ScopeRoleOptions" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/scope-roles/preview':
+    post:
+      summary: "Preview a scoped role change"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/ScopeRoleChange" }
+      responses:
+        "200":
+          description: "Authorized current counts, future role coverage and a short-lived confirmation token"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/ScopeImpact" }
+        "503":
+          description: "Workload identity unavailable for verification"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
+            "application/problem+json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
+        "403": { description: "The role or selected effects exceed the caller's delegation authority" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/access':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read effective server access"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Capabilities of the caller on the live UID"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  target:
+                    type: "object"
+                    required: ["cluster","namespace","name","uid"]
+                    properties:
+                      cluster: { type: "string" }
+                      namespace: { type: "string" }
+                      name: { type: "string" }
+                      uid: { type: "string" }
+                  availableActions:
+                    description: "Navigation and immediate operations available on this UID. Value, path and child-specific requests are evaluated with their exact inputs."
+                    type: "array"
+                    items: { type: "string" }
+                  fullSettings: { type: "boolean", description: "The complete settings representation is available for this caller." }
+                  power: { type: "array", items: { type: "string", enum: ["start", "stop", "restart", "wake"] } }
+                  capture:
+                    type: "object"
+                    description: "Capture duties on the current workload backend. Each visible history item supplies its own controls."
+                    required: ["read", "enable", "disable", "start"]
+                    properties:
+                      read: { type: "boolean" }
+                      enabled: { type: "boolean", description: "Current opt-in state when visible." }
+                      enable: { type: "boolean" }
+                      disable: { type: "boolean" }
+                      start: { type: "boolean" }
+                  permissions: { type: "array", items: { type: "string" } }
+                additionalProperties: true
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/access/members':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "List direct server members"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Visible direct members and assignments"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  type: "object"
+                  properties:
+                    userId: { type: "integer", format: "int64" }
+                    username: { type: "string" }
+                    enrollment: { type: string, enum: [manual, email], description: "Pending enrollment on this server, visible to its issuer or a primary administrator." }
+                    assignment: { "$ref": "#/components/schemas/DirectAssignment" }
+        "404": { description: "Target is unavailable or hidden" }
+    post:
+      summary: "Invite a direct server member"
+      description: "Use the returned preview with the exact proposed account and assignment."
+      parameters:
+        - { name: X-Gameplane-Server-UID, in: header, description: "Required when submitting newAccount.", schema: { type: string } }
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/MemberChange" }
+      responses:
+        "200":
+          description: "Membership saved and account enrollment returned when the request includes newAccount. Email delivery starts after the account and membership commit."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: [account]
+                properties:
+                  account: { "$ref": "#/components/schemas/MemberEnrollment" }
+        "204": { description: "Membership saved" }
+        "403": { description: "Account lookup, invitation authority, or a proposed permission is unavailable" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/servers/{name}/access/members/{user}/invitation':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: user, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: X-Gameplane-Server-UID, in: header, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+    post:
+      summary: Renew or check a pending member's password setup link
+      description: "Uses the original server, account and delivery address. Reuses a delivered email until expiry. A manual reissue replaces the earlier link."
+      responses:
+        "200":
+          description: Enrollment status
+          content:
+            application/json:
+              schema: { "$ref": "#/components/schemas/MemberEnrollment" }
+        "403": { description: Missing invitation authority or setup is unavailable }
+        "404": { description: No pending enrollment for this member on this server }
+        "409": { description: Server identity changed }
+  '/servers/{name}/access/members/{user}':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+      -
+        name: "user"
+        in: "path"
+        required: true
+        schema: { type: "integer", format: "int64" }
+    put:
+      summary: "Edit a direct server membership"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/MemberChange" }
+      responses:
+        "204": { description: "Membership change saved" }
+        "403": { description: "The actor cannot convey the proposed rights" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Policy or identity changed since preview" }
+    delete:
+      summary: "Remove a direct server membership"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/MemberChange" }
+      responses:
+        "204": { description: "Membership change saved" }
+        "403": { description: "The actor cannot convey the proposed rights" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/servers/{name}/access/roles':
+    parameters:
+      - { name: "name", in: "path", required: true, schema: { type: "string" } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+      - { name: "X-Gameplane-Server-UID", in: "header", required: true, schema: { type: "string" } }
+    post:
+      summary: "Create a named role for this server"
+      description: "Requires the member invitation duty and authority to delegate every included grant. The new role is available to assign to a member."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["name", "grants"]
+              properties:
+                name: { type: "string", minLength: 1, maxLength: 128 }
+                grants:
+                  type: "array"
+                  minItems: 1
+                  maxItems: 256
+                  items: { "$ref": "#/components/schemas/ServerGrant" }
+      responses:
+        "201":
+          description: "Created server role"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/RoleOption" }
+        "400": { description: "Invalid role name or grants" }
+        "403": { description: "Missing membership duty or delegation authority" }
+        "404": { description: "Server hidden or unavailable" }
+        "409": { description: "Duplicate local role name or changed server identity" }
+  '/servers/{name}/access/roles/{role}':
+    parameters:
+      - { name: "name", in: "path", required: true, schema: { type: "string" } }
+      - { name: "role", in: "path", required: true, schema: { type: "string" } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+      - { name: "X-Gameplane-Server-UID", in: "header", required: true, schema: { type: "string" } }
+    delete:
+      summary: "Delete an unassigned local server role"
+      responses:
+        "204": { description: "Deleted the unused role" }
+        "403": { description: "Missing membership removal duty or delegation authority" }
+        "404": { description: "Local role or server hidden or unavailable" }
+        "409": { description: "Role is in use or the server identity changed" }
+  '/servers/{name}/access/members/options':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read membership choices and management rights"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Transferable roles and custom selectors, inherited assignments, owner and management flags"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/MemberOptions" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/access/members/preview':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Preview an invite, edit or removal"
+      parameters:
+        - { name: X-Gameplane-Server-UID, in: header, description: "Required when submitting newAccount.", schema: { type: string } }
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/MemberChange" }
+      responses:
+        "200":
+          description: "Live UID, effective change, confirmation digest, and optional account status. The preview creates no account or membership and sends no email."
+          content:
+            "application/json":
+              schema:
+                allOf:
+                  - { "$ref": "#/components/schemas/PolicyImpact" }
+                  - type: object
+                    properties:
+                      account: { "$ref": "#/components/schemas/MemberEnrollment" }
+        "403": { description: "The actor cannot convey the proposed rights" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/access/preview':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Evaluate requested actions on this server"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/DecisionPreview" }
+      responses:
+        "200":
+          description: "One decision per supplied action and operation"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/AccessDecision" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/activity':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read activity attributable to this server UID"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "before"
+          in: "query"
+          schema: { type: "integer", format: "int64" }
+        -
+          name: "limit"
+          in: "query"
+          schema: { type: "integer", maximum: 100 }
+      responses:
+        "200":
+          description: "Newest activities first"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/ServerActivity" }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/pods':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "List pods owned by this server"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Pods reached through the current GameServer and StatefulSet owner UIDs"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/settings/{section}':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+      -
+        name: "section"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          enum: ["general","version","game","resources","networking","environment","lifecycle","placement","security"]
+    get:
+      summary: "Read selected server settings"
+      description: "Password values are write-only. The security section includes desired and applied state only for visible fields."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      responses:
+        "200":
+          description: "Permitted field values and their resource version"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/SettingsProjection" }
+        "404": { description: "Target is unavailable or hidden" }
+    put:
+      summary: "Update selected server settings atomically"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/SettingsWrite" }
+      responses:
+        "200":
+          description: "Accepted fields and current resource version"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/SettingsProjection" }
+        "403": { description: "A field, prerequisite or protected duty is unavailable" }
+        "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "UID or resource version changed" }
+  '/users/{id}/bindings/preview':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Preview assignment, replacement, rebind or revocation"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/BindingChange" }
+      responses:
+        "200":
+          description: "Effective changes, authorized current counts and a short-lived confirmation token bound to the verified scope"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/ScopeImpact" }
+        "503":
+          description: "Workload identity unavailable for verification"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
+            "application/problem+json":
+              schema: { "$ref": "#/components/schemas/UnverifiedScope" }
+  '/users/{id}/disable':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Disable an account"
+      responses:
+        "204": { description: "Account state recorded" }
+        "403": { description: "Missing duty or protected account" }
+        "409": { description: "Account state conflicts with the requested change" }
+  '/users/{id}/enable':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    post:
+      summary: "Enable an account"
+      responses:
+        "204": { description: "Account state recorded" }
+        "403": { description: "Missing duty or protected account" }
+        "409": { description: "Account state conflicts with the requested change" }
+  '/users/{id}/mcp-tokens':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read another account's MCP token metadata"
+      responses:
+        "200":
+          description: "MCP token metadata"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/TokenMetadata" }
+  '/users/{id}/mcp-tokens/{tokenId}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+      -
+        name: "tokenId"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    delete:
+      summary: "Revoke another account's MCP token"
+      responses:
+        "204": { description: "Token revoked" }
+  '/users/{id}/profile':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read account profile details"
+      responses:
+        "200":
+          description: "Permitted identity and status fields"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/AccountProfile" }
+  '/users/{id}/sftp':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    get:
+      summary: "Read a user's SFTP credential metadata"
+      responses:
+        "200":
+          description: "Credential metadata, with protected target checks"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+  '/users/{id}/sftp/keys/{keyId}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+      -
+        name: "keyId"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    delete:
+      summary: "Revoke a user's SFTP key"
+      responses:
+        "204": { description: "Key revoked" }
+  '/users/{id}/sftp/password':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    delete:
+      summary: "Revoke a user's SFTP password"
+      responses:
+        "204": { description: "Password revoked" }
+  '/users/invitations':
+    post:
+      summary: "Commit an account invitation and memberships atomically"
+      description: "Use either an existing username or a new account object. Every selected target carries its verified UID and a direct assignment."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/Invitation" }
+      responses:
+        "200":
+          description: "Selected account ID"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  id: { type: "integer", format: "int64" }
+        "409": { description: "Policy or identity changed since preview" }
+  '/users/invitations/preview':
+    post:
+      summary: "Preview account creation and selected direct memberships"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/Invitation" }
+      responses:
+        "200":
+          description: "Per-server effects and an invitation preview digest"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/PolicyImpact" }
+  '/users/lookup':
+    get:
+      summary: "Look up an exact account username"
+      parameters:
+        -
+          name: "username"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+      responses:
+        "200":
+          description: "Account ID and username"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  id: { type: "integer", format: "int64" }
+                  username: { type: "string" }
+        "403": { description: "Exact lookup duty is missing" }
+        "404": { description: "No matching account" }
+  '/users/me/mcp-tokens':
+    get:
+      summary: "List personal MCP tokens"
+      responses:
+        "200":
+          description: "MCP token metadata"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/TokenMetadata" }
+    post:
+      summary: "Issue a personal read-only MCP token"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PersonalTokenRequest" }
+      responses:
+        "201":
+          description: "Token secret shown once"
+          content:
+            "application/json":
+              schema:
+                allOf:
+                  - { "$ref": "#/components/schemas/TokenMetadata" }
+                  -
+                    type: "object"
+                    properties:
+                      token: { type: "string" }
+  '/users/me/mcp-tokens/{id}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+    delete:
+      summary: "Revoke a personal MCP token"
+      responses:
+        "204": { description: "Token revoked" }
   '/admin/audit':
     get:
       responses:
@@ -107,6 +2168,26 @@ paths:
       responses:
         '200':
           description: OK
+  '/auth/accept-invitation':
+    post:
+      summary: Set an invited account's first local password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 43, maxLength: 43, writeOnly: true }
+                password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+      responses:
+        "204": { description: Password set and token consumed. Sign in normally. }
+        "400": { description: Invalid password or request }
+        "403": { description: Local login disabled or invitation unavailable }
+        "429": { description: Too many attempts }
   '/auth/providers':
     get:
       responses:
@@ -118,6 +2199,62 @@ paths:
         '200':
           description: OK
     post:
+      summary: Create or update a backup destination
+      description: >-
+        Creation requires a repository URL and a restic password. For an existing destination,
+        a password-only update preserves its connection settings. Supplying provider or SSH
+        credentials replaces the complete set for the stored URL. A full save with URL and
+        password also replaces those settings. Changing a repository that holds credentials
+        requires a replacement password and permission to edit the repository and replace credentials.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                url:
+                  type: string
+                  description: Restic repository URL. Omit to keep the existing repository.
+                password:
+                  type: string
+                  writeOnly: true
+                  description: Restic repository encryption password.
+                sshPrivateKey:
+                  type: string
+                  writeOnly: true
+                  description: Unencrypted OpenSSH or PEM private key for an sftp repository. Supply with knownHosts.
+                knownHosts:
+                  type: string
+                  writeOnly: true
+                  description: OpenSSH known_hosts entries for the sftp repository host.
+                credentials:
+                  type: object
+                  writeOnly: true
+                  additionalProperties: false
+                  description: >-
+                    Use the keys for the repository provider. S3 accepts a key pair, a region,
+                    or both. B2 and Azure each require their respective pair when setting
+                    connection credentials. Each value must fit on one line and within 4096 bytes.
+                  properties:
+                    AWS_ACCESS_KEY_ID: { type: string }
+                    AWS_SECRET_ACCESS_KEY: { type: string }
+                    AWS_DEFAULT_REGION: { type: string }
+                    B2_ACCOUNT_ID: { type: string }
+                    B2_ACCOUNT_KEY: { type: string }
+                    AZURE_ACCOUNT_NAME: { type: string }
+                    AZURE_ACCOUNT_KEY: { type: string }
+                  dependentRequired:
+                    AWS_ACCESS_KEY_ID: [AWS_SECRET_ACCESS_KEY]
+                    AWS_SECRET_ACCESS_KEY: [AWS_ACCESS_KEY_ID]
+                    B2_ACCOUNT_ID: [B2_ACCOUNT_KEY]
+                    B2_ACCOUNT_KEY: [B2_ACCOUNT_ID]
+                    AZURE_ACCOUNT_NAME: [AZURE_ACCOUNT_KEY]
+                    AZURE_ACCOUNT_KEY: [AZURE_ACCOUNT_NAME]
       responses:
         '200':
           description: OK
@@ -131,11 +2268,25 @@ paths:
         '200':
           description: OK
   '/backups':
-    get:
-      responses:
-        '200':
-          description: OK
     post:
+      summary: "Create a backup of the selected server"
+      description: "Validates the source server and selected backup destination and records their UIDs."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { type: "object", additionalProperties: true }
+      responses:
+        "201":
+          description: "Created resource"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "404": { description: "Target is unavailable or hidden" }
+    get:
       responses:
         '200':
           description: OK
@@ -154,43 +2305,110 @@ paths:
           description: OK
   '/cluster':
     get:
+      summary: "Read permitted health and node sections of the selected cluster"
       responses:
         '200':
-          description: OK
+          description: "Connectivity and version require cluster health read. Node identities and readiness require node inventory read. The historical cluster read returns the full view."
   '/cluster/info':
     get:
+      summary: "Read selected cluster connectivity and version"
       responses:
         '200':
           description: OK
   '/cluster/kubeconfig':
     post:
+      summary: "Issue a read-only local kubeconfig"
+      description: "Requires kubeconfig issuance for the current local registration."
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Generated kubeconfig for the local registration"
+          content:
+            "application/yaml":
+              schema: { type: "string" }
   '/cluster/nodes:join':
     post:
+      summary: "Issue a local node join command"
+      description: "Requires node-join issuance for the current local registration."
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Time-limited command and join parameters"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  command: { type: "string" }
+                  token: { type: "string" }
+                  caCertHash: { type: "string" }
+                  endpoint: { type: "string" }
+                  expiresAt: { type: "string" }
   '/cluster/stats':
     get:
+      summary: "Read the selected cluster's authorized resource totals"
       responses:
         '200':
-          description: OK
+          description: "Node count, provisioned storage, and aggregate CPU and memory are projected independently. An unmeasured resource has no used value."
+  '/fleet/inventory':
+    get:
+      summary: "Return authorized inventory sections across visible cluster registrations"
+      responses:
+        '200':
+          description: "A bounded fleet envelope with items, scopes and partial results. Usage-only access returns aggregate measurements and excludes node names."
   '/clusters':
     get:
+      summary: "List visible registrations"
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Registration projections permitted by workload access or registration discovery. Each row lists the managed access scopes in which the caller can read roles or assignments."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: ["items"]
+                properties:
+                  items:
+                    type: "array"
+                    items:
+                      type: "object"
+                      additionalProperties: true
+                      properties:
+                        accessScopes:
+                          type: "array"
+                          items: { type: "string" }
+                          description: "Managed namespace names, including * when the caller can read cluster-wide roles or assignments."
     post:
+      summary: "Register a workload cluster"
+      description: "Requires registration creation for the collection. Registration configuration and credential replacement have separate checks."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["name","kubeconfig"]
+              properties:
+                name: { type: "string" }
+                displayName: { type: "string" }
+                kubeconfig: { type: "string" }
+                controlPlaneNamespace: { type: "string" }
       responses:
-        '200':
-          description: OK
+        "201":
+          description: "New registration"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
   '/clusters/{name}':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     delete:
+      summary: "Remove a selected registration"
+      description: "Requires removal authority on the current registration UID."
       responses:
-        '200':
-          description: OK
+        "204": { description: "Registration removed" }
   '/events':
     get:
       responses:
@@ -292,11 +2510,25 @@ paths:
         '200':
           description: OK
   '/restores':
-    get:
-      responses:
-        '200':
-          description: OK
     post:
+      summary: "Create a restore from an existing backup"
+      description: "Verifies the source backup and server identity. Overwrite requires separate destination authority. Creating a new target also checks provisioning, security settings and template selection."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { type: "object", additionalProperties: true }
+      responses:
+        "201":
+          description: "Created resource"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "404": { description: "Target is unavailable or hidden" }
+    get:
       responses:
         '200':
           description: OK
@@ -337,11 +2569,25 @@ paths:
         '200':
           description: OK
   '/schedules':
-    get:
-      responses:
-        '200':
-          description: OK
     post:
+      summary: "Create a server backup schedule"
+      description: "Checks the source server, backup destination, and every effect of the proposed schedule."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { type: "object", additionalProperties: true }
+      responses:
+        "201":
+          description: "Created resource"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "404": { description: "Target is unavailable or hidden" }
+    get:
       responses:
         '200':
           description: OK
@@ -388,10 +2634,42 @@ paths:
         '200':
           description: OK
   '/servers/{name}/actions/run':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Run an approved named command on the current server"
+      description: "The server resolves the reviewed command definition and its effects against the effective template. Moderation actions also require their corresponding player permissions."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["id"]
+              properties:
+                id: { type: "string" }
+                params:
+                  type: "object"
+                  additionalProperties: { type: "string" }
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Command acknowledgement"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: ["ok"]
+                properties:
+                  ok: { type: "boolean" }
+                  raw: { type: "string" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/events':
     get:
       responses:
@@ -441,6 +2719,27 @@ paths:
         '409': { description: Server identity changed }
         '200':
           description: OK
+  '/servers/{name}/files/review':
+    get:
+      summary: Review one selected directory for recursive delete and ZIP operations
+      description: Resolves the actual entries on the UID-bound Files agent. The response contains operation decisions for the selected directory. Archive creation also requires a separate decision for the destination. File operations repeat the checks at execution.
+      parameters:
+        - {name: path, in: query, required: true, schema: {type: string}}
+        - {name: X-Gameplane-Server-UID, in: header, required: true, schema: {type: string}}
+        - {name: policyTag, in: query, schema: {type: string}, description: Opaque tag from an earlier review of this selection. A matching tag revalidates its policy without inspecting the files again.}
+      responses:
+        '200':
+          description: Current recursive permissions or confirmation that the selection policy is unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policyTag]
+                properties:
+                  policyTag: {type: string}
+                  actions: {type: object, additionalProperties: {type: boolean}}
+        '403': {description: The selected directory cannot be reviewed.}
+        '404': {description: Target unavailable.}
   '/servers/{name}/files/list':
     get:
       responses:
@@ -548,56 +2847,206 @@ paths:
         '200':
           description: OK
   '/servers/{name}/players':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
+      summary: "Read permitted player counts, roster and moderation options"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Only authorized projections and currently supported controls"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/RosterProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/ban':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Ban a player"
+      description: "Ban-list access and a supported ban effect are required. A target from the current roster also requires roster access. Use an action-specific target reference when available."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Moderation acknowledgement" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/banned':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
+      summary: "Read the authorized ban list"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Redacted player entries"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/PlayerProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/kick':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Kick a current player"
+      description: "Current roster access and a supported kick effect are required. Use an action-specific target reference when available."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Moderation acknowledgement" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/unban':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Unban a player"
+      description: "Ban-list access and a supported unban effect are required. Use an action-specific target reference when available."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Moderation acknowledgement" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/operators':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
-      summary: Read configured Minecraft Java operator identities
-      description: Requires servers:read for the target server; proxies the fixed-path agent reader.
+      summary: "Read the authorized operator list"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
       responses:
-        '200':
-          description: Names and optional UUIDs; empty when ops.json is absent
-        '501':
-          description: Operator list unsupported by the configured game or data root
-        '502':
-          description: Operator list unavailable
+        "200":
+          description: "Redacted player entries"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { "$ref": "#/components/schemas/PlayerProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/whitelist':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
+      summary: "Read the server allowlist"
+      description: "The entries projection includes an action-specific removal reference when the caller may remove that entry."
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        -
+          name: "projection"
+          in: "query"
+          schema:
+            type: "string"
+            enum: ["entries"]
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Display names or projected entries"
+          content:
+            "application/json":
+              schema:
+                oneOf:
+                  -
+                    type: "array"
+                    items: { type: "string" }
+                  -
+                    type: "array"
+                    items: { "$ref": "#/components/schemas/PlayerProjection" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/whitelist/add':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Add one allowlist member"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Allowlist change acknowledged" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/players/whitelist/remove':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     post:
+      summary: "Remove one allowlist member"
+      parameters:
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/PlayerTarget" }
       responses:
-        '200':
-          description: OK
+        "200": { description: "Allowlist change acknowledged" }
+        "404": { description: "Target is unavailable or hidden" }
   '/servers/{name}/shares/{id}':
     patch:
       summary: Change an active share link's wake permission
@@ -633,9 +3082,12 @@ paths:
           description: OK
   '/servers/{name}/template':
     get:
+      summary: Read the effective template for this server
       responses:
         '200':
-          description: OK
+          description: "Catalog readers receive the effective template. A server reader receives display metadata for authorized actions, metrics and content controls."
+        '404':
+          description: "The server is hidden or the effective template is unavailable."
   '/servers/{name}:capture':
     delete:
       responses:
@@ -675,16 +3127,53 @@ paths:
       responses:
         '200':
           description: OK
+  '/servers/{name}/access/clone':
+    get:
+      summary: Preview a same-namespace clone of the current server
+      parameters:
+        - { name: newName, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Source visibility, copied fields and destination provisioning decision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [permitted, sourceGeneration]
+                properties:
+                  permitted: { type: boolean }
+                  sourceGeneration: { type: integer, format: int64 }
+        '404': { description: Hidden or unavailable source }
   '/servers/{name}:clone':
     post:
+      summary: Clone the checked source configuration into the same namespace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newName]
+              properties:
+                newName: { type: string }
+                sourceGeneration: { type: integer, format: int64 }
       responses:
-        '200':
-          description: OK
+        '200': { description: Created server with caller ownership and redacted configuration }
+        '403': { description: Insufficient source or destination authority }
+        '404': { description: Hidden or unavailable source }
+        '409': { description: Changed source or conflicting destination }
   '/servers/{name}:collaborators':
+    parameters:
+      -
+        name: "name"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     put:
+      summary: "Retired collaborator mutation"
       responses:
-        '200':
-          description: OK
+        "410": { description: "Use the server members preview and mutation routes" }
+      deprecated: true
   '/servers/{name}:restart':
     post:
       responses:
@@ -770,9 +3259,12 @@ paths:
         '200':
           description: OK
     post:
+      description: Requires templates:read, templates:admin and either templates:create or templates:write on the target cluster.
       responses:
-        '200':
-          description: OK
+        '201':
+          description: Template created
+        '403':
+          description: Missing template permissions on the target cluster
   '/templates/{name}':
     delete:
       responses:
@@ -783,11 +3275,23 @@ paths:
         '200':
           description: OK
     put:
+      description: >-
+        Requires templates:read and either templates:edit or templates:write on the target cluster.
+        Changes beyond display name, description, categories, icon and accent color also require templates:admin.
       responses:
         '200':
           description: OK
+        '403':
+          description: Missing template permissions on the target cluster
+        '409':
+          description: A module manages this template or its revision changed
   '/users':
     get:
+      parameters:
+        - name: usernamePrefix
+          in: query
+          description: "Directory readers can request at most ten accounts whose usernames start with this literal text. Results contain only id and username."
+          schema: { type: string, minLength: 1, maxLength: 254 }
       responses:
         '200':
           description: OK
@@ -829,19 +3333,75 @@ paths:
         '200':
           description: OK
   '/users/{id}/bindings':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     get:
+      summary: "Read the account's role bindings"
       responses:
-        '200':
-          description: OK
+        "200":
+          description: "Primary and workload assignments visible to the caller"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items: { type: "object", additionalProperties: true }
     post:
+      summary: "Apply a reviewed workload assignment"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/BindingChange" }
       responses:
-        '200':
-          description: OK
+        "201":
+          description: "Verified workload binding"
+          content:
+            "application/json":
+              schema: { type: "object", additionalProperties: true }
+        "409": { description: "Policy or identity changed since preview" }
   '/users/{id}/bindings/{role}/{namespace}':
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+      -
+        name: "role"
+        in: "path"
+        required: true
+        schema: { type: "string" }
+      -
+        name: "namespace"
+        in: "path"
+        required: true
+        schema: { type: "string" }
     delete:
+      summary: "Revoke a reviewed scoped assignment"
+      parameters:
+        -
+          name: "cluster"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+        -
+          name: "preview"
+          in: "query"
+          required: true
+          schema: { type: "string" }
+        -
+          name: "kind"
+          in: "query"
+          schema:
+            type: "string"
+            enum: ["workload"]
       responses:
-        '200':
-          description: OK
+        "204": { description: "Binding revoked" }
+        "409": { description: "Policy or identity changed since preview" }
   '/users/{id}/reset-password':
     post:
       responses:

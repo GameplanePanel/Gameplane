@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -145,11 +146,15 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
 	}
+	if !grantArchive(req, k, "servers", server, string(gs.UID), "restores.upload") {
+		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
+		return
+	}
 	if gs.DeletionTimestamp != nil {
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	busy, err := h.serverBusy(req.Context(), k, ns, gs)
+	busy, err := serverBusy(req.Context(), k, ns, gs)
 	if err != nil {
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
@@ -164,7 +169,7 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 	if !h.auditOrFail(w, req, auditPath, target, "", http.StatusAccepted) {
 		return
 	}
-	restoreName, restoreUID, err := kube.CreateUploadRestore(req.Context(), k.Dynamic, ns, server, fileName, format, req.ContentLength, template)
+	restoreName, restoreUID, err := kube.CreateUploadRestore(req.Context(), k.Dynamic, ns, server, fileName, format, req.ContentLength, template, string(gs.UID))
 	if err != nil {
 		h.correct(req, auditPath, target, "create_failed", http.StatusInternalServerError)
 		httperr.Write(w, req, err)
@@ -176,7 +181,7 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 	cleanupCtx := context.WithoutCancel(req.Context())
 	defer func() {
 		if !delivered {
-			h.deleteRestore(cleanupCtx, k, ns, restoreName)
+			h.deleteRestore(cleanupCtx, k, ns, restoreName, restoreUID)
 		}
 	}()
 
@@ -393,7 +398,7 @@ func (h *backupArchiveHandler) sendRemoteUpload(req *http.Request, ns string, gs
 // serverBusy reports whether a wipe, a backup or a restore owns the
 // GameServer (spec 041 FR-014). Non-terminal Backups and Restores count, and
 // so does a wipe that has been requested and not completed.
-func (h *backupArchiveHandler) serverBusy(ctx context.Context, k *kube.Client, ns string, gs *kube.GameServer) (bool, error) {
+func serverBusy(ctx context.Context, k *kube.Client, ns string, gs *kube.GameServer) (bool, error) {
 	if requested := gs.Annotations[wipeRequestedAnnotation]; requested != "" && requested != gs.Annotations[restoreWipeCompletedAnnotation] {
 		return true, nil
 	}
@@ -435,21 +440,26 @@ func serverRefName(obj map[string]any) string {
 // deleteRestore removes an upload Restore once the request has ended. The
 // caller passes a context detached from the request so a client disconnect
 // does not skip it; this function only adds its own timeout.
-func (h *backupArchiveHandler) deleteRestore(ctx context.Context, k *kube.Client, ns, name string) {
+func (h *backupArchiveHandler) deleteRestore(ctx context.Context, k *kube.Client, ns, name, uid string) {
 	cctx, cancel := context.WithTimeout(ctx, backupArchiveDeleteTimeout)
 	defer cancel()
-	if err := kube.DeleteRestore(cctx, k.Dynamic, ns, name); err != nil {
+	if err := kube.DeleteRestore(cctx, k.Dynamic, ns, name, uid); err != nil {
 		slog.Warn("restore upload: delete restore failed", "restore", name, "err", err)
 	}
 }
 
 // confirmRestoreRequest is the body of POST /restores/{name}:confirm.
 type confirmRestoreRequest struct {
-	Generation int64 `json:"generation"`
+	UID        string `json:"uid,omitempty"`
+	Generation int64  `json:"generation"`
 	// DropTopFolder is required when the archive has a top folder
 	// (status.upload.topFolder): true copies the folder's contents to the top
 	// of the data volume, false keeps the folder.
 	DropTopFolder *bool `json:"dropTopFolder,omitempty"`
+}
+
+func awaitingArchiveConfirmation(r *kube.Restore, generation int64) bool {
+	return generation > 0 && r.Spec.Upload != nil && r.Status.Phase == kube.RestorePhaseAwaitingConfirmation && r.Generation == generation
 }
 
 // confirm handles POST /restores/{name}:confirm with {"generation": N} and,
@@ -478,11 +488,11 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 		h.refuseCode(w, req, auditPath, name, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if r == nil {
+	if r == nil || access.RuntimeFrom(req.Context()) != nil && (body.UID == "" || body.UID != string(r.UID) || !grantArchive(req, k, "restores", name, body.UID, "restores.applyExisting")) {
 		h.refuseCode(w, req, auditPath, name, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	if r.Spec.Upload == nil || r.Status.Phase != kube.RestorePhaseAwaitingConfirmation || r.Generation != body.Generation {
+	if !awaitingArchiveConfirmation(r, body.Generation) {
 		h.refuseMessage(w, req, auditPath, name, "not_ready", messages.New("server.restore.confirm.not_ready", nil))
 		return
 	}
@@ -500,9 +510,9 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	if dropTopFolder != nil {
-		err = kube.ConfirmUploadRestoreTopFolder(req.Context(), k.Dynamic, ns, name, body.Generation, *dropTopFolder)
+		err = kube.ConfirmUploadRestoreTopFolder(req.Context(), k.Dynamic, ns, name, body.Generation, *dropTopFolder, string(r.UID))
 	} else {
-		err = kube.ConfirmUploadRestore(req.Context(), k.Dynamic, ns, name, body.Generation)
+		err = kube.ConfirmUploadRestore(req.Context(), k.Dynamic, ns, name, body.Generation, string(r.UID))
 	}
 	if err != nil {
 		if apierrors.IsConflict(err) {

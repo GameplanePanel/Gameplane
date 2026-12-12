@@ -150,6 +150,12 @@ func sanitizeErr(err error) error {
 // password (AUTH PLAIN — refused by net/smtp on unencrypted connections),
 // optional tls = starttls (default) | implicit | none.
 func sendSMTP(ctx context.Context, secret map[string][]byte, e Event) error {
+	subject, body := formatEmail(e)
+	return SendEmail(ctx, secret, subject, body)
+}
+
+// SendEmail delivers a plain-text message through the configured SMTP transport.
+func SendEmail(ctx context.Context, secret map[string][]byte, subject, body string) error {
 	host := string(secret["host"])
 	if host == "" {
 		return fmt.Errorf(`secret has no "host" key: %w`, errPermanent)
@@ -218,9 +224,8 @@ func sendSMTP(ctx context.Context, secret map[string][]byte, e Event) error {
 	if err != nil {
 		return fmt.Errorf("smtp data: %w", err)
 	}
-	subject, body := formatEmail(e)
 	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s",
-		sanitizeHeader(from), sanitizeHeader(strings.Join(rcpts, ", ")), subject,
+		sanitizeHeader(from), sanitizeHeader(strings.Join(rcpts, ", ")), sanitizeHeader(subject),
 		time.Now().UTC().Format(time.RFC1123Z), body)
 	if _, err := io.WriteString(w, msg); err != nil {
 		return fmt.Errorf("smtp write body: %w", err)

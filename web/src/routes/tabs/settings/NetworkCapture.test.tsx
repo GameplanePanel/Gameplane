@@ -87,13 +87,13 @@ describe("NetworkCaptureSection", () => {
     expect(screen.queryByText(/removes the sidecar/i)).not.toBeInTheDocument();
   });
 
-  it("shows the admin-access / unredacted-data warning", async () => {
+  it("explains the separate download permission and the data a capture exposes", async () => {
     renderWithQuery(<NetworkCaptureSection draft={baseDraft} onChange={() => {}} />);
     await screen.findByRole("switch", { name: /Enable Capture/i });
     expect(
-      screen.getByText(/network packet capture requires admin access/i),
+      screen.getByText(/requires download permission for the capture backend/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/are not redacted/i)).toBeInTheDocument();
+    expect(screen.getByText(/raw player traffic, including IP addresses, chat and credentials/i)).toBeInTheDocument();
   });
 
   it("defaults the retention unit to days for the 86400s cluster default", async () => {
@@ -319,8 +319,8 @@ describe("Settings sub-nav — Network capture position", () => {
       .getAllByRole("tab")
       .map((b) => b.textContent?.trim());
 
-    const backupsIdx = labels.indexOf("Scheduled backups");
-    const captureIdx = labels.indexOf("Network capture");
+    const backupsIdx = labels.indexOf("Scheduled Backups");
+    const captureIdx = labels.indexOf("Network Capture");
     const placementIdx = labels.indexOf("Placement");
 
     expect(backupsIdx).toBeGreaterThanOrEqual(0);
@@ -334,5 +334,31 @@ describe("Settings sub-nav — Network capture position", () => {
     await userEvent.click(navTab);
 
     expect(await screen.findByText(/Records raw network protocol traffic/i)).toBeInTheDocument();
+  });
+
+  it("offers first activation with delegated capture access before capture is enabled", async () => {
+    const target = {cluster: "remote", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid"};
+    const enable = vi.fn(({request}: {request: Request}) => {
+      expect(new URL(request.url).searchParams.get("cluster")).toBe(target.cluster);
+      expect(request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid);
+      return HttpResponse.json({});
+    });
+    server.use(
+      http.get("/servers/alpha/capabilities", () => HttpResponse.json({target, capture: {
+        enabled: true, files: true, state: "ready", defaultRetentionSeconds: 86400, maxRetentionSeconds: 604800,
+        defaultMaxDurationSeconds: 300, defaultMaxSizeBytes: 1024,
+      }})),
+      http.get(/\/servers\/alpha:captures$/, () => HttpResponse.json({captures: [], total: 0, limit: 100, offset: 0})),
+      http.post(/\/servers\/alpha:capture-enable$/, enable),
+    );
+    renderQuery(<ResourceTargetProvider target={target} access={{availableActions: [],
+      canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+      capture: {read: true, enabled: false, enable: true, disable: false, start: false},
+    }}><SettingsTab gs={baseDraft} name={target.name} /></ResourceTargetProvider>);
+    expect(await screen.findByRole("tab", {name: "Network Capture"})).toHaveAttribute("aria-selected", "true");
+    const toggle = await screen.findByRole("button", {name: "Enable Capture"});
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await userEvent.click(toggle);
+    await waitFor(() => expect(enable).toHaveBeenCalledOnce());
   });
 });

@@ -22,10 +22,13 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // MountClusters registers only local discovery when no remote client is supplied.
@@ -109,16 +112,27 @@ type clustersHandler struct {
 
 // clusterRegistryView is the public projection of a remote cluster. Never includes kubeconfig data.
 type clusterRegistryView struct {
-	CanViewInventory bool   `json:"canViewInventory"`
-	Name             string `json:"name"`
-	DisplayName      string `json:"displayName"`
-	Phase            string `json:"phase"`
-	Message          string `json:"message,omitempty"`
-	ServerVersion    string `json:"serverVersion,omitempty"`
-	LastCheckTime    string `json:"lastCheckTime,omitempty"`
+	AccessScopes        []string              `json:"accessScopes"`
+	RegistrationActions []string              `json:"registrationActions"`
+	CanReadSFTP         bool                  `json:"canReadSftp"`
+	RegistrationUID     string                `json:"registrationUID,omitempty"`
+	Credentials         *registrationPresence `json:"credentials,omitempty"`
+	CanViewInventory    bool                  `json:"canViewInventory"`
+	CanViewHealth       bool                  `json:"canViewHealth"`
+	Name                string                `json:"name"`
+	DisplayName         string                `json:"displayName"`
+	Phase               string                `json:"phase"`
+	Message             string                `json:"message,omitempty"`
+	ServerVersion       string                `json:"serverVersion,omitempty"`
+	LastCheckTime       string                `json:"lastCheckTime,omitempty"`
 	// ControlPlaneNamespace is the operator control-plane namespace of the
 	// remote install, where its security settings ConfigMap lives (spec 030, OD-10 A).
 	ControlPlaneNamespace string `json:"controlPlaneNamespace,omitempty"`
+}
+
+type registrationPresence struct {
+	Kubeconfig bool `json:"kubeconfig"`
+	Gateway    bool `json:"gateway"`
 }
 
 type clusterCreateReq struct {
@@ -133,7 +147,37 @@ type clusterCreateReq struct {
 const defaultClusterControlPlaneNamespace = "gameplane"
 
 type clustersListResp struct {
-	Items []clusterRegistryView `json:"items"`
+	Items       []clusterRegistryView `json:"items"`
+	CanRegister bool                  `json:"canRegister"`
+}
+
+func registrationActions(policy rbac.RegistrationPolicy, uid string, local bool) []string {
+	keys := []string{"cluster:remove", "cluster:configureGateway", "cluster:replaceKubeconfig"}
+	if local {
+		keys = []string{"cluster:joinNode", "cluster:issueKubeconfig"}
+	}
+	allowed := make([]string, 0, len(keys))
+	if uid == "" {
+		return allowed
+	}
+	for _, key := range keys {
+		if policy.Allows(key, uid) {
+			allowed = append(allowed, key)
+		}
+	}
+	return allowed
+}
+
+// Advertise only managed scopes in which the caller can actually read roles
+// or assignments. "*" is a separate cluster-wide operation.
+func readableAccessScopes(u *auth.User, cluster string) []string {
+	scopes := []string{}
+	for _, ns := range append([]string{"*"}, scope.AllowedNamespaces...) {
+		if u.Can("scopeRoles:read", true, cluster, ns) || u.Can("bindings:read", true, cluster, ns) {
+			scopes = append(scopes, ns)
+		}
+	}
+	return scopes
 }
 
 func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -144,9 +188,40 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	out := clustersListResp{Items: make([]clusterRegistryView, 0)}
 	local := h.reg.DefaultID()
-	if h.reg.Default() != nil && u.CanDiscoverCluster(local) {
-		out.Items = append(out.Items, clusterRegistryView{Name: local, Phase: "Healthy",
-			CanViewInventory: u.Can("cluster:read", true, local, "")})
+	var policy rbac.RegistrationPolicy
+	rt := access.RuntimeFrom(req.Context())
+	if rt != nil {
+		var err error
+		policy, err = rbac.ReadRegistrationPolicy(req.Context(), rt.Store.DB, u.ID)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		out.CanRegister = policy.Allows("cluster:register", rbac.RegistrationCollection)
+	} else {
+		out.CanRegister = u.Can("cluster:manage", false, "", "")
+	}
+	localInventory := u.InventoryOn(local)
+	localView := clusterRegistryView{Name: local, CanViewInventory: localInventory.Nodes, CanViewHealth: localInventory.Health, AccessScopes: readableAccessScopes(u, local)}
+	sftpPolicy, err := rbac.ReadClusterSFTPPolicy(req.Context(), rt, u)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if rt != nil {
+		if uid, err := h.reg.RegistrationUID(req.Context(), local); err == nil {
+			localView.CanReadSFTP = sftpPolicy.CanRead(local, uid)
+			if policy.Allows("cluster:registrations:read", uid) {
+				localView.RegistrationUID = uid
+			}
+		}
+	}
+	localView.RegistrationActions = registrationActions(policy, localView.RegistrationUID, true)
+	if h.reg.Default() != nil && (localView.CanReadSFTP || localView.RegistrationUID != "" || visibleServerCluster(req.Context(), u, local)) {
+		if rt == nil || localView.RegistrationUID != "" || localInventory.Health {
+			localView.Phase = "Healthy"
+		}
+		out.Items = append(out.Items, localView)
 	}
 	if h.k == nil {
 		writeJSON(w, out)
@@ -171,24 +246,49 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	})
 	for _, registration := range registrations.Items {
 		id := registration.GetName()
-		if id == local || registration.GetDeletionTimestamp() != nil || !u.CanDiscoverCluster(id) {
+		registryRead := registration.GetUID() != "" && policy.Allows("cluster:registrations:read", string(registration.GetUID()))
+		if id == local || registration.GetDeletionTimestamp() != nil {
 			continue
 		}
-		item := clusterRegistryView{Name: id, CanViewInventory: u.Can("cluster:read", true, id, "")}
+		sftpRead := sftpPolicy.CanRead(id, string(registration.GetUID()))
+		if !sftpRead && !registryRead && !visibleServerCluster(req.Context(), u, id) {
+			continue
+		}
+		inventory := u.InventoryOn(id)
+		item := clusterRegistryView{Name: id, CanViewInventory: inventory.Nodes, CanViewHealth: inventory.Health, AccessScopes: readableAccessScopes(u, id)}
+		item.CanReadSFTP = sftpRead
+		item.RegistrationActions = registrationActions(policy, string(registration.GetUID()), false)
 		item.DisplayName, _, _ = unstructured.NestedString(registration.Object, "spec", "displayName")
+		if registryRead {
+			item.RegistrationUID = string(registration.GetUID())
+			ref, _, _ := unstructured.NestedString(registration.Object, "spec", "kubeconfigSecret", "name")
+			item.Credentials = &registrationPresence{Kubeconfig: ref != "", Gateway: gatewayCredentialName(&registration) != ""}
+		}
+		if rt != nil && !inventory.Health && !registryRead {
+			// Navigation for an assigned server reveals the cluster label alone.
+			out.Items = append(out.Items, item)
+			continue
+		}
 		item.ControlPlaneNamespace, _, _ = unstructured.NestedString(registration.Object, "spec", "controlPlaneNamespace")
 		if item.ControlPlaneNamespace == "" {
 			item.ControlPlaneNamespace = defaultClusterControlPlaneNamespace
 		}
 		item.Phase, _, _ = unstructured.NestedString(registration.Object, "status", "phase")
-		if item.CanViewInventory {
+		if rt != nil && !inventory.Full {
+			item.ControlPlaneNamespace = ""
+		}
+		if inventory.Full {
 			item.Message, _, _ = unstructured.NestedString(registration.Object, "status", "message")
+		}
+		if inventory.Health {
 			item.ServerVersion, _, _ = unstructured.NestedString(registration.Object, "status", "serverVersion")
 			item.LastCheckTime, _, _ = unstructured.NestedString(registration.Object, "status", "lastCheckTime")
 		}
 		if client, ok := h.reg.Get(id); !ok || client == nil || client.Typed == nil {
 			item.Phase = "Unhealthy"
-			item.Message = "Cluster connection is unavailable"
+			if inventory.Health {
+				item.Message = "Cluster connection is unavailable"
+			}
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -350,6 +450,10 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if !rbac.RegistrationMatches(req.Context(), name, string(u.GetUID())) {
+		http.NotFound(w, req)
+		return
+	}
 	// Pin deletion to the registration we read. A health update may advance
 	// resourceVersion; a new registration with this name must survive.
 	originalUID := u.GetUID()

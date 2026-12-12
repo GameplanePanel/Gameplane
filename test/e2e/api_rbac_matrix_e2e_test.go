@@ -61,7 +61,7 @@ func TestAPI_RBAC_ViewerCannotMutate_Matrix(t *testing.T) {
 		}, http.StatusForbidden},
 
 		// Operator-only segments — viewer must be 403.
-		{"POST /servers/{name}:start", http.MethodPost, "/servers/no-such-server:start", nil, http.StatusForbidden},
+		{"POST /servers/{name}:start", http.MethodPost, "/servers/no-such-server:start", nil, http.StatusNotFound},
 		{"POST /servers", http.MethodPost, "/servers", map[string]any{
 			"apiVersion": "gameplane.local/v1alpha1",
 			"kind":       "GameServer",
@@ -80,7 +80,7 @@ func TestAPI_RBAC_ViewerCannotMutate_Matrix(t *testing.T) {
 			"metadata":   map[string]any{"name": "rbac-fake", "namespace": "gameplane-games"},
 			"spec":       map[string]any{},
 		}, http.StatusForbidden},
-		{"DELETE /servers/no-such", http.MethodDelete, "/servers/no-such", nil, http.StatusForbidden},
+		{"DELETE /servers/no-such", http.MethodDelete, "/servers/no-such", nil, http.StatusNotFound},
 
 		// Reads — viewer is allowed (the catch-all viewer+ rule).
 		{"GET /servers", http.MethodGet, "/servers", nil, http.StatusOK},
@@ -256,10 +256,11 @@ func TestAPI_RBAC_OperatorCannotReachCaptures(t *testing.T) {
 	op := envInstance.APIClient(t, opName, opPW)
 	defer op.Close()
 
-	// No real GameServer is needed: captures:manage has no owner/collaborator
-	// fallback (rbac.go restricts that fallback to servers:read/write/console),
-	// so the permission check alone must deny every route below.
-	const name = "no-such-server-rbac-cap"
+	// Validate capture permission on an actual visible server. A missing UID
+	// would exercise only the discovery boundary.
+	name := fmt.Sprintf("e2e-rbac-cap-%d", time.Now().UnixNano())
+	applyBusyboxTemplate(t, name)
+	applyBusyboxGameServer(t, "gameplane-games", name, name)
 
 	type call struct {
 		name, method, path string

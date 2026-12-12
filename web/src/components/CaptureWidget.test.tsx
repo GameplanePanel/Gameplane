@@ -54,6 +54,26 @@ describe("CaptureWidget", () => {
       defaultMaxDurationSeconds: 300, defaultMaxSizeBytes: 5 * 1024 * 1024 * 1024 };
     const completed = makeCapture({ captureId: "cap-remote", phase: "Completed" });
 
+    it("shows authorized history with independent download, delete and collection controls", async () => {
+      const row = {...completed, controls: {download: false, stop: false, delete: true}};
+      server.use(
+        http.get("/servers/alpha/capabilities", () => HttpResponse.json({ target, capture: ready })),
+        http.get(/servers\/alpha:captures$/, () => HttpResponse.json({ captures: [row], total: 1, limit: 100, offset: 0 })),
+      );
+      renderQuery(
+        <ResourceTargetProvider target={target} access={{
+          canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+          capture: {read: true, enabled: false, start: false, enable: false, disable: false},
+        }}>
+          <CaptureWidget name="alpha" ns="gameplane-games" gs={makeServer()} />
+        </ResourceTargetProvider>
+      );
+      expect(await screen.findByRole("button", {name: "Download capture cap-remote"})).toBeDisabled();
+      expect(screen.getByRole("button", {name: "Delete capture cap-remote"})).toBeEnabled();
+      expect(screen.getByRole("button", {name: "Enable Capture"})).toBeDisabled();
+      expect(screen.queryByRole("button", {name: "Start Capture"})).toBeNull();
+    });
+
     function listCompleted() {
       server.use(http.get(/servers\/alpha:captures$/, () => HttpResponse.json({
         captures: [completed], total: 1, limit: 100, offset: 0,

@@ -95,10 +95,10 @@ func TestLogin_WrongPassword(t *testing.T) {
 
 func TestLogin_Success_SetsCookies(t *testing.T) {
 	s := newAuthDB(t)
-	seedUser(t, s, "alice", "hunter2", "admin")
+	seedUser(t, s, "alice", "hunter2", "viewer")
 	// Seed a cluster-wide viewer role binding so perms actually load.
 	if _, err := s.DB.ExecContext(context.Background(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (1, 'viewer', 'local', '*')`,
+		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind) VALUES (1, 'viewer', 'local', '*', 'primary')`,
 	); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}

@@ -10,6 +10,20 @@ afterEach(() => { vi.unstubAllGlobals(); fetchMock.mockReset(); setCurrentCluste
 const path = (index = -1) => new URL(fetchMock.mock.calls.at(index)![0], "http://test");
 
 describe("immutable resource transport", () => {
+  it("pins server JSON and binary requests to the captured UID", async () => {
+    const client = createRequestClient({ cluster: "remote", namespace: "games", name: "alpha", uid: "uid-alpha" });
+    const uid = () => new Headers(fetchMock.mock.lastCall![1].headers).get("X-Gameplane-Server-UID");
+    await client.api("/servers/alpha:restart", {method: "POST"});
+    expect(uid()).toBe("uid-alpha");
+    await client.raw("/servers/alpha/files/download?path=logs");
+    expect(uid()).toBe("uid-alpha");
+    await client.api("/servers/alpha");
+    expect(uid()).toBe("uid-alpha");
+    for (const other of ["/servers/alpha-2", "/servers", "/fleet/servers"]) {
+      await client.api(other);
+      expect(uid()).toBeNull();
+    }
+  });
   it("pins same-name reads and writes to independent cluster/namespace clients", async () => {
     const scope = { cluster: "remote-a", namespace: "games-a" };
     const first = createResourceClient(scope);

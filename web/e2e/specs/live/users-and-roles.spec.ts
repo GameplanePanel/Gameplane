@@ -57,10 +57,12 @@ test.describe("live: users and roles", () => {
   }
 
   test("invite, promote to operator, persist, and sign in with the new role", async ({ page, browser }) => {
-    // 1. Invite a user with the default role (viewer).
+    // The reviewer must explicitly choose the invited account’s panel role.
     await page.getByRole("button", { name: "Invite user", exact: true }).click();
     await page.locator("#invite-username").fill(uname);
     await page.locator("#invite-password").fill(pw);
+    await page.locator("#invite-role").click();
+    await page.getByRole("option",{name:"viewer",exact:true}).click();
     await page.getByRole("button", { name: "Create user", exact: true }).click();
 
     const grid = page.getByRole("grid", { name: "Users list" });

@@ -11,8 +11,8 @@ import { Separator } from "react-aria-components";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
 // Root wrapper for dropdown — uses HeroUI Dropdown (which is MenuTriggerPrimitive-based)
-export function DropdownMenu({ children }: { children: ReactNode }) {
-  return <Dropdown>{children}</Dropdown>;
+export function DropdownMenu({ children, onOpenChange }: { children: ReactNode; onOpenChange?: (open: boolean) => void }) {
+  return <Dropdown onOpenChange={onOpenChange}>{children}</Dropdown>;
 }
 
 // Trigger — passes through to HeroUI's DropdownTrigger

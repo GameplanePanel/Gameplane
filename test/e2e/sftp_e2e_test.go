@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +191,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	tmplName := fmt.Sprintf("e2e-sftp-tmpl-%d", suffix)
 	aliceRole := fmt.Sprintf("e2e-sftp-rw-%d", suffix)
 	bobRole := fmt.Sprintf("e2e-sftp-ro-%d", suffix)
+	helpRole := fmt.Sprintf("e2e-sftp-key-help-%d", suffix)
 	uploadName := "e2e-sftp-upload.bin"
 	renamedName := "e2e-sftp-renamed.bin"
 	dirName := "e2e-sftp-dir"
@@ -234,6 +236,9 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	}{
 		{aliceRole, []string{"servers:read", "servers:write"}},
 		{bobRole, []string{"servers:read"}},
+		// Cover Alice's primary role so the two revocation requests isolate
+		// the key and password duties. The caller has no users:manage grant.
+		{helpRole, []string{"servers:read", "servers:write", "userSftp:read", "userSftp:revokeKey"}},
 	} {
 		resp, body, err := admin.Post("/roles", map[string]any{
 			"name":        r.name,
@@ -360,6 +365,12 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		if err := aliceSFTP.Remove("/" + gsName + "/" + renamedName); err != nil {
 			t.Fatalf("remove: %v", err)
 		}
+	}) {
+		return
+	}
+
+	if !t.Run("uid-bound-path-membership", func(t *testing.T) {
+		scopedSFTPPaths(t, admin, aliceSFTP, port, hostKey, gsName)
 	}) {
 		return
 	}
@@ -543,12 +554,28 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	}
 
 	t.Run("revocation", func(t *testing.T) {
-		resp, body, err := admin.Delete(fmt.Sprintf("/users/%s/sftp/keys/%d", aliceID, keyID))
+		helpName, helpPassword, helpID := envInstance.CreateUser(t, admin, helpRole, "e2e-sftp-help")
+		t.Cleanup(func() {
+			if response, _, _ := admin.Delete("/users/" + helpID); response != nil {
+				_ = response.Body.Close()
+			}
+		})
+		help := envInstance.APIClient(t, helpName, helpPassword)
+		t.Cleanup(help.Close)
+		denied, raw, err := help.Delete("/users/" + aliceID + "/sftp/password")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = denied.Body.Close()
+		if denied.StatusCode != http.StatusForbidden {
+			t.Fatalf("key revoker changed password: %d %s", denied.StatusCode, raw)
+		}
+		resp, body, err := help.Delete(fmt.Sprintf("/users/%s/sftp/keys/%d", aliceID, keyID))
 		if err != nil {
 			t.Fatalf("revoke key: %v", err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
+		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("revoke key: status=%d body=%s", resp.StatusCode, body)
 		}
 		// SC-006 and FR-007: an open session ends within 60 s of revocation.
@@ -562,5 +589,175 @@ func TestSFTP_Lifecycle(t *testing.T) {
 			_ = c.Close()
 			t.Fatalf("alice key login after revocation: want refusal")
 		}
+	})
+}
+
+func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port int, hostKey ssh.PublicKey, server string) {
+	t.Helper()
+	name, pw, id := envInstance.CreateUser(t, admin, "@assigned-servers-only", "e2e-sftp-scoped")
+	t.Cleanup(func() {
+		if resp, _, _ := admin.Delete("/users/" + id); resp != nil {
+			_ = resp.Body.Close()
+		}
+	})
+	panel := envInstance.APIClient(t, name, pw)
+	t.Cleanup(panel.Close)
+	key, login := sftpNewKey(t)
+	sftpAddKey(t, panel, "scoped", key)
+	folder := "/" + server + "/review"
+	if err := writer.Mkdir(folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Mkdir("/" + server + "/review-out"); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"allowed.txt", "private.txt", "incoming.txt"} {
+		f, err := writer.Create(folder + "/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte("SFTP selection fixture")); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	endpoint := "/servers/" + server + "/access/members"
+	apply := func(op string, grants []map[string]any) map[string]string {
+		t.Helper()
+		userID, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := map[string]any{"operation": op, "userId": userID, "grants": grants}
+		resp, raw, err := admin.Post(endpoint+"/preview", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		var preview struct {
+			Preview   string
+			Decisions []struct {
+				After struct {
+					Status  string
+					Request struct {
+						Action   string
+						Selector struct{ Path string }
+					}
+				}
+			}
+		}
+		if resp.StatusCode != 200 || json.Unmarshal(raw, &preview) != nil || preview.Preview == "" {
+			t.Fatalf("member preview %d %s", resp.StatusCode, raw)
+		}
+		body["preview"] = preview.Preview
+		method, route := http.MethodPost, endpoint
+		if op == "edit" {
+			method, route = http.MethodPut, endpoint+"/"+id
+		}
+		resp, raw, err = admin.Do(method, route, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			t.Fatalf("save member %d %s", resp.StatusCode, raw)
+		}
+		statuses := map[string]string{}
+		for _, d := range preview.Decisions {
+			statuses[d.After.Request.Action+"/"+d.After.Request.Selector.Path] = d.After.Status
+		}
+		return statuses
+	}
+	exact := func(action string, paths ...string) map[string]any {
+		selectors := make([]map[string]string, 0, len(paths))
+		for _, name := range paths {
+			selectors = append(selectors, map[string]string{"path": name, "mode": "exact"})
+		}
+		return map[string]any{"action": action, "selectors": selectors}
+	}
+	const allowed = "review/allowed.txt"
+	grants := []map[string]any{{"action": "server.view"}}
+	for _, action := range []string{"files.list", "files.stat", "files.read", "files.download"} {
+		grants = append(grants, exact(action, allowed))
+	}
+	preview := apply("invite", grants)
+	if preview["files.stat/review/allowed.txt"] != "permitted" || preview["sftp.connect/"] == "permitted" {
+		t.Fatalf("Files-only preview: %v", preview)
+	}
+	// The same Files permissions reach the dashboard before sftp.connect.
+	resp, raw, err := panel.Get("/servers/" + server + "/files/list?path=/review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || !bytes.Contains(raw, []byte("allowed.txt")) || bytes.Contains(raw, []byte("private.txt")) {
+		t.Fatalf("dashboard listing %d %s", resp.StatusCode, raw)
+	}
+	if conn, _, err := sftpDial(port, name+"+"+server, login, hostKey); err == nil {
+		_ = conn.Close()
+		t.Fatal("server login accepted without sftp.connect")
+	}
+	connect := map[string]any{"action": "sftp.connect"}
+	preview = apply("edit", []map[string]any{{"action": "server.view"}, connect})
+	if preview["sftp.connect/"] == "permitted" {
+		t.Fatal("connect without a listable path was advertised")
+	}
+	if conn, _, err := sftpDial(port, name+"+"+server, login, hostKey); err == nil {
+		_ = conn.Close()
+		t.Fatal("target login succeeded without any file grants")
+	}
+	preview = apply("edit", append(grants, connect))
+	if preview["sftp.connect/"] != "permitted" {
+		t.Fatal("listable SFTP grant missing from preview")
+	}
+	conn, sc, err := sftpDial(port, name+"+"+server, login, hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	for dir, want := range map[string]string{"/": "review", "/review": "allowed.txt"} {
+		names, err := sftpEntryNames(sc, dir)
+		if err != nil || len(names) != 1 || names[0] != want {
+			t.Fatalf("list %s: %v %v", dir, names, err)
+		}
+	}
+	if f, err := sc.Open("/review/private.txt"); err == nil {
+		_ = f.Close()
+		t.Fatal("opened an unselected sibling")
+	}
+	if _, err := sc.Stat("/review/allowed.txt"); err != nil {
+		t.Fatalf("selected stat: %v", err)
+	}
+	if _, err := sc.Stat("/review/private.txt"); err == nil {
+		t.Fatal("stat returned an unselected sibling")
+	}
+	const from, to = "review/incoming.txt", "review-out/moved.txt"
+	apply("edit", []map[string]any{
+		{"action": "server.view"}, connect, exact("files.rename", from, to),
+		exact("files.delete", from), exact("files.read", allowed, from), exact("files.create", to),
+		exact("files.list", allowed, to), exact("files.stat", allowed), exact("files.download", allowed),
+	})
+	if err := sc.Rename("/review/incoming.txt", "/review-out/unselected.txt"); err == nil {
+		t.Fatal("cross-folder rename accepted an unselected destination")
+	}
+	if err := sc.Rename("/review/incoming.txt", "/review-out/moved.txt"); err != nil {
+		t.Fatalf("selected cross-folder rename: %v", err)
+	}
+	f, err := sc.Open("/review/allowed.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	if err != nil || string(data) != "SFTP selection fixture" {
+		t.Fatalf("selected read %q: %v", data, err)
+	}
+	apply("edit", grants)
+	envInstance.Eventually(t, 15*time.Second, func() (bool, string) {
+		var b [1]byte
+		_, err := f.ReadAt(b[:], 0)
+		return err != nil, "open handle still reads after removal of sftp.connect"
 	})
 }

@@ -55,14 +55,15 @@ const (
 )
 
 type handler struct {
-	dataRoot string   // trusted data-volume root; removal opens descendants relative to it
-	dir      string   // absolute mods directory, "" when unconfigured
-	exts     []string // lowercased extension allowlist ("" = any)
-	allowed  []string // download host allowlist; nil disables installs
-	extract  bool     // unpack downloaded archives into per-mod folders
-	maxBytes int64
-	client   *http.Client
-	mu       sync.Mutex // serializes manifest read-modify-write cycles
+	dataRoot  string   // trusted data-volume root; removal opens descendants relative to it
+	dir       string   // absolute mods directory, "" when unconfigured
+	exts      []string // lowercased extension allowlist ("" = any)
+	allowed   []string // download host allowlist; nil disables installs
+	extract   bool     // unpack downloaded archives into per-mod folders
+	maxBytes  int64
+	client    *http.Client
+	mu        sync.Mutex // serializes manifest read-modify-write cycles
+	mutations sync.Mutex // Serialize content intents with the manifest that identifies a replacement.
 }
 
 // Mod is one installed mod file. Meta is nil for unmanaged files (placed
@@ -82,6 +83,8 @@ func Mount(r chi.Router, dataRoot string, spec *caps.Mods) {
 	r.Get("/mods", h.list)
 	r.Post("/mods/install", h.install)
 	r.Post("/mods/upload", h.upload)
+	r.Post("/scoped/mods/install", h.install)
+	r.Post("/scoped/mods/upload", h.upload)
 	r.Delete("/mods", h.remove)
 }
 
@@ -176,10 +179,13 @@ type installReq struct {
 	Replaces string `json:"replaces,omitempty"`
 	// Meta is the registry identity recorded in the manifest. Absent for a
 	// plain URL install, which makes the result unmanaged.
-	Meta *ModMeta `json:"meta,omitempty"`
+	Meta   *ModMeta `json:"meta,omitempty"`
+	Intent string   `json:"intent,omitempty"`
 }
 
 func (h *handler) install(w http.ResponseWriter, req *http.Request) {
+	h.mutations.Lock()
+	defer h.mutations.Unlock()
 	if h.dir == "" || h.client == nil {
 		httpjson.Error(w, http.StatusNotImplemented, "mod installs are not enabled for this game")
 		return
@@ -233,12 +239,42 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request) {
 	// Extract loaders (e.g. BepInEx): the download is an archive unpacked
 	// into its own folder so the loader's recursive scan finds the files.
 	installName := name
+	exclusive := false
+	if req.URL.Path == "/scoped/mods/install" {
+		if h.extract {
+			installName = archiveFolderName(name)
+		}
+		switch body.Intent {
+		case "url":
+			if replaces != "" || body.Meta != nil {
+				httpjson.Error(w, http.StatusBadRequest, "invalid direct URL install")
+				return
+			}
+			exclusive = true
+		case "install":
+			if replaces != "" || body.Meta == nil {
+				httpjson.Error(w, http.StatusBadRequest, "invalid new installation")
+				return
+			}
+			exclusive = true
+		case "update":
+			m := loadManifest(h.dir).Mods[replaces]
+			if replaces == "" || m == nil || body.Meta == nil || m.Provider != body.Meta.Provider || m.ProjectID == "" || m.ProjectID != body.Meta.ProjectID {
+				httpjson.Error(w, http.StatusConflict, "installed project changed")
+				return
+			}
+			exclusive = replaces != installName
+		default:
+			httpjson.Error(w, http.StatusBadRequest, "missing install intent")
+			return
+		}
+	}
 	var size int64
 	if h.extract {
 		installName = archiveFolderName(name)
-		size, err = h.installArchive(req.Context(), downloadURL, installName)
+		size, err = h.installArchive(req.Context(), downloadURL, installName, exclusive)
 	} else {
-		size, err = h.download(req.Context(), downloadURL, name)
+		size, err = h.download(req.Context(), downloadURL, name, exclusive)
 	}
 	switch {
 	case errors.Is(err, errTooLarge):
@@ -291,6 +327,9 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request) {
 // require the install (host allowlist) block. The manifest records provider
 // "upload", which the update check skips.
 func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
+	h.mutations.Lock()
+	defer h.mutations.Unlock()
+	exclusive := req.URL.Path == "/scoped/mods/upload"
 	if h.dir == "" {
 		httpjson.Error(w, http.StatusNotImplemented, "mods are not configured for this game")
 		return
@@ -396,7 +435,7 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 	installName := name
 	if h.extract {
 		installName = archiveFolderName(name)
-		swapErr := h.swapInArchive(tmpName, installName, maxBytes)
+		swapErr := h.swapInArchive(tmpName, installName, maxBytes, exclusive)
 		_ = os.Remove(tmpName)
 		switch {
 		case errors.Is(swapErr, errBadArchive):
@@ -419,7 +458,7 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 			httpjson.Error(w, http.StatusBadRequest, "file name is not valid for this mod path")
 			return
 		}
-		if err := h.publishTemp(tmpName, name); err != nil {
+		if err := h.publishTemp(tmpName, name, exclusive); err != nil {
 			_ = os.Remove(tmpName)
 			slog.Warn("mod upload publish", "err", err)
 			httpjson.Error(w, http.StatusInternalServerError, "could not store the upload")
@@ -515,7 +554,7 @@ func (h *handler) downloadTemp(ctx context.Context, rawURL string) (string, int6
 }
 
 // download streams url into <dir>/<name>, then atomically renames it.
-func (h *handler) download(ctx context.Context, url, name string) (int64, error) {
+func (h *handler) download(ctx context.Context, url, name string, exclusive ...bool) (int64, error) {
 	tmpName, n, err := h.downloadTemp(ctx, url)
 	if err != nil {
 		return 0, err
@@ -526,7 +565,7 @@ func (h *handler) download(ctx context.Context, url, name string) (int64, error)
 		_ = os.Remove(tmpName)
 		return 0, err
 	}
-	if err := h.publishTemp(tmpName, name); err != nil {
+	if err := h.publishTemp(tmpName, name, exclusive...); err != nil {
 		_ = os.Remove(tmpName)
 		return 0, err
 	}
@@ -538,7 +577,7 @@ func (h *handler) download(ctx context.Context, url, name string) (int64, error)
 // game container plants under either name can't send the chmod or the
 // rename outside the mods dir. tmpPath was made by os.CreateTemp(h.dir, …),
 // so its base name is its name inside the root.
-func (h *handler) publishTemp(tmpPath, name string) error {
+func (h *handler) publishTemp(tmpPath, name string, exclusive ...bool) error {
 	root, err := h.openModsRoot()
 	if err != nil {
 		return err
@@ -550,7 +589,7 @@ func (h *handler) publishTemp(tmpPath, name string) error {
 	if err := root.Chmod(tmp, moduleFileMode); err != nil {
 		return fmt.Errorf("chmod temp: %w", err)
 	}
-	if err := root.Rename(tmp, name); err != nil {
+	if err := publishMod(root, tmp, name, exclusive); err != nil {
 		return fmt.Errorf("publish mod: %w", err)
 	}
 	return nil
@@ -558,13 +597,13 @@ func (h *handler) publishTemp(tmpPath, name string) error {
 
 // installArchive downloads a zip and unpacks it into <dir>/<folder>/,
 // replacing any existing folder of that name. Returns the downloaded size.
-func (h *handler) installArchive(ctx context.Context, url, folder string) (int64, error) {
+func (h *handler) installArchive(ctx context.Context, url, folder string, exclusive ...bool) (int64, error) {
 	tmpZip, size, err := h.downloadTemp(ctx, url)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = os.Remove(tmpZip) }()
-	if err := h.swapInArchive(tmpZip, folder, h.maxBytes); err != nil {
+	if err := h.swapInArchive(tmpZip, folder, h.maxBytes, exclusive...); err != nil {
 		return 0, err
 	}
 	return size, nil
@@ -577,7 +616,7 @@ func (h *handler) installArchive(ctx context.Context, url, folder string) (int64
 // and symlink entries while an install runs. Every step after the name check
 // therefore goes through an os.Root opened on the mods dir (openat beneath
 // it, symlinks that leave it refused), never through a path string.
-func (h *handler) swapInArchive(tmpZip, folder string, maxBytes int64) error {
+func (h *handler) swapInArchive(tmpZip, folder string, maxBytes int64, exclusive ...bool) error {
 	// ConfinePath validates folder as one plain component of h.dir.
 	if _, err := ConfinePath(h.dir, folder); err != nil {
 		return fmt.Errorf("path escape attempt: %w", err)
@@ -621,11 +660,13 @@ func (h *handler) swapInArchive(tmpZip, folder string, maxBytes int64) error {
 		_ = root.RemoveAll(staging)
 		return fmt.Errorf("chmod archive root: %w", err)
 	}
-	if err := root.RemoveAll(folder); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		_ = root.RemoveAll(staging)
-		return fmt.Errorf("remove old mod folder: %w", err)
+	if len(exclusive) == 0 || !exclusive[0] {
+		if err := root.RemoveAll(folder); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			_ = root.RemoveAll(staging)
+			return fmt.Errorf("remove old mod folder: %w", err)
+		}
 	}
-	if err := root.Rename(staging, folder); err != nil {
+	if err := publishMod(root, staging, folder, exclusive); err != nil {
 		_ = root.RemoveAll(staging)
 		return fmt.Errorf("install mod folder: %w", err)
 	}
@@ -770,6 +811,8 @@ func dirSize(dir string) int64 {
 }
 
 func (h *handler) remove(w http.ResponseWriter, req *http.Request) {
+	h.mutations.Lock()
+	defer h.mutations.Unlock()
 	if h.dir == "" {
 		httpjson.Error(w, http.StatusNotImplemented, "mods are not configured for this game")
 		return

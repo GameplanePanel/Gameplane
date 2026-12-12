@@ -51,10 +51,10 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 	emptyRole := fmt.Sprintf("e2e-mcp-mc-none-%d", suffix)
 	unknownCluster := fmt.Sprintf("e2e-mcp-mc-does-not-exist-%d", suffix)
 
-	mcpMCCreateRole(t, admin, readerRole, []string{"servers:read"})
 	mcpMCCreateRole(t, admin, emptyRole, []string{})
 
 	mcpMCRegisterRemoteCluster(t, admin, clusterID, clusterBName)
+	createE2EWorkloadRole(t, admin, readerRole, clusterID, ns, []string{"servers:read"})
 
 	userName, userPW, userID := envInstance.CreateUser(t, admin, emptyRole, "e2e-mcp-mc")
 	t.Cleanup(func() {
@@ -64,18 +64,10 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 		}
 	})
 
-	resp, body, err := admin.Post("/users/"+userID+"/bindings", map[string]any{
-		"roleName":  readerRole,
-		"cluster":   clusterID,
-		"namespace": ns,
-	})
-	if err != nil {
-		t.Fatalf("add remote namespace binding: %v", err)
-	}
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("add remote namespace binding: status=%d body=%s", resp.StatusCode, body)
-	}
-	_ = resp.Body.Close()
+	assignE2EWorkloadRole(t, admin, userID, readerRole, clusterID, ns)
+	endpointRole := fmt.Sprintf("remote-endpoint-%d", suffix)
+	createE2EWorkloadRole(t, admin, endpointRole, clusterID, "*", []string{"sftp:endpoint:read", "sftp:endpoint:edit"})
+	assignE2EWorkloadRole(t, admin, userID, endpointRole, clusterID, "*")
 
 	// Log in after the binding (binding changes keep existing sessions).
 	user := envInstance.APIClient(t, userName, userPW)
@@ -129,7 +121,7 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 
 	// --- Remote SFTP endpoint and service tokens (spec 040, T052) -----------
 	t.Run("sftp-remote-endpoint", func(t *testing.T) {
-		remoteSFTPEndpointChecks(t, admin, clusterID)
+		remoteSFTPEndpointChecks(t, admin, user, clusterID)
 	})
 }
 

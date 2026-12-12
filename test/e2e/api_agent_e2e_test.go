@@ -238,42 +238,79 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 		t.Fatalf("large download finished in %s, want it paced past %s to exercise the 60s request timeout", elapsed, slowReadFloor)
 	}
 
-	// F-074 regression, upload side: POST /files/write streams its body to
-	// the agent on req.Context() just like the download above, so a write
-	// whose body trickles in past the 60s request-timeout must still land.
-	// Pace a 2 MiB body (also over the old 1 MiB bodyLimit, F-075) so the
-	// upload is still in flight past slowWriteFloor.
-	const slowFileName = "slow-write-from-e2e.bin"
-	const slowWriteSize = 2 << 20
-	const slowWriteFloor = 65 * time.Second
-	slowBody := bytes.Repeat([]byte("s"), slowWriteSize)
-	slowWriteURL := cli.BaseURL + "/servers/" + gs + "/files/write?path=" + url.QueryEscape("/"+slowFileName)
-	slowReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, slowWriteURL,
-		newPacedReader(slowBody, 64*1024, 72*time.Second))
+	// Editor saves have a 30s deadline. A stalled overwrite must leave the
+	// original file intact, even after more than 1 MiB arrived (F-075).
+	const editorSize = 4 << 20
+	stalled, err := http.NewRequestWithContext(t.Context(), http.MethodPost, writeURL,
+		newPacedReader(bytes.Repeat([]byte("x"), editorSize), 64*1024, 72*time.Second))
 	if err != nil {
-		t.Fatalf("build slow write req: %v", err)
+		t.Fatalf("build stalled editor request: %v", err)
 	}
-	slowReq.ContentLength = int64(len(slowBody))
-	slowReq.Header.Set("Content-Type", "application/octet-stream")
+	stalled.ContentLength = editorSize
+	stalled.Header.Set("Content-Type", "application/octet-stream")
+	stalled.Header.Set("X-Gameplane-CSRF", cli.CSRF)
+	editorStart := time.Now()
+	editorResp, err := slowCli.Do(stalled)
+	if err != nil {
+		t.Fatalf("POST /files/write (stalled): %v", err)
+	}
+	_ = editorResp.Body.Close()
+	if d := time.Since(editorStart); editorResp.StatusCode != http.StatusGatewayTimeout || d < 29*time.Second || d > 45*time.Second {
+		t.Fatalf("stalled editor save: got %d after %s, want 504 at the 30s deadline", editorResp.StatusCode, d)
+	}
+	original, contents, err := cli.Get("/servers/" + gs + "/files/read?path=" + url.QueryEscape(filePath))
+	if err != nil {
+		t.Fatalf("read after editor timeout: %v", err)
+	}
+	_ = original.Body.Close()
+	if original.StatusCode != http.StatusOK || string(contents) != payload {
+		t.Fatalf("timeout changed the original file: status=%d size=%d", original.StatusCode, len(contents))
+	}
+
+	// F-074 and F-075: a multipart upload larger than 1 MiB must still
+	// complete when the request body takes more than 60s to arrive.
+	const slowFileName = "slow-upload-from-e2e.bin"
+	const slowUploadSize = 2 << 20
+	const slowUploadFloor = 65 * time.Second
+	var upload bytes.Buffer
+	form := multipart.NewWriter(&upload)
+	part, err := form.CreateFormFile("files", slowFileName)
+	if err != nil {
+		t.Fatalf("create slow upload part: %v", err)
+	}
+	if _, err := part.Write(bytes.Repeat([]byte("s"), slowUploadSize)); err != nil {
+		t.Fatalf("write slow upload part: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatalf("finish slow upload form: %v", err)
+	}
+	slowUploadURL := cli.BaseURL + "/servers/" + gs + "/files/upload?path=" + url.QueryEscape("/")
+	slowReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, slowUploadURL,
+		newPacedReader(upload.Bytes(), 64*1024, 72*time.Second))
+	if err != nil {
+		t.Fatalf("build slow upload req: %v", err)
+	}
+	slowReq.ContentLength = int64(upload.Len())
+	slowReq.Header.Set("Content-Type", form.FormDataContentType())
 	slowReq.Header.Set("X-Gameplane-CSRF", cli.CSRF)
 	slowStart := time.Now()
 	slowResp, err := slowCli.Do(slowReq)
 	if err != nil {
-		t.Fatalf("POST /files/write (slow) after %s: %v", time.Since(slowStart), err)
+		t.Fatalf("POST /files/upload (slow) after %s: %v", time.Since(slowStart), err)
 	}
 	slowRespBody, _ := io.ReadAll(slowResp.Body)
 	_ = slowResp.Body.Close()
 	slowElapsed := time.Since(slowStart)
 	if slowResp.StatusCode/100 != 2 {
-		t.Fatalf("/files/write (slow) expected 2xx after %s (cut short by requestTimeout?), got %d body=%q",
+		t.Fatalf("/files/upload (slow) expected 2xx after %s (cut short by requestTimeout?), got %d body=%q",
 			slowElapsed, slowResp.StatusCode, string(slowRespBody))
 	}
-	if slowElapsed < slowWriteFloor {
-		t.Fatalf("slow /files/write finished in %s, want it paced past %s to exercise the 60s request timeout", slowElapsed, slowWriteFloor)
+	if slowElapsed < slowUploadFloor {
+		t.Fatalf("slow /files/upload finished in %s, want it paced past %s to exercise the 60s request timeout", slowElapsed, slowUploadFloor)
 	}
 	listResp, listBody, err := cli.Get("/servers/" + gs + "/files/list?path=" + url.QueryEscape("/"))
 	if err != nil {
-		t.Fatalf("list after slow write: %v", err)
+		t.Fatalf("list after slow upload: %v", err)
 	}
 	_ = listResp.Body.Close()
 	var slowEntries []struct {
@@ -281,19 +318,19 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 		Size int64  `json:"size"`
 	}
 	if err := json.Unmarshal(listBody, &slowEntries); err != nil {
-		t.Fatalf("decode list after slow write: %v body=%q", err, string(listBody))
+		t.Fatalf("decode list after slow upload: %v body=%q", err, string(listBody))
 	}
 	foundSlow := false
 	for _, e := range slowEntries {
 		if e.Name == slowFileName {
 			foundSlow = true
-			if e.Size != slowWriteSize {
-				t.Fatalf("slow-written file size=%d want %d", e.Size, slowWriteSize)
+			if e.Size != slowUploadSize {
+				t.Fatalf("uploaded file size=%d want %d", e.Size, slowUploadSize)
 			}
 		}
 	}
 	if !foundSlow {
-		t.Fatalf("slow-written file %q not in listing: %s", slowFileName, string(listBody))
+		t.Fatalf("uploaded file %q not in listing: %s", slowFileName, string(listBody))
 	}
 
 	// Delete and verify the file is gone from a subsequent list.
@@ -329,9 +366,8 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 		return true, ""
 	})
 
-	// Upload confinement: an upload whose destination name is an existing
-	// symlink pointing outside the data root must be refused with 400 Bad Request (errPathOutOfRoot),
-	// leaving the symlink in place.
+	// The scoped upload policy denies a symlink destination before replacing
+	// any entry. The denial must leave the existing symlink intact.
 	const escLinkName = "esc-link"
 	const escLinkPath = "/data/" + escLinkName
 	if out, err := envInstance.KubectlExec(t, ns, "pod/"+gs+"-0",
@@ -368,8 +404,8 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 	}
 	escBody, _ := io.ReadAll(escResp.Body)
 	_ = escResp.Body.Close()
-	if escResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("upload onto out-of-root symlink expected %d, got %d body=%q", http.StatusBadRequest, escResp.StatusCode, string(escBody))
+	if escResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("upload onto out-of-root symlink expected %d, got %d body=%q", http.StatusForbidden, escResp.StatusCode, string(escBody))
 	}
 	if out, err := envInstance.KubectlExec(t, ns, "pod/"+gs+"-0",
 		"test", "-L", escLinkPath); err != nil {

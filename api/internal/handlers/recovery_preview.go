@@ -1,0 +1,201 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+type previewResource struct {
+	Name          string `json:"name"`
+	UID           string `json:"uid"`
+	Generation    int64  `json:"generation,omitempty"`
+	DropTopFolder *bool  `json:"dropTopFolder,omitempty"`
+}
+
+// Resolve the existing child on the server in the URL. A sound decision about
+// a different server or a previous object with the same name cannot be reused.
+func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item previewRequest) (access.Decision, bool) {
+	ctx := r.Context()
+	ref := item.Resource
+	if rq.Selector != (sa.Selector{}) {
+		return access.Decision{}, false
+	}
+	kind, _, _ := strings.Cut(rq.Action, ".")
+	if access.RecoveryKind(kind) == "" {
+		return access.Decision{}, false
+	}
+	verb, path, _ := strings.Cut(rq.Operation.Name, " ")
+	if (verb == http.MethodPost && path == "/"+kind) || (verb == http.MethodPut && path == "/"+kind+"/{name}") {
+		return previewRecoveryChange(r, b, rq, item, kind, verb), true
+	}
+	switch rq.Action {
+	case "backups.view", "restores.view", "schedules.view", "backups.delete", "schedules.delete":
+		kind, _, _ = strings.Cut(rq.Action, ".")
+	case "backups.download":
+		kind = "backups"
+	case "restores.applyExisting":
+		if rq.Operation != recoveryOp("POST", "/restores/{name}:confirm") {
+			return access.Decision{}, false
+		}
+		kind = "restores"
+	case "restores.upload":
+		kind = "servers"
+	default:
+		return access.Decision{}, false
+	}
+	decide := func(binding access.Binding, verified bool) access.Decision {
+		return access.RecoveryDecision(ctx, binding, rq.Action, rq.Operation, nil, verified)
+	}
+	// Denials are uniform for unknown, hidden and stale child references.
+	grant := decide(b, true)
+	if grant.Status != access.Permitted {
+		return grant, true
+	}
+	unavailable := func() (access.Decision, bool) { return decide(b, false), true }
+	rt := access.RuntimeFrom(ctx)
+	target := b.Server.Target
+	if rt == nil {
+		return unavailable()
+	}
+	k, ok := rt.Registry.Get(target.Cluster)
+	if !ok {
+		return unavailable()
+	}
+	if kind == "servers" {
+		if ref != nil && (ref.Name != target.Name || ref.UID != target.UID) {
+			return unavailable()
+		}
+		gs, err := k.GetGameServer(ctx, target.Namespace, target.Name)
+		if err != nil || string(gs.UID) != target.UID || gs.DeletionTimestamp != nil {
+			return unavailable()
+		}
+		busy, err := serverBusy(ctx, k, target.Namespace, gs)
+		return decide(b, err == nil && !busy), true
+	}
+	if ref == nil && (rq.Operation == recoveryOp("GET", "/"+kind) || rq.Operation == recoveryOp("GET", "/fleet/"+kind)) {
+		// The collection can be empty. Its members are independently verified.
+		return grant, true
+	}
+	if ref == nil || ref.Name == "" || ref.UID == "" {
+		return unavailable()
+	}
+	obj, err := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(target.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	if err != nil || string(obj.GetUID()) != ref.UID || obj.GetDeletionTimestamp() != nil || ref.Generation != 0 && obj.GetGeneration() != ref.Generation {
+		return unavailable()
+	}
+	child, err := rt.ChildBinding(ctx, b.Snapshot.UserID, target.Cluster, target.Namespace, kind, obj)
+	current := child.Server.Target
+	if err != nil || current.RegistrationUID != target.RegistrationUID || current.NamespaceUID != target.NamespaceUID || current.UID != target.UID {
+		return unavailable()
+	}
+	verified := true
+	switch rq.Action {
+	case "backups.download":
+		verified = strAt(obj, "status", "phase") == backupPhaseSucceeded && strAt(obj, "spec", "strategy") != "volume-snapshot"
+	case "restores.applyExisting":
+		var restore kube.Restore
+		if runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &restore) != nil {
+			return unavailable()
+		}
+		verified = awaitingArchiveConfirmation(&restore, ref.Generation) && (restore.Status.Upload == nil || restore.Status.Upload.TopFolder == "" || ref.DropTopFolder != nil)
+	}
+	return decide(child, verified), true
+}
+
+// Run the same read-only admission checks that precede the Kubernetes write.
+// The object's admission pins are rebuilt on a copy and bind the answer to the
+// URL's current server. The proposed object is never sent to Kubernetes.
+func previewRecoveryChange(r *http.Request, b access.Binding, rq access.Request, item previewRequest, kind, verb string) access.Decision {
+	ctx := r.Context()
+	target := b.Server.Target
+	var job unstructured.Unstructured
+	decide := func(verified bool) access.Decision {
+		return access.RecoveryDecision(ctx, b, rq.Action, rq.Operation, &job, verified)
+	}
+	encoded, err := json.Marshal(item.Value)
+	if err != nil || item.Value == nil || json.Unmarshal(encoded, &job) != nil || job.GetNamespace() != "" && job.GetNamespace() != target.Namespace {
+		return decide(false)
+	}
+	grant := decide(true)
+	if grant.Status != access.Permitted {
+		return grant
+	}
+	rt := access.RuntimeFrom(ctx)
+	if rt == nil {
+		return decide(false)
+	}
+	k, ok := rt.Registry.Get(target.Cluster)
+	if !ok {
+		return decide(false)
+	}
+	var live *unstructured.Unstructured
+	var before map[string]any
+	ref := item.Resource
+	if verb == http.MethodPut {
+		if ref == nil || ref.UID == "" || ref.Name == "" || job.GetName() != ref.Name {
+			return decide(false)
+		}
+		live, err = k.Dynamic.Resource(kube.GVRs[kind]).Namespace(target.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+		if err != nil || string(live.GetUID()) != ref.UID || live.GetDeletionTimestamp() != nil || ref.Generation != 0 && live.GetGeneration() != ref.Generation {
+			return decide(false)
+		}
+		old, err := rt.ChildBinding(ctx, b.Snapshot.UserID, target.Cluster, target.Namespace, kind, live)
+		if err != nil || !recoveryAllowed(ctx, old, kind+".view", access.Projection(kind+".view"), nil) {
+			return decide(false)
+		}
+		if old.Server.Target.UID != target.UID && (rq.Action != "schedules.retarget" || strAt(&job, "spec", "serverRef", "name") != target.Name) {
+			return decide(false)
+		}
+		before, _, _ = unstructured.NestedMap(live.Object, "spec")
+	}
+	if kind == "schedules" {
+		preserveScheduleInputs(&job, live)
+		after, _, _ := unstructured.NestedMap(job.Object, "spec")
+		changes, ok := access.ScheduleChanges(before, after)
+		if !ok || !slices.Contains(changes, rq.Action) {
+			return decide(false)
+		}
+		for _, action := range changes {
+			if action == rq.Action {
+				continue
+			}
+			needed := access.RecoveryDecision(ctx, b, action, access.Projection(action), &job, true)
+			if needed.Status != access.Permitted {
+				grant.Status = access.Denied
+				grant.Missing = append(grant.Missing, action)
+				grant.Needed = append(grant.Needed, needed)
+			}
+		}
+		if grant.Status != access.Permitted {
+			return grant
+		}
+	}
+	proposal := r.Clone(ctx)
+	proposal.Method = verb
+	if !admitRecovery(proposal, k, kind, &job, live) {
+		return decide(false)
+	}
+	pins := job.GetAnnotations()
+	if kind == "restores" && verb == http.MethodPost {
+		if ref == nil || ref.Name != strAt(&job, "spec", "backupRef", "name") || ref.UID == "" || ref.UID != pins[access.RecoveryBackupUID] {
+			return decide(false)
+		}
+		if rq.Action == "restores.createNew" {
+			return decide(pins[access.RecoveryServerUID] == "" && pins[access.RecoverySourceUID] == target.UID)
+		}
+	}
+	onTarget := pins[access.RecoveryServerUID] == target.UID
+	if rq.Action == "schedules.retarget" && live != nil {
+		onTarget = onTarget || access.ChildServerUID("schedules", live) == target.UID
+	}
+	return decide(onTarget)
+}

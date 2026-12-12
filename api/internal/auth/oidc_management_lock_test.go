@@ -91,14 +91,14 @@ func TestOIDCResyncWaitsForConcurrentUserManagement(t *testing.T) {
 		if got.err != nil {
 			t.Fatal(got.err)
 		}
-		if got.outcome.Applied {
-			t.Fatal("OIDC demoted the last remaining manager")
+		if !got.outcome.Applied {
+			t.Fatal("OIDC failed to apply the verified demotion of the final admin")
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("resync did not finish after releasing the management guard")
 	}
 	count, err := store.UserManagerCount(ctx)
-	if err != nil || count != 1 {
-		t.Fatalf("manager count=%d err=%v, want one manager", count, err)
+	if err != nil || count != 0 {
+		t.Fatalf("manager count=%d err=%v, want zero after authoritative demotion", count, err)
 	}
 }

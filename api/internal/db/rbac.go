@@ -13,23 +13,28 @@ type Execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// SetClusterRoleBinding repoints the user's cluster-wide ("*") role binding
-// at the given cluster/role, leaving any per-namespace bindings intact. Call it
-// whenever a user's primary role is set so RBAC resolves their cluster-wide
-// permissions from the new role. Pass ex to run inside a transaction, or nil
-// to use the store's connection.
+// SetClusterRoleBinding updates only the protected logical primary binding.
+// A workload binding may independently name the same user, role and local/*.
 func (s *Store) SetClusterRoleBinding(ctx context.Context, ex Execer, userID int64, cluster, role string) error {
 	if ex == nil {
 		ex = s.DB
 	}
-	if _, err := ex.ExecContext(ctx,
-		`DELETE FROM user_role_bindings WHERE user_id = ? AND cluster = ? AND namespace = '*'`, userID, cluster); err != nil {
-		return fmt.Errorf("clear cluster role binding: %w", err)
+	if cluster != "local" {
+		return fmt.Errorf("primary panel role requires logical local scope")
 	}
-	if _, err := ex.ExecContext(ctx,
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, '*')`,
-		userID, role, cluster); err != nil {
+	res, err := ex.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind)
+		SELECT ?, r.name, 'local', '*', 'primary' FROM roles r WHERE r.name=?
+		AND NOT EXISTS (SELECT 1 FROM workload_role_scopes s WHERE s.role_name=r.name)
+		ON CONFLICT (user_id) WHERE binding_kind='primary' DO UPDATE SET role_name=excluded.role_name`, userID, role)
+	if err != nil {
 		return fmt.Errorf("set cluster role binding: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count primary panel bindings updated: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("role %q is unavailable for primary assignment", role)
 	}
 	return nil
 }
@@ -106,7 +111,7 @@ func (r Roles) UserManagesUsers(ctx context.Context, userID int64) (bool, error)
 		SELECT COUNT(*)
 		FROM users u
 		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE u.id = ? AND rp.permission IN ('users:manage', '*')`, userID).Scan(&n)
+		WHERE u.id = ? AND u.suspended = 0 AND rp.permission IN ('users:manage', '*')`, userID).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("user manages users: %w", err)
 	}
@@ -127,7 +132,7 @@ func (r Roles) UserManagerCount(ctx context.Context) (int, error) {
 		SELECT COUNT(DISTINCT u.id)
 		FROM users u
 		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE rp.permission IN ('users:manage', '*')`).Scan(&n)
+		WHERE u.suspended = 0 AND rp.permission IN ('users:manage', '*')`).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count user managers: %w", err)
 	}
@@ -149,7 +154,7 @@ func (r Roles) UserManagerCountExcludingRole(ctx context.Context, role string) (
 		SELECT COUNT(DISTINCT u.id)
 		FROM users u
 		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE rp.permission IN ('users:manage', '*') AND u.role <> ?`, role).Scan(&n)
+		WHERE u.suspended = 0 AND rp.permission IN ('users:manage', '*') AND u.role <> ?`, role).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count user managers outside role: %w", err)
 	}

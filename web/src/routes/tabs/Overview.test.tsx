@@ -3,6 +3,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { OverviewTab } from "./Overview";
+import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { GameServer, PlayersResp } from "@/types";
 
 const fetchMock = vi.fn();
@@ -130,6 +131,26 @@ describe("OverviewTab metric tiles", () => {
 });
 
 describe("OverviewTab players card", () => {
+  it("renders the readable roster without a count and does not fetch events", async () => {
+    const paths: string[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      const path = new URL(url, "http://localhost").pathname;
+      paths.push(path);
+      return jsonRes({ players: ["Rowan"], capabilities: {} });
+    });
+    renderWithQuery(
+      <ResourceTargetProvider target={{ name: "s1", uid: "u1", namespace: "games", cluster: "remote" }}
+        access={{ availableActions: ["players.roster"], canWrite: false, canControl: false, canDelete: false,
+          canConsole: false, isOwner: false, isCollaborator: false }}>
+        <OverviewTab gs={gs()} name="s1" />
+      </ResourceTargetProvider>,
+    );
+    expect(await screen.findByText("Rowan")).toBeInTheDocument();
+    expect(screen.queryByText("Recent events")).not.toBeInTheDocument();
+    expect(screen.queryByText("No players connected.")).not.toBeInTheDocument();
+    expect(paths).toEqual(["/servers/s1/players"]);
+  });
+
   it("shows 'No players connected.' when online is 0", async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonRes({
       online: 0, max: 20, players: [], asOf: "now",
@@ -173,8 +194,7 @@ describe("OverviewTab players card", () => {
     expect(await screen.findByText("+ 2 more")).toBeInTheDocument();
   });
 
-  it("calls onViewAllEvents when the View all link is clicked", async () => {
-    const onViewAllEvents = vi.fn();
+  it("filters the event list inline on Overview", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {
         return Promise.resolve(jsonRes([
@@ -187,10 +207,12 @@ describe("OverviewTab players card", () => {
       }
       return Promise.resolve(jsonRes({ online: 0, max: 20, players: [], asOf: "now" }));
     });
-    renderWithQuery(
-      <OverviewTab gs={gs()} name="s1" onViewAllEvents={onViewAllEvents} />,
-    );
-    expect(await screen.findByText(/View all/i)).toBeInTheDocument();
+    renderWithQuery(<OverviewTab gs={gs()} name="s1" />);
+    expect(await screen.findByText("Created: Pod created")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", {name: "Warnings"}));
+    expect(screen.queryByText("Created: Pod created")).not.toBeInTheDocument();
+    expect(screen.getByText("No warnings or errors.")).toBeVisible();
+    expect(screen.queryByText(/View all/i)).not.toBeInTheDocument();
   });
 });
 

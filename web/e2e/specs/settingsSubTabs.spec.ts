@@ -2,12 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
 import { ServerDetailPage } from "../pages/ServerDetailPage";
 
-// Settings sub-tab navigation under ServerDetail. Walks every sub-tab
-// (General → Networking → Resources → Environment → Lifecycle → Access
-// → Danger) and asserts no console errors during the traversal. The
-// existing serverDetail.spec covers a subset; this one exercises the
-// full set in isolation so a regression that breaks one sub-tab
-// produces a clearly-named failure.
+// Walk all available Settings sub-tabs for one server and check for console errors.
 
 async function loginIfNeeded(page: Page): Promise<void> {
   await page.goto("/");
@@ -85,17 +80,16 @@ test.describe("server settings sub-tabs", () => {
       "Networking",
       "Environment",
       "Lifecycle",
-      "Scheduled backups",
-      "Network capture",
+      "Scheduled Backups",
+      "Network Capture",
       "Placement",
-      "RBAC & access",
-      "Danger zone",
+      "Security",
+      "Share Links",
+      "Danger Zone",
     ];
     for (const t of subTabs) {
-      // Settings sub-tabs render as buttons inside the Settings panel.
-      // Some may not be present depending on the Settings module shape;
-      // tolerate that gracefully.
-      const btn = page.getByRole("button", { name: new RegExp(`^${t}$`, "i") }).first();
+      // Available sections depend on the server's template.
+      const btn = page.getByRole("tab", { name: t, exact: true });
       if (await btn.isVisible().catch(() => false)) {
         await btn.click();
         await page.waitForTimeout(200);

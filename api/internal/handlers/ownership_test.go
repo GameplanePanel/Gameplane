@@ -68,95 +68,24 @@ func TestOwnership_Transfer(t *testing.T) {
 	})
 }
 
-func TestOwnership_SetCollaborators(t *testing.T) {
+func TestOwnership_RetiredCollaborators(t *testing.T) {
 	store := newTestStore(t)
-	alice := seedUser(t, store, "alice", "viewer", "")
-	bob := seedUser(t, store, "bob", "viewer", "")
-	charlie := seedUser(t, store, "charlie", "viewer", "")
-
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
+	obj := newServerObj("gameplane-games", "alpha")
+	obj.SetAnnotations(map[string]string{collaboratorsAnnotation: "9", collaboratorNamesAnnotation: "legacy"})
+	k := fakeKubeClient(obj)
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
 	r := chi.NewRouter()
 	MountOwnership(r, reg, store)
-
-	t.Run("unknown userId rejected", func(t *testing.T) {
-		rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{999999}}, testAdminUser())
-		if rr.Code != 400 {
-			t.Fatalf("want 400 got %d", rr.Code)
+	for _, body := range []any{map[string]any{"userIds": []int64{9}}, map[string]any{"usernames": []string{"replacement"}}, map[string]any{"userIds": []int64{}}} {
+		response := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", body, testAdminUser())
+		if response.Code != http.StatusGone || response.Header().Get("Link") == "" {
+			t.Fatalf("retired route: %d %s", response.Code, response.Body)
 		}
-	})
-
-	t.Run("unknown username rejected", func(t *testing.T) {
-		rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"usernames": []string{"nobody"}}, testAdminUser())
-		if rr.Code != 400 {
-			t.Fatalf("want 400 got %d", rr.Code)
+		if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != "9" {
+			t.Fatal("retired route changed workload evidence", got)
 		}
-	})
-
-	t.Run("happy path with IDs", func(t *testing.T) {
-		rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{bob}}, testAdminUser())
-		if rr.Code != 204 {
-			t.Fatalf("want 204 got %d body=%s", rr.Code, rr.Body)
-		}
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace("gameplane-games").Get(t.Context(), "alpha", metav1.GetOptions{})
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		ann := obj.GetAnnotations()
-		if ann[collaboratorsAnnotation] != strconv.FormatInt(bob, 10) {
-			t.Errorf("collaborators = %q, want %d", ann[collaboratorsAnnotation], bob)
-		}
-		if ann[collaboratorNamesAnnotation] != "bob" {
-			t.Errorf("collaborator-names = %q, want bob", ann[collaboratorNamesAnnotation])
-		}
-	})
-
-	t.Run("replace semantics", func(t *testing.T) {
-		// First, set to alice.
-		rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{alice}}, testAdminUser())
-		if rr.Code != 204 {
-			t.Fatalf("first PUT: got %d", rr.Code)
-		}
-		// Then replace with charlie (alice should be gone).
-		rr = doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{charlie}}, testAdminUser())
-		if rr.Code != 204 {
-			t.Fatalf("second PUT: got %d", rr.Code)
-		}
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace("gameplane-games").Get(t.Context(), "alpha", metav1.GetOptions{})
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		ann := obj.GetAnnotations()
-		if ann[collaboratorsAnnotation] != strconv.FormatInt(charlie, 10) {
-			t.Errorf("collaborators = %q, want only %d (alice replaced by charlie)",
-				ann[collaboratorsAnnotation], charlie)
-		}
-		if ann[collaboratorNamesAnnotation] != "charlie" {
-			t.Errorf("collaborator-names = %q, want charlie", ann[collaboratorNamesAnnotation])
-		}
-	})
-
-	t.Run("empty list clears", func(t *testing.T) {
-		// Set some collaborators first.
-		_ = doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{alice}}, testAdminUser())
-		// Then clear.
-		rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{}}, testAdminUser())
-		if rr.Code != 204 {
-			t.Fatalf("clear: got %d", rr.Code)
-		}
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace("gameplane-games").Get(t.Context(), "alpha", metav1.GetOptions{})
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		ann := obj.GetAnnotations()
-		if ann[collaboratorsAnnotation] != "" {
-			t.Errorf("collaborators should be empty, got %q", ann[collaboratorsAnnotation])
-		}
-	})
+	}
 }
 
 func TestStampOwner_StripsCollaborators(t *testing.T) {
@@ -231,9 +160,9 @@ func TestOwnership_GetOwnedServers(t *testing.T) {
 			t.Fatalf("items not a list")
 		}
 
-		// Should have 2 items: the owned server and the collab server
-		if len(items) != 2 {
-			t.Errorf("want 2 items, got %d", len(items))
+		// The annotation on the second server is inert.
+		if len(items) != 1 {
+			t.Errorf("want 1 owned server, got %d", len(items))
 		}
 	})
 

@@ -162,9 +162,17 @@ func TestResources_ProbeHosts(t *testing.T) {
 			tc.spec["probes"] = map[string]any{"readiness": map[string]any{"httpGet": httpGet}}
 			obj := map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": tc.kind,
 				"metadata": map[string]any{"name": name}, "spec": tc.spec}
+			write := func(method, path string, payload map[string]any) *http.Response {
+				t.Helper()
+				if tc.kind == "GameTemplate" {
+					// Pass template authoring authorization to exercise CRD validation.
+					return doWithUser(t, mountedR, method, path, payload, testAdminUser()).Result()
+				}
+				return doJSON(t, method, path, payload)
+			}
 			assertInvalid := func(method, path string, payload map[string]any, field string) {
 				t.Helper()
-				resp := doJSON(t, method, path, payload)
+				resp := write(method, path, payload)
 				defer resp.Body.Close()
 				body, err := io.ReadAll(resp.Body)
 				if err != nil || resp.StatusCode != http.StatusUnprocessableEntity || !bytes.Contains(body, []byte("spec.probes."+field)) {
@@ -173,7 +181,7 @@ func TestResources_ProbeHosts(t *testing.T) {
 			}
 			assertInvalid(http.MethodPost, tc.path, obj, "readiness.httpGet.host")
 			httpGet["host"] = ""
-			resp := doJSON(t, http.MethodPost, tc.path, obj)
+			resp := write(http.MethodPost, tc.path, obj)
 			if resp.StatusCode != http.StatusCreated {
 				t.Fatalf("creating pod-local probe: %d: %s", resp.StatusCode, readBody(t, resp))
 			}
@@ -253,7 +261,7 @@ func TestResources_TemplateIsClusterScoped(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
-	resp := doJSON(t, http.MethodPost, "/templates", body)
+	resp := doWithUser(t, mountedR, http.MethodPost, "/templates", body, testAdminUser()).Result()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /templates status = %d, want 201; body=%s", resp.StatusCode, readBody(t, resp))
 	}

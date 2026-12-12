@@ -13,7 +13,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/archetypes"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/packager"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/preview"
@@ -370,6 +373,10 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 
 	// Case 1: Direct cluster installation into an upload-type ModuleSource
 	if body.TargetSource != "" {
+		if u := auth.UserFromContext(req.Context()); u != nil && !rbac.InfrastructureAllowed(u, scope.RequestedCluster(req), "", "moduleSources:upload", "modules:manage") {
+			http.Error(w, "uploading to a module source requires upload permission", http.StatusForbidden)
+			return
+		}
 		if err := h.requireUploadSource(req, body.TargetSource); err != nil {
 			writeUploadSourceErr(w, req, err)
 			return

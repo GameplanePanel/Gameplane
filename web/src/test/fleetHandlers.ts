@@ -43,7 +43,7 @@ export const fleetHandlers = [
     const isOwner = resource.metadata.annotations?.["gameplane.local/owner-id"] === String(user.id);
     const isCollaborator = (resource.metadata.annotations?.["gameplane.local/collaborators"] ?? "").split(",").includes(String(user.id));
     return HttpResponse.json({ target: { cluster, namespace, name: String(params.name), uid: resource.metadata.uid }, permissions,
-      canWrite: has("servers:write"), canControl: isOwner || isCollaborator || has("servers:write"), canConsole: isOwner || isCollaborator || has("servers:console"), canDelete: isOwner || has("*"), isOwner, isCollaborator });
+      canViewMembers: isOwner || has("*") || has("members.view"), canWrite: has("servers:write"), canControl: isOwner || isCollaborator || has("servers:write"), canConsole: isOwner || isCollaborator || has("servers:console"), canDelete: isOwner || has("*"), isOwner, isCollaborator });
   }),
   http.get("/fleet/:kind", async ({ params, request, cookies }) => {
     const kind = String(params.kind);

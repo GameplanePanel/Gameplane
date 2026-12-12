@@ -411,7 +411,7 @@ describe("SettingsTab security section", () => {
   const startedServer = () =>
     makeServer({ status: { phase: "Running", security: { applied: { runAsUser: { value: 1000, source: "ModuleDefault" } } } } });
 
-  it("lists Security between Placement and RBAC & access", async () => {
+  it("lists Security between Placement and Share Links", async () => {
     serve(makeServer(), vi.fn<(body: GameServer) => void>());
     renderSettings(makeServer());
     const nav = await screen.findByRole("navigation");
@@ -420,7 +420,7 @@ describe("SettingsTab security section", () => {
 
     expect(placementIdx).toBeGreaterThanOrEqual(0);
     expect(labels[placementIdx + 1]).toBe("Security");
-    expect(labels[placementIdx + 2]).toBe("RBAC & access");
+    expect(labels[placementIdx + 2]).toBe("Share Links");
   });
 
   it("opens the Advanced security section from its tab", async () => {

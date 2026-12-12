@@ -33,12 +33,13 @@ func (t agentTarget) validate() error {
 // agentRequest contains only the agent operation, never a caller-supplied
 // destination URL. Proxy handlers remain responsible for body limits.
 type agentRequest struct {
-	target   agentTarget
-	method   string
-	path     string
-	rawQuery string
-	header   http.Header
-	body     io.Reader
+	target     agentTarget
+	filePolicy string
+	method     string
+	path       string
+	rawQuery   string
+	header     http.Header
+	body       io.Reader
 	// contentLength is the caller's declared body size. Zero means unknown,
 	// so the outgoing request keeps the length net/http derives from body.
 	contentLength int64
@@ -137,6 +138,7 @@ func (t *directAgentTransport) Do(ctx context.Context, operation agentRequest) (
 	operation.applyContentLength(req)
 	// Keep browser session material out of agents even for internal callers.
 	copyProxyHeaders(req.Header, operation.header)
+	operation.applyFilePolicy(req.Header)
 	return t.http.Do(req)
 }
 

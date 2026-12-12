@@ -186,7 +186,7 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if src == nil {
+	if src == nil || !grantArchive(req, k, "backups", name, string(src.backup.UID), "backups.download") {
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
@@ -412,7 +412,14 @@ func (h *backupArchiveHandler) stream(w http.ResponseWriter, req *http.Request, 
 	}
 	w.WriteHeader(http.StatusOK)
 
-	if _, err := io.Copy(flushingWriter{w: w, rc: http.NewResponseController(w)}, resp.Body); err != nil {
+	dst := flushingWriter{ctx: req.Context(), w: w, rc: http.NewResponseController(w)}
+	_, err := io.Copy(dst, resp.Body)
+	if err == nil {
+		// A worker can finish with a clean EOF as the stream grant is revoked.
+		// The request must still be active to complete the HTTP response.
+		err = req.Context().Err()
+	}
+	if err != nil {
 		slog.Warn("backup archive stream interrupted", "path", auditPath, "err", err)
 		h.correct(req, auditPath, target, "stream_failed", http.StatusBadGateway)
 		// net/http aborts the response without a clean chunked terminator.
@@ -489,11 +496,16 @@ func backupUpstreamStatus(err error) int {
 // flushingWriter flushes after every write so the client receives bytes as
 // they are produced.
 type flushingWriter struct {
-	w  http.ResponseWriter
-	rc *http.ResponseController
+	ctx context.Context
+	w   http.ResponseWriter
+	rc  *http.ResponseController
 }
 
 func (f flushingWriter) Write(p []byte) (int, error) {
+	// The transport may already have buffered the next chunk at cancellation.
+	if err := f.ctx.Err(); err != nil {
+		return 0, err
+	}
 	n, err := f.w.Write(p)
 	if err == nil {
 		// Flush is best effort: a writer without flush support still delivers the bytes.

@@ -19,6 +19,7 @@ func newRolesServerHelm(t *testing.T, helm *auth.ProviderPolicy) (*httptest.Serv
 	t.Helper()
 	store := newTestStore(t)
 	r := chi.NewRouter()
+	roleTestAdmin(t, r, store)
 	MountRolesWithHelm(r, store, helm)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)

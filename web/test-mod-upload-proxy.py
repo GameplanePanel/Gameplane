@@ -49,9 +49,11 @@ class UploadSink(BaseHTTPRequestHandler):
 
 def main():
     template = (ROOT / "web/nginx.conf.template").read_text()
-    api = (ROOT / "api/internal/ws/dialer.go").read_text()
+    api = (ROOT / "api/internal/ws/content_access.go").read_text()
     agent = (ROOT / "agent/internal/mods/mods.go").read_text()
-    request_mib = int(re.search(r'agentHTTPLimit\("/mods/upload",\s*(\d+)\s*<<\s*20\)', api)[1])
+    request_mib = int(re.search(r'const modUploadBodyLimit\s*=\s*(\d+)\s*<<\s*20', api)[1])
+    for target in ('path', '"/scoped/mods/upload"'):
+        assert f"httpProxyLimit({target}, modUploadBodyLimit)" in api, target
     file_mib = int(re.search(r'defaultMaxBytes\s*=\s*(\d+)\s*<<\s*20', agent)[1])
     nginx_mib = int(re.search(r'client_max_body_size\s+(\d+)m;', template)[1])
     ingress_mib = int(re.search(r'proxy-body-size:\s*"(\d+)m"', (ROOT / "charts/gameplane/values.yaml").read_text())[1])
