@@ -377,7 +377,7 @@ namespace for a namespace grant, or **All namespaces** for an allowed role that
 should apply across that remote cluster, and click **Add**. Inventory, module,
 and template permissions need an **All namespaces** grant on that target; a grant
 limited to one game namespace does not grant those cluster-wide operations.
-The grant applies at once; the user stays signed in. Grant other
+The grant applies to the user's next request and they stay signed in; if a page they already have open does not show the new access, they reload it. Grant other
 users access the same way. Do not remove the bootstrap user's primary role to
 add remote access.
 
