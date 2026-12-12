@@ -3102,5 +3102,45 @@
     "width": 1440,
     "height": 1150,
     "hash": "67538f58f36d434d1f11d6306f12f61537b80dc6e6b9ff2a46f254ff097d07b2"
+  },
+  {
+    "file": "1413935346-1",
+    "figId": "1413935346:1",
+    "name": "Gameplane/Credentials — Server tunnel and notification delivery",
+    "width": 960,
+    "height": 666,
+    "hash": "ad42d7c77de2d0605602956ac55d18387bf4d9967c329319a81cac03b131482f"
+  },
+  {
+    "file": "1413935346-39",
+    "figId": "1413935346:39",
+    "name": "Gameplane/Access review — Scope coverage and credential issuance",
+    "width": 960,
+    "height": 692,
+    "hash": "5a5614196e1fc69223f5c00b87029b73ad7dff7cd2c2b078d35b788a6c812029"
+  },
+  {
+    "file": "1413935346-85",
+    "figId": "1413935346:85",
+    "name": "Gameplane/Users and RBAC — Server roles and publication states",
+    "width": 960,
+    "height": 860,
+    "hash": "93ccae22e8d6dd2af1b81afc825fdf3f9b57a51a1907d5223a29474275f96bdc"
+  },
+  {
+    "file": "1413935346-127",
+    "figId": "1413935346:127",
+    "name": "Gameplane/Accounts — Profile, invitation and reactivation",
+    "width": 960,
+    "height": 798,
+    "hash": "43224f379b1f1fe0d3a5eb3853485794a8825897d8ba381bfe255d8d077ea3fb"
+  },
+  {
+    "file": "1413935346-181",
+    "figId": "1413935346:181",
+    "name": "Gameplane/Server console — History loading and failure",
+    "width": 960,
+    "height": 384,
+    "hash": "67a6d98077560423c354dfe785c44172d1f4f8d65c0ab12fd82c9bc1193e5cc1"
   }
 ]
