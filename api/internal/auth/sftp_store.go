@@ -623,7 +623,7 @@ func (s *SessionStore) InsertSFTPSessionForToken(ctx context.Context, userID int
 	id := newRandomID()
 	tokenRef := sql.NullInt64{Int64: serviceTokenID, Valid: serviceTokenID != 0}
 	result, err := s.db.DB.ExecContext(ctx, `INSERT INTO sftp_sessions(id,user_id,cluster,credential,digest,session_epoch,expires_at,service_token_id,registration_uid)
- SELECT ?,?,?,?,?,?,?,?,? WHERE ?=0 OR EXISTS(SELECT 1 FROM sftp_service_tokens WHERE id=? AND cluster=? AND registration_uid=? AND revoked_at IS NULL)`,
+ SELECT ?,?,?,?,?,?,?,?,? WHERE CAST(? AS BIGINT)=0 OR EXISTS(SELECT 1 FROM sftp_service_tokens WHERE id=? AND cluster=? AND registration_uid=? AND revoked_at IS NULL)`,
 		id, userID, cluster, credential, digest, epoch, expires.UTC().Format(time.RFC3339), tokenRef, uid, serviceTokenID, serviceTokenID, cluster, uid)
 	if err != nil {
 		return 0, fmt.Errorf("insert sftp session: %w", err)
