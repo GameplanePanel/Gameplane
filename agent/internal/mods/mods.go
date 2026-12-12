@@ -79,12 +79,15 @@ type Mod struct {
 // config (nil when the template declares none — every endpoint then
 // degrades rather than 404ing, so the dashboard renders uniformly).
 func Mount(r chi.Router, dataRoot string, spec *caps.Mods) {
-	h := newHandler(dataRoot, spec)
+	newHandler(dataRoot, spec).mount(r)
+}
+
+func (h *handler) mount(r chi.Router) {
 	r.Get("/mods", h.list)
-	r.Post("/mods/install", h.install)
+	r.Post("/mods/install", func(w http.ResponseWriter, req *http.Request) { h.install(w, req, false) })
 	r.Post("/mods/upload", h.upload)
-	r.Post("/scoped/mods/install", h.install)
-	r.Post("/scoped/mods/upload", h.upload)
+	r.Post("/scoped/mods/install", func(w http.ResponseWriter, req *http.Request) { h.install(w, req, true) })
+	r.Post("/scoped/mods/upload", func(w http.ResponseWriter, req *http.Request) { h.storeUpload(w, req, true) })
 	r.Delete("/mods", h.remove)
 }
 
@@ -183,7 +186,7 @@ type installReq struct {
 	Intent string   `json:"intent,omitempty"`
 }
 
-func (h *handler) install(w http.ResponseWriter, req *http.Request) {
+func (h *handler) install(w http.ResponseWriter, req *http.Request, scoped bool) {
 	h.mutations.Lock()
 	defer h.mutations.Unlock()
 	if h.dir == "" || h.client == nil {
@@ -240,7 +243,7 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request) {
 	// into its own folder so the loader's recursive scan finds the files.
 	installName := name
 	exclusive := false
-	if req.URL.Path == "/scoped/mods/install" {
+	if scoped {
 		if h.extract {
 			installName = archiveFolderName(name)
 		}
@@ -277,6 +280,9 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request) {
 		size, err = h.download(req.Context(), downloadURL, name, exclusive)
 	}
 	switch {
+	case exclusive && errors.Is(err, fs.ErrExist):
+		httpjson.Error(w, http.StatusConflict, "mod already installed")
+		return
 	case errors.Is(err, errTooLarge):
 		httpjson.Error(w, http.StatusRequestEntityTooLarge, "mod exceeds the size limit")
 		return
@@ -327,9 +333,12 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request) {
 // require the install (host allowlist) block. The manifest records provider
 // "upload", which the update check skips.
 func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
+	h.storeUpload(w, req, false)
+}
+
+func (h *handler) storeUpload(w http.ResponseWriter, req *http.Request, exclusive bool) {
 	h.mutations.Lock()
 	defer h.mutations.Unlock()
-	exclusive := req.URL.Path == "/scoped/mods/upload"
 	if h.dir == "" {
 		httpjson.Error(w, http.StatusNotImplemented, "mods are not configured for this game")
 		return
@@ -438,6 +447,9 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 		swapErr := h.swapInArchive(tmpName, installName, maxBytes, exclusive)
 		_ = os.Remove(tmpName)
 		switch {
+		case exclusive && errors.Is(swapErr, fs.ErrExist):
+			httpjson.Error(w, http.StatusConflict, "mod already installed")
+			return
 		case errors.Is(swapErr, errBadArchive):
 			httpjson.Error(w, http.StatusBadRequest, "uploaded file is not a valid archive")
 			return
@@ -460,6 +472,10 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 		}
 		if err := h.publishTemp(tmpName, name, exclusive); err != nil {
 			_ = os.Remove(tmpName)
+			if exclusive && errors.Is(err, fs.ErrExist) {
+				httpjson.Error(w, http.StatusConflict, "mod already installed")
+				return
+			}
 			slog.Warn("mod upload publish", "err", err)
 			httpjson.Error(w, http.StatusInternalServerError, "could not store the upload")
 			return

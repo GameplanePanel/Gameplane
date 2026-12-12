@@ -9,13 +9,21 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/GameplanePanel/gameplane/agent/internal/caps"
+	"github.com/GameplanePanel/gameplane/agent/internal/target"
 )
 
 func TestScopedInstallProtectsExistingContentAndProject(t *testing.T) {
 	root := t.TempDir()
 	h := newHandler(root, &caps.Mods{Path: "mods", Install: &caps.ModInstall{AllowedHosts: []string{"example.com"}, MaxSizeMB: 1}})
 	h.client = mockHTTPClient("approved contents")
+	router := chi.NewRouter()
+	router.Route("/v1/targets/{uid}", func(r chi.Router) {
+		r.Use(target.Guard("current"))
+		h.mount(r)
+	})
 	run := func(intent, name, replaces, project string) int {
 		t.Helper()
 		body := installReq{Intent: intent, Name: name, Replaces: replaces, URL: "https://example.com/file.jar"}
@@ -26,10 +34,13 @@ func TestScopedInstallProtectsExistingContentAndProject(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/scoped/mods/install", bytes.NewReader(raw))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/targets/current/scoped/mods/install", bytes.NewReader(raw))
 		res := httptest.NewRecorder()
-		h.install(res, req)
+		router.ServeHTTP(res, req)
 		return res.Code
+	}
+	if got := run("", "one.jar", "", ""); got != http.StatusBadRequest {
+		t.Fatalf("missing scoped install intent: %d", got)
 	}
 	if got := run("install", "one.jar", "", "p"); got != http.StatusOK {
 		t.Fatal(got)

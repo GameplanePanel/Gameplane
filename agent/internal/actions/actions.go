@@ -50,8 +50,8 @@ type compiled struct {
 // actions (nil/empty when the template declares none).
 func Mount(r chi.Router, rc Rcon, game string, specs []caps.ServerAction) {
 	h := &handler{rc: rc, game: game, actions: compile(specs)}
-	r.Post("/actions/run", h.run)
-	r.Post("/scoped/actions/run", h.run)
+	r.Post("/actions/run", func(w http.ResponseWriter, req *http.Request) { h.run(w, req, false) })
+	r.Post("/scoped/actions/run", func(w http.ResponseWriter, req *http.Request) { h.run(w, req, true) })
 }
 
 func compile(specs []caps.ServerAction) map[string]*compiled {
@@ -119,7 +119,7 @@ type runResp struct {
 	Raw string `json:"raw,omitempty"`
 }
 
-func (h *handler) run(w http.ResponseWriter, req *http.Request) {
+func (h *handler) run(w http.ResponseWriter, req *http.Request, scoped bool) {
 	var body runReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 16<<10)).Decode(&body); err != nil {
 		httpjson.Error(w, http.StatusBadRequest, "invalid json body")
@@ -132,7 +132,7 @@ func (h *handler) run(w http.ResponseWriter, req *http.Request) {
 	}
 
 	specParams := toGameactionParams(act.spec.Params)
-	if req.URL.Path == "/scoped/actions/run" {
+	if scoped {
 		steps := act.spec.Commands
 		if len(steps) == 0 {
 			steps = []string{act.spec.Command}

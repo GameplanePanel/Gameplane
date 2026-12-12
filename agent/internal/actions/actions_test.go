@@ -14,6 +14,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/agent/internal/caps"
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
+	"github.com/GameplanePanel/gameplane/agent/internal/target"
 	"github.com/GameplanePanel/gameplane/gameaction"
 )
 
@@ -95,9 +96,26 @@ func run(t *testing.T, srv *httptest.Server, body any) (int, []byte) {
 }
 
 func TestScopedRunVerifiesDeployedCommandBeforeUse(t *testing.T) {
+	for _, prefix := range []string{"", "/v1/targets/current"} {
+		t.Run("route"+prefix, func(t *testing.T) { checkScopedRun(t, prefix) })
+	}
+}
+
+func checkScopedRun(t *testing.T, prefix string) {
+	t.Helper()
 	rc := &fakeRcon{}
 	router := chi.NewRouter()
-	Mount(router, rc, "game", []caps.ServerAction{{ID: "save", Command: "save-all flush"}})
+	mount := func(r chi.Router) {
+		Mount(r, rc, "game", []caps.ServerAction{{ID: "save", Command: "save-all flush"}})
+	}
+	if prefix == "" {
+		mount(router)
+	} else {
+		router.Route("/v1/targets/{uid}", func(r chi.Router) {
+			r.Use(target.Guard("current"))
+			mount(r)
+		})
+	}
 	for _, tc := range []struct {
 		digest string
 		status int
@@ -110,7 +128,7 @@ func TestScopedRunVerifiesDeployedCommandBeforeUse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/scoped/actions/run", bytes.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, prefix+"/scoped/actions/run", bytes.NewReader(body))
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		if w.Code != tc.status || w.Code != http.StatusOK && rc.last() != "" {
