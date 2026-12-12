@@ -109,14 +109,16 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
     mkdir: fileRequest("mkdir", cwd, "browse-targets"),
     upload: fileRequest("upload", cwd, "browse-targets"),
   });
+  // Keep each open draft's permission query mounted when another file opens.
+  // A pending lookup for a new path must not cancel an existing autosave.
+  const openFiles = paths.map(path => Object.fromEntries(
+    ["read", "write", "download", "delete"].map(op => [op + path, fileRequest(op, path, "file")]),
+  ));
   const requests: Record<string, ActionRequest> = {};
-  for (const path of paths) {
-    for (const op of ["read","write","download","delete"]) requests[op+path]=fileRequest(op,path,"file");
-  }
   for (const item of [...checked,...(confirmDelete ?? [])]) {
     for (const op of ["delete","archiveCreate","archiveDownload"]) requests[op+item.path]=fileRequest(op,item.path,item.dir?"directory":"file");
   }
-  const allow=useServerActionDecisions(resourceTarget,requests);
+  const allow=useServerActionDecisions(resourceTarget,[...openFiles, requests]);
   const reviewed = useDirectoryReviews(resourceTarget, [...checked, ...(confirmDelete ?? [])], projected);
   const allowSelection = (verb: string, item: FileEntry, fallback: boolean) =>
     item.dir && projected ? reviewed(verb, item.path) === true : allow(verb + item.path, fallback);
@@ -142,6 +144,18 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const editorValue = loadedFile?.text ?? "";
   const [loadError, setLoadError] = useState<{ path: string; message: string } | null>(null);
   const [opError, setOpError] = useState<string | null>(null);
+
+  async function closeFile(path: string) {
+    try {
+      let closed = await drafts.close(path);
+      if (!closed && drafts.get(path)?.error && window.confirm(intl.formatMessage({
+        id: "web.routes.tabs.files.discard_unsaved_changes", defaultMessage: "You have unsaved changes. Discard them and continue?", description: "Files: confirm prompt shown before discarding unsaved file edits",
+      }))) closed = drafts.discard(path);
+      if (closed && currentLocation.current === path) navigateTo(parentOf(path));
+    } catch (error) {
+      setOpError(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   const [zipOpen, setZipOpen] = useState(false);
   const [mkdirOpen, setMkdirOpen] = useState(false);
@@ -492,13 +506,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
       {drafts.paths().length > 0 && <nav aria-label={intl.formatMessage({ id: "web.routes.tabs.files.open_files", defaultMessage: "Open files", description: "Accessible name for the open file tabs." })} className="flex shrink-0 gap-1 overflow-x-auto border-b border-divider">
         {drafts.paths().filter(p=>allow("read"+p,true)).map((p) => <div key={p} className="flex items-center">
           <button type="button" aria-current={p === selectedPath ? "page" : undefined} className="px-2 py-1 text-xs aria-current:bg-default-100" onClick={() => selectFile({path: p})}>{p}{drafts.get(p)?.text !== drafts.get(p)?.saved && <Circle aria-hidden="true" className="ml-1 inline size-2 fill-current" />}</button>
-          <button type="button" className="pr-2" aria-label={intl.formatMessage({ id: "web.routes.tabs.files.close_file", defaultMessage: "Close {path}", description: "Close a file tab after saving its edits." }, {path: p})} onClick={async () => {
-            let closed = await drafts.close(p);
-            if (!closed && drafts.get(p)?.error && window.confirm(intl.formatMessage({
-              id: "web.routes.tabs.files.discard_unsaved_changes", defaultMessage: "You have unsaved changes. Discard them and continue?", description: "Files: confirm prompt shown before discarding unsaved file edits",
-            }))) closed = drafts.discard(p);
-            if (closed && currentLocation.current === p) navigateTo(parentOf(p));
-          }}><X aria-hidden="true" className="size-3" /></button>
+          <button type="button" className="pr-2" aria-label={intl.formatMessage({ id: "web.routes.tabs.files.close_file", defaultMessage: "Close {path}", description: "Close a file tab after saving its edits." }, {path: p})} onClick={() => void closeFile(p)}><X aria-hidden="true" className="size-3" /></button>
         </div>)}
       </nav>}
       {filesStarting ? (

@@ -91,18 +91,23 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
   // Banned + whitelist are fetched whenever the game supports them so the
   // summary tiles always have counts; the sections below just toggle the
   // list's visibility, not the fetch.
-  const { data: banned, isFetching: bannedFetching, refetch: refetchBanned } = useQuery({
+  const { data: banned, isFetching: bannedFetching, isError: bannedFailed, refetch: refetchBanned } = useQuery({
     queryKey: resourceKey(resourceTarget, "banned", name, ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.banned(name, ns),
     enabled: caps?.unban ?? false,
+    // The API issues one-minute action references for these rows.
+    refetchInterval: projected ? 40_000 : false,
+    refetchOnWindowFocus: projected,
   });
-  const { data: whitelist, isFetching: whitelistFetching, refetch: refetchWhitelist } = useQuery({
+  const { data: whitelist, isFetching: whitelistFetching, isError: whitelistFailed, refetch: refetchWhitelist } = useQuery({
     queryKey: resourceKey(resourceTarget, "whitelist", name, ns, projected,access?.availableActions),
     queryFn: async ({ signal }) => {
       const client=resourceClient.withSignal(signal).Players;
       return projected ? client.whitelistEntries(name,ns) : (await client.whitelist(name,ns)).map(value=>({name:value,displayName:value,targets:undefined}));
     },
     enabled: caps?.whitelist ?? false,
+    refetchInterval: projected ? 40_000 : false,
+    refetchOnWindowFocus: projected,
   });
 
   // Configured operators are independent of live RCON. If the first snapshot
@@ -392,7 +397,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     variant="ghost"
                     size="sm"
                     aria-label={intl.formatMessage({ id: "web.routes.tabs.players.remove_from_whitelist_aria", defaultMessage: "Remove {player} from whitelist", description: "Players: aria-label of the button removing a player from the whitelist; {player} is the player name" }, { player: w.displayName })}
-                    isDisabled={!mayRemove || (projected && !w.targets?.["allowlist.remove"]) || whitelistMut.isPending}
+                    isDisabled={!mayRemove || (projected && (whitelistFetching || whitelistFailed || !w.targets?.["allowlist.remove"])) || whitelistMut.isPending}
                     onClick={() => whitelistMut.mutate({ op: "remove", player: w.name, target:w.targets?.["allowlist.remove"] })}
                   >
                     <span title={intl.formatMessage({ id: "web.routes.tabs.players.remove_from_whitelist", defaultMessage: "Remove from whitelist", description: "Players tab: tooltip on the icon button that removes a player from the whitelist; the same action is named in the button's accessible label" })}>
@@ -437,7 +442,7 @@ export function PlayersTab({ name, ns }: { name: string; ns?: string }) {
                     size="sm"
                     variant="ghost"
                     aria-label={intl.formatMessage({ id: "web.routes.tabs.players.unban_player_aria", defaultMessage: "Unban {player}", description: "Players: aria-label of the unban button on a banned player row; {player} is the player name" }, { player: b.name })}
-                    isDisabled={((projected || !canControl) && !b.targets?.["players.unban"]) || moderate.isPending}
+                    isDisabled={(projected && (bannedFetching || bannedFailed)) || ((projected || !canControl) && !b.targets?.["players.unban"]) || moderate.isPending}
                     onClick={() => moderate.mutate({ action: "unban", player: b.name,target:b.targets?.["players.unban"] })}
                   >
                     <span title={intl.formatMessage({ id: "web.routes.tabs.players.unban", defaultMessage: "Unban", description: "Players tab: row button that lifts a ban on one player; the text is also its accessible label with the player name; keep it short" })}>

@@ -148,6 +148,40 @@ describe("FilesTab", () => {
     expect(writes).toEqual([]);
   });
 
+  it("flushes an authorized draft on exit while a second file is awaiting preview", async () => {
+    const pending = deferredResponse();
+    const writes: string[] = [];
+    let waiting = false;
+    const {unmount} = renderProjectedFiles(() => true, writes);
+    const first = await screen.findByRole("button", {name:"server.properties"});
+    await waitFor(() => expect(first).toBeEnabled());
+    fireEvent.click(first);
+    const editor = await screen.findByTestId("monaco");
+    fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+      if (url.includes("/access/preview")) {
+        const {requests} = JSON.parse(String(init?.body)) as {requests: FileIntent[]};
+        if (requests.some(r => r.action === "files.write" && r.selector.path === "config.yaml")) {
+          waiting = true;
+          return pending.promise;
+        }
+        return jsonRes(requests.map(() => ({status:"permitted"})));
+      }
+      if (url.includes("/files/write")) {
+        writes.push(String(init?.body));
+        return new Response(null, {status:204});
+      }
+      if (url.includes("/files/list")) return jsonRes(TWO_FILES);
+      throw new Error("unexpected request " + url);
+    });
+    fireEvent.change(editor, {target:{value:"pending edit"}});
+    fireEvent.click(screen.getByRole("button", {name:"config.yaml"}));
+    await waitFor(() => expect(waiting).toBe(true));
+    expect(writes).toEqual([]);
+    unmount();
+    await waitFor(() => expect(writes).toEqual(["pending edit"]));
+    pending.resolve(jsonRes([]));
+  });
+
   it("withdraws cached file names, contents and pending saves after a path-specific Block", async () => {
     let blocked = false;
     const writes: string[] = [];

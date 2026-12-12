@@ -59,6 +59,57 @@ it("batches selected paths without granting missing decisions or querying an uni
   expect(result["256"]).toBe(false);
 });
 
+it("coalesces mounted consumers on the same target on render and refresh", async () => {
+  const sizes: number[] = [];
+  server.use(http.post("/servers/alpha/access/preview", async ({request}) => {
+    const {requests} = await request.json() as {requests: unknown[]};
+    sizes.push(requests.length);
+    return HttpResponse.json(requests.map(() => ({status: "permitted"})));
+  }));
+  function MoreActions() {
+    const allowed = useServerActionDecisions(target, {view: httpAction("server.view", "GET /servers/{name}")});
+    return <button disabled={!allowed("view")}>View</button>;
+  }
+  const start = vi.spyOn(window, "setInterval");
+  const stop = vi.spyOn(window, "clearInterval");
+  try {
+    const {unmount} = renderWithQuery(<ResourceTargetProvider target={target} access={access}>
+      <Buttons serverTarget={target}/><MoreActions/>
+    </ResourceTargetProvider>);
+    await waitFor(() => expect(screen.getByRole("button", {name:"View"})).toBeEnabled());
+    expect(screen.getByRole("button", {name:"History"})).toBeEnabled();
+    const timers = start.mock.calls.flatMap(([, ms], i) =>
+      ms === 10_000 && !stop.mock.calls.some(([id]) => id === start.mock.results[i].value) ? [i] : []);
+    expect(timers).toHaveLength(1);
+    const [tick] = start.mock.calls[timers[0]];
+    if (typeof tick !== "function") throw new Error("Missing refresh callback");
+    act(() => { tick(); });
+    await waitFor(() => expect(sizes).toEqual([2, 2]));
+    unmount();
+    expect(stop).toHaveBeenCalledWith(start.mock.results[timers[0]].value);
+  } finally {
+    start.mockRestore();
+    stop.mockRestore();
+  }
+});
+
+it("splits deep file previews at the encoded JSON byte limit", async () => {
+  const sizes: number[] = [];
+  server.use(http.post("/servers/alpha/access/preview", async ({request}) => {
+    const body = await request.text();
+    sizes.push(new TextEncoder().encode(body).length);
+    const {requests} = JSON.parse(body) as {requests: unknown[]};
+    return HttpResponse.json(requests.map(() => ({status: "permitted"})));
+  }));
+  const parent = ("界".repeat(60) + "/").repeat(5);
+  const items = Object.fromEntries(Array.from({length: 256}, (_, i) =>
+    [i, {...httpAction("files.read", "GET /servers/{name}/files/read"), selector: {path: parent + i, mode: "exact"}, value: "file"}]));
+  const result = await readServerActionDecisions(target, items);
+  expect(sizes.length).toBeGreaterThan(1);
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(256 * 1024);
+  expect(Object.values(result).filter(Boolean)).toHaveLength(256);
+});
+
 it("keeps the same decision through one transient refresh and clears it on denial", async () => {
   const responses = [200, 503, 200, 403];
   const calls = vi.fn();
