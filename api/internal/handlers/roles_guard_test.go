@@ -156,6 +156,59 @@ func TestRoles_UpdateRemovesUserManagementWhenAnotherManagerRemains(t *testing.T
 	}
 }
 
+func TestRoles_PrimaryAdminRetainsManagerPermission(t *testing.T) {
+	srv, store := newRolesServer(t)
+	seedRole(t, store, "um-keep", "users:manage")
+	seedUser(t, store, "um-managed", "um-keep", "")
+	status, body := doReq(t, http.MethodPatch, srv.URL+"/roles/um-keep", map[string]any{
+		"permissions": []string{"users:manage", "servers:read"},
+	})
+	if status != http.StatusOK || !roleHasPermission(t, store, "um-keep", "users:manage") ||
+		!roleHasPermission(t, store, "um-keep", "servers:read") {
+		t.Fatalf("keep user management: %d %s", status, body)
+	}
+}
+
+func TestRoles_ConcurrentManagerGuardAfterAuthorization(t *testing.T) {
+	store := newTestStore(t)
+	// A persisted primary administrator would itself count as another
+	// manager. Exercise the authorized write directly so the last-manager
+	// refusal cannot be masked by either that account or the delegate gate.
+	for _, name := range []string{"um-first", "um-second"} {
+		seedRole(t, store, name, "users:manage")
+		seedUser(t, store, name+"-user", name, "")
+	}
+	write := func(role string, req *http.Request) int {
+		tx, err := store.BeginUserManagement(req.Context())
+		if err != nil {
+			t.Errorf("begin: %v", err)
+			return http.StatusInternalServerError
+		}
+		defer func() { _ = tx.Rollback() }()
+		w := httptest.NewRecorder()
+		if !replaceRolePermissions(w, req, tx, role, []string{"servers:read"}, nil) {
+			return w.Code
+		}
+		if err := tx.Commit(); err != nil {
+			t.Errorf("commit: %v", err)
+			return http.StatusInternalServerError
+		}
+		return http.StatusOK
+	}
+	results := make(chan int, 2)
+	for _, role := range []string{"um-first", "um-second"} {
+		req := pgGuardRequest(t, pgPrimaryAdmin())
+		go func() { results <- write(role, req) }()
+	}
+	a, b := <-results, <-results
+	if (a != http.StatusOK || b != http.StatusBadRequest) && (b != http.StatusOK || a != http.StatusBadRequest) {
+		t.Fatalf("want one accepted and one refused edit, got %d and %d", a, b)
+	}
+	if count, err := store.UserManagerCount(t.Context()); err != nil || count != 1 {
+		t.Fatalf("remaining user managers = %d, err = %v", count, err)
+	}
+}
+
 // Last user manager survives concurrent role edits that both try to drop
 // users:manage from their respective roles (each granting it); without
 // serialization, both requests would pass the guard before either writes.

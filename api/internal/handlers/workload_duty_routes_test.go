@@ -16,7 +16,8 @@ func TestScopedAdministrationDutiesThroughHTTP(t *testing.T) {
 	for _, duty := range []string{"scopeRoles:read", "scopeRoles:create", "scopeRoles:edit", "scopeRoles:delete", "bindings:read", "bindings:assign", "bindings:revoke"} {
 		t.Run(duty, func(t *testing.T) {
 			store, reg := newTestStore(t), bindingTestRegistry()
-			admin, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+			adminID := bindingTestAdmin(t, store)
+			admin, _ := bindingTestRouter(t, store, adminID, reg)
 			lead := seedUser(t, store, "lead", assignedServersOnly, "")
 			subject := seedUser(t, store, "subject", assignedServersOnly, "")
 			actorPath := "/users/" + strconv.FormatInt(lead, 10) + "/bindings"
@@ -58,6 +59,9 @@ func TestScopedAdministrationDutiesThroughHTTP(t *testing.T) {
 				check("GET", "/scope-bindings"+query, nil, 403)
 				check("POST", "/scope-roles/preview"+query, role("edit"), 403)
 			case "scopeRoles:create":
+				check("POST", "/scope-roles/preview"+query, map[string]any{
+					"name": "further-delegation", "operation": "create", "permissions": []string{"scopeRoles:create"},
+				}, http.StatusForbidden)
 				commitScopeRole(t, actor, "create", "new-placement", query, map[string]any{"permissions": []string{"servers:inventory"}})
 				check("POST", "/scope-roles/preview"+query, role("edit"), 403)
 			case "scopeRoles:edit":
@@ -76,6 +80,12 @@ func TestScopedAdministrationDutiesThroughHTTP(t *testing.T) {
 				check("GET", "/scope-roles"+query, nil, 403)
 				check("POST", path+"/preview", binding("assign"), 403)
 			case "bindings:assign":
+				check("POST", path+"/preview", addBindingReq{Cluster: "remote", Namespace: ns, RoleName: "scope-manager"}, http.StatusForbidden)
+				hidden := check("POST", "/users/"+strconv.FormatInt(adminID, 10)+"/bindings/preview", binding("assign"), http.StatusNotFound)
+				missing := check("POST", "/users/999999/bindings/preview", binding("assign"), http.StatusNotFound)
+				if string(hidden) != string(missing) {
+					t.Fatalf("protected target disclosed: %s vs %s", hidden, missing)
+				}
 				if w := remoteBindingRequest(t, actor, http.MethodPost, path, selection); w.Code != 201 {
 					t.Fatal(w.Code, w.Body.String())
 				}

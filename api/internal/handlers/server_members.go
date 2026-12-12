@@ -384,6 +384,12 @@ func checkMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userI
 }
 
 func saveMember(ctx context.Context, tx *sql.Tx, t access.Target, subject int64, body memberChange) error {
+	// Only the initial assignment belongs to the freshly issued link. A later
+	// assignment or edit must not be redeemable using a former issuer's link.
+	if _, err := tx.ExecContext(ctx, `UPDATE member_account_invitations SET token_hash=NULL, expires_at=0
+		WHERE user_id=? AND email='' AND EXISTS (SELECT 1 FROM server_access_memberships WHERE user_id=?)`, subject, subject); err != nil {
+		return fmt.Errorf("invalidate prior manual setup link: %w", err)
+	}
 	args := []any{subject, t.RegistrationUID, t.NamespaceUID, t.UID}
 	for _, stmt := range []string{
 		"DELETE FROM server_access_member_roles WHERE user_id=? AND registration_uid=? AND namespace_uid=? AND server_uid=?",
@@ -396,7 +402,7 @@ func saveMember(ctx context.Context, tx *sql.Tx, t access.Target, subject int64,
 	if body.Operation != "remove" {
 		raw, err := json.Marshal(body.Grants)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode membership grants: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
 		VALUES (?,?,?,?,?,?,?,?)`, subject, t.RegistrationUID, t.NamespaceUID, t.UID, t.Cluster, t.Namespace, t.Name, string(raw)); err != nil {
@@ -408,6 +414,8 @@ func saveMember(ctx context.Context, tx *sql.Tx, t access.Target, subject int64,
 			}
 		}
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1")
-	return err
+	if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1"); err != nil {
+		return fmt.Errorf("advance membership revision: %w", err)
+	}
+	return nil
 }

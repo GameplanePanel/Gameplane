@@ -24,6 +24,13 @@ func TestRetiredRoleEditPreservesRetirementAndOrphanReference(t *testing.T) {
 	if err != nil || impact.After == nil || !impact.After.Retired || len(impact.After.Grants) != 0 || impact.After.Revision != 2 {
 		t.Fatalf("narrow retired role: %+v, %v", impact.After, err)
 	}
+	// Retirement closes new assignments. D1 keeps the live role editable for
+	// existing assignees, including grants shown as additions in the preview.
+	expanded, err := PreviewServerRole(ctx, s.DB, "custom", ServerRoleChange{Operation: "edit", Name: "Expanded",
+		Grants: []serveraccess.Grant{{Action: "server.view"}, {Action: "events.view"}}})
+	if err != nil || expanded.Before == nil || expanded.After == nil || !expanded.After.Retired || len(expanded.Before.Grants) != 1 || len(expanded.After.Grants) != 2 {
+		t.Fatalf("preview live retired role: %+v, %v", expanded, err)
+	}
 	// SQLite may retain a reference whose membership was removed before cleanup.
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO server_access_member_roles
 		(user_id,registration_uid,namespace_uid,server_uid,role_id) VALUES (9,'r','ns','gs','custom')`); err != nil {

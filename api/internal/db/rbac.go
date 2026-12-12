@@ -79,8 +79,10 @@ func (r Roles) RoleExists(ctx context.Context, name string) (bool, error) {
 	return true, nil
 }
 
-// RoleGrantsUserManagement reports whether the named role can manage
-// users (holds users:manage or the "*" wildcard).
+// Match LoadPrimaryPerms: only the real built-in admin role has a wildcard.
+const managerPermission = "(rp.permission='users:manage' OR (rp.permission='*' AND r.name='admin' AND r.builtin=1))"
+
+// RoleGrantsUserManagement reports whether the role grants user management.
 func (s *Store) RoleGrantsUserManagement(ctx context.Context, role string) (bool, error) {
 	return (Roles{s.DB}).RoleGrantsUserManagement(ctx, role)
 }
@@ -89,7 +91,8 @@ func (s *Store) RoleGrantsUserManagement(ctx context.Context, role string) (bool
 func (r Roles) RoleGrantsUserManagement(ctx context.Context, role string) (bool, error) {
 	var n int
 	err := r.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM role_permissions WHERE role_name = ? AND permission IN ('users:manage', '*')`,
+		`SELECT COUNT(*) FROM role_permissions rp JOIN roles r ON r.name=rp.role_name
+		 WHERE rp.role_name = ? AND `+managerPermission,
 		role).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("role grants user management: %w", err)
@@ -97,9 +100,7 @@ func (r Roles) RoleGrantsUserManagement(ctx context.Context, role string) (bool,
 	return n > 0, nil
 }
 
-// UserManagesUsers reports whether the given user's primary (cluster-wide)
-// role can manage users. No cluster filter: control-plane permissions are
-// not partitioned per cluster, so any cluster-wide binding confers users:manage.
+// UserManagesUsers checks the enabled user's primary role.
 func (s *Store) UserManagesUsers(ctx context.Context, userID int64) (bool, error) {
 	return (Roles{s.DB}).UserManagesUsers(ctx, userID)
 }
@@ -110,8 +111,9 @@ func (r Roles) UserManagesUsers(ctx context.Context, userID int64) (bool, error)
 	err := r.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM users u
-		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE u.id = ? AND u.suspended = 0 AND rp.permission IN ('users:manage', '*')`, userID).Scan(&n)
+		JOIN roles r ON r.name = u.role
+		JOIN role_permissions rp ON rp.role_name = r.name
+		WHERE u.id = ? AND u.suspended = 0 AND `+managerPermission, userID).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("user manages users: %w", err)
 	}
@@ -131,8 +133,9 @@ func (r Roles) UserManagerCount(ctx context.Context) (int, error) {
 	err := r.QueryRowContext(ctx, `
 		SELECT COUNT(DISTINCT u.id)
 		FROM users u
-		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE u.suspended = 0 AND rp.permission IN ('users:manage', '*')`).Scan(&n)
+		JOIN roles r ON r.name = u.role
+		JOIN role_permissions rp ON rp.role_name = r.name
+		WHERE u.suspended = 0 AND `+managerPermission).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count user managers: %w", err)
 	}
@@ -153,8 +156,9 @@ func (r Roles) UserManagerCountExcludingRole(ctx context.Context, role string) (
 	err := r.QueryRowContext(ctx, `
 		SELECT COUNT(DISTINCT u.id)
 		FROM users u
-		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE u.suspended = 0 AND rp.permission IN ('users:manage', '*') AND u.role <> ?`, role).Scan(&n)
+		JOIN roles r ON r.name = u.role
+		JOIN role_permissions rp ON rp.role_name = r.name
+		WHERE u.suspended = 0 AND `+managerPermission+` AND u.role <> ?`, role).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count user managers outside role: %w", err)
 	}

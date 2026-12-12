@@ -31,6 +31,8 @@ func TestUsers_Create_ValidationBranches(t *testing.T) {
 		{"bad json", []int{1}, http.StatusBadRequest},
 		{"invalid username", map[string]any{"username": "bad name!", "role": "viewer", "password": "longenoughpw1"}, http.StatusBadRequest},
 		{"invalid email", map[string]any{"username": "okuser", "role": "viewer", "email": "not-an-email", "password": "longenoughpw1"}, http.StatusBadRequest},
+		{"display name in email", map[string]any{"username": "okuser", "role": "viewer", "email": "Player <player@example.com>"}, http.StatusBadRequest},
+		{"no default role for pending user", map[string]any{"username": "pendinguser"}, http.StatusBadRequest},
 		{"invalid role", map[string]any{"username": "okuser2", "role": "superhero", "password": "longenoughpw1"}, http.StatusBadRequest},
 	}
 	for _, tc := range cases {

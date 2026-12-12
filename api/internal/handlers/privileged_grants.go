@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -84,7 +85,7 @@ func allowRoleGrant(w http.ResponseWriter, req *http.Request, q db.Reader, role 
 	return true
 }
 
-// allowTargetChange applies the primary-role ceiling to account mutations.
+// allowTargetChange applies the primary role and workload ceiling to account mutations.
 func allowTargetChange(w http.ResponseWriter, req *http.Request, q db.Reader, targetID int64) bool {
 	return allowTargetChangeAs(w, req, q, targetID, auth.UserFromContext(req.Context()))
 }
@@ -117,5 +118,8 @@ func accountTargetEditable(ctx context.Context, q db.Reader, targetID int64, act
 	if err != nil {
 		return false, fmt.Errorf("read target account role: %w", err)
 	}
-	return panelRoleConveyable(ctx, q, role, actor)
+	if allowed, err := panelRoleConveyable(ctx, q, role, actor); err != nil || !allowed {
+		return false, err
+	}
+	return accountWithoutWorkloadAccess(ctx, q, targetID, access.Target{})
 }

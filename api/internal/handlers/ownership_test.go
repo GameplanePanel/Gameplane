@@ -30,7 +30,7 @@ func TestStampOwner(t *testing.T) {
 
 func TestOwnership_Transfer(t *testing.T) {
 	store := newTestStore(t)
-	uid := seedUser(t, store, "bob", "viewer", "")
+	uid := seedUser(t, store, "bob", "viewer", "recipient-password")
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
@@ -41,6 +41,20 @@ func TestOwnership_Transfer(t *testing.T) {
 		rr := doWithUser(t, r, "POST", "/servers/alpha:transfer", map[string]any{"userId": 999999}, testAdminUser())
 		if rr.Code != 404 {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
+		}
+	})
+
+	t.Run("rejects suspended and pending recipients", func(t *testing.T) {
+		pending := seedUser(t, store, "pending-owner", assignedServersOnly, "")
+		suspended := seedUser(t, store, "suspended-owner", "viewer", "owner-password")
+		if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", suspended); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []int64{pending, suspended} {
+			rr := doWithUser(t, r, "POST", "/servers/alpha:transfer", map[string]any{"userId": id}, testAdminUser())
+			if rr.Code != http.StatusNotFound || serverAnnotations(t, k, "alpha")[ownerIDAnnotation] != "" {
+				t.Fatalf("transfer to ineligible account %d: %d %s", id, rr.Code, rr.Body)
+			}
 		}
 	})
 

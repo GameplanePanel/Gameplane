@@ -13,7 +13,7 @@ import (
 // previous owner's links stop resolving.
 func TestOwnership_TransferRevokesShareLinks(t *testing.T) {
 	store := newTestStore(t)
-	uid := seedUser(t, store, "bob", "viewer", "")
+	uid := seedUser(t, store, "bob", "viewer", "recipient-password")
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)

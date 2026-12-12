@@ -74,7 +74,7 @@ func TestClonePasswordProtectionSurvivesCatalogRaceAndMutation(t *testing.T) {
 			if !reflect.DeepEqual(storedConfig(t, k, "beta"), plainConfig()) {
 				t.Fatal("PUT lost stored secrets")
 			}
-			bob := seedUser(t, store, "bob", "viewer", "")
+			bob := seedUser(t, store, "bob", "viewer", "recipient-password")
 			rr = doWithUser(t, router, http.MethodPost, "/servers/beta:transfer"+query, map[string]any{"userId": bob}, user)
 			if rr.Code != http.StatusNoContent {
 				t.Fatalf("transfer: %d %s", rr.Code, rr.Body)

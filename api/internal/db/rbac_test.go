@@ -184,6 +184,30 @@ func TestUserManagesUsersAndManagerCount(t *testing.T) {
 	}
 }
 
+func TestCustomWildcardIsNotAUserManager(t *testing.T) {
+	s := newRBACStore(t)
+	ctx := t.Context()
+	if _, err := s.DB.ExecContext(ctx, "INSERT INTO roles(name,builtin) VALUES ('custom-star',0)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES ('custom-star','*')"); err != nil {
+		t.Fatal(err)
+	}
+	uid := insertUser(t, s, "wildcard-user", "custom-star")
+	if yes, err := s.RoleGrantsUserManagement(ctx, "custom-star"); err != nil || yes {
+		t.Fatalf("wildcard role grants manager: %v, %v", yes, err)
+	}
+	if yes, err := s.UserManagesUsers(ctx, uid); err != nil || yes {
+		t.Fatalf("wildcard account manages users: %v, %v", yes, err)
+	}
+	if n, err := s.UserManagerCount(ctx); err != nil || n != 0 {
+		t.Fatalf("wildcard account counted: %d, %v", n, err)
+	}
+	if n, err := s.UserManagerCountExcludingRole(ctx, "admin"); err != nil || n != 0 {
+		t.Fatalf("wildcard account counted outside admin: %d, %v", n, err)
+	}
+}
+
 func TestRBACReads_ClosedDB(t *testing.T) {
 	s := newRBACStore(t)
 	ctx := t.Context()

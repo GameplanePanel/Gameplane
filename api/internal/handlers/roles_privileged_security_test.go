@@ -55,17 +55,19 @@ func TestRolesPriv_UpdateAddingPrivilegedPermissionGate(t *testing.T) {
 	srv, store, caller := testRoleAuthor(t, "roles:manage", "servers:read", "servers:write")
 	seedRole(t, store, "rp-edit-target", "servers:read")
 
-	status, body := doReq(t, "PATCH", srv.URL+"/roles/rp-edit-target", map[string]any{
-		"permissions": []string{"servers:read", "users:manage"},
-	})
-	if status != http.StatusForbidden {
-		t.Fatalf("delegated edit adding users:manage: want 403 got %d body=%s", status, body)
-	}
-	if roleHasPermission(t, store, "rp-edit-target", "users:manage") {
-		t.Fatal("refused edit still granted users:manage")
+	for _, key := range []string{"users:manage", "config:manage", "roles:manage", "cluster:manage"} {
+		status, body := doReq(t, "PATCH", srv.URL+"/roles/rp-edit-target", map[string]any{
+			"permissions": []string{"servers:read", key},
+		})
+		if status != http.StatusForbidden {
+			t.Fatalf("delegated edit adding %s: want 403 got %d body=%s", key, status, body)
+		}
+		if roleHasPermission(t, store, "rp-edit-target", key) {
+			t.Fatalf("refused edit still granted %s", key)
+		}
 	}
 
-	status, body = doReq(t, "PATCH", srv.URL+"/roles/rp-edit-target", map[string]any{
+	status, body := doReq(t, "PATCH", srv.URL+"/roles/rp-edit-target", map[string]any{
 		"permissions": []string{"servers:read", "servers:write"},
 	})
 	if status != http.StatusOK {

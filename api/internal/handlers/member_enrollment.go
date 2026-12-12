@@ -271,6 +271,8 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 		accountDenied(w, r)
 		return
 	}
+	r = withAccountOwners(r)
+	ctx = r.Context()
 	tx, err := h.store.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, r, err)
@@ -310,6 +312,17 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	}
 	if !authorizeManualAccount(w, r, tx, createUserReq{Username: username, Email: email, Role: assignedServersOnly}) {
 		return
+	}
+	if email == "" && !actor.PrimaryAdmin {
+		allowed, err := accountWithoutWorkloadAccess(ctx, tx, id, t)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		if !allowed {
+			accountDenied(w, r)
+			return
+		}
 	}
 	e, ok := issueMemberSetup(w, r, tx, t, id, email, cfg)
 	if !ok {

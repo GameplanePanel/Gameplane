@@ -119,8 +119,33 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	id := account.UserID
 	count("SELECT COUNT(*) FROM users WHERE id=? AND role='@assigned-servers-only' AND pw_hash IS NULL", id, 1)
 	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", id, 1)
-	actor = admin
 	renewPath := path + "/" + strconv.FormatInt(id, 10) + "/invitation"
+	// Even an issuer allowed to create passwords on this server may not take
+	// over an account that has since received access elsewhere.
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES ('member-inviter','users:create')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
+		VALUES (?,'reg','ns','second-uid','local',?,'second','[{"action":"server.view"}]')`, id, ns); err != nil {
+		t.Fatal(err)
+	}
+	call(r, renewPath, target.UID, nil, 403)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE user_id=? AND token_hash IS NOT NULL", id, 0)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM server_access_memberships WHERE user_id=? AND server_uid='second-uid'", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid) VALUES (?,'viewer','remote','*','workload','reg-2')", id); err != nil {
+		t.Fatal(err)
+	}
+	call(r, renewPath, target.UID, nil, 403)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM user_role_bindings WHERE user_id=? AND binding_kind='workload'", id); err != nil {
+		t.Fatal(err)
+	}
+	call(r, renewPath, target.UID, nil, 200)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='member-inviter' AND permission='users:create'"); err != nil {
+		t.Fatal(err)
+	}
+	actor = admin
 	call(r, renewPath, "replaced", nil, 409)
 	renew := func() memberEnrollment {
 		t.Helper()

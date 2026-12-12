@@ -67,7 +67,7 @@ func serverAnnotations(t *testing.T, k *kube.Client, name string) map[string]str
 
 func TestOwnership_TransferRequiresOwnerOrAdmin(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "dave", "viewer", "")
+	target := seedUser(t, store, "dave", "viewer", "recipient-password")
 	k := fakeKubeClient(ownedServerObj("alpha", nil))
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
@@ -343,7 +343,7 @@ const otherOwnerID int64 = 99
 
 func TestOwnerOnlyOps_OwnershipLostBeforePatchIsRefused(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "frank", "viewer", "")
+	target := seedUser(t, store, "frank", "viewer", "recipient-password")
 	other := strconv.FormatInt(otherOwnerID, 10)
 
 	for _, tc := range []struct {
@@ -407,7 +407,7 @@ func TestOwnerOnlyOps_OwnershipLostBeforePatchIsRefused(t *testing.T) {
 
 func TestOwnerOnlyOps_AdminRetriesAfterConcurrentChange(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "gina", "viewer", "")
+	target := seedUser(t, store, "gina", "viewer", "recipient-password")
 	k := fakeKubeClient(versionedOwnedServerObj("alpha", nil))
 	enforcePatchResourceVersion(t, k)
 	patches := changeOwnerBeforePatches(t, k, "alpha", otherOwnerID, 1)
@@ -430,7 +430,7 @@ func TestOwnerOnlyOps_AdminRetriesAfterConcurrentChange(t *testing.T) {
 
 func TestOwnerOnlyOps_PersistentConflictReturns409(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "hank", "viewer", "")
+	target := seedUser(t, store, "hank", "viewer", "recipient-password")
 	k := fakeKubeClient(versionedOwnedServerObj("alpha", nil))
 	enforcePatchResourceVersion(t, k)
 	// The admin stays authorized on every re-check, but the server changes
@@ -455,7 +455,7 @@ func TestOwnerOnlyOps_PersistentConflictReturns409(t *testing.T) {
 
 func TestOwnerOnlyOps_UnchangedServerPatchesWithResourceVersion(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "ivy", "viewer", "")
+	target := seedUser(t, store, "ivy", "viewer", "recipient-password")
 	k := fakeKubeClient(versionedOwnedServerObj("alpha", nil), versionedOwnedServerObj("beta", nil))
 	enforcePatchResourceVersion(t, k)
 	reg := kube.NewRegistry(scope.DefaultCluster)

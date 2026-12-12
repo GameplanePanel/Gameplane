@@ -9,11 +9,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/mail"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -146,6 +146,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if accountMutationDuty(actor) {
+		req = withAccountOwners(req)
 		editableRoles := map[string]bool{}
 		for i := range out {
 			u := &out[i]
@@ -159,6 +160,13 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 						return
 					}
 					editableRoles[u.Role] = editable
+				}
+				if editable {
+					editable, err = accountWithoutWorkloadAccess(req.Context(), h.db.DB, u.ID, access.Target{})
+					if err != nil {
+						httperr.Write(w, req, err)
+						return
+					}
 				}
 			}
 			u.Editable = &editable
@@ -214,11 +222,9 @@ func validateManualAccount(w http.ResponseWriter, req *http.Request, body create
 		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
 		return "", false
 	}
-	if body.Email != "" {
-		if _, err := mail.ParseAddress(body.Email); err != nil {
-			httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
-			return "", false
-		}
+	if body.Email != "" && !bareEmail(body.Email) {
+		httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
+		return "", false
 	}
 	var hash string
 	if body.Password != "" {
@@ -669,6 +675,7 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.users.cannot_delete_self", nil))
 		return
 	}
+	req = withAccountOwners(req)
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -757,11 +764,9 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
-	if body.Email != nil && *body.Email != "" {
-		if _, err := mail.ParseAddress(*body.Email); err != nil {
-			httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
-			return
-		}
+	if body.Email != nil && *body.Email != "" && !bareEmail(*body.Email) {
+		httperr.WriteMessage(w, req, messages.New("server.users.invalid_email", nil))
+		return
 	}
 	if body.RoleSource != nil {
 		if *body.RoleSource != db.RoleSourceSSO {
@@ -773,6 +778,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	req = withAccountOwners(req)
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -1008,6 +1014,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 	// Bumping session_epoch invalidates every session issued before this
 	// reset, including one a concurrent login that verified the old password
 	// is still creating; deleting the rows in the same transaction is cleanup.
+	req = withAccountOwners(req)
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)

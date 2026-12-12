@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -57,6 +58,14 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 		return "", id, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := h.transferRecipient(ctx, tx, next); err != nil {
+		return "", id, err
+	}
+	// Invalidate any account ceiling review that started before this transfer.
+	// Later reviews also protect both owners while its receipt is pending.
+	if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1"); err != nil {
+		return "", id, fmt.Errorf("advance ownership review revision: %w", err)
+	}
 	targets := []policyTarget{}
 	before := server.Target
 	before.OwnerID = prior

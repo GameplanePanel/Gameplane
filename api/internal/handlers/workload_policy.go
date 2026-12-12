@@ -179,7 +179,7 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 		return true, nil
 	}
 	for _, p := range proposed.Permissions {
-		if !a.can(target, p) {
+		if delegatesWorkloadAccess(p) || !a.can(target, p) {
 			return false, nil
 		}
 		values := proposed.Selections[p]
@@ -230,6 +230,16 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 		}
 	}
 	return true, nil
+}
+
+// Delegation can only originate with the primary administrator. A scope
+// delegate may pass on read access to policy, but no power to change it.
+func delegatesWorkloadAccess(key string) bool {
+	switch key {
+	case "bindings:assign", "bindings:revoke", "scopeRoles:create", "scopeRoles:edit", "scopeRoles:delete":
+		return true
+	}
+	return false
 }
 
 func canConveyServerRole(available []inheritedRole, want inheritedRole) bool {

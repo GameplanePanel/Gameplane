@@ -108,6 +108,10 @@ func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
 		name string
 		id   int64
 	}{{"deleted", gone}, {"kept", kept}} {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace)
+			VALUES (?, 'supplemental', ?, 'local', '*')`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
 			VALUES (?,?,'local','reg','games','ns','server.view','[]')`, row.name, row.id); err != nil {
 			t.Fatal(err)
@@ -120,7 +124,7 @@ func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
 	if err := s.DeleteUser(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range []string{"SELECT COUNT(*) FROM access_blocks WHERE subject_user=?", "SELECT COUNT(*) FROM workload_preview_receipts WHERE actor_id=?"} {
+	for _, query := range []string{"SELECT COUNT(*) FROM access_reset_review WHERE subject_id=?", "SELECT COUNT(*) FROM access_blocks WHERE subject_user=?", "SELECT COUNT(*) FROM workload_preview_receipts WHERE actor_id=?"} {
 		for _, check := range []struct {
 			id   int64
 			want int

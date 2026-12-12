@@ -83,7 +83,7 @@ func canConveyPanelGrants(ctx context.Context, q db.Reader, actor *auth.User, gr
 		return true, nil
 	}
 	for _, grant := range grants {
-		if isPrivilegedPermission(grant) || !panelCan(actor, grant) {
+		if isPrivilegedPermission(grant) || delegatesWorkloadAccess(grant) || !panelCan(actor, grant) {
 			return false, nil
 		}
 		if panelWorkloadChoice(grant) || registrationSelectionKey(grant) || grant == "cluster:register" {

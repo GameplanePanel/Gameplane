@@ -195,7 +195,7 @@ func roleWriter(w http.ResponseWriter, req *http.Request, tx *sql.Tx, duty, name
 		}
 	}
 	for _, key := range next {
-		if isPrivilegedPermission(key) || !panelCan(actor, key) {
+		if isPrivilegedPermission(key) || delegatesWorkloadAccess(key) || !panelCan(actor, key) {
 			return nil, accountDenied(w, req)
 		}
 	}
@@ -376,40 +376,13 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if body.Permissions != nil {
-		if msg, err := userManagementGuard(req, db.Roles{Reader: tx}, name, *body.Permissions); err != nil {
-			httperr.Write(w, req, err)
-			return
-		} else if msg != "" {
-			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New(msg))
-			return
-		}
+	if body.Permissions != nil && !replaceRolePermissions(w, req, tx, name, *body.Permissions, choices) {
+		return
 	}
-
 	if body.Description != nil {
 		if _, err := tx.ExecContext(req.Context(),
 			`UPDATE roles SET description = ?, updated_at = ? WHERE name = ?`,
 			*body.Description, db.NowTimestamp(), name); err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-	}
-	if body.Permissions != nil {
-		if _, err := tx.ExecContext(req.Context(),
-			`DELETE FROM role_permissions WHERE role_name = ?`, name); err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		if err := insertPermissions(req, tx, name, *body.Permissions); err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		if err := saveRoleSelections(req.Context(), tx, name, choices); err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		if _, err := tx.ExecContext(req.Context(),
-			`UPDATE roles SET updated_at = ? WHERE name = ?`, db.NowTimestamp(), name); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
@@ -588,6 +561,37 @@ func validatePermissions(perms []string) (string, bool) {
 		}
 	}
 	return "", true
+}
+
+// replaceRolePermissions checks lockout and changes the role under the same
+// user-management lock. The caller has already checked the delegation ceiling.
+func replaceRolePermissions(w http.ResponseWriter, req *http.Request, tx *sql.Tx, name string, permissions []string, choices panelChoiceSet) bool {
+	if msg, err := userManagementGuard(req, db.Roles{Reader: tx}, name, permissions); err != nil {
+		httperr.Write(w, req, err)
+		return false
+	} else if msg != "" {
+		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New(msg))
+		return false
+	}
+	if _, err := tx.ExecContext(req.Context(),
+		`DELETE FROM role_permissions WHERE role_name = ?`, name); err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	if err := insertPermissions(req, tx, name, permissions); err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	if err := saveRoleSelections(req.Context(), tx, name, choices); err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	if _, err := tx.ExecContext(req.Context(),
+		`UPDATE roles SET updated_at = ? WHERE name = ?`, db.NowTimestamp(), name); err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	return true
 }
 
 // userManagementGuard applies the user-administration lockout guards

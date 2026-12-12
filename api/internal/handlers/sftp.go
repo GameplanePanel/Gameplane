@@ -288,6 +288,7 @@ type sftpAdminHandler struct {
 }
 
 func (h *sftpAdminHandler) revokeTx(w http.ResponseWriter, req *http.Request, userID int64, key string) (*sql.Tx, bool) {
+	req = withAccountOwners(req)
 	tx, err := h.store.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)

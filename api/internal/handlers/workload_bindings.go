@@ -202,14 +202,10 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		httperr.Write(w, req, err)
 		return
 	}
-	if protected && !a.user.IsPrimaryAdmin() {
-		accountDenied(w, req)
-		return
-	}
 	if exists, err := userExists(req.Context(), tx, subject); err != nil {
 		workloadError(w, req, err)
 		return
-	} else if !exists {
+	} else if !exists || (protected && !a.user.IsPrimaryAdmin()) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
 	}
@@ -383,6 +379,9 @@ func (c bindingChange) apply(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	if c.Add != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE member_account_invitations SET token_hash=NULL, expires_at=0 WHERE user_id=? AND email=''", c.Subject); err != nil {
+			return fmt.Errorf("invalidate prior manual setup link: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?,?,?,?,'workload',?,?)`, c.Subject, c.Add.Name, id.Cluster, id.Namespace, id.RegistrationUID, id.NamespaceUID); err != nil {
 			return fmt.Errorf("assign workload binding: %w", err)
 		}

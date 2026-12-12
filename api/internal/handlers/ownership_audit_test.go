@@ -26,8 +26,8 @@ import (
 func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 	store, reg := newTestStore(t), bindingTestRegistry()
 	ns := scope.DefaultNamespace
-	old := seedUser(t, store, "old", assignedServersOnly, "")
-	next := seedUser(t, store, "new", assignedServersOnly, "")
+	old := seedUser(t, store, "old", assignedServersOnly, "recipient-password")
+	next := seedUser(t, store, "new", assignedServersOnly, "recipient-password")
 	admin := bindingTestAdmin(t, store)
 	perms, err := auth.LoadPrimaryPerms(t.Context(), store.DB, admin)
 	if err != nil {
