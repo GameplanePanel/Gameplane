@@ -86,7 +86,7 @@ func TestResources_Update_ClusterUnmanagedSuccess(t *testing.T) {
 		"metadata":   map[string]any{"name": "minecraft"},
 		"spec":       map[string]any{"image": "y", "game": "minecraft", "version": "2"},
 	}
-	rr := do(t, r, "PUT", "/templates/minecraft", body)
+	rr := doWithUser(t, r, "PUT", "/templates/minecraft", body, testAdminUser())
 	if rr.Code != http.StatusOK {
 		t.Fatalf("put cluster unmanaged: got %d %s, want 200", rr.Code, rr.Body)
 	}

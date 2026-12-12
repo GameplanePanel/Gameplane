@@ -181,7 +181,27 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		Future, Partial     bool
 		Preview             string
 	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", member); err != nil {
+		t.Fatal(err)
+	}
 	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	foundDormant := false
+	for _, target := range preview.Targets {
+		if target.UserID == member && target.Suspended && len(target.Decisions) != 0 {
+			foundDormant = true
+		}
+	}
+	if !foundDormant {
+		t.Fatal("missing suspended member's reactivation impact")
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=0 WHERE id=?", member); err != nil {
+		t.Fatal(err)
+	}
+	dormantToken := preview.Preview
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	if preview.Preview == dormantToken {
+		t.Fatal("suspension status must be part of the reviewed impact")
+	}
 	if preview.Preview == "" || !preview.Future || preview.Partial {
 		t.Fatalf("incomplete preview: %+v", preview)
 	}

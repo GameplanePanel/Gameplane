@@ -1,6 +1,6 @@
 # Panel, cluster and namespace permission catalog
 
-The panel/fleet catalog has 124 keys. The baseline at `aa3b64f9` contributes 25, including `servers:security`. The 99 additions comprise 42 installation-wide keys, 34 limited to a whole workload cluster, and 23 usable at a whole cluster or exact namespace. The protected `*` is separate. A role stores explicit keys and any selected targets. Each table prefix combines with each listed suffix to form a literal key. The [server catalog](permission-catalog.md) defines the server actions, base roles, paths, fields and game action selectors.
+The panel/fleet catalog has 125 keys. The baseline at `aa3b64f9` contributes 25, including `servers:security`. The 100 additions comprise 42 installation-wide keys, 35 limited to a whole workload cluster, and 23 usable at a whole cluster or exact namespace. The protected `*` is separate. A role stores explicit keys and any selected targets. Each table prefix combines with each listed suffix to form a literal key. The [server catalog](permission-catalog.md) defines the server actions, base roles, paths, fields and game action selectors.
 
 ## Panel
 
@@ -32,7 +32,7 @@ These keys bind to one registered workload cluster identity and registration gen
 | Prefix | New suffixes | Enforcement |
 | --- | --- | --- |
 | `cluster:` | `health:read`, `nodes:read`, `storage:read`, `usage:read` | Split cluster connectivity, status and version, node inventory, storage inventory, and aggregate usage respectively. Project the combined cluster, info and stats responses. A usage grant can return aggregate capacity without disclosing node names, individual workloads or storage objects. |
-| `templates:` | `create`, `edit`, `delete` | Author cluster-wide template objects. Preview deployment effects and retain admission policy and primary-admin review for changes to permission semantics. |
+| `templates:` | `create`, `edit`, `delete`, `admin` | Require `admin` in addition to create or edit for every new template and all changes beyond display name, description, categories, icon and accent color. The historical `templates:write` grant does not include this additional authority. Preview deployment effects and retain admission policy and primary-admin review for changes to permission semantics. |
 | `modules:` | `catalog:read`, `installed:read`, `install`, `upgrade`, `uninstall`, `author` | Read catalog entries, inspect installed modules, perform each installation lifecycle step, or use the draft builder (scaffold, validate, preview and export). An author publishes through a separately authorized source or template operation. |
 | `moduleSources:` | `read`, `create`, `edit`, `delete`, `upload`, `removeUpload` | Inspect or administer trusted sources, or add/remove a bundle in an existing source. Source administration and installation are independently assignable. Retain source validation and trust policy. |
 | `captures:node:` | `read`, `enable`, `disable`, `start`, `stop`, `download`, `delete` | Separate redacted metadata/status, host diagnostic opt-in/out, collection, raw packet download and deletion. Node diagnostic opt-in/out also requires the existing cluster-wide admin guard. Enforce host policy, target UID, source backend, retention and capture feature gates. |

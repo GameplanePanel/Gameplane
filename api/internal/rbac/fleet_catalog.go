@@ -115,7 +115,7 @@ func LookupFleetPermission(key string) (FleetPermission, bool) {
 	return p.clone(), ok
 }
 
-// FleetCatalog returns the 124 keys in deterministic order for review and
+// FleetCatalog returns the 125 keys in deterministic order for review and
 // impact previews. Grant availability in the editor is governed by Catalog.
 func FleetCatalog() []FleetPermission {
 	result := make([]FleetPermission, 0, len(fleetRegistry))

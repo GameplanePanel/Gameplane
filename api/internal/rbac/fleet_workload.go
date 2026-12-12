@@ -12,6 +12,7 @@ func (m fleetDefinitions) workloadOperations() {
 		cluster(readEffect("cluster:"+item.key+":read", "workloadCluster", item.projection, "Whole registered workload cluster"))
 	}
 	templateView := view("template", "templates:read")
+	cluster(writeEffect("templates:admin", "template", "Authorize executable template configuration", "Also requires create or edit on this cluster", templateView))
 	for _, action := range []string{"create", "edit", "delete"} {
 		cluster(writeEffect("templates:"+action, "template", action+" a cluster template", "Admission policy and independent review of permission declarations", templateView))
 	}

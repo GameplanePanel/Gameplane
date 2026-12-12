@@ -253,7 +253,7 @@ func TestResources_TemplateIsClusterScoped(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
-	resp := doJSON(t, http.MethodPost, "/templates", body)
+	resp := doWithUser(t, mountedR, http.MethodPost, "/templates", body, testAdminUser()).Result()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /templates status = %d, want 201; body=%s", resp.StatusCode, readBody(t, resp))
 	}

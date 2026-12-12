@@ -90,6 +90,7 @@ var Catalog = []PermGroup{
 		{Key: "templates:use", Label: "Use a selected template", Namespaced: true},
 		{Key: "templates:create", Label: "Create a template"},
 		{Key: "templates:edit", Label: "Edit an existing template"},
+		{Key: "templates:admin", Label: "Authorize template creation and changes to workload configuration"},
 		{Key: "templates:delete", Label: "Delete a template"},
 		{Key: "templates:read", Label: "View templates", Namespaced: false},
 		{Key: "templates:write", Label: "Create, edit, and delete templates", Namespaced: false},

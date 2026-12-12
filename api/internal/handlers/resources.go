@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -270,7 +271,7 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 			var visible bool
 			obj, visible = childProjection(req, kind, obj, false)
 			if !visible {
-				http.NotFound(w, req)
+				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 				return
 			}
 		}
@@ -290,6 +291,10 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			return
 		}
 		if rejectRetiredAnnotations(w, obj) {
+			return
+		}
+		if cluster(gvr) && !allowTemplateWrite(req, obj, nil) {
+			httperr.WriteCode(w, req, http.StatusForbidden, errTemplateAdmin)
 			return
 		}
 		// A client-set ownerReference can make the Kubernetes garbage collector
@@ -477,6 +482,10 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			}
 			protectOwnership(obj, liveOther)
 			protectBackupRestoreAnnotations(gvr.Resource, obj, liveOther)
+			if cluster(gvr) && !allowTemplateWrite(req, obj, liveOther) {
+				httperr.WriteCode(w, req, http.StatusForbidden, errTemplateAdmin)
+				return
+			}
 			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, liveOther) {
 				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
 				return
@@ -511,7 +520,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			var visible bool
 			updated, visible = childProjection(req, kind, updated, false)
 			if !visible {
-				http.NotFound(w, req)
+				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 				return
 			}
 		}
@@ -639,6 +648,45 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+var errTemplateAdmin = errors.New("creating a template or changing its workload configuration requires templates:admin on this cluster")
+
+// The route already requires read and create/edit authority. Only presentation
+// fields are safe to change without the separate workload authoring duty.
+// Comparing the remainder also protects new fields and omissions on PUT.
+func allowTemplateWrite(req *http.Request, desired, live *unstructured.Unstructured) bool {
+	u := auth.UserFromContext(req.Context())
+	if u.Can("templates:admin", true, scope.RequestedCluster(req), "") {
+		return true
+	}
+	if u == nil || live == nil || !reflect.DeepEqual(live.GetLabels(), desired.GetLabels()) ||
+		!reflect.DeepEqual(live.GetAnnotations(), desired.GetAnnotations()) {
+		return false
+	}
+	configuration := func(obj *unstructured.Unstructured) ([]byte, error) {
+		spec, ok, err := unstructured.NestedMap(obj.Object, "spec")
+		if err != nil || !ok {
+			return nil, errTemplateAdmin
+		}
+		for _, key := range []string{"displayName", "description", "accentColor", "categories", "icon"} {
+			delete(spec, key)
+		}
+		// The HTTP decoder and dynamic client use different Go number types.
+		return json.Marshal(spec)
+	}
+	before, err := configuration(live)
+	if err != nil {
+		return false
+	}
+	after, err := configuration(desired)
+	if err != nil || !bytes.Equal(before, after) {
+		return false
+	}
+	if desired.GetResourceVersion() == "" {
+		desired.SetResourceVersion(live.GetResourceVersion())
+	}
+	return desired.GetResourceVersion() == live.GetResourceVersion()
 }
 
 // managedTemplateBlocked returns a non-empty reason when the named

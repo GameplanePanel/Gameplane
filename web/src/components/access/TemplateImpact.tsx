@@ -53,7 +53,7 @@ export interface TemplateImpactData {
   preview: string;
   before: Policy;
   after: Policy;
-  targets: {cluster: string; namespace: string; server: string; uid: string; userId: number; decisions: Change[]}[];
+  targets: {cluster: string; namespace: string; server: string; uid: string; userId: number; suspended?: boolean; decisions: Change[]}[];
   usernames?: Record<string, string>;
   partial: boolean;
   future: boolean;
@@ -145,7 +145,9 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
         <h5 className="font-medium">{intl.formatMessage(m.labelDetail, {
           label: impact.usernames?.[t.userId] ?? intl.formatMessage(m.accountNumber, {id: t.userId}),
           detail: t.server,
-        })}</h5>
+        })}{t.suspended && <span className="ms-2 rounded bg-surface-secondary px-2 py-1 text-xs">
+          {intl.formatMessage({id:"web.access.template_impact.suspended",defaultMessage:"Suspended",description:"This account will receive the displayed access only after it is re-enabled"})}
+        </span>}</h5>
         <p className="mb-2 text-xs text-muted">{intl.formatMessage(m.scopeLocation, {cluster: t.cluster, namespace: t.namespace})}</p>
         {!t.decisions.some(accessChanged) && <p className="mb-2 text-sm">{intl.formatMessage(labels.evidence)}</p>}
         <DecisionChanges changes={t.decisions}/>

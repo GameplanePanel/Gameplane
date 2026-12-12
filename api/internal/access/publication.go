@@ -44,6 +44,22 @@ func PreviewPublication(ctx context.Context, q db.Reader, subject int64, target 
 	return loadPolicy(ctx, q, subject, target, policyChange{publication: &p})
 }
 
+// PreviewPublicationImpact includes access that would resume after reactivation.
+// Return only the comparison so a dormant snapshot cannot authorize a request.
+func PreviewPublicationImpact(ctx context.Context, q db.Reader, subject int64, target Target, p Publication, gates Gates) ([]Change, error) {
+	change := policyChange{previewReactivation: true}
+	before, err := loadPolicy(ctx, q, subject, target, change)
+	if err != nil {
+		return nil, fmt.Errorf("preview current publication: %w", err)
+	}
+	change.publication = &p
+	after, err := loadPolicy(ctx, q, subject, target, change)
+	if err != nil {
+		return nil, fmt.Errorf("preview proposed publication: %w", err)
+	}
+	return Preview(before, after, PreviewRequests(before, after), gates), nil
+}
+
 func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publication) error {
 	current := map[string]approved{}
 	for _, id := range slices.Sorted(maps.Keys(p.Permissions)) {

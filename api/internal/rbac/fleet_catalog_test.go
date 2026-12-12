@@ -24,7 +24,7 @@ config:general:read config:general:manage config:notifications:read config:notif
 config:i18n:read config:i18n:manage config:modRegistries:read config:modRegistries:manage config:auth:read config:notifications:test
 config:notifications:replaceCredential config:notifications:removeCredential config:modRegistries:replaceCredential config:modRegistries:removeCredential
 cluster:registrations:read cluster:register cluster:remove cluster:configureGateway cluster:joinNode cluster:issueKubeconfig cluster:replaceKubeconfig`},
-		{FleetCluster, false, `cluster:health:read cluster:nodes:read cluster:storage:read cluster:usage:read templates:create templates:edit templates:delete
+		{FleetCluster, false, `cluster:health:read cluster:nodes:read cluster:storage:read cluster:usage:read templates:create templates:edit templates:delete templates:admin
 modules:catalog:read modules:installed:read modules:install modules:upgrade modules:uninstall modules:author
 moduleSources:read moduleSources:create moduleSources:edit moduleSources:delete moduleSources:upload moduleSources:removeUpload
 captures:node:read captures:node:enable captures:node:disable captures:node:start captures:node:stop captures:node:download captures:node:delete
@@ -55,7 +55,7 @@ captures:server:stop captures:server:download captures:server:delete`},
 		}
 	}
 	catalog := FleetCatalog()
-	if len(seen) != 124 || len(catalog) != len(seen) {
+	if len(seen) != 125 || len(catalog) != len(seen) {
 		t.Fatalf("contract has %d keys, registry has %d", len(seen), len(catalog))
 	}
 	if _, ok := LookupFleetPermission("*"); ok || !ValidPermission("themes:manage") {

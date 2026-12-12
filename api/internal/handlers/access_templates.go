@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -35,6 +37,7 @@ type policyTarget struct {
 	Server          string          `json:"server"`
 	UID             string          `json:"uid"`
 	UserID          int64           `json:"userId"`
+	Suspended       bool            `json:"suspended,omitempty"`
 	Decisions       []access.Change `json:"decisions"`
 }
 
@@ -143,29 +146,37 @@ func policyInventory(ctx context.Context, rt *access.Runtime, identity string) (
 }
 
 type policySubject struct {
-	id       int64
-	username string
+	id        int64
+	username  string
+	suspended int
 }
 
 func policySubjects(ctx context.Context, q db.Reader) ([]policySubject, error) {
-	rows, err := q.QueryContext(ctx, "SELECT id,username FROM users WHERE suspended=0 ORDER BY id")
+	rows, err := q.QueryContext(ctx, "SELECT id,username,suspended FROM users ORDER BY id")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load publication subjects: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var users []policySubject
 	for rows.Next() {
 		var user policySubject
-		if err := rows.Scan(&user.id, &user.username); err != nil {
-			return nil, err
+		if err := rows.Scan(&user.id, &user.username, &user.suspended); err != nil {
+			return nil, fmt.Errorf("scan publication subject: %w", err)
 		}
 		users = append(users, user)
 	}
-	return users, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate publication subjects: %w", err)
+	}
+	return users, nil
 }
 
 func policyDelta(ctx context.Context, s access.Server, id int64, before, after access.Snapshot) policyTarget {
 	all := access.Preview(before, after, access.PreviewRequests(before, after), s.Gates(ctx))
+	return changedDecisions(s, id, all)
+}
+
+func changedDecisions(s access.Server, id int64, all []access.Change) policyTarget {
 	changes := slices.DeleteFunc(all, func(c access.Change) bool { return reflect.DeepEqual(c.Before, c.After) })
 	t := s.Target
 	return policyTarget{RegistrationUID: t.RegistrationUID, NamespaceUID: t.NamespaceUID, Cluster: t.Cluster,
@@ -217,7 +228,18 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 		servers, partial := policyInventory(ctx, rt, candidate.Identity)
 		installs, unknownInstalls := matchingInstallations(ctx, rt, candidate.Identity)
 		partial = partial || unknownInstalls
-		tx, err := h.store.BeginUserManagement(ctx)
+		// A preview only needs a stable read snapshot. Confirmation recomputes
+		// the digest inside the management transaction before applying it.
+		var tx *sql.Tx
+		if mode == "preview" {
+			opts := &sql.TxOptions{ReadOnly: true}
+			if h.store.Driver == "postgres" {
+				opts.Isolation = sql.LevelRepeatableRead
+			}
+			tx, err = h.store.DB.BeginTx(ctx, opts)
+		} else {
+			tx, err = h.store.BeginUserManagement(ctx)
+		}
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -258,17 +280,13 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			beforeCount := len(targets)
 			for _, person := range users {
 				id := person.id
-				old, err := access.LoadIn(ctx, tx, id, s.Target)
+				all, err := access.PreviewPublicationImpact(ctx, tx, id, s.Target, after, s.Gates(ctx))
 				if err != nil {
 					httperr.Write(w, r, err)
 					return
 				}
-				next, err := access.PreviewPublication(ctx, tx, id, s.Target, after)
-				if err != nil {
-					httperr.Write(w, r, err)
-					return
-				}
-				change := policyDelta(ctx, s, id, old, next)
+				change := changedDecisions(s, id, all)
+				change.Suspended = person.suspended != 0
 				if len(change.Decisions) > 0 {
 					targets = append(targets, change)
 					usernames[id] = person.username
