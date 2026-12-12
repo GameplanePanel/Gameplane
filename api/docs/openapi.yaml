@@ -3259,9 +3259,12 @@ paths:
         '200':
           description: OK
     post:
+      description: Requires templates:read, templates:admin and either templates:create or templates:write on the target cluster.
       responses:
-        '200':
-          description: OK
+        '201':
+          description: Template created
+        '403':
+          description: Missing template permissions on the target cluster
   '/templates/{name}':
     delete:
       responses:
@@ -3272,9 +3275,16 @@ paths:
         '200':
           description: OK
     put:
+      description: >-
+        Requires templates:read and either templates:edit or templates:write on the target cluster.
+        Changes beyond display name, description, categories, icon and accent color also require templates:admin.
       responses:
         '200':
           description: OK
+        '403':
+          description: Missing template permissions on the target cluster
+        '409':
+          description: A module manages this template or its revision changed
   '/users':
     get:
       parameters:

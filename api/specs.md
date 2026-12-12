@@ -154,6 +154,7 @@ The HTTP server listens on `:8000` (configurable) with these route groups. Prome
 - `/servers/{name}:capture-file` — GET: download completed PCAPNG file from the capture sidecar; query param `id={captureId}` (proxied to sidecar over mTLS; 409 if still running)
 - `/templates` — GET, POST: list and create GameTemplate CRDs
 - `/templates/{name}` — GET, PUT, DELETE: manage GameTemplate CRDs (cluster-scoped)
+  Template writes require `templates:read` and the corresponding create, edit or delete permission on that cluster. The historical `templates:write` covers those three operations. Creation and edits beyond display name, description, categories, icon and accent color also require `templates:admin`.
 - Generic POST/PUT never take `metadata.ownerReferences` or `metadata.finalizers` from the client: POST clears them and PUT keeps the stored values, so a caller cannot make the garbage collector delete an object or block its deletion. This applies to servers, templates, backups, schedules and restores.
 - A Secret or ConfigMap counts as owned by a server (server-scoped file, config and tunnel credential routes) only when its owner reference names that GameServer by kind, name and UID **and** carries apiVersion `gameplane.local/v1alpha1`; an owner reference of the same kind from another API group is not trusted.
 - For Backups and Restores, POST drops annotations in the `backup.gameplane.local/` and `restore.gameplane.local/` domains. PUT preserves the operator's stored values in those domains.
@@ -563,7 +564,7 @@ The built-in primary panel `admin` has installation-wide recovery authority. The
 
 A workload role can grant infrastructure duties and name any number of server roles. Assign it to a verified registration and, optionally, a namespace UID. An empty server-role selection grants infrastructure duties alone. Direct membership applies to one server UID. The four shipped, editable server roles are Viewer, Power User, Operator and Administrator. Their explicit actions and selectors are listed in the [server permission catalog](../specs/039-per-server-access/contracts/permission-catalog.md).
 
-The versioned fleet catalog defines 124 keys. Its 25 historical keys retain their recorded effects at the granted target, subject to credential limits, prerequisite views and Blocks. Later features can register additional keys. [Fleet permission catalog](../specs/039-per-server-access/contracts/fleet-permissions.md)
+The versioned fleet catalog defines 125 keys. Its 25 historical keys remain subject to credential limits, prerequisite views, Blocks and the additional `templates:admin` check for workload configuration. [Fleet permission catalog](../specs/039-per-server-access/contracts/fleet-permissions.md)
 
 `GET /access/roles` returns the canonical actions and the panel's individually published GameTemplate permissions. A live role may include several published permissions for the same action. Its stored selections identify the trusted template, permission ID and reviewed definition. The role editor can remove an obsolete selection after withdrawal. A fresh assignment of that definition requires a current publication.
 
