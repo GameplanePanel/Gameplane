@@ -11,6 +11,28 @@ import (
 // installation until the operator has fenced the old release and activated it.
 var ErrResetRequired = errors.New("per-server access cutover required; run access-reset dry-run and activate under maintenance")
 
+// BeginAccessReset keeps the migration locks through activation, including
+// the final audit write. Old readers never see the rebuilt bindings between
+// two commits. SQLite starts an immediate writer transaction. PostgreSQL
+// also refuses to migrate while a legacy access table is still in use.
+func (s *Store) BeginAccessReset(ctx context.Context) (*sql.Tx, error) {
+	tx, err := s.beginSerialized(ctx, "gameplane.migrations")
+	if err != nil {
+		return nil, fmt.Errorf("begin fenced migration: %w", err)
+	}
+	if s.Driver == "postgres" {
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE users,roles,role_permissions,user_role_bindings,audit_events IN ACCESS EXCLUSIVE MODE NOWAIT"); err != nil {
+			_ = tx.Rollback()
+			return nil, fmt.Errorf("lock legacy access tables under maintenance: %w", err)
+		}
+	}
+	if err := s.migrate(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("migrate fenced database: %w", err)
+	}
+	return tx, nil
+}
+
 // ResetSchema reports whether a database is fresh or contains the reset schema.
 func (s *Store) ResetSchema(ctx context.Context, q Reader) (fresh, migrated bool, err error) {
 	query := "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='schema_migrations'"

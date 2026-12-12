@@ -375,16 +375,13 @@ func (r *Registry) LocalEnabled(ctx context.Context) bool {
 func (r *Registry) localEnabled(ctx context.Context) (bool, error) {
 	providers, _, err := r.snapshot(ctx)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("read local sign-in settings: %w", err)
 	}
-	for _, p := range providers {
-		if p.Kind == "local" {
-			return p.Enabled, nil
-		}
+	methods := make([]db.SignInProvider, len(providers))
+	for i, p := range providers {
+		methods[i] = db.SignInProvider{Kind: p.Kind, Enabled: p.Enabled}
 	}
-	// Row exists but carries no local entry (pre-v2 hand-edited config):
-	// fail open for the same reason a missing row does.
-	return true, nil
+	return db.LocalLoginEnabled(methods), nil
 }
 
 // OIDCFor resolves the named provider to a ready OIDC client, building

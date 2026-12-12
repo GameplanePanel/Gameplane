@@ -127,7 +127,22 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if _, err := reset.Activate(ctx, s, cookie, input, stale, f.BackupSHA256); err == nil {
 		t.Fatal("stale audit position")
 	}
-	// A crash between schema preparation and activation leaves serving fenced.
+	// An interrupted activation must also roll back the binding-table rewrite.
+	cutover, err := s.BeginAccessReset(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, migrated, err := s.ResetSchema(ctx, cutover); err != nil || !migrated {
+		_ = cutover.Rollback()
+		t.Fatalf("migration was not visible inside activation: %v", err)
+	}
+	if err := cutover.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, migrated, err := s.ResetSchema(ctx, s.DB); err != nil || migrated {
+		t.Fatalf("interrupted activation committed the new bindings: %v", err)
+	}
+	// A previous binary may already have committed an inactive schema.
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -222,6 +237,10 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if err := stable.Verify(stable); err != nil {
 		t.Fatal(err)
 	}
+	exec("ALTER TABLE server_access_roles ADD COLUMN unrelated_metadata TEXT NOT NULL DEFAULT ''")
+	if current, err := reset.Checkpoint(ctx, s, cookie, input); err != nil || current.Verify(stable) != nil {
+		t.Fatalf("adding a non-policy column changed the recovery checkpoint: %v", err)
+	}
 	checkMismatch := func(change string) {
 		t.Helper()
 		current, err := reset.Checkpoint(ctx, s, cookie, input)
@@ -276,6 +295,13 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	}
 	if _, err := reset.Checkpoint(ctx, s, reset.LocalPassword("root", "wrong"), input); err == nil {
 		t.Fatal("incorrect recovery password accepted")
+	}
+	exec("INSERT INTO config(key,value,updated_at) VALUES ('auth',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", `{"providers":[{"kind":"oidc","enabled":true,"issuer":"https://id.example"}]}`, db.NowTimestamp())
+	if _, err := reset.Checkpoint(ctx, s, local, input); err != nil {
+		t.Fatalf("legacy configuration without an explicit local entry blocked recovery: %v", err)
+	}
+	if n, err := s.UsablePrimaryAdminCount(ctx, s.DB); err != nil || n != 1 {
+		t.Fatalf("legacy configuration has %d usable admins, want one: %v", n, err)
 	}
 	exec("INSERT INTO config(key,value,updated_at) VALUES ('auth',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", `{"providers":[{"kind":"local","enabled":false}]}`, db.NowTimestamp())
 	if _, err := reset.Checkpoint(ctx, s, local, input); err == nil {

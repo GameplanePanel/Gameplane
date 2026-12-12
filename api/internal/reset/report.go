@@ -154,9 +154,9 @@ func (c Credential) localAdmin(ctx context.Context, q db.Reader, migrated bool) 
 	err := q.QueryRowContext(ctx, "SELECT value FROM config WHERE key='auth'").Scan(&raw)
 	if err == nil {
 		var config struct {
-			Providers []auth.Provider `json:"providers"`
+			Providers []db.SignInProvider `json:"providers"`
 		}
-		if json.Unmarshal([]byte(raw), &config) != nil || !slices.ContainsFunc(config.Providers, func(p auth.Provider) bool { return p.Kind == "local" && p.Enabled }) {
+		if json.Unmarshal([]byte(raw), &config) != nil || len(config.Providers) == 0 || !db.LocalLoginEnabled(config.Providers) {
 			return 0, refused
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -197,10 +197,10 @@ func Inspect(ctx context.Context, store *db.Store, credential Credential, scopes
 	defer func() { _ = tx.Rollback() }()
 	_, migrated, err := store.ResetSchema(ctx, tx)
 	if err != nil {
-		return Report{}, err
+		return Report{}, fmt.Errorf("inspect reset schema: %w", err)
 	}
 	if _, err = credential.Admin(ctx, tx, migrated); err != nil {
-		return Report{}, err
+		return Report{}, fmt.Errorf("verify inspection administrator: %w", err)
 	}
 	return build(ctx, tx, migrated, scopes)
 }

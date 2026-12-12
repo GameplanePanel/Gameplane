@@ -19,10 +19,10 @@ import (
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
-// Observe inventories every registered cluster including disconnected ones.
+// Observe inventories the local cluster and, when enabled, all registrations.
 // It never writes a workload, registration, status or credential.
-func Observe(ctx context.Context, reg *kube.Registry, secretNamespace string) ([]Scope, error) {
-	return observe(ctx, reg, secretNamespace, "")
+func Observe(ctx context.Context, reg *kube.Registry, secretNamespace string, remoteClusters bool) ([]Scope, error) {
+	return observe(ctx, reg, secretNamespace, "", remoteClusters)
 }
 
 // ObserveCluster collects the same live UID evidence as the cutover for a single returning registration.
@@ -30,24 +30,26 @@ func ObserveCluster(ctx context.Context, reg *kube.Registry, secretNamespace, cl
 	if cluster == "" {
 		return nil, errors.New("missing registration name")
 	}
-	return observe(ctx, reg, secretNamespace, cluster)
+	return observe(ctx, reg, secretNamespace, cluster, true)
 }
 
-func observe(ctx context.Context, reg *kube.Registry, secretNamespace, only string) ([]Scope, error) {
+func observe(ctx context.Context, reg *kube.Registry, secretNamespace, only string, remoteClusters bool) ([]Scope, error) {
 	home := reg.Management()
-	if home == nil || home.Clusters() == nil {
+	if home == nil || (remoteClusters && home.Clusters() == nil) {
 		return nil, errors.New("registration inventory unavailable")
-	}
-	list, err := home.Clusters().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list registrations for access reset: %w", err)
 	}
 	regs := map[string]string{}
 	if !home.IsStandalone() {
 		regs[reg.DefaultID()] = ""
 	}
-	for _, entry := range list.Items {
-		regs[entry.GetName()] = string(entry.GetUID())
+	if remoteClusters {
+		list, err := home.Clusters().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("list registrations for access reset: %w", err)
+		}
+		for _, entry := range list.Items {
+			regs[entry.GetName()] = string(entry.GetUID())
+		}
 	}
 	out := []Scope{}
 	for cluster, uid := range regs {

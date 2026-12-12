@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -33,7 +32,7 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 	checkpointPath := fs.String("checkpoint-file", "", "independently retained decision checkpoint")
 	localAdmin := fs.String("local-admin", "", "existing primary administrator username; read its local password from stdin")
 	if err := fs.Parse(args[1:]); err != nil {
-		return err
+		return fmt.Errorf("parse access reset flags: %w", err)
 	}
 	switch args[0] {
 	case "dry-run", "activate", "checkpoint", "verify-recovery":
@@ -41,7 +40,10 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 		return fmt.Errorf("unknown reset operation %q", args[0])
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, 8193))
-	if err != nil || len(raw) > 8192 {
+	if err != nil {
+		return fmt.Errorf("read administrator credential: %w", err)
+	}
+	if len(raw) > 8192 {
 		return errors.New("invalid administrator credential input")
 	}
 	credential := reset.BrowserSession(strings.TrimSpace(string(raw)))
@@ -50,21 +52,21 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 	}
 	store, err := db.OpenInspection(ctx, cfg.dbDriver, cfg.dbDSN)
 	if err != nil {
-		return err
+		return fmt.Errorf("open database for access reset inspection: %w", err)
 	}
 	defer func() { _ = store.Close() }()
 	_, migrated, err := store.ResetSchema(ctx, store.DB)
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect access schema: %w", err)
 	}
 	if _, err := credential.Admin(ctx, store.DB, migrated); err != nil {
-		return err
+		return fmt.Errorf("authenticate access reset administrator: %w", err)
 	}
 	var reg *kube.Registry
 	if cfg.standalone {
 		home, err := controlplane.OpenInspection(store, cfg.panelKeyFile)
 		if err != nil {
-			return err
+			return fmt.Errorf("inspect standalone control plane: %w", err)
 		}
 		var cidrs []string
 		if cfg.remoteAllowedCIDRs != "" {
@@ -72,65 +74,82 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 		}
 		home.RemoteAccess, err = kube.NewRemoteAccessPolicy(cidrs)
 		if err != nil {
-			return err
+			return fmt.Errorf("configure remote access for inspection: %w", err)
 		}
 		reg = kube.NewRegistry(scope.DefaultCluster)
 		reg.SetManagement(home)
 	} else {
 		_, reg, err = managementClients(ctx, cfg, store)
 		if err != nil {
-			return err
+			return fmt.Errorf("connect to control plane for access reset: %w", err)
 		}
 	}
 	ns, _ := cfg.managementNamespaces()
-	scopes, err := reset.Observe(ctx, reg, ns)
+	scopes, err := reset.Observe(ctx, reg, ns, cfg.remoteClusters)
 	if err != nil {
-		return err
+		return fmt.Errorf("collect access reset inventory: %w", err)
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
+	var result any
 	switch args[0] {
 	case "dry-run":
 		report, err := reset.Inspect(ctx, store, credential, scopes)
 		if err != nil {
-			return err
+			return fmt.Errorf("inspect access policy: %w", err)
 		}
-		return enc.Encode(report)
+		result = report
 	case "checkpoint", "verify-recovery":
 		checkpoint, err := reset.Checkpoint(ctx, store, credential, scopes)
 		if err != nil {
-			return err
+			return fmt.Errorf("create recovery checkpoint: %w", err)
 		}
 		if args[0] == "verify-recovery" {
 			var expected reset.RecoveryCheckpoint
 			if err := loadResetInput(*checkpointPath, &expected); err != nil {
-				return err
+				return fmt.Errorf("load recovery checkpoint: %w", err)
 			}
 			if err := checkpoint.Verify(expected); err != nil {
-				return err
+				return fmt.Errorf("verify recovery checkpoint: %w", err)
 			}
 		}
-		return enc.Encode(checkpoint)
+		result = checkpoint
 	default:
 		var f reset.Fence
 		if err := loadResetInput(*fencePath, &f); err != nil {
-			return err
+			return fmt.Errorf("load maintenance fence: %w", err)
 		}
 		hash, err := verifyResetBackup(ctx, *backupPath, cfg.dbDSN, store, f, scopes)
 		if err != nil {
 			return fmt.Errorf("verify SQL backup: %w", err)
 		}
+		if !cfg.standalone {
+			if err := reset.VerifyDeploymentDrained(ctx, reg.Management().Typed, cfg.namespace); err != nil {
+				return fmt.Errorf("verify API maintenance fence: %w", err)
+			}
+		}
+		// Release the inspection reader before acquiring exclusive database access.
+		if err := store.Close(); err != nil {
+			return fmt.Errorf("close access reset inspection: %w", err)
+		}
 		writer, err := db.Open(ctx, cfg.dbDriver, cfg.dbDSN)
 		if err != nil {
-			return err
+			return fmt.Errorf("open database for access reset: %w", err)
 		}
 		defer func() { _ = writer.Close() }()
+		if err := verifyDatabaseDrained(ctx, writer); err != nil {
+			return fmt.Errorf("verify database maintenance fence: %w", err)
+		}
 		activated, err := reset.Activate(ctx, writer, credential, scopes, f, hash)
 		if err != nil {
-			return err
+			return fmt.Errorf("activate access reset: %w", err)
 		}
-		return enc.Encode(map[string]bool{"activated": activated, "active": true})
+		result = map[string]bool{"activated": activated, "active": true}
 	}
+	if err := enc.Encode(result); err != nil {
+		return fmt.Errorf("write access reset result: %w", err)
+	}
+	return nil
 }
 
 func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fence reset.Fence, scopes []reset.Scope) (string, error) {
@@ -158,10 +177,22 @@ func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fe
 	if !os.SameFile(info, opened) {
 		return "", errors.New("backup file changed during verification")
 	}
-	hash := sha256.New()
-	n, err := io.Copy(hash, file)
+	// Inspect only the bytes that supplied the digest. A private directory
+	// also keeps SQLite from picking up WAL or journal files beside the input.
+	scratch, err := os.MkdirTemp("", "gameplane-reset-*")
 	if err != nil {
-		return "", fmt.Errorf("hash backup: %w", err)
+		return "", fmt.Errorf("create private backup inspection directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	copyFile, err := os.CreateTemp(scratch, "backup-*")
+	if err != nil {
+		return "", fmt.Errorf("create backup inspection copy: %w", err)
+	}
+	defer func() { _ = copyFile.Close() }()
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(hash, copyFile), io.LimitReader(file, info.Size()+1))
+	if err != nil {
+		return "", fmt.Errorf("copy and hash backup: %w", err)
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
 	if n != info.Size() || digest != fence.BackupSHA256 {
@@ -177,20 +208,15 @@ func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fe
 		if os.SameFile(info, current) || strings.ContainsAny(path, "?#") || strings.HasPrefix(path, "file:") {
 			return "", errors.New("expected a separate SQLite backup file path")
 		}
-		if err := reset.VerifySQLiteBackup(ctx, live, path, fence, scopes); err != nil {
+		if err := reset.VerifySQLiteBackup(ctx, live, copyFile.Name(), fence, scopes); err != nil {
 			return "", fmt.Errorf("inspect SQLite backup: %w", err)
 		}
 	case "postgres":
-		// Custom archives have an uncompressed header and table of contents,
-		// even when their data blocks are compressed. The operator must also
-		// verify a restore and compare the audit head under the fence.
-		toc, err := io.ReadAll(io.NewSectionReader(file, 0, 16<<20))
-		if err != nil {
-			return "", fmt.Errorf("read pg_dump archive: %w", err)
+		if _, err := copyFile.Seek(0, io.SeekStart); err != nil {
+			return "", fmt.Errorf("rewind PostgreSQL backup: %w", err)
 		}
-		if len(toc) < 512 || string(toc[:5]) != "PGDMP" || toc[5] != 1 || toc[10] != 1 ||
-			!bytes.Contains(toc, []byte("TABLE DATA")) || !bytes.Contains(toc, []byte("schema_migrations")) || !bytes.Contains(toc, []byte("audit_events")) {
-			return "", errors.New("expected a custom-format pg_dump with panel migrations and audit data")
+		if err := verifyPostgresBackup(ctx, copyFile, live, fence); err != nil {
+			return "", fmt.Errorf("inspect PostgreSQL backup: %w", err)
 		}
 	default:
 		return "", errors.New("unsupported backup driver")
@@ -201,17 +227,17 @@ func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fe
 func loadResetInput(path string, target any) error {
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return err
+		return fmt.Errorf("open reset input directory: %w", err)
 	}
 	defer func() { _ = dir.Close() }()
 	f, err := dir.Open(filepath.Base(path))
 	if err != nil {
-		return err
+		return fmt.Errorf("open reset input file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect reset input file: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
 		return errors.New("expected a regular reset input file of at most 1 MiB")
@@ -219,9 +245,12 @@ func loadResetInput(path string, target any) error {
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()
 	if err := d.Decode(target); err != nil {
-		return err
+		return fmt.Errorf("decode reset input: %w", err)
 	}
-	if !errors.Is(d.Decode(new(any)), io.EOF) {
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return fmt.Errorf("read trailing reset input: %w", err)
+		}
 		return errors.New("trailing reset input")
 	}
 	return nil

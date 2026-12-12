@@ -78,39 +78,36 @@ func VerifySQLiteBackup(ctx context.Context, live *db.Store, path string, fence 
 	return nil
 }
 
-// Activate commits the boundary, review evidence, retired rows and audit
-// event together. An interrupted schema migration leaves serving closed.
+// Activate commits migrations, the boundary, review evidence, retired rows
+// and the audit event together. An interrupted upgrade leaves serving closed.
 func Activate(ctx context.Context, store *db.Store, credential Credential, scopes []Scope, f Fence, backupHash string) (bool, error) {
 	if !f.valid(backupHash) {
 		return false, errors.New("a verified backup, fenced writers, drained readers and a fenced dry run are required")
 	}
 	_, migrated, err := store.ResetSchema(ctx, store.DB)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("check schema before activation: %w", err)
 	}
 	if _, err := credential.Admin(ctx, store.DB, migrated); err != nil {
-		return false, err
+		return false, fmt.Errorf("verify administrator before activation: %w", err)
 	}
 	if !migrated {
 		report, err := Inspect(ctx, store, credential, scopes)
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("inspect policy before migration: %w", err)
 		}
 		if err := checkReport(report, f); err != nil {
-			return false, err
+			return false, fmt.Errorf("check pre-migration fence: %w", err)
 		}
 	}
-	if err := store.Migrate(ctx); err != nil {
-		return false, err
-	}
-	tx, err := store.BeginUserManagement(ctx)
+	tx, err := store.BeginAccessReset(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin access reset transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	id, err := credential.Admin(ctx, tx, true)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("verify administrator during activation: %w", err)
 	}
 	var active int
 	var point string
@@ -126,10 +123,10 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 	}
 	report, err := build(ctx, tx, true, scopes)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("inspect migrated access policy: %w", err)
 	}
 	if err := checkReport(report, f); err != nil {
-		return false, err
+		return false, fmt.Errorf("check activation fence: %w", err)
 	}
 	for _, p := range report.People {
 		if p.Bound {
@@ -147,7 +144,7 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 		}
 	}
 	if err := enqueue(ctx, tx, report); err != nil {
-		return false, err
+		return false, fmt.Errorf("prepare access reassignment review: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM user_role_bindings WHERE binding_kind='legacy'"); err != nil {
 		return false, fmt.Errorf("retire legacy role bindings: %w", err)

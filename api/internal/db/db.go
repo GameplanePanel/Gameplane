@@ -138,6 +138,13 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("begin migrations: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.migrate(ctx, tx); err != nil {
+		return fmt.Errorf("apply schema migrations: %w", err)
+	}
+	return tx.Commit()
+}
+
+func (s *Store) migrate(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
 	); err != nil {
@@ -191,7 +198,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := seedTelemetryState(ctx, tx, fresh); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Migration directories inside the embedded FS. legacyMigrationDirs maps a

@@ -180,10 +180,11 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	// the release namespace, so only that baseline has anything to migrate.
 	// CI keeps one upgrade job on v0.3.0 for these checks.
 	if from := upgradeFromVersion(); isPre040Release(from) {
-		verifyUpgradeMigration(ctx, t, upgradeArgs)
+		verifyUpgradeMigration(ctx, t, append(upgradeArgs, "--set", "api.accessMaintenance=true"))
 	} else {
 		t.Logf("skipping the credentials-namespace migration checks: %s already keeps API credentials in %s", from, credentialsNS)
 	}
+	migrationDryRun(ctx, t, upgradeArgs, "unfenced legacy access upgrade", "api.accessMaintenance=true")
 	rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUser, adminPass, gs)
 	upgrade := exec.CommandContext(ctx, "helm", upgradeArgs...)
 	upgrade.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))

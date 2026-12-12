@@ -46,6 +46,7 @@ func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, ad
 		ServiceAccountName: template.ServiceAccountName, SecurityContext: template.SecurityContext,
 		RestartPolicy: corev1.RestartPolicyNever, Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "gameplane-api-data"}}}, {Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
 		Containers: []corev1.Container{{Name: "maintenance", Image: "python:3.12-alpine", Command: []string{"python3", "-c", "import time; time.sleep(1800)"}, SecurityContext: container.SecurityContext,
+			Env:          []corev1.EnvVar{{Name: "GAMEPLANE_CREDENTIALS_NAMESPACE", Value: credentialsNS}, {Name: "TMPDIR", Value: "/work"}},
 			VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/data"}, {Name: "scratch", MountPath: "/work"}}}},
 	}}
 	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
@@ -91,7 +92,7 @@ with sqlite3.connect("file:/data/gameplane.db?mode=ro", uri=True) as src, sqlite
 with open("/work/recovery.db","rb") as backup: print(hashlib.file_digest(backup,"sha256").hexdigest())`)))
 	cli := func(op string, extra ...string) []byte {
 		t.Helper()
-		return run(password+"\n", append([]string{"/work/api", "access-reset", op, "--local-admin", admin, "--db-dsn=file:/data/gameplane.db", "--namespace=" + credentialsNS}, extra...)...)
+		return run(password+"\n", append([]string{"/work/api", "access-reset", op, "--local-admin", admin, "--db-dsn=file:/data/gameplane.db", "--namespace=" + ns}, extra...)...)
 	}
 	var report struct {
 		Digest, AuditHash string
