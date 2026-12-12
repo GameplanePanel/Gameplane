@@ -166,6 +166,20 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 			t.Fatalf("retired route %d %s", resp.StatusCode, body)
 		}
 	})
+	t.Run("server invitation alone does not expose unassigned accounts", func(t *testing.T) {
+		for _, subject := range []int64{collabIDInt, 9000000000} {
+			resp, body, err := owner.Post("/servers/"+gsName+"/access/members/preview?namespace="+ns, map[string]any{
+				"operation": "invite", "userId": subject, "grants": []map[string]string{{"action": "server.view"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("invite preview by server owner returned %d: %s", resp.StatusCode, body)
+			}
+		}
+	})
 	if !t.Run("admin previews and assigns Power User to one UID", func(t *testing.T) {
 		changeDirectMember(t, admin, gsName, ns, collabIDInt, "invite", []string{"power-user"})
 	}) {

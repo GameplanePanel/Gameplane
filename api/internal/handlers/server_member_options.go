@@ -49,7 +49,8 @@ func MountMemberOptions(r chi.Router, store *db.Store) {
 				return
 			}
 			out.Management["listAccounts"] = panelCan(primary, "users:list", "users:read")
-			canInvite := panelCan(primary, "users:invite", "users:manage") && panelCan(primary, "users:lookup", "users:read")
+			out.Management["lookupAccounts"] = panelCan(primary, "users:lookup", "users:read")
+			canInvite := panelCan(primary, "users:invite", "users:manage") && out.Management["lookupAccounts"]
 			out.Management["inviteAccounts"] = canInvite
 			out.Management["setupLinks"] = canInvite && localSetup && panelCan(primary, "users:create", "users:manage")
 			out.Management["emailInvites"] = canInvite && localSetup && cfg.smtp != nil

@@ -12,7 +12,7 @@ const base = "/servers/match/access/members";
 const options = {
   uid: target.uid, roles:[{id:"observer",name:"Match observer"}],
   grants:[{action:"server.view"}],decisions:[{request:{action:"server.view"},status:"permitted"}],
-  management:{view:true,invite:true,edit:false,remove:false},
+  management:{view:true,invite:true,lookupAccounts:true,edit:false,remove:false},
   owner:{username:"sara",scope:"owner"},inherited:[{username:"jules",role:"Observer",scope:"west/games"}],
 };
 

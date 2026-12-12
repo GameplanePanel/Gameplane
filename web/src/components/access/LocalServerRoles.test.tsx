@@ -19,7 +19,7 @@ it("creates a role on the active UID, offers it for invites, and deletes an unus
   server.use(
     http.get(base+"/members/options",()=>HttpResponse.json({uid:target.uid, roles, grants:[{action:"server.view"}], decisions:[],
       unassignableLocalRoles:[{id:"srv-withdrawn",name:"Former referee",serverOnly:true,grants:[]}],
-      management:{view:true,invite:true,createRole:true,remove:true}})),
+      management:{view:true,invite:true,lookupAccounts:true,createRole:true,remove:true}})),
     http.get(base+"/members",()=>HttpResponse.json([])),
     http.post(base+"/roles",async ({request})=>{
       verify(request);

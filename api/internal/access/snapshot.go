@@ -68,10 +68,68 @@ func LoadWithMembership(ctx context.Context, q db.Reader, userID int64, target T
 	return loadPolicy(ctx, q, userID, target, policyChange{membership: &proposed})
 }
 
+// PreviewNewServerMembership evaluates the proposed primary role and direct
+// membership for an account that doesn't exist yet. It cannot match ownership,
+// scoped assignments or account-specific Blocks.
+func PreviewNewServerMembership(ctx context.Context, q db.Reader, target Target, role string, proposed DirectAssignment, gates Gates) ([]Change, error) {
+	before := Snapshot{Target: target, UserID: -1, enabled: true, prospective: true}
+	if err := before.readProspectivePrimary(ctx, q, role); err != nil {
+		return nil, err
+	}
+	if err := before.readTemplate(ctx, q); err != nil {
+		return nil, err
+	}
+	after := before
+	after.roles = map[string]bool{}
+	if err := after.proposedMembership(ctx, q, proposed); err != nil {
+		return nil, err
+	}
+	if err := after.readTemplate(ctx, q); err != nil {
+		return nil, err
+	}
+	if err := after.readBlocks(ctx, q); err != nil {
+		return nil, err
+	}
+	return Preview(before, after, PreviewRequests(before, after), gates), nil
+}
+
+func (s *Snapshot) readProspectivePrimary(ctx context.Context, q db.Reader, role string) error {
+	rows, err := q.QueryContext(ctx, `SELECT r.builtin, p.permission FROM roles r JOIN role_permissions p ON p.role_name=r.name
+		WHERE r.name=? ORDER BY p.permission`, role)
+	if err != nil {
+		return fmt.Errorf("read proposed primary role: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var builtin int
+		var key string
+		if err := rows.Scan(&builtin, &key); err != nil {
+			return fmt.Errorf("read proposed primary permission: %w", err)
+		}
+		if role == "admin" && builtin == 1 && key == "*" {
+			s.PrimaryAdmin = true
+		}
+		if s.Target.Cluster == scope.DefaultCluster {
+			s.addPrimaryFleetGrant(role, key)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate proposed primary permissions: %w", err)
+	}
+	return nil
+}
+
+func (s *Snapshot) addPrimaryFleetGrant(role, key string) {
+	if key != "*" {
+		s.fleet = append(s.fleet, fleetGrant{key: key, source: Source{Kind: "primary-fleet", ID: key, Role: role, Scope: s.Target.Cluster}})
+	}
+}
+
 type policyChange struct {
-	membership  *DirectAssignment
-	role        *db.LiveServerRole
-	publication *Publication
+	membership          *DirectAssignment
+	role                *db.LiveServerRole
+	publication         *Publication
+	previewReactivation bool
 }
 
 // PreviewRole resolves all existing sources and their prerequisites with the
@@ -95,24 +153,27 @@ func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, c
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read account and cutover state: %w", err)
 	}
-	if suspended != 0 || active != 1 {
+	if (suspended != 0 && !change.previewReactivation) || active != 1 {
 		return s, nil
 	}
 	s.enabled = true
-	perms, err := auth.LoadPrimaryPerms(ctx, q, userID)
+	var perms map[string]map[string]map[string]struct{}
+	var work []auth.WorkloadGrants
+	if suspended != 0 {
+		perms, work, err = auth.PreviewReactivationGrants(ctx, q, userID)
+	} else {
+		perms, err = auth.LoadPrimaryPerms(ctx, q, userID)
+		if err == nil {
+			work, err = auth.ReadWorkloadGrants(ctx, q, userID)
+		}
+	}
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, fmt.Errorf("load policy grants: %w", err)
 	}
 	principal := auth.User{ID: userID, Perms: perms}
 	s.PrimaryAdmin = principal.IsPrimaryAdmin()
 	for _, key := range slices.Sorted(maps.Keys(perms[target.Cluster]["*"])) {
-		if key != "*" {
-			s.fleet = append(s.fleet, fleetGrant{key: key, source: Source{Kind: "primary-fleet", ID: key, Role: primary.String, Scope: target.Cluster}})
-		}
-	}
-	work, err := auth.ReadWorkloadGrants(ctx, q, userID)
-	if err != nil {
-		return Snapshot{}, err
+		s.addPrimaryFleetGrant(primary.String, key)
 	}
 	identity := scope.WorkloadIdentity{Cluster: target.Cluster, RegistrationUID: target.RegistrationUID, Namespace: target.Namespace, NamespaceUID: target.NamespaceUID}
 	for _, grant := range work {
@@ -272,9 +333,13 @@ func decodeGrants(raw string) ([]sa.Grant, error) {
 
 func (s *Snapshot) readBlocks(ctx context.Context, q db.Reader) error {
 	t := s.Target
+	var userID any
+	if !s.prospective {
+		userID = s.UserID
+	}
 	rows, err := q.QueryContext(ctx, `SELECT id,COALESCE(subject_role,''),registration_uid,namespace_uid,server_uid,action,selectors
 		FROM access_blocks WHERE (subject_user=? OR subject_role IS NOT NULL) AND cluster=? AND namespace=?
-		AND (server_name='' OR server_name=?) ORDER BY id`, s.UserID, t.Cluster, t.Namespace, t.Name)
+		AND (server_name='' OR server_name=?) ORDER BY id`, userID, t.Cluster, t.Namespace, t.Name)
 	if err != nil {
 		return fmt.Errorf("read server Blocks: %w", err)
 	}

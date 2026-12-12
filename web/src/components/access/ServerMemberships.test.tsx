@@ -7,7 +7,7 @@ import {renderWithQuery} from "@/test/render";
 import {ServerMembers} from "./ServerMembers";
 
 const target={name:"survival",cluster:"lab",namespace:"games",uid:"uid-survival"};
-const option={uid:target.uid,roles:[{id:"power-user",name:"Power User"}],grants:[],decisions:[],management:{view:true,invite:true,edit:false,remove:false}};
+const option={uid:target.uid,roles:[{id:"power-user",name:"Power User"}],grants:[],decisions:[],management:{view:true,invite:true,lookupAccounts:true,edit:false,remove:false}};
 const base="/servers/survival/access/members";
 describe("server memberships",()=>{
   it("shows direct assignments and leaves edit and removal unavailable to a reader",async()=>{

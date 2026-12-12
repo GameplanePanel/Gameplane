@@ -76,6 +76,7 @@ export interface MemberOptions {
     edit: boolean;
     remove: boolean;
     listAccounts?: boolean;
+    lookupAccounts?: boolean;
     inviteAccounts?: boolean;
     setupLinks?: boolean;
     emailInvites?: boolean;
@@ -84,7 +85,7 @@ export interface MemberOptions {
   inherited?: { username: string; role: string; scope: string; kind?: InheritedKind; bindingRole?: string }[];
 }
 interface MemberImpact {
-  account?: Enrollment;
+  account?: {status: "new"} | {status: "existing"; userId: number};
   uid: string;
   before: Assignment;
   after: Assignment;
@@ -156,7 +157,8 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
   if (members.isError) return <div role="alert"><ErrorCard message={members.error.message} onRetry={() => void members.refetch()} /></div>;
   if (!opts.data || members.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   const options = opts.data;
-  if (editing && options.management?.[editing.operation]) {
+  const canInvite = options.management?.invite && options.management.lookupAccounts;
+  if (editing && (editing.operation === "invite" ? canInvite : options.management?.[editing.operation])) {
     const closeEditor = () => {
       returnFocusTo.current = actionId(editing.operation, editing.member?.userId);
       setEditing(undefined);
@@ -192,7 +194,7 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
             {intl.formatMessage({id:"web.access.server_review_game_roles",defaultMessage:"Review game template roles",description:"Open this server's installed game template in the role library"})}
           </Link>}
           <LocalServerRoles target={target} options={options} />
-          {options.management?.invite && (
+          {canInvite && (
             <Button id={actionId("invite")} variant="primary" size="sm" onPress={() => setEditing({ operation: "invite" })}>
               <UserRoundPlus aria-hidden className="size-4" />
               {intl.formatMessage(m.invite)}
@@ -299,30 +301,37 @@ function MemberEditor({
     ...current,
     operation,
     ...(chosenId ? { userId: chosenId } : { subject: username }),
+    ...(operation === "invite" && !chosenId && !reviewId && options.management?.inviteAccounts
+      ? {newAccount: draft.email.trim() ? {email: draft.email.trim()} : {}} : {}),
     ...(reviewId ? { reviewId } : {}),
   };
   const preview = useMutation({
     gcTime: 0,
     mutationFn: async () => {
-      const prepare = operation === "invite" && !chosenId && !reviewId && options.management?.inviteAccounts;
-      const result = await request<MemberImpact>(base + "/preview", {method: "POST", body: prepare
-        ? {...body, newAccount: draft.email.trim() ? {email: draft.email.trim()} : {}} : body});
+      const result = await request<MemberImpact>(base + "/preview", {method: "POST", body});
       if (!target.uid || result.uid !== target.uid) throw new Error(intl.formatMessage(m.denied));
       return result;
     },
   });
   const save = useMutation({
+    gcTime: 0,
     mutationFn: () =>
-      request(base + (operation === "invite" ? "" : "/" + member!.userId), {
+      request<{account: Enrollment} | undefined>(base + (operation === "invite" ? "" : "/" + member!.userId), {
         method:
           operation === "invite"
             ? "POST"
             : operation === "edit"
               ? "PUT"
               : "DELETE",
-        body: { ...(preview.data?.account ? {...current, operation, userId: preview.data.account.userId} : body), preview: preview.data!.preview },
+        body: { ...body, preview: preview.data!.preview },
       }),
-    onSuccess: onSaved,
+    onSuccess: async result => {
+      if (!result?.account || result.account.status === "existing") await onSaved();
+    },
+  });
+  const retryDelivery = useMutation({
+    gcTime: 0,
+    mutationFn: (userId: number) => request<Enrollment>(base+"/"+userId+"/invitation", {method:"POST"}),
   });
   const p = preview.data;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -332,6 +341,17 @@ function MemberEditor({
   }, [reviewing]);
   const ready = !!p && p.uid === target.uid && !save.error;
   const account = member?.username ?? (id ? intl.formatMessage(m.accountNumber, {id}) : username.trim());
+  const enrolled = retryDelivery.data ?? save.data?.account;
+  if (enrolled && enrolled.status !== "existing") {
+    return <Card className="space-y-4 p-4 sm:p-6">
+      <h2 className="break-all text-xl font-semibold">{account}</h2>
+      <EnrollmentNotice account={enrolled} onRetry={() => retryDelivery.mutate(enrolled.userId)} busy={retryDelivery.isPending} />
+      {retryDelivery.error && <p role="alert" className="text-sm text-danger">{retryDelivery.error.message}</p>}
+      <Button variant="primary" isDisabled={retryDelivery.isPending} onPress={() => void onSaved()}>
+        {intl.formatMessage({id:"web.access.member_invite.done",defaultMessage:"Done",description:"Close the confirmed invitation and return to server access"})}
+      </Button>
+    </Card>;
+  }
   const Container = p ? "div" : Card;
   return (
     <Container className={p ? "min-w-0 space-y-4" : "space-y-4 p-4 sm:p-6"}>
@@ -403,7 +423,7 @@ function MemberEditor({
           {operation !== "remove" && <Button size="sm" variant="outline" isDisabled={save.isPending}
             onPress={() => { preview.reset(); save.reset(); }}>{intl.formatMessage(copy.editSelections)}</Button>}
         </div>
-        {p.account && <EnrollmentNotice account={p.account} onRetry={() => preview.mutate()} />}
+        {p.account?.status === "new" && draft.email.trim() && <p className="break-all text-sm">{draft.email.trim()}</p>}
         <ImpactComparison before={<AssignmentSummary assignment={p.before ?? member?.assignment} options={options} />}
           after={<AssignmentSummary assignment={p.after ?? current} options={options} />} />
         <MemberDecisionSummary changes={p.decisions ?? []} />

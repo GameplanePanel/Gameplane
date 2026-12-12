@@ -138,7 +138,8 @@ components:
             view: { type: "boolean" }
             invite: { type: "boolean" }
             listAccounts: { type: "boolean", description: "Can search the panel username directory." }
-            inviteAccounts: { type: "boolean", description: "Can prepare a new pending panel account during invitation preview." }
+            lookupAccounts: { type: "boolean", description: "Can identify an existing account by exact username or ID for an invitation." }
+            inviteAccounts: { type: "boolean", description: "Can create a new pending panel account when confirming an invitation." }
             setupLinks: { type: "boolean", description: "Can issue a setup link for private handoff." }
             emailInvites: { type: "boolean", description: "Can send the setup link to the original email address." }
             createRole: { type: "boolean" }
@@ -411,7 +412,7 @@ components:
         newAccount:
           type: object
           additionalProperties: false
-          description: "Invite previews only. Create a pending assigned-servers-only account when the exact username is new. Supply X-Gameplane-Server-UID. Confirm separately with the resolved userId."
+          description: "Include subject and the same newAccount object in preview and confirmation, with X-Gameplane-Server-UID. Confirmation creates an assigned-servers-only account if the reviewed username is still unused."
           properties:
             email: { type: string, format: email, description: "Optional recipient for a one-time password setup link." }
         userId: { type: "integer", format: "int64" }
@@ -424,14 +425,14 @@ components:
           items: { "$ref": "#/components/schemas/ServerGrant" }
         preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
       required: ["operation"]
-      description: "Identify the account by username (subject) or userId. A user ID in the path supplies the same identity. Invite and edit require exactly one nonempty roleIds or grants list. Remove accepts neither."
+      description: "Identify the account by username (subject) or userId. A user ID in the path supplies the same identity. Invitations require exact panel account lookup and edits and removals resolve the target only among direct members. Invite and edit require exactly one nonempty roleIds or grants list. Remove accepts neither."
     MemberEnrollment:
       type: object
-      required: [userId, status]
+      required: [status]
       properties:
-        userId: { type: integer, format: int64 }
-        status: { type: string, enum: [existing, pending, manual, emailed, emailFailed, sending] }
-        setupUrl: { type: string, format: uri, description: "One-time URL returned only for an authorized manual handoff." }
+        userId: { type: integer, format: int64, description: "Omitted for a preview of a new account." }
+        status: { type: string, enum: [new, existing, pending, manual, emailed, emailFailed, sending] }
+        setupUrl: { type: string, format: uri, description: "One-time HTTPS URL returned after confirmation or renewal for an authorized manual handoff." }
     LibraryRoleChange:
       type: "object"
       required: ["operation"]
@@ -1526,6 +1527,7 @@ paths:
       summary: "Invite a direct server member"
       description: "Use the returned preview with the exact proposed account and assignment."
       parameters:
+        - { name: X-Gameplane-Server-UID, in: header, description: "Required when submitting newAccount.", schema: { type: string } }
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/Namespace" }
       requestBody:
@@ -1534,8 +1536,17 @@ paths:
           "application/json":
             schema: { "$ref": "#/components/schemas/MemberChange" }
       responses:
+        "200":
+          description: "Membership saved and account enrollment returned when the request includes newAccount. Email delivery starts after the account and membership commit."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: [account]
+                properties:
+                  account: { "$ref": "#/components/schemas/MemberEnrollment" }
         "204": { description: "Membership saved" }
-        "403": { description: "The actor cannot convey the proposed rights" }
+        "403": { description: "Account lookup, invitation authority, or a proposed permission is unavailable" }
         "404": { description: "Target is unavailable or hidden" }
         "409": { description: "Policy or identity changed since preview" }
   '/servers/{name}/access/members/{user}/invitation':
@@ -1675,7 +1686,7 @@ paths:
     post:
       summary: "Preview an invite, edit or removal"
       parameters:
-        - { name: X-Gameplane-Server-UID, in: header, description: "Required when preparing a new panel account.", schema: { type: string } }
+        - { name: X-Gameplane-Server-UID, in: header, description: "Required when submitting newAccount.", schema: { type: string } }
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/Namespace" }
       requestBody:
@@ -1685,7 +1696,7 @@ paths:
             schema: { "$ref": "#/components/schemas/MemberChange" }
       responses:
         "200":
-          description: "Live UID, effective change, confirmation digest, and optional account preparation result. The new account persists immediately. Server membership requires confirmation."
+          description: "Live UID, effective change, confirmation digest, and optional account status. The preview creates no account or membership and sends no email."
           content:
             "application/json":
               schema:

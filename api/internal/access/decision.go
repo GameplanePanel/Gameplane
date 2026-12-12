@@ -82,6 +82,7 @@ type Snapshot struct {
 	UserID       int64
 	PrimaryAdmin bool
 	enabled      bool
+	prospective  bool
 	allows       []assignment
 	roles        map[string]bool
 	fleet        []fleetGrant
@@ -124,7 +125,7 @@ func (s Snapshot) Decide(req Request, gates Gates) Decision {
 
 func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) Decision {
 	d := Decision{Request: req, Status: Denied}
-	if !s.enabled || s.UserID <= 0 || !s.Target.verified() || gates.Credential == nil || !gates.Credential(req) {
+	if !s.enabled || s.UserID <= 0 && !s.prospective || !s.Target.verified() || gates.Credential == nil || !gates.Credential(req) {
 		return d
 	}
 	a, ok := sa.Lookup(req.Action)

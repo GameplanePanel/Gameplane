@@ -9,14 +9,15 @@ import { AcceptMemberInvitation } from "./AcceptMemberInvitation";
 
 const target = {cluster:"west", namespace:"games", name:"match", uid:"match-1"};
 const base = "/servers/match/access/members";
-const caps = {view:true,invite:true,edit:false,remove:false,inviteAccounts:true,setupLinks:true,emailInvites:true};
+const caps = {view:true,invite:true,lookupAccounts:true,edit:false,remove:false,inviteAccounts:true,setupLinks:true,emailInvites:true};
 
-it.each(["known", "new"] as const)("previews the %s member and confirms by immutable account ID", async kind => {
+it.each(["known", "new", "manual"] as const)("confirms the reviewed %s member before issuing a setup link", async kind => {
   const user = userEvent.setup();
   const lookup = vi.fn();
   const preview = vi.fn();
   const save = vi.fn();
   const known = kind === "known";
+  const manual = kind === "manual";
   const grant = {action:"server.view"};
   server.use(
     http.get(base+"/options", () => HttpResponse.json({uid:target.uid, roles:[],grants:[grant],decisions:[],management:{...caps,listAccounts:known}})),
@@ -28,9 +29,13 @@ it.each(["known", "new"] as const)("previews the %s member and confirms by immut
     http.post(base+"/preview", async ({request}) => {
       expect(request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid);
       preview(await request.json());
-      return HttpResponse.json({uid:target.uid, preview:"receipt", decisions:[], ...(known?{}:{account:{userId:4,status:"emailed"}})});
+      return HttpResponse.json({uid:target.uid, preview:"receipt", decisions:[], ...(known?{}:{account:{status:"new"}})});
     }),
-    http.post(base, async ({request}) => {save(await request.json());return new HttpResponse(null,{status:204});}),
+    http.post(base, async ({request}) => {
+      save(await request.json());
+      if (known) return new HttpResponse(null,{status:204});
+      return HttpResponse.json({account: manual ? {userId:4,status:"manual",setupUrl:"https://panel.test/#invite=secret"} : {userId:4,status:"emailed"}});
+    }),
   );
   renderWithQuery(<ServerMembers target={target} />);
   await user.click(await screen.findByRole("button",{name:"Invite member"}));
@@ -42,7 +47,7 @@ it.each(["known", "new"] as const)("previews the %s member and confirms by immut
     expect(name).toHaveValue("alexander");
     expect(screen.queryByLabelText("Invitation email (optional)")).not.toBeInTheDocument();
     expect(lookup).toHaveBeenCalledWith("ale");
-  } else {
+  } else if (!manual) {
     await user.type(screen.getByRole("textbox",{name:"Invitation email (optional)"}),"player@example.test");
   }
   await user.click(screen.getByRole("radio",{name:"Custom permissions"}));
@@ -50,15 +55,33 @@ it.each(["known", "new"] as const)("previews the %s member and confirms by immut
   await user.click(screen.getByRole("button",{name:"Preview impact"}));
   const confirm = await screen.findByRole("button",{name:"Confirm change"});
   const assignment = {operation:"invite", roleIds:[], grants:[grant]};
-  expect(preview).toHaveBeenCalledWith({...assignment,...(known?{userId:4}:{subject:"new-player",newAccount:{email:"player@example.test"}})});
+  const reviewed = {...assignment,...(known?{userId:4}:{subject:"new-player",newAccount:manual?{}:{email:"player@example.test"}})};
+  expect(preview).toHaveBeenCalledWith(reviewed);
   if (!known) {
     expect(lookup).not.toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent("was emailed");
+    expect(screen.queryByText(/was emailed/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Private setup link")).not.toBeInTheDocument();
   }
   expect(save).not.toHaveBeenCalled();
   await user.click(confirm);
-  await waitFor(() => expect(save).toHaveBeenCalledWith({...assignment, userId:4, preview:"receipt"}));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({...reviewed, preview:"receipt"}));
+  if (!known) {
+    if (manual) expect(await screen.findByLabelText("Private setup link")).toHaveValue("https://panel.test/#invite=secret");
+    else expect(await screen.findByRole("status")).toHaveTextContent("was emailed");
+    await user.click(screen.getByRole("button",{name:"Done"}));
+    await screen.findByRole("button",{name:"Invite member"});
+    expect(screen.queryByLabelText("Private setup link")).not.toBeInTheDocument();
+  }
+});
+
+it("requires account lookup before displaying an invitation editor", async () => {
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({uid:target.uid, roles:[],grants:[],decisions:[],management:{...caps,lookupAccounts:false}})),
+    http.get(base, () => HttpResponse.json([])),
+  );
+  renderWithQuery(<ServerMembers target={target}/>);
+  await screen.findByRole("region",{name:"Direct memberships"});
+  expect(screen.queryByRole("button",{name:"Invite member"})).toBeNull();
 });
 
 it("sets a first password without opening a session or making a server assignment", async () => {

@@ -76,7 +76,7 @@ export function MemberInviteAccount({value, onChange, list, invite, email, setup
     <AccountUsernameField value={value.username} selected={!!value.id} list={list}
       onChange={(username, id) => onChange({username, id, email:""})} />
     {invite && !value.id && <>
-      <p className="text-xs text-muted">{intl.formatMessage({id:"web.access.member_invite.new_account",defaultMessage:"Preview creates a panel account if this username is new. Confirm the change to grant server access.",description:"Explains the two stages of inviting a new server member"})}</p>
+      <p className="text-xs text-muted">{intl.formatMessage({id:"web.access.member_invite.new_account",defaultMessage:"If this username is new, confirming the invitation creates the account and grants server access.",description:"Explains when a new server member’s account is created"})}</p>
       {email && value.username.trim() && <ClusterField label={intl.formatMessage({id:"web.access.member_invite.email",defaultMessage:"Invitation email (optional)",description:"Email address for delivering a new member’s password setup link"})}>
         <Input fullWidth type="email" autoComplete="off" value={value.email} onChange={event => onChange({...value, email:event.target.value})} />
       </ClusterField>}
@@ -85,7 +85,7 @@ export function MemberInviteAccount({value, onChange, list, invite, email, setup
   </div>;
 }
 
-export function EnrollmentNotice({account, onRetry}: {account: Enrollment; onRetry: () => void}) {
+export function EnrollmentNotice({account, onRetry, busy}: {account: Enrollment; onRetry: () => void; busy?: boolean}) {
   const intl = useOptionalIntl();
   if (account.status === "existing") return null;
   const messages = defineMessages({
@@ -93,14 +93,14 @@ export function EnrollmentNotice({account, onRetry}: {account: Enrollment; onRet
     manual: {id:"web.access.member_invite.manual",defaultMessage:"Share this one-time password setup link privately. It expires in one hour.",description:"Private handoff for a newly invited member"},
     emailed: {id:"web.access.member_invite.emailed",defaultMessage:"The password setup link was emailed to the new member. It expires in one hour.",description:"Confirmation of SMTP invitation delivery"},
     emailFailed: {id:"web.access.member_invite.email_failed",defaultMessage:"The panel account was created, but the invitation email could not be delivered.",description:"An account exists after an email delivery failure"},
-    sending: {id:"web.access.member_invite.sending",defaultMessage:"An invitation email is being sent. Check delivery again in one minute.",description:"Another preview is delivering the existing invitation"},
+    sending: {id:"web.access.member_invite.sending",defaultMessage:"An invitation email is being sent. Check delivery again in one minute.",description:"Delivery of the confirmed invitation is in progress"},
   });
   return <div className="space-y-2 rounded-lg border border-border p-3">
     <p role="status" className="text-sm">{intl.formatMessage(messages[account.status])}</p>
     {account.status === "manual" && account.setupUrl && <ClusterField label={intl.formatMessage({id:"web.access.member_invite.setup_link",defaultMessage:"Private setup link",description:"Copy this secret one-use link to the intended recipient"})}>
       <Input fullWidth readOnly value={account.setupUrl} onFocus={event => event.target.select()} />
     </ClusterField>}
-    {(account.status === "emailFailed" || account.status === "sending") && <Button variant="outline" size="sm" onPress={onRetry}>{intl.formatMessage({id:"web.access.member_invite.retry_email",defaultMessage:"Retry invitation email",description:"Retry or confirm delivery of the pending account invitation"})}</Button>}
+    {(account.status === "emailFailed" || account.status === "sending") && <Button variant="outline" size="sm" isDisabled={busy} onPress={onRetry}>{intl.formatMessage({id:"web.access.member_invite.retry_email",defaultMessage:"Retry invitation email",description:"Retry or confirm delivery of the pending account invitation"})}</Button>}
   </div>;
 }
 

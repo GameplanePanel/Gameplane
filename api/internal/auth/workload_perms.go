@@ -19,6 +19,24 @@ type WorkloadGrants struct {
 
 // ReadWorkloadGrants loads candidates whose identities must still be verified.
 func ReadWorkloadGrants(ctx context.Context, q db.Reader, userID int64) ([]WorkloadGrants, error) {
+	return readWorkloadGrants(ctx, q, userID, false)
+}
+
+// PreviewReactivationGrants models dormant assignments for administrator
+// impact reports only. These grants must never be used to authorize requests.
+func PreviewReactivationGrants(ctx context.Context, q db.Reader, userID int64) (map[string]map[string]map[string]struct{}, []WorkloadGrants, error) {
+	perms, err := loadPrimaryPerms(ctx, q, userID, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("preview primary permissions: %w", err)
+	}
+	work, err := readWorkloadGrants(ctx, q, userID, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("preview workload grants: %w", err)
+	}
+	return perms, work, nil
+}
+
+func readWorkloadGrants(ctx context.Context, q db.Reader, userID int64, previewReactivation bool) ([]WorkloadGrants, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT b.role_name, b.cluster, b.namespace, b.registration_uid, b.namespace_uid,
 		       COALESCE(p.permission, ''),COALESCE(t.target_uid,'')
@@ -27,10 +45,10 @@ func ReadWorkloadGrants(ctx context.Context, q db.Reader, userID int64) ([]Workl
 		LEFT JOIN role_permissions p ON p.role_name = r.name
 		LEFT JOIN workload_permission_targets t ON t.role_name=p.role_name AND t.permission=p.permission
 		LEFT JOIN workload_role_scopes s ON s.role_name = r.name
-		WHERE b.user_id = ? AND u.suspended = 0 AND b.binding_kind = 'workload'
+		WHERE b.user_id = ? AND (u.suspended = 0 OR ?) AND b.binding_kind = 'workload'
 		  AND (s.role_name IS NULL OR (s.cluster = b.cluster AND s.registration_uid = b.registration_uid
 		       AND (s.namespace = '*' OR (s.namespace = b.namespace AND s.namespace_uid = b.namespace_uid))))
-		ORDER BY b.cluster, b.namespace, b.registration_uid, b.namespace_uid, b.role_name,p.permission,t.target_uid`, userID)
+		ORDER BY b.cluster, b.namespace, b.registration_uid, b.namespace_uid, b.role_name,p.permission,t.target_uid`, userID, previewReactivation)
 	if err != nil {
 		return nil, fmt.Errorf("read workload grants: %w", err)
 	}

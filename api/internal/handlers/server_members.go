@@ -145,7 +145,7 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 				writeAccessError(w, r, db.ErrAccessConflict)
 				return
 			}
-			if operation != "" || body.Operation != "invite" || body.Subject == "" || body.UserID != 0 || body.ReviewID != "" {
+			if body.Operation != "invite" || body.Subject == "" || body.UserID != 0 || body.ReviewID != "" {
 				writeAccessError(w, r, db.ErrAccessChange)
 				return
 			}
@@ -188,12 +188,17 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		enrollment, ok := h.inviteSubject(w, r, tx, u.ID, t, body, enrollmentCfg)
+		enrollment, ok := resolveMemberSubject(w, r, tx, t, body, enrollmentCfg)
 		if !ok {
 			return
 		}
 		subject := enrollment.UserID
-		impact, ok := checkMemberChange(w, r, tx, u.ID, subject, t, actor, gates, body)
+		var impact memberImpact
+		if enrollment.Status == "new" {
+			impact, ok = checkNewMemberChange(w, r, tx, t, actor, gates, body, assignedServersOnly)
+		} else {
+			impact, ok = checkMemberChange(w, r, tx, u.ID, subject, t, actor, gates, body)
+		}
 		if !ok {
 			return
 		}
@@ -203,7 +208,7 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		token, err := policyDigest([]any{u.ID, subject, t, b.Server.Object.GetGeneration(), revision,
+		token, err := policyDigest([]any{u.ID, subject, body.Subject, body.NewAccount, t, b.Server.Object.GetGeneration(), revision,
 			before, body.DirectAssignment, body.Operation, changes, pending, body.ReviewID})
 		if err != nil {
 			httperr.Write(w, r, err)
@@ -215,14 +220,6 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			}
 			result := map[string]any{"uid": t.UID, "before": before, "after": body.DirectAssignment, "decisions": changes, "preview": token}
 			if body.NewAccount != nil {
-				if enrollment.changed {
-					if err := commitPolicyChange(r, tx, h.auditor, u, strconv.FormatInt(subject, 10), http.StatusOK, "member:prepare-account", token,
-						map[string]any{"subjectId": subject, "primaryRole": assignedServersOnly, "scope": targetScope(t), "serverUid": t.UID}); err != nil {
-						httperr.Write(w, r, err)
-						return
-					}
-					enrollment.deliver(ctx, h.store, enrollmentCfg, body.Subject)
-				}
 				w.Header().Set("Cache-Control", "no-store")
 				result["account"] = enrollment
 			}
@@ -233,6 +230,14 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
+		createdAccount := enrollment.Status == "new"
+		if createdAccount {
+			enrollment, ok = h.createMemberAccount(w, r, tx, u.ID, t, body, enrollmentCfg)
+			if !ok {
+				return
+			}
+			subject = enrollment.UserID
+		}
 		if err := saveMember(ctx, tx, t, subject, body); err != nil {
 			writeAccessError(w, r, err)
 			return
@@ -242,14 +247,24 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			return
 		}
 		audit.AttributeServer(ctx, targetScope(t), "members."+body.Operation, t.Name, t.UID)
-		if err := commitPolicyChange(r, tx, h.auditor, u, t.UID, http.StatusNoContent, body.Operation, token, map[string]any{
+		status := http.StatusNoContent
+		if body.NewAccount != nil {
+			status = http.StatusOK
+		}
+		if err := commitPolicyChange(r, tx, h.auditor, u, t.UID, status, body.Operation, token, map[string]any{
 			"subjectId": subject, "scope": targetScope(t), "serverUid": t.UID, "before": before, "after": body.DirectAssignment,
-			"reviewId": body.ReviewID, "decisions": changes,
+			"reviewId": body.ReviewID, "decisions": changes, "createdAccount": createdAccount,
 		}); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		if body.NewAccount != nil {
+			enrollment.deliver(ctx, h.store, enrollmentCfg, body.Subject)
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, map[string]any{"account": enrollment})
+			return
+		}
+		w.WriteHeader(status)
 	}
 }
 
@@ -281,6 +296,27 @@ func checkMemberOperation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, us
 		return actor, access.Gates{}, false
 	}
 	return actor, gates, true
+}
+
+func checkNewMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t access.Target, actor access.Snapshot, gates access.Gates, body memberChange, role string) (memberImpact, bool) {
+	ctx := r.Context()
+	rights, err := access.TransferSet(ctx, tx, t, body.DirectAssignment, nil)
+	if err != nil {
+		writeAccessError(w, r, err)
+		return memberImpact{}, false
+	}
+	if !actor.CanTransfer(rights) {
+		return memberImpact{}, accountDenied(w, r)
+	}
+	changes, err := access.PreviewNewServerMembership(ctx, tx, t, role, body.DirectAssignment, gates)
+	if err != nil {
+		writeAccessError(w, r, err)
+		return memberImpact{}, false
+	}
+	for i := range changes {
+		nameInvitedSource(&changes[i].After, body.Subject)
+	}
+	return memberImpact{Changes: changes}, true
 }
 
 func checkMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userID, subject int64, t access.Target, actor access.Snapshot, gates access.Gates, body memberChange) (memberImpact, bool) {

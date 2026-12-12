@@ -134,13 +134,24 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			if !authorizeManualAccount(w, r, tx, account) {
 				return
 			}
-			created, err := (&userHandler{db: h.store}).insertManualAccount(ctx, tx, account, hash)
-			if err != nil {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username=?)", account.Username).Scan(&exists); err != nil {
 				writeAccessError(w, r, err)
 				return
 			}
-			subject = created.ID
+			if exists {
+				writeAccessError(w, r, db.ErrAccessConflict)
+				return
+			}
 		} else {
+			actor, ok := primaryActor(w, r, tx)
+			if !ok {
+				return
+			}
+			if !panelCan(actor, "users:lookup", "users:read") {
+				accountDenied(w, r)
+				return
+			}
 			if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE username=?", body.Username).Scan(&subject); err != nil {
 				writeAccessError(w, r, err)
 				return
@@ -151,27 +162,23 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			writeAccessError(w, r, err)
 			return
 		}
-		// A PostgreSQL sequence advances across preview rollbacks. Bind a new
-		// account by its reviewed identity and credential method; an existing
-		// account additionally binds its immutable user ID.
-		digestSubject := subject
-		if create {
-			digestSubject = 0
-		}
-		digest := []any{u.ID, digestSubject, revision, account.Username, account.DisplayName, account.Email, account.Role, account.Password != "", body.Username, body.Targets}
+		// Bind a new account by its reviewed identity and credential method.
+		// An existing account additionally binds its immutable user ID.
+		digest := []any{u.ID, subject, revision, account.Username, account.DisplayName, account.Email, account.Role, account.Password != "", body.Username, body.Targets}
 		impacts := make([]invitationImpact, len(servers))
 		events := make([]map[string]any, len(servers))
 		for i, s := range servers {
 			change := memberChange{Operation: "invite", DirectAssignment: body.Targets[i].DirectAssignment}
-			impact, ok := checkMemberChange(w, r, tx, u.ID, subject, s.Target, actors[i], gates[i], change)
+			var impact memberImpact
+			var ok bool
+			if create {
+				change.Subject = account.Username
+				impact, ok = checkNewMemberChange(w, r, tx, s.Target, actors[i], gates[i], change, account.Role)
+			} else {
+				impact, ok = checkMemberChange(w, r, tx, u.ID, subject, s.Target, actors[i], gates[i], change)
+			}
 			if !ok {
 				return
-			}
-			if create {
-				for j := range impact.Changes {
-					nameInvitedSource(&impact.Changes[j].Before, account.Username)
-					nameInvitedSource(&impact.Changes[j].After, account.Username)
-				}
 			}
 			// Status updates during provisioning do not change the reviewed grant.
 			digest = append(digest, s.Target, s.Object.GetGeneration(), impact)
@@ -195,6 +202,14 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 		if token != body.Preview {
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
+		}
+		if create {
+			created, err := (&userHandler{db: h.store}).insertManualAccount(ctx, tx, account, hash)
+			if err != nil {
+				writeAccessError(w, r, err)
+				return
+			}
+			subject = created.ID
 		}
 		for i, server := range servers {
 			change := memberChange{Operation: "invite", DirectAssignment: body.Targets[i].DirectAssignment}

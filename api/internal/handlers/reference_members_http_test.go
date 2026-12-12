@@ -24,7 +24,9 @@ func TestReferenceMemberDutiesThroughHTTP(t *testing.T) {
 	reg := bindingTestRegistry()
 	home, _ := reg.Get("local")
 	ns := scope.DefaultNamespace
-	lead := seedUser(t, store, "shift-lead", "@assigned-servers-only", "")
+	seedRole(t, store, "shift-account-lookup", "users:lookup")
+	lead := seedUser(t, store, "shift-lead", "shift-account-lookup", "")
+	pgBind(t, store, lead, "shift-account-lookup")
 	newMember := seedUser(t, store, "teammate", "@assigned-servers-only", "")
 	owner := seedUser(t, store, "arena-owner", "@assigned-servers-only", "")
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_roles(id,name,grants) VALUES('match-observer','Match observer','[{"action":"server.view"}]')`); err != nil {
@@ -70,7 +72,7 @@ func TestReferenceMemberDutiesThroughHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if options.UID != "server-arena" || options.Owner == nil || options.Owner.Username != "arena-owner" ||
-		!options.Management["invite"] || options.Management["edit"] || options.Management["remove"] || len(options.Decisions) != len(options.Grants) {
+		!options.Management["invite"] || !options.Management["lookupAccounts"] || options.Management["edit"] || options.Management["remove"] || len(options.Decisions) != len(options.Grants) {
 		t.Fatalf("unexpected shift-lead options: %+v", options)
 	}
 	var offered []string

@@ -144,4 +144,18 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 			t.Fatalf("unqualified invitation target: %+v", target)
 		}
 	}
+	leadID := seedUser(t, store, "bulk-inviter-without-lookup", assignedServersOnly, "")
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
+		VALUES (?,'cluster-uid','ns-uid','uid-one',?,?,?,'[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"}]')`,
+		leadID, target.Cluster, target.Namespace, target.Name); err != nil {
+		t.Fatal(err)
+	}
+	caller = &auth.User{ID: leadID, Username: "bulk-inviter-without-lookup"}
+	for _, username := range []string{"invited", "no-such-invitee"} {
+		for _, preview := range []bool{true, false} {
+			if w := call(preview, invitationRequest{Username: username, Targets: []invitationTarget{target}}); w.Code != http.StatusForbidden {
+				t.Fatalf("lookup without panel duty returned %d: %s", w.Code, w.Body)
+			}
+		}
+	}
 }

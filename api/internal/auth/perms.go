@@ -47,14 +47,18 @@ func (s *SessionStore) LoadPerms(ctx context.Context, userID int64) (map[string]
 // LoadPrimaryPerms resolves the caller's current logical primary assignment.
 // Pass the user-management transaction when authorizing an account mutation.
 func LoadPrimaryPerms(ctx context.Context, q db.Reader, userID int64) (map[string]map[string]map[string]struct{}, error) {
+	return loadPrimaryPerms(ctx, q, userID, false)
+}
+
+func loadPrimaryPerms(ctx context.Context, q db.Reader, userID int64, previewReactivation bool) (map[string]map[string]map[string]struct{}, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT b.cluster, b.namespace, rp.permission, r.name, r.builtin
 		FROM user_role_bindings b
 		JOIN users u ON u.id = b.user_id AND u.role = b.role_name
 		JOIN roles r ON r.name = b.role_name
 		JOIN role_permissions rp ON rp.role_name = b.role_name
-		WHERE b.user_id = ? AND u.suspended = 0 AND b.binding_kind = 'primary'
-		  AND b.cluster = 'local' AND b.namespace = '*'`, userID)
+		WHERE b.user_id = ? AND (u.suspended = 0 OR ?) AND b.binding_kind = 'primary'
+		  AND b.cluster = 'local' AND b.namespace = '*'`, userID, previewReactivation)
 	if err != nil {
 		return nil, fmt.Errorf("load permissions for user %d: %w", userID, err)
 	}
@@ -174,7 +178,7 @@ func (u *User) Can(perm string, namespaced bool, cluster, ns string) bool {
 	}
 	switch perm {
 	case "cluster:read", "cluster:health:read", "cluster:nodes:read", "cluster:storage:read", "cluster:usage:read",
-		"modules:read", "modules:manage", "templates:read", "templates:write":
+		"modules:read", "modules:manage", "templates:read", "templates:write", "templates:admin":
 		if cluster == "" {
 			cluster = scope.DefaultCluster
 		}

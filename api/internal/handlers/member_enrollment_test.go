@@ -19,7 +19,7 @@ import (
 
 func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	ctx := t.Context()
-	t.Setenv("GAMEPLANE_INVITE_PUBLIC_URL", "http://127.0.0.1:8080")
+	t.Setenv("GAMEPLANE_INVITE_PUBLIC_URL", "https://panel.example.test")
 	store := newTestStore(t)
 	admin := bindingTestAdmin(t, store)
 	seedRole(t, store, "member-inviter", "users:lookup", "users:invite")
@@ -89,21 +89,54 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 			t.Fatal("missing preview", err)
 		}
 	}
-	preview()
-	if review.Account.Status != "pending" || review.Account.SetupURL != "" {
-		t.Fatal("invite-only operator received a credential")
+	confirm := func(want int) memberEnrollment {
+		t.Helper()
+		body["preview"] = review.Preview
+		defer delete(body, "preview")
+		data := call(r, path, target.UID, body, want)
+		var result struct{ Account memberEnrollment }
+		if want == 200 {
+			if err := json.Unmarshal(data, &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result.Account
 	}
-	id := review.Account.UserID
-	count("SELECT COUNT(*) FROM users WHERE id=? AND role='@assigned-servers-only' AND pw_hash IS NULL", id, 1)
-	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", id, 0)
-	actor = admin
 	preview()
-	token := strings.TrimPrefix(review.Account.SetupURL, "http://127.0.0.1:8080/login#invite=")
-	if len(token) != 43 || review.Account.UserID != id || review.Account.Status != "manual" {
+	if review.Account.Status != "new" || review.Account.UserID != 0 || review.Account.SetupURL != "" {
+		t.Fatal("preview issued a credential or account ID")
+	}
+	count("SELECT COUNT(*) FROM users WHERE username=?", "new-player", 0)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE issuer_id=?", lead, 0)
+	body["subject"] = "changed-player"
+	confirm(409)
+	count("SELECT COUNT(*) FROM users WHERE username=?", "changed-player", 0)
+	body["subject"] = "new-player"
+	account := confirm(200)
+	if account.Status != "pending" || account.SetupURL != "" || account.UserID == 0 {
+		t.Fatal("invite-only operator received a credential or failed to create the account")
+	}
+	id := account.UserID
+	count("SELECT COUNT(*) FROM users WHERE id=? AND role='@assigned-servers-only' AND pw_hash IS NULL", id, 1)
+	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", id, 1)
+	actor = admin
+	renewPath := path + "/" + strconv.FormatInt(id, 10) + "/invitation"
+	call(r, renewPath, "replaced", nil, 409)
+	renew := func() memberEnrollment {
+		t.Helper()
+		var renewal memberEnrollment
+		if err := json.Unmarshal(call(r, renewPath, target.UID, nil, 200), &renewal); err != nil {
+			t.Fatal(err)
+		}
+		return renewal
+	}
+	const link = "https://panel.example.test/login#invite="
+	renewed := renew()
+	token := strings.TrimPrefix(renewed.SetupURL, link)
+	if len(token) != 43 || renewed.UserID != id || renewed.Status != "manual" {
 		t.Fatal("new manual link was not bound to the original pending account")
 	}
-	preview()
-	second := strings.TrimPrefix(review.Account.SetupURL, "http://127.0.0.1:8080/login#invite=")
+	second := strings.TrimPrefix(renew().SetupURL, link)
 	if second == token || len(second) != 43 {
 		t.Fatal("reissued setup link did not rotate")
 	}
@@ -117,16 +150,7 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	accept(second, 403)
-	commit := map[string]any{"operation": "invite", "userId": id, "grants": body["grants"], "preview": review.Preview}
-	call(r, path, target.UID, commit, 204)
-	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", id, 1)
-	var renewed memberEnrollment
-	renewPath := path + "/" + strconv.FormatInt(id, 10) + "/invitation"
-	call(r, renewPath, "replaced", nil, 409)
-	if err := json.Unmarshal(call(r, renewPath, target.UID, nil, 200), &renewed); err != nil {
-		t.Fatal(err)
-	}
-	final := strings.TrimPrefix(renewed.SetupURL, "http://127.0.0.1:8080/login#invite=")
+	final := strings.TrimPrefix(renew().SetupURL, link)
 	// Simulate an invitation left behind by an older SQLite account deletion.
 	if _, err := store.DB.ExecContext(ctx, "UPDATE member_account_invitations SET issuer_id=0 WHERE user_id=?", id); err != nil {
 		t.Fatal(err)
@@ -145,6 +169,21 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	if ok, err := auth.VerifyPassword(ctx, password, hash); err != nil || !ok {
 		t.Fatal("submitted initial password was not installed", err)
 	}
+	body["subject"] = "manual-player"
+	preview()
+	if review.Account.Status != "new" || review.Account.SetupURL != "" {
+		t.Fatal("manual setup link was issued during preview")
+	}
+	account = confirm(200)
+	if account.Status != "manual" || !strings.HasPrefix(account.SetupURL, link) {
+		t.Fatalf("manual setup link missing after confirmation: %+v", account)
+	}
+
+	body["subject"] = "raced-player"
+	preview()
+	raced := seedUser(t, store, "raced-player", assignedServersOnly, "")
+	confirm(409)
+	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", raced, 0)
 
 	// An email-only inviter can provision a pending account and safely retry
 	// delivery. A connection refused by a loopback relay sends no real mail.
@@ -155,13 +194,22 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	actor = lead
 	body["subject"] = "email-player"
 	body["newAccount"] = map[string]string{"email": "player@example.test"}
+	call(r, path+"/preview", target.UID, body, 403)
+	t.Setenv("GAMEPLANE_INVITE_SMTP_TLS", "starttls")
 	preview()
-	emailID := review.Account.UserID
-	if review.Account.Status != "emailFailed" || review.Account.SetupURL != "" {
+	count("SELECT COUNT(*) FROM users WHERE username=?", "email-player", 0)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE email=?", "player@example.test", 0)
+	body["newAccount"] = map[string]string{"email": "wrong@example.test"}
+	confirm(409)
+	body["newAccount"] = map[string]string{"email": "player@example.test"}
+	account = confirm(200)
+	emailID := account.UserID
+	if account.Status != "emailFailed" || account.SetupURL != "" || emailID == 0 {
 		t.Fatal("failed mail exposed a setup link or an incorrect delivery status")
 	}
-	preview()
-	if review.Account.UserID != emailID || review.Account.Status != "emailFailed" || review.Account.SetupURL != "" {
+	renewPath = path + "/" + strconv.FormatInt(emailID, 10) + "/invitation"
+	renewed = renew()
+	if renewed.UserID != emailID || renewed.Status != "emailFailed" || renewed.SetupURL != "" {
 		t.Fatal("email retry changed the recipient or returned the secret")
 	}
 	body["newAccount"] = map[string]string{"email": "wrong@example.test"}
@@ -169,5 +217,24 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	body["subject"] = "shift-lead"
 	call(r, path+"/preview", target.UID, body, 409)
 	count("SELECT COUNT(*) FROM users WHERE id=? AND email='player@example.test' AND pw_hash IS NULL", emailID, 1)
-	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", emailID, 0)
+	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", emailID, 1)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='member-inviter' AND permission='users:lookup'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, subject := range []string{"new-player", "unknown-player"} {
+		for _, endpoint := range []string{path + "/preview", path} {
+			call(r, endpoint, target.UID, map[string]any{"operation": "invite", "subject": subject, "grants": body["grants"]}, 403)
+			call(r, endpoint, target.UID, map[string]any{"operation": "invite", "subject": subject, "newAccount": newMemberAccount{}, "grants": body["grants"]}, 403)
+		}
+	}
+	for _, userID := range []int64{id, 9001} {
+		call(r, path+"/preview", target.UID, map[string]any{"operation": "invite", "userId": userID, "grants": body["grants"]}, 403)
+	}
+}
+
+func TestMemberEnrollmentRequiresHTTPS(t *testing.T) {
+	t.Setenv("GAMEPLANE_INVITE_PUBLIC_URL", "http://127.0.0.1:8080")
+	if cfg := memberEnrollmentConfig(); cfg.loginURL != "" || cfg.smtp != nil {
+		t.Fatal("unencrypted enrollment transport enabled")
+	}
 }
