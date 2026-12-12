@@ -173,6 +173,54 @@ components:
       additionalProperties:
         type: "array"
         items: { "$ref": "#/components/schemas/FleetTargetOption" }
+    IssuancePreviewRequest:
+      type: object
+      required: [operation, name]
+      properties:
+        operation: { type: string, enum: [create, edit] }
+        name: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$' }
+        permissions:
+          type: array
+          description: "Complete proposed set of role permissions."
+          items: { type: string }
+          default: []
+        selections:
+          type: object
+          description: "Selected target IDs keyed by duty."
+          additionalProperties: { type: array, items: { type: string } }
+    CredentialGrant:
+      type: object
+      required: [selected, view]
+      properties:
+        selected: { type: boolean }
+        view: { type: boolean }
+        selections: { type: array, items: { type: string } }
+        viewSelections: { type: array, items: { type: string } }
+        broad: { type: boolean }
+    IssuancePreview:
+      type: object
+      required: [credentials, preview]
+      properties:
+        preview: { type: string, description: "Send this digest as issuancePreview when saving the same proposal." }
+        credentials:
+          type: array
+          items:
+            type: object
+            required: [duty, viewDuty, scope, before, after]
+            properties:
+              duty: { type: string }
+              viewDuty: { type: string }
+              scope:
+                type: object
+                required: [cluster, namespace, registrationUid]
+                properties:
+                  cluster: { type: string }
+                  namespace: { type: string }
+                  registrationUid: { type: string }
+                  namespaceUid: { type: string }
+              before: { "$ref": "#/components/schemas/CredentialGrant" }
+              after: { "$ref": "#/components/schemas/CredentialGrant" }
+              lifetimeHours: { type: integer, minimum: 1 }
     ScopeRoleOptions:
       type: "object"
       required: ["permissions","serverRoles"]
@@ -1293,6 +1341,25 @@ paths:
           content:
             "application/json":
               schema: { "$ref": "#/components/schemas/DutySelections" }
+  '/roles/permissions/issuance-preview':
+    post:
+      summary: "Preview changes to credential issuance permissions for a panel role"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: { "$ref": "#/components/schemas/IssuancePreviewRequest" }
+      responses:
+        "200":
+          description: "Current and proposed grants with a digest bound to the actor and role"
+          content:
+            "application/json":
+              schema: { "$ref": "#/components/schemas/IssuancePreview" }
+        "400": { description: "Invalid role proposal or selections" }
+        "403": { description: "The actor cannot grant the proposed permissions or change this role" }
+        "404": { description: "Role to edit not found" }
+        "409": { description: "The selected scope changed" }
+        "503": { description: "A required workload scope is unreachable" }
   '/scope-audit':
     get:
       summary: "Read redacted audit history in a verified scope"
@@ -1733,6 +1800,22 @@ paths:
                 type: "array"
                 items: { "$ref": "#/components/schemas/AccessDecision" }
         "404": { description: "Target is unavailable or hidden" }
+  '/servers/{name}/access/recovery-options':
+    get:
+      summary: "List backup destinations available to the caller on this server"
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { "$ref": "#/components/parameters/Cluster" }
+        - { "$ref": "#/components/parameters/Namespace" }
+        - { name: expectedUid, in: query, required: true, schema: { type: string }, description: "UID of the selected GameServer." }
+      responses:
+        "200":
+          description: "Sorted destination names. The list is empty when the caller cannot create backups."
+          content:
+            "application/json":
+              schema: { type: array, items: { type: string } }
+        "404": { description: "Target is unavailable, hidden or has a different UID" }
+        "503": { description: "Recovery destinations cannot be verified" }
   '/servers/{name}/activity':
     parameters:
       -
@@ -2131,14 +2214,22 @@ paths:
         '401':
           description: Authentication required
   '/admin/notifications/sinks/{name}/secret':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
     delete:
       responses:
-        '200':
-          description: OK
+        '204':
+          description: Deleted the API-managed notification Secret
+        '404':
+          description: No API-managed Secret found
+        '409':
+          description: The saved sink does not use its managed credential reference
     put:
       responses:
         '200':
-          description: OK
+          description: Saved the write-only credential for this managed sink
+        '409':
+          description: The saved sink references another Secret or the requested Secret is unmanaged
   '/admin/registries/{provider}/secret':
     delete:
       responses:
@@ -2724,6 +2815,7 @@ paths:
       summary: Review one selected directory for recursive delete and ZIP operations
       description: Resolves the actual entries on the UID-bound Files agent. The response contains operation decisions for the selected directory. Archive creation also requires a separate decision for the destination. File operations repeat the checks at execution.
       parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
         - {name: path, in: query, required: true, schema: {type: string}}
         - {name: X-Gameplane-Server-UID, in: header, required: true, schema: {type: string}}
         - {name: policyTag, in: query, schema: {type: string}, description: Opaque tag from an earlier review of this selection. A matching tag revalidates its policy without inspecting the files again.}
@@ -3131,6 +3223,7 @@ paths:
     get:
       summary: Preview a same-namespace clone of the current server
       parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
         - { name: newName, in: query, required: true, schema: { type: string } }
       responses:
         '200':
