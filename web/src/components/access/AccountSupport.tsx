@@ -287,40 +287,43 @@ function ProfileControls({
           </Button>
         </div>
       )}
-      {me?.id !== profile.id && can(me, profile.suspended ? "users:enable" : "users:disable") && (
-        <Button
-          size="sm"
-          isDisabled={mutation.isPending}
-          onPress={() =>
-            mutation.mutate({
-              suffix: profile.suspended ? "/enable" : "/disable",
-            })
-          }
-        >
-          {profile.suspended
-            ? intl.formatMessage({
-                id: "web.access.enable_account",
-                defaultMessage: "Reactivate account",
-                description:
-                  "Allow the selected suspended person to sign in again",
-              })
-            : intl.formatMessage({
-                id: "web.access.disable_account",
-                defaultMessage: "Suspend account",
-                description: "Suspend sign-in for the selected account",
+      {me?.id !== profile.id && (
+        <div className="flex flex-wrap gap-2 empty:hidden">
+          {can(me, profile.suspended ? "users:enable" : "users:disable") && (
+            <Button
+              size="sm"
+              isDisabled={mutation.isPending}
+              onPress={() =>
+                mutation.mutate({
+                  suffix: profile.suspended ? "/enable" : "/disable",
+                })
+              }
+            >
+              {profile.suspended
+                ? intl.formatMessage({
+                    id: "web.access.enable_account",
+                    defaultMessage: "Reactivate account",
+                    description:
+                      "Allow the selected suspended person to sign in again",
+                  })
+                : intl.formatMessage({
+                    id: "web.access.disable_account",
+                    defaultMessage: "Suspend account",
+                    description: "Suspend sign-in for the selected account",
+                  })}
+            </Button>
+          )}
+          {(can(me, "users:delete") || can(me, "users:manage")) && (
+            <Button size="sm" variant="danger" onPress={() => onDelete(profile)}>
+              {intl.formatMessage({
+                id: "web.access.delete_account",
+                defaultMessage: "Delete account",
+                description: "Open deletion confirmation for the selected person",
               })}
-        </Button>
+            </Button>
+          )}
+        </div>
       )}
-      {me?.id !== profile.id &&
-        (can(me, "users:delete") || can(me, "users:manage")) && (
-          <Button size="sm" variant="danger" onPress={() => onDelete(profile)}>
-            {intl.formatMessage({
-              id: "web.access.delete_account",
-              defaultMessage: "Delete account",
-              description: "Open deletion confirmation for the selected person",
-            })}
-          </Button>
-        )}
       {mutation.error && <p role="alert">{mutation.error.message}</p>}
     </div>
   );
