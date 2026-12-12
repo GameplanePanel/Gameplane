@@ -1,10 +1,7 @@
 import type { ServerEvent } from "@/types";
 import { formatBytes } from "@/lib/utils";
 
-// NormalizedServerEvent is the view model the dashboard renders a raw
-// Kubernetes ServerEvent as — used by the server Overview card and the
-// Events tab. Named to avoid shadowing the DOM `Event` global now that it's
-// a shared symbol.
+// The server Overview renders Kubernetes events using this view model.
 export interface NormalizedServerEvent {
   id: string;
   ts: string;
