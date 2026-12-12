@@ -25,6 +25,9 @@ func TestPanelSectionDecisions(t *testing.T) {
 		{"PUT", "/security-settings", "games", []string{"security:rootOverrides:read", "security:rootOverrides:disable"}, false},
 		{"PUT", "/security-settings", "*", []string{"security:rootOverrides:read", "security:rootOverrides:disable"}, true},
 		{"PUT", "/security-settings?cluster=remote", "*", []string{"security:rootOverrides:read", "security:rootOverrides:disable"}, false},
+		{"GET", "/security-settings?cluster=remote", "*", []string{"config:read", "config:manage"}, false},
+		{"PUT", "/security-settings?cluster=remote", "*", []string{"config:read", "config:manage"}, false},
+		{"PUT", "/security-settings", "*", []string{"config:read", "config:manage"}, true},
 	} {
 		u := faUser(9, faLocal, tt.ns, tt.keys...)
 		matched, got := settingsRoute(u, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
@@ -35,5 +38,9 @@ func TestPanelSectionDecisions(t *testing.T) {
 	u := faUser(9, faLocal, "*", "security:rootOverrides:read", "security:rootOverrides:disable")
 	if !CanChangeRootPolicy(u, faLocal, false) || CanChangeRootPolicy(u, faLocal, true) {
 		t.Fatal("disable grant must authorize only the false value")
+	}
+	u = faUser(9, "remote", "*", "security:rootOverrides:read", "security:rootOverrides:disable")
+	if !CanChangeRootPolicy(u, "remote", false) || CanChangeRootPolicy(u, "remote", true) || CanChangeRootPolicy(u, faLocal, false) {
+		t.Fatal("remote disable grant must authorize only the false value on its own cluster")
 	}
 }

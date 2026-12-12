@@ -157,4 +157,27 @@ describe("SecuritySettingsPanel", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: SWITCH_NAME })).not.toBeChecked());
     expect(screen.getByRole("switch", { name: SWITCH_NAME })).toBeDisabled();
   });
+
+  it("does not use panel configuration grants for a remote policy", async () => {
+    const fetchSecurity = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({permissionsByCluster: {local: {"*": ["config:read", "config:manage"]}}}))),
+      http.get("/security-settings", () => { fetchSecurity(); return HttpResponse.json({allowRootOverrides: false}); }),
+    );
+    renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
+    expect(await screen.findByText(/don't have permission to view this cluster/)).toBeVisible();
+    expect(fetchSecurity).not.toHaveBeenCalled();
+  });
+
+  it("requires explicit server confirmation of the remote switch direction", async () => {
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({permissionsByCluster: {
+        local: {"*": ["config:read", "config:manage"]},
+        east: {"*": ["security:rootOverrides:read", "security:rootOverrides:enable"]},
+      }}))),
+      http.get("/security-settings", () => HttpResponse.json({cluster: "east", allowRootOverrides: false, present: true})),
+    );
+    renderWithQuery(<SecuritySettingsPanel clusterId="east" />);
+    expect(await screen.findByRole("switch", {name: SWITCH_NAME})).toBeDisabled();
+  });
 });

@@ -15,7 +15,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { BackupDestinationsPanel } from "./BackupDestinationsPanel";
-import { SecuritySettingsPanel } from "./SecuritySettingsPanel";
+import { canReadClusterSecurity, SecuritySettingsPanel } from "./SecuritySettingsPanel";
 import { ClusterSection } from "./ClusterSection";
 
 const CLUSTER_OPS_KEY = "clusterOps.enabled";
@@ -79,7 +79,7 @@ function ConfigurationTarget({ cluster, destinationNamespace }: ConfigurationPro
   if (installation.isError && (!installation.data || (installation.error instanceof APIError && installation.error.status === 401))) return installationFailure;
   if (identity.isError && (!identity.data || (identity.error instanceof APIError && identity.error.status === 401))) return <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />;
 
-  const rootPolicy=can(identity.data,"security:rootOverrides:read","*",cluster.name);
+  const rootPolicy = canReadClusterSecurity(identity.data, cluster.name);
   const seesDestinations=can(identity.data,"destinations:read",destinationNamespace,cluster.name);
   if (rootPolicy && !canDownload && !canRemove && !can(identity.data,"config:read") && !seesDestinations) {
     return <SecuritySettingsPanel clusterId={cluster.name}/>;
@@ -103,7 +103,7 @@ function ConfigurationTarget({ cluster, destinationNamespace }: ConfigurationPro
     {canReadConfig && config.isError && <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.storage_error", defaultMessage: "Couldn't load storage settings.", description: "Cluster storage read failure" })} onRetry={() => void config.refetch()} />}
     {canReadConfig && config.data?.installTimeSettings && <StorageSection settings={config.data.installTimeSettings} />}
     <BackupDestinationsPanel clusterId={cluster.name} namespace={destinationNamespace} />
-    {(can(identity.data,"config:read") || can(identity.data,"security:rootOverrides:read","*",cluster.name)) && <SecuritySettingsPanel clusterId={cluster.name} />}
+    {rootPolicy && <SecuritySettingsPanel clusterId={cluster.name} />}
     {cluster.name !== "local" && canRemove && <ClusterSection className="border border-danger/30" title={intl.formatMessage({ id: "web.cluster_configuration.remove_registration", defaultMessage: "Remove registration", description: "Cluster removal section title" })} subtitle={intl.formatMessage({ id: "web.routes.clusters.removes_this_panel_s_connection_to_the", defaultMessage: "Removes this panel's connection to the cluster. Running workloads remain on the cluster.", description: "Clusters: text in the remove-cluster confirmation dialog saying the panel's connection is removed while running workloads stay on the cluster" })}>
       <Button variant="danger" onPress={() => { remove.reset(); setRemoveOpen(true); }} aria-label={intl.formatMessage({ id: "web.routes.clusters.remove_cluster_named", defaultMessage: "Remove cluster {name}", description: "Clusters: accessible label of the Remove button; {name} is the cluster display name" }, { name: cluster.displayName || cluster.name })}>{intl.formatMessage({ id: "web.cluster_configuration.remove_registration", defaultMessage: "Remove registration", description: "Cluster removal section title" })}</Button>
     </ClusterSection>}

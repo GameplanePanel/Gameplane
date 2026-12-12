@@ -29,7 +29,8 @@ func SectionAllowed(u *auth.User, section, effect string) bool {
 }
 
 func canReadRootPolicy(u *auth.User, cluster string) bool {
-	return u.Can("security:rootOverrides:read", true, cluster, "") || u.Can("config:read", false, "", "")
+	return u.Can("security:rootOverrides:read", true, cluster, "") ||
+		(cluster == scope.DefaultCluster && u.Can("config:read", false, "", ""))
 }
 
 // CanChangeRootPolicy checks the direction requested on this exact cluster.
@@ -38,7 +39,8 @@ func CanChangeRootPolicy(u *auth.User, cluster string, enable bool) bool {
 	if enable {
 		action = "security:rootOverrides:enable"
 	}
-	return canReadRootPolicy(u, cluster) && (u.Can(action, true, cluster, "") || u.Can("config:manage", false, "", ""))
+	return canReadRootPolicy(u, cluster) && (u.Can(action, true, cluster, "") ||
+		(cluster == scope.DefaultCluster && u.Can("config:manage", false, "", "")))
 }
 
 func settingsRoute(u *auth.User, r *http.Request) (matched, allowed bool) {

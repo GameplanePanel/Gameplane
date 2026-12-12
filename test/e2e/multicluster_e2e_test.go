@@ -272,7 +272,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	workloadRole := fmt.Sprintf("mc-workload-%d", time.Now().UnixNano())
 	templateRole := fmt.Sprintf("mc-templates-%d", time.Now().UnixNano())
 	createE2EWorkloadRole(t, admin, workloadRole, clusterID, ns, []string{"servers:read", "servers:write", "servers:console", "captures:manage"})
-	createE2EWorkloadRole(t, admin, templateRole, clusterID, "*", []string{"templates:read", "templates:write"})
+	createE2EWorkloadRole(t, admin, templateRole, clusterID, "*", []string{"templates:read", "templates:write", "templates:admin"})
 	opUsername, opPassword, opID := envInstance.CreateUser(t, admin, "operator", "e2e-mc-operator")
 	t.Cleanup(func() {
 		r, _, _ := admin.Delete("/users/" + opID)
@@ -423,6 +423,24 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 			t.Errorf("local viewer remote %s: status=%d body=%s", route, resp.StatusCode, body)
 		}
 	}
+
+	// Promote the same account to Administrator on the home namespace. Its
+	// same-named local server is genuinely readable with control access, but
+	// neither that authority nor its file duties follow the name across sites.
+	localAdmin := fmt.Sprintf("mc-local-admin-%d", time.Now().UnixNano())
+	createE2EWorkloadRole(t, admin, localAdmin, "local", ns, nil, "administrator")
+	assignE2EWorkloadRole(t, admin, viewerID, localAdmin, "local", ns)
+	localAccess := checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/access?namespace="+ns, nil, http.StatusOK)
+	var localControls struct {
+		CanControl bool `json:"canControl"`
+	}
+	if err := json.Unmarshal(localAccess, &localControls); err != nil || !localControls.CanControl {
+		t.Fatalf("local Administrator control grant missing: %s (%v)", localAccess, err)
+	}
+	remoteQuery := "?cluster=" + clusterID + "&namespace=" + ns
+	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+remoteQuery, nil, http.StatusNotFound)
+	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/list"+remoteQuery+"&path=/", nil, http.StatusNotFound)
+	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/read"+remoteQuery+"&path=/server.properties", nil, http.StatusNotFound)
 
 	// --- An unregistered cluster is a 400 for any caller, admin included ----
 	resp, body, err = admin.Get("/servers?cluster=e2e-mc-does-not-exist")

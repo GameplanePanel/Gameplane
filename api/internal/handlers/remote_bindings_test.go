@@ -297,19 +297,20 @@ func TestRemoteBindings_ConcurrentRoleChangesCannotEscalate(t *testing.T) {
 				}()
 				close(start)
 				wg.Wait()
-				if grant.Code == http.StatusCreated {
-					want := http.StatusBadRequest
-					if action == "delete-recreate" {
-						want = http.StatusConflict
+				if action == "widen" {
+					// A verified assignment rejects an incompatible edit with 400.
+					// If it appeared after the editor verified scopes, the edit
+					// refuses the newly unverified scope with 403 instead.
+					grantWon := grant.Code == http.StatusCreated &&
+						(change.Code == http.StatusBadRequest || change.Code == http.StatusForbidden)
+					editWon := change.Code == http.StatusOK && grant.Code == http.StatusBadRequest
+					if !grantWon && !editWon {
+						t.Fatalf("unexpected widening race result: grant=%d %s, edit=%d %s", grant.Code, grant.Body, change.Code, change.Body)
 					}
-					if change.Code != want && (action != "widen" || change.Code != http.StatusForbidden) {
-						t.Fatalf("grant succeeded alongside unsafe change: grant=%d change=%d", grant.Code, change.Code)
-					}
-				} else if grant.Code != http.StatusBadRequest && grant.Code != http.StatusConflict && grant.Code != http.StatusNotFound {
-					t.Fatalf("grant failed unexpectedly: status=%d body=%s", grant.Code, grant.Body)
-				}
-				if action == "delete-recreate" && change.Code == http.StatusNoContent {
+				} else if change.Code == http.StatusNoContent && grant.Code == http.StatusNotFound {
 					createRemoteRole(t, r, role, []string{"users:manage"})
+				} else if grant.Code != http.StatusCreated || change.Code != http.StatusConflict {
+					t.Fatalf("unexpected deletion race result: grant=%d %s, delete=%d %s", grant.Code, grant.Body, change.Code, change.Body)
 				}
 				if loadedBindingUser(t, sessions, id).Can("users:manage", false, "", "") {
 					t.Fatal("concurrent role change escalated supplemental grant")
