@@ -134,18 +134,30 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 }
 
 func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fence reset.Fence, scopes []reset.Scope) (string, error) {
-	info, err := os.Stat(path)
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return "", fmt.Errorf("open backup directory: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Stat(filepath.Base(path))
 	if err != nil {
 		return "", fmt.Errorf("stat backup: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return "", errors.New("a non-empty regular backup file is required")
 	}
-	file, err := os.Open(path)
+	file, err := dir.Open(filepath.Base(path))
 	if err != nil {
 		return "", fmt.Errorf("open backup: %w", err)
 	}
 	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("inspect open backup: %w", err)
+	}
+	if !os.SameFile(info, opened) {
+		return "", errors.New("backup file changed during verification")
+	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, file)
 	if err != nil {

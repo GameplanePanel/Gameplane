@@ -206,17 +206,33 @@ func TestUsers_CreateAcceptsCustomRole(t *testing.T) {
 	}
 }
 
-// Deleting the only user who can manage users is refused.
+// An account deleter can remove a subordinate account but cannot remove the sole manager.
 func TestUsers_DeleteLastManagerRejected(t *testing.T) {
 	caller := &auth.User{}
 	srv, store, _ := newUsersServer(t, caller)
 	seedRole(t, store, "directory-deleter", "users:delete", "users:profile:read")
-	caller.ID = seedUser(t, store, "directory-deleter", "directory-deleter", "")
+	caller.ID = seedUser(t, store, "directory-deleter", "directory-deleter", "longenoughpw1")
 	bindAccountActor(t, store, caller, "directory-deleter")
-	id := seedUser(t, store, "onlyadmin", "admin", "longenoughpw1")
-	status, body := doReq(t, "DELETE", srv.URL+"/users/"+strconv.FormatInt(id, 10), nil)
-	if status != 400 {
-		t.Fatalf("want 400 deleting last manager got %d body=%s", status, body)
+	manager := seedUser(t, store, "onlyadmin", "admin", "longenoughpw1")
+	pgBind(t, store, manager, "admin")
+	subordinate := seedUser(t, store, "subordinate", assignedServersOnly, "longenoughpw1")
+	pgBind(t, store, subordinate, assignedServersOnly)
+
+	status, body := doReq(t, http.MethodDelete, srv.URL+"/users/"+strconv.FormatInt(subordinate, 10), nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("deleting subordinate: want 204, got %d body=%s", status, body)
+	}
+	status, body = doReq(t, http.MethodDelete, srv.URL+"/users/"+strconv.FormatInt(manager, 10), nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("deleting last manager: want 403, got %d body=%s", status, body)
+	}
+	manages, err := store.UserManagesUsers(t.Context(), manager)
+	if err != nil || !manages {
+		t.Fatalf("sole manager lost user-management privileges: manages=%t, err=%v", manages, err)
+	}
+	count, err := store.UserManagerCount(t.Context())
+	if err != nil || count != 1 {
+		t.Fatalf("want exactly one manager after deletion attempts, got %d (err %v)", count, err)
 	}
 }
 

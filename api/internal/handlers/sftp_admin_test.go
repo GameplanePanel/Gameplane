@@ -169,6 +169,8 @@ func TestSFTPAdmin_KeyAndPasswordLookupsAreScopedToTheUser(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	_, aliceID := env.seedUser(t, "x")
 	_, bobID := env.seedUser(t, "x")
+	pgBind(t, env.store, aliceID, assignedServersOnly)
+	pgBind(t, env.store, bobID, assignedServersOnly)
 	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 
 	bobKey, err := env.sessions.AddSFTPKey(t.Context(), bobID, "bob-laptop", sftpTestEd25519Line(t))
@@ -176,7 +178,7 @@ func TestSFTPAdmin_KeyAndPasswordLookupsAreScopedToTheUser(t *testing.T) {
 		t.Fatalf("add bob key: %v", err)
 	}
 
-	// Alice cannot delete Bob's key through her own id, and gets the same answer as for an unknown key.
+	// The manager cannot delete Bob's key through Alice's account and gets the same answer as for an unknown key.
 	rr := sftpSelfDo(t, h, http.MethodDelete, fmt.Sprintf("/%d/sftp/keys/%d", aliceID, bobKey.ID), "")
 	if rr.Code != http.StatusNotFound || sftpProblemID(t, rr) != "server.sftp.key_not_found" {
 		t.Fatalf("cross-user key delete: status %d body %s", rr.Code, rr.Body.String())
@@ -200,6 +202,7 @@ func TestSFTPAdmin_KeyAndPasswordLookupsAreScopedToTheUser(t *testing.T) {
 func TestSFTPAdmin_RevokeKeyRevokesItsSessionsOnly(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	_, uid := env.seedUser(t, "x")
+	pgBind(t, env.store, uid, assignedServersOnly)
 	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 
 	key, err := env.sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
@@ -232,6 +235,7 @@ func TestSFTPAdmin_RevokeKeyRevokesItsSessionsOnly(t *testing.T) {
 func TestSFTPAdmin_RevokePasswordRevokesItsSessionsOnly(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	_, uid := env.seedUser(t, "x")
+	pgBind(t, env.store, uid, assignedServersOnly)
 	h := sftpAdminRouter(sftpDutyActor(t, env.store, "users:manage"), env.sessions, env.store, false)
 
 	key, err := env.sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
@@ -271,6 +275,7 @@ func TestSFTPAdmin_RevokePasswordRevokesItsSessionsOnly(t *testing.T) {
 func TestSFTPAdmin_SFTPSessionCallerRefused(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	_, uid := env.seedUser(t, "x")
+	pgBind(t, env.store, uid, assignedServersOnly)
 	key, err := env.sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
 	if err != nil {
 		t.Fatalf("add key: %v", err)

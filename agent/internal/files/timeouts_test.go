@@ -20,7 +20,9 @@ func TestFileRouteTimeouts(t *testing.T) {
 			handler := chi.Chain(middlewares...).Handler(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 				deadline, bounded := req.Context().Deadline()
 				fileRoute := strings.TrimPrefix(route, "/scoped")
-				transfer := fileRoute == "/files/download" || fileRoute == "/files/upload" || fileRoute == "/files/archive" || fileRoute == "/files/stream" || fileRoute == "/files/write"
+				// Editor writes, including the scoped route, use the ordinary
+				// 30-second deadline even though authorization stays live.
+				transfer := fileRoute == "/files/download" || fileRoute == "/files/upload" || fileRoute == "/files/archive" || fileRoute == "/files/stream"
 				if bounded == transfer {
 					t.Fatalf("bounded=%t, transfer=%t", bounded, transfer)
 				}
