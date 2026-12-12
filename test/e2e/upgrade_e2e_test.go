@@ -773,7 +773,7 @@ func verifyDeferredStartupUpgrade(t *testing.T, ns, gs, tmpl string) {
 // defaultUpgradeFromVersion mirrors FROM_VERSION in deploy/kind/upgrade.sh:
 // the published chart the upgrade cluster was installed from. CI sets
 // GAMEPLANE_UPGRADE_FROM for both.
-const defaultUpgradeFromVersion = "0.6.0"
+const defaultUpgradeFromVersion = "0.6.1"
 
 // upgradeFromChartRefFor mirrors CHART_REF in deploy/kind/upgrade.sh.
 // Releases from v0.4.0 on are published under the GameplanePanel GHCR org;
