@@ -271,7 +271,7 @@ The old Radix-based `ui/` components that shipped before this rebuild — `butto
 2. **ServerDetail Page** (`web/src/routes/ServerDetail.tsx`, 429 lines)
    - Full server view with header showing phase chip, uptime, player count, and action buttons
    - Both the header and Overview offer Stop during Pending and Starting to users with control access to that server.
-   - Tabbed interface (HeroUI Tabs) routing to eleven sub-views: Overview, Events, Console, Logs, Files, Mods, Modpacks, Players, Backups, Capture, Settings
+   - The available views are Overview, Console, Logs, Files, Mods, Modpacks, Players, Backups, Capture, Access and Settings.
    - Phase chip from ui/PhaseChip; game icon from ui/GameIcon
    - Lifecycle action buttons (start/stop/restart) gated by phase state
 
@@ -302,23 +302,20 @@ The old Radix-based `ui/` components that shipped before this rebuild — `butto
 
 ### Tab Components (Slice 2a)
 
-Six of the nine ServerDetail tabs are rebuilt in this slice:
+The server detail view includes the following panels and tabs.
 
 1. **Overview** (`web/src/routes/tabs/Overview.tsx`, 439 lines)
    - Composes `ServerStatusCard`, `ServerSleepCard`, `ServerActionsCard`, `EventList` (imports at lines 9–12) for status, sleep state, lifecycle actions, and recent pod events
    - Live metrics: CPU %, memory %, disk % via StatCard + Sparkline (`Sparkline` used at line 332)
    - Uses HeroUI Card/CardHeader/CardTitle/CardContent/CardFooter/Alert (line 6); ui/ StatCard, Sparkline (lines 7–8)
 
-2. **Events** (`web/src/routes/tabs/Events.tsx`, 97 lines)
+2. **Events on Overview** (`web/src/routes/tabs/Events.tsx`) for users with permission to view this server’s events. Previous event links open the panel on Overview.
    - Kubernetes events (image pull, scheduling, crash-loops, agent startup) rendered via `EventList` (`web/src/components/server/EventList.tsx`, imported line 6)
    - Filter state (all/info/warnings) via HeroUI Button
    - Uses HeroUI Button, Card (line 3)
 
 3. **Console** (`web/src/routes/tabs/Console.tsx`, 176 lines)
-   - Interactive RCON/PTY terminal (xterm.js, lazy-loaded, NOT rebuilt — uses existing engine)
-   - LoadingCard during template resolution (line 28); ErrorCard if no console available (line 35)
-   - Uses ui/ LoadingCard, ErrorCard only (lines 4–5); console I/O engine unchanged
-   - Recent pod output opens at the newest line after the snapshot renders. Loading older history prepends it without discarding the current snapshot or moving the reader away from the currently visible output; closing or changing the resource resets history. Combined pages retain all source-container names and any clipped-history warning.
+   - A single xterm surface combines recent output and the command bar. PTY uses the interactive channel with an optional authorized history snapshot. RCON pairs command replies with the live pod tail when allowed. The console is read-only for users with output access alone. Older pages and source-specific diagnostics remain in Logs.
    - RCON text replies normalize LF and CRLF to terminal CRLF, preserving indentation and content so each line starts in column zero. PTY output retains its raw terminal line endings and control sequences.
    - Command bar under the terminal (`ConsoleShell.tsx`): Send or Enter submits; ArrowUp/ArrowDown recall the last 100 commands sent from this tab (consecutive repeats collapsed), and ArrowDown past the newest restores the unsent line. History lives per mount and is not persisted
 
@@ -374,7 +371,7 @@ Console input/output and Logs streaming use existing bidirectional WebSocket (co
 - **ServerStatusCard.tsx** (125 lines) — Status summary card in Overview tab, built on HeroUI Card (line 3); displays "—" when the agent reports no game version instead of falling back to template name
 - **ServerActionsCard.tsx** (659 lines) — Lifecycle action card in Overview tab; HeroUI Button/Card/CardHeader/CardContent/Modal family/Input/Label/Select/ListBox/ListBoxItem/Checkbox/Description/FieldError (import lines 20–39). A param with `currentFrom` is pre-filled from that status metric's live reading (shared `server-status` query; enum options match case-insensitively), falling back to `default`; the user's edits always take precedence. A button is enabled by its action's resolved transport (mirroring the API): stdin actions (explicit `transport: stdin`, or no transport on a game without RCON) only need an attachable console (`consoleMode` not `none`), rcon actions need RCON; when some action is blocked a hint says why
 - **ServerSleepCard.tsx** (158 lines) — Server sleep/idle state summary; HeroUI Card/Alert (line 2) plus a `Chip` re-exported from ui/PhaseChip (line 6)
-- **EventList.tsx** (54 lines) — Kubernetes event list renderer, used from both Events.tsx (line 6) and Overview.tsx (line 12)
+- **EventList.tsx** renders the Kubernetes events panel on Overview.
 - **PortOverridesEditor.tsx** (82 lines) — Port configuration helper; HeroUI Input/Button (line 1) (Settings tab, deferred)
 - **ConfigFields.tsx** — `ConfigFieldInput`/`ConfigFields`: schema-driven config field renderer shared by the Create wizard (variant `wizard`, stacked) and Settings > Game configuration (variant `settings`: label-left rows, required marker, write-only passwords with Remove/Undo via `removing`/`onRemove`/`onUndo`, file note, inline errors); native selects for enum and bool, text input with numeric keyboard for int
 
@@ -499,7 +496,7 @@ All rebuilt Slice 2b files import **only** from `@heroui/react` and `@/component
 - Displays "Capture running" state with live frame count
 - Shows download button (downloads captured PCAPNG) and stop button (halts capture)
 - Displays warning banner (ui/ component) if capture is in progress
-- Used in ServerDetail header or a separate Capture tab (depends on template capability)
+- The server Capture tab requires an enabled cluster capability, an enabled server setting and permission to view captures.
 
 ### State Preservation Rule
 
@@ -764,7 +761,7 @@ src/
   router/tree.tsx           # TanStack Router route tree (root, login, app-layout, all pages)
   routes/                   # Page components: Login, Dashboard, Servers, ServerDetail, CreateServer,
                             # Modules, Cluster, Users, AdminSettings, AuditLog, AdminLogs, Backups;
-                            # ServerDetail sub-pages (tabs): Overview, Events, Console, Logs, Files,
+                            # ServerDetail sub-pages (tabs): Overview, Console, Logs, Files,
                             # Mods, Modpacks, Players, Backups, Settings;
                             # Settings sub-sections: General, Version, Resources, Networking,
                             # Environment, Lifecycle, Backups (scheduled), Placement, Access (RBAC), Danger
@@ -1051,17 +1048,17 @@ The warning is shown regardless of how many groups are being added (single or mu
 
 Visible tab set depends on server template + active version:
 
-1. **Overview** — GameServer status, phase, uptime, restart count; live metrics from RCON (if available); recent pod events
-2. **Events** — Kubernetes events: image pulls, scheduling, crash-loop, agent startup
-3. **Console** — Interactive RCON/WebSocket terminal (hidden if template has no console, or consoleMode=none)
-4. **Logs** — Live pod stdout OR configured game log file (agent-provided via mTLS; the path comes from the GameTemplate `spec.logPath` field)
-5. **Files** — Browser and editor for server data files (config, save games, logs)
-6. **Mods** — List/install/remove mods; browse by registry provider (Modrinth, CurseForge, etc.) if template declares one
-7. **Modpacks** — Install modpacks (only if template + active version supports loader with modpack capability)
-8. **Players** — Online player snapshot, configured operator identities, ban list, whitelist, kick/ban/unban actions
-9. **Backups** — Per-server backup list, schedule management, restore trigger; reads backup repository URL from Secret `key: "repo"`
-10. **Capture** — a `CaptureWidget` component driving start/stop of packet captures and a table of past captures for this server, gated on the `captures:manage` permission. Sits between the Backups and Settings tabs per `assets/design-export/json` node `O08uaD`/`b4eaUf` (start-capture modal) and `m5kOm4` (capture list). `CaptureWidget.tsx` with `Captures` client namespace (`web/src/lib/api.ts:218-272`) and router/tab wiring (`web/src/routes/ServerDetail.tsx:409`) are implemented in `web/src`.
-11. **Settings** — Grouped form with sub-sections (below); changes are draft-until-save; conflict detection on reload
+1. **Overview** shows status, phase, uptime, restarts and metrics. The filterable Kubernetes events panel requires permission to view events.
+2. **Console** combines permitted pod output and command input in one terminal. Command permission and live or historical output are checked independently.
+3. **Logs** provides pod and configured game log streams and older output.
+4. **Files** provides a browser and editor for server data.
+5. **Mods** supports browsing and managing compatible mods.
+6. **Modpacks** supports compatible game versions and loaders.
+7. **Players** shows the player snapshot and available moderation actions.
+8. **Backups** includes schedules, backups and restore actions.
+9. **Capture** lists packet captures and provides authorized controls.
+10. **Access** lists direct and inherited server access and available delegation actions.
+11. **Settings** groups draft changes and detects conflicts on reload.
 
 On narrow screens, server actions wrap and the detail tab strip scrolls inside its navigation container. Selecting a tab keeps that tab visible without horizontally scrolling the page or moving the panel controls off-screen.
 
@@ -1070,8 +1067,8 @@ On narrow screens, server actions wrap and the detail tab strip scrolls inside i
 ServerDetail verifies the selected server's access response against its cluster,
 namespace, name and UID before providing access through `ResourceTargetProvider`:
 
-- **Capture tab:** Once identity resolves, visibility and controls require `resourceCan` to find `captures:manage` in the verified target's permissions. `/users/me` provides identity readiness, not a replacement permission source. While identity loads, the tab stays visible and the widget shows "Checking access…" with capture queries and controls closed. If identity loading fails, the widget offers a retry through the identity-unavailable state. A resolved identity without the target grant receives the access-denied card. Capture settings use the same target permission and suppress denial text until target permissions resolve.
-- **Mods/Modpacks tab controls:** Install/manage actions use the selected access response's `canControl`, which the API resolves from that server's permissions and allowed ownership/collaborator access. A grant in another cluster or namespace does not enable these controls.
+- **Capture** appears only after the selected cluster reports capture enabled, the server has **Settings → Network Capture** enabled, and the verified target grants read access. Settings remains available to authorized users who can enable capture.
+- **Mods/Modpacks tab controls:** Install/manage actions use the selected access response's `canControl`, which the API resolves from that server's permissions and allowed ownership and server role grants. A grant in another cluster or namespace does not enable these controls.
 
 **Other permission checks:** The `can(me, permission, namespace?, cluster?)` helper (`web/src/lib/auth.ts`) mirrors the server's RBAC logic. With `permissionsByCluster`, namespaced callers pass the explicit target cluster; only that cluster or the `*` wildcard cluster can supply a cluster-wide (`*` namespace) or exact namespace grant. Control-plane callers omit both namespace and cluster and accept a cluster-wide grant on any cluster. When `permissionsByCluster` is absent, `can` retains the legacy flat `permissions` fallback. Server resource controls use their verified target access instead of a global cluster selector. The API enforces authorization independently of UI visibility.
 
@@ -1260,7 +1257,7 @@ openWS(path: string, opts: WSOptions)
 **Used by:**
 - Console tab: streams RCON/stdin input/output (bidirectional)
 - Logs tab: streams container stdout and/or game log file (read-only)
-- **Earlier output** opens a bounded historical page independently of the live connection. **Load older** follows the source cursor, including across completed init containers. Console shows recent pod output separately from the interactive PTY or RCON session, in a panel under the terminal that is open by default; its "Recent pod output" header (chevron and label) collapses and expands it. Live attachment begins immediately. The two transports can overlap or have a gap.
+- **Earlier output** in Logs opens a bounded historical page. **Load older** follows the source cursor across completed init containers. Console shows recent output in the same terminal as command replies. It keeps connection status outside the output and never replays buffered input after reconnecting.
 
 **Cluster routing:** WebSocket paths retain the open server's cluster and namespace. Pod startup/stdout logs and PTY attach use that cluster's Kubernetes client; remote RCON and game-file logs use its authenticated gateway. Reconnects retain the original target. Leaving the server view closes its streams; infrastructure selection cannot retarget them.
 

@@ -28,7 +28,7 @@ vi.mock("./tabs/Logs", () => ({ LogsTab: () => <div>logs-tab</div> }));
 vi.mock("./tabs/Mods", () => ({ ModsTab: () => <div>mods-tab</div> }));
 vi.mock("./tabs/Players", () => ({ PlayersTab: () => <div>players-tab</div> }));
 vi.mock("./tabs/Backups", () => ({ BackupsTab: () => <div>backups-tab</div> }));
-vi.mock("./tabs/Overview", () => ({ OverviewTab: () => <div>overview-tab</div> }));
+vi.mock("./tabs/Overview", () => ({ OverviewTab: ({revealEvents}: {revealEvents?: boolean}) => <div data-reveal-events={revealEvents}>overview-tab</div> }));
 vi.mock("./tabs/Settings", () => ({ SettingsTab: () => <div>settings-tab</div> }));
 
 import { ServerDetailPage } from "./ServerDetail";
@@ -821,8 +821,17 @@ describe("ServerDetailPage failure states", () => {
 });
 
 describe("ServerDetailPage capture tab", () => {
+  it("lands a legacy Events link on the Overview event section, including during startup", async () => {
+    searchParams = {ns: "gameplane-games", tab: "events"};
+    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer({status: {phase: "Starting", startedAt: undefined}}))));
+    renderWithQuery(<ServerDetailPage />);
+    expect(await screen.findByText("overview-tab")).toHaveAttribute("data-reveal-events", "true");
+    expect(screen.getByRole("tab", {name: "Overview"})).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", {name: "Events"})).not.toBeInTheDocument();
+  });
+
   it("renders the Capture tab between Backups and Settings", async () => {
-    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
+    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer({spec: {capture: {enabled: true}}}))));
     renderWithQuery(<ServerDetailPage />);
     const nav = await screen.findByRole("tablist", { name: "Server detail tabs" });
     await screen.findByRole("tab", { name: "Capture" });
@@ -839,7 +848,7 @@ describe("ServerDetailPage capture tab", () => {
 
   it("keeps the Capture tab reachable with a retry, not a denial, when /users/me fails", async () => {
     server.use(
-      http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({spec: {capture: {enabled: true}}}))),
       http.get("/users/me", () => new HttpResponse("unavailable\n", { status: 503 })),
     );
     // useMe retries non-401 failures; drop the backoff so its retries are
@@ -859,21 +868,26 @@ describe("ServerDetailPage capture tab", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the not-enabled state (Bbnga copy) when capture is off", async () => {
-    // Default makeServer() has no spec.capture — capture defaults to off.
+  it("hides the Capture tab when the workload is not enabled and keeps Settings reachable", async () => {
     server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
     renderWithQuery(<ServerDetailPage />);
-    const captureTab = await screen.findByRole("tab", { name: "Capture" });
-    await userEvent.click(captureTab);
-    expect(
-      await screen.findByText("Capture is not enabled on this server."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Network packet capture is an optional feature that records raw game protocol traffic. Enable it to capture packets from joining players for protocol analysis.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Enable Capture/i })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("tab", {name: "Settings"}));
+    expect(await screen.findByText("settings-tab")).toBeVisible();
+    expect(screen.queryByRole("tab", {name: "Capture"})).not.toBeInTheDocument();
+  });
+
+  it("hides Capture for an opted-in server when its cluster disables capture", async () => {
+    const capabilities = vi.fn(() => HttpResponse.json({
+      target: {cluster: "local", namespace: "gameplane-games", name: "alpha"},
+      capture: {enabled: false, files: false, state: "unsupported"},
+    }));
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({spec: {capture: {enabled: true}}}))),
+      http.get("/servers/alpha/capabilities", capabilities),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    await waitFor(() => expect(capabilities).toHaveBeenCalled());
+    expect(screen.queryByRole("tab", {name: "Capture"})).not.toBeInTheDocument();
   });
 
   it("shows the empty-captures state (dBILX copy) once capture is enabled", async () => {

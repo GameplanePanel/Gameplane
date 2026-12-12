@@ -126,7 +126,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function renderConsole(mode: "rcon" | "pty") {
+async function renderConsole(mode: "rcon" | "pty", {open = true, waitForHistory = true} = {}) {
   const tmplName = mode === "pty" ? "terraria" : "minecraft-vanilla";
   server.use(
     http.get("/servers/alpha", () =>
@@ -149,6 +149,8 @@ async function renderConsole(mode: "rcon" | "pty") {
   await waitFor(() => expect(mocks.wsCalls.map((c) => c.path)).toContain(path));
   const call = mocks.wsCalls.find((c) => c.path === path);
   const opts = call?.opts as WSOpts;
+  if (waitForHistory) await waitFor(() => expect(screen.queryByText("Loading history…")).not.toBeInTheDocument());
+  if (open) act(() => { opts.onOpen?.(); opts.onStatus?.("open", {attempt: 0}); });
   const term = mocks.terms[mocks.terms.length - 1];
   const fit = mocks.fits[mocks.fits.length - 1];
   return { ...utils, opts, term, fit };
@@ -158,27 +160,37 @@ describe("ConsoleTab", () => {
   it("opens only the permitted PTY transport while history and downloads remain unavailable", async () => {
     const target={name:"alpha",cluster:"west",namespace:"games",uid:"alpha-uid"};
     let permit = true;
+    let permitDownload = false;
     const approvals:string[]=[];
     server.use(
       http.get("/servers/alpha",()=>HttpResponse.json(makeServer({spec:{templateRef:{name:"terraria"}}}))),
-      http.get("/templates/terraria",()=>HttpResponse.json(makeTemplate({spec:{...makeTemplate().spec,consoleMode:"pty",rcon:undefined}}))),
+      http.get("/servers/alpha/template",()=>HttpResponse.json(makeTemplate({spec:{...makeTemplate().spec,consoleMode:"pty",rcon:undefined}}))),
       http.post("/servers/alpha/access/preview",async({request})=>{
         const {expectedUid,requests}=await request.json() as {expectedUid:string;requests:{action:string;operation:{name:string}}[]};
         expect(expectedUid).toBe(target.uid);
         return HttpResponse.json(requests.map(r=>{
           const allowed=permit && r.action==="console.send" && r.operation.name.endsWith("/console-pty");
           if(allowed) approvals.push(r.operation.name);
-          return {status:allowed?"permitted":"denied"};
+          return {status:allowed || (permitDownload && r.action === "logs.download") ? "permitted" : "denied"};
         }));
       }),
     );
-    const {client}=renderWithQuery(<ResourceTargetProvider target={target} access={{
+    const rendered = () => <ResourceTargetProvider target={target} access={{
       canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,availableActions:["console.send"],
-    }}><ConsoleTab name="alpha" ns="games"/></ResourceTargetProvider>);
+    }}><ConsoleTab name="alpha" ns="games"/></ResourceTargetProvider>;
+    const {client, rerender}=renderWithQuery(rendered());
     await waitFor(()=>expect(mocks.wsCalls.some(c=>c.path.includes("/console-pty"))).toBe(true));
     expect(approvals).toContain("/ws/servers/{name}/console-pty");
     expect(screen.queryByRole("button",{name:"Download terminal buffer"})).toBeNull();
     expect(screen.queryByRole("button",{name:/history/i})).toBeNull();
+    rerender(<QueryClientProvider client={client}>{rendered()}</QueryClientProvider>);
+    const term = mocks.terms[0];
+    permitDownload = true;
+    await act(async()=>{await client.invalidateQueries({predicate:q=>q.queryKey.includes("decisions")});});
+    expect(await screen.findByRole("button", {name: "Download terminal buffer"})).toBeVisible();
+    expect(mocks.wsCalls).toHaveLength(1);
+    expect(term.dispose).not.toHaveBeenCalled();
+    expect(mocks.wsHandle.close).not.toHaveBeenCalled();
     permit=false;
     await act(async()=>{await client.invalidateQueries({predicate:q=>q.queryKey.includes("decisions")});});
     await waitFor(()=>expect(mocks.wsHandle.close).toHaveBeenCalled());
@@ -191,12 +203,37 @@ describe("ConsoleTab", () => {
       await pending;
       return HttpResponse.json({ text: "pod snapshot" });
     }));
-    const { term } = await renderConsole("pty");
+    const { term, opts } = await renderConsole("pty", {waitForHistory: false});
     expect(mocks.wsCalls.length).toBeGreaterThan(0);
+    opts.onMessage?.(JSON.stringify({kind: "stdout", body: btoa("live output")}));
+    expect(term.write).not.toHaveBeenCalled();
     release();
-    expect(await screen.findByText("pod snapshot")).toBeInTheDocument();
-    expect(term.write).not.toHaveBeenCalledWith(expect.stringContaining("pod snapshot"));
-    expect(screen.getByText(/output may overlap or have gaps/i)).toBeInTheDocument();
+    await waitFor(() => expect(term.write.mock.calls).toEqual([["pod snapshot\r\n"], ["live output"]]));
+    expect(screen.getByRole("heading", {name: "Recent pod output"})).toBeVisible();
+  });
+
+  it("shows live pod output in a read-only terminal without opening a command socket", async () => {
+    const target = {cluster: "west", namespace: "games", name: "alpha", uid: "pinned"};
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
+      http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+      http.post("/servers/alpha/access/preview", async ({request}) => {
+        const {requests} = await request.json() as {requests: {action: string}[]};
+        return HttpResponse.json(requests.map(({action}) => ({status: action === "logs.live" ? "permitted" : "denied"})));
+      }),
+    );
+    renderWithQuery(<ResourceTargetProvider target={target} access={{availableActions: ["logs.live"],
+      canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+    }}><ConsoleTab name="alpha" ns="games" /></ResourceTargetProvider>);
+    expect(await screen.findByText("Read-only")).toBeVisible();
+    expect(screen.queryByRole("button", {name: "Send"})).not.toBeInTheDocument();
+    expect(mocks.wsCalls).toHaveLength(1);
+    const socket = mocks.wsCalls[0];
+    const url = new URL(socket.path, "http://test");
+    expect(url.pathname).toBe("/ws/servers/alpha/logs/pod");
+    expect(url.searchParams.get("expectedUID")).toBe(target.uid);
+    (socket.opts as WSOpts).onMessage?.("one\ntwo\n");
+    expect(mocks.terms[0].write).toHaveBeenCalledWith("one\r\ntwo\r\n");
   });
   it("keeps filters independent and disposes the old terminal when its resource route changes", async () => {
     const { term, unmount, rerender, client } = await renderConsole("pty");
@@ -209,6 +246,7 @@ describe("ConsoleTab", () => {
     const remote = new URL(mocks.wsCalls.at(-1)!.path, "http://test");
     expect(remote.searchParams.get("cluster")).toBe("remote-1");
     expect(remote.searchParams.get("namespace")).toBe("games");
+    expect(remote.searchParams.get("expectedUID")).toBe("remote-instance");
     expect(term.dispose).toHaveBeenCalled();
     expect(mocks.wsHandle.close).toHaveBeenCalled();
     unmount();
@@ -347,23 +385,36 @@ describe("ConsoleTab", () => {
     expect(fit.fit).toHaveBeenCalledTimes(1);
   });
 
-  it("writes a status line only on connection transitions (B2)", async () => {
+  it("keeps connection transitions out of the game output", async () => {
     const { opts, term } = await renderConsole("rcon");
 
     act(() => opts.onStatus?.("open", { attempt: 0 }));
-    expect(term.writeln).toHaveBeenCalledWith(expect.stringContaining("— connected —"));
+    expect(screen.getByText("LIVE")).toBeVisible();
 
     act(() => opts.onStatus?.("reconnecting", { attempt: 1, nextRetryMs: 1000 }));
-    expect(term.writeln).toHaveBeenCalledWith(expect.stringContaining("— disconnected —"));
+    expect(screen.getByText("reconnecting…")).toBeVisible();
 
     // A further reconnect while already disconnected must not spam the buffer.
-    term.writeln.mockClear();
     act(() => opts.onStatus?.("reconnecting", { attempt: 2, nextRetryMs: 2000 }));
     expect(term.writeln).not.toHaveBeenCalled();
 
-    // Recovery is a real edge and writes the connect line again.
     act(() => opts.onStatus?.("open", { attempt: 0 }));
-    expect(term.writeln).toHaveBeenCalledWith(expect.stringContaining("— connected —"));
+    expect(screen.getByText("LIVE")).toBeVisible();
+    expect(term.writeln).not.toHaveBeenCalled();
+  });
+
+  it("drops an unfinished terminal command at disconnect and keeps the command-bar draft", async () => {
+    const {opts, term} = await renderConsole("rcon");
+    const input = screen.getByPlaceholderText(/Type a command…/);
+    const onData = term.onData.mock.calls[0][0] as (data: string) => void;
+    onData("stale");
+    act(() => opts.onStatus?.("reconnecting", {attempt: 1}));
+    await userEvent.type(input, "new draft{Enter}");
+    expect(input).toHaveValue("new draft");
+    expect(mocks.wsHandle.send).not.toHaveBeenCalled();
+    act(() => opts.onStatus?.("open", {attempt: 0}));
+    onData("fresh\r");
+    expect(mocks.wsHandle.send).toHaveBeenCalledWith(JSON.stringify({kind: "cmd", body: "fresh"}));
   });
 
   it("ignores status changes after teardown (B2)", async () => {
@@ -375,7 +426,7 @@ describe("ConsoleTab", () => {
   });
 
   it("reflects connection state in the toolbar indicator", async () => {
-    const { opts } = await renderConsole("rcon");
+    const { opts } = await renderConsole("rcon", {open: false});
     expect(screen.getByText("connecting…")).toBeInTheDocument();
     act(() => opts.onStatus?.("open", { attempt: 0 }));
     expect(screen.getByText("LIVE")).toBeInTheDocument();

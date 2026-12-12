@@ -81,6 +81,7 @@ test.describe("live: PTY console", () => {
       return;
     }
     await cmdInput.fill(`echo ${marker}`);
+    await expect(page.getByRole("button", {name: "Send", exact: true})).toBeEnabled({timeout: 30_000});
     await cmdInput.press("Enter");
 
     // The xterm canvas surfaces emitted bytes as accessible text under

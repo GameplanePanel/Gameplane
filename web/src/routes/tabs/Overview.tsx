@@ -1,5 +1,5 @@
-import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, useResourceAccess } from "@/lib/resourceTarget";
-import { useEffect, useState, useMemo, type ReactNode } from "react";
+import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, resourceCan, useResourceAccess } from "@/lib/resourceTarget";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, Cpu, HardDrive, MemoryStick, AlertCircle } from "lucide-react";
 import type { GameServer, GameTemplate, PlayersResp } from "@/types";
@@ -9,14 +9,13 @@ import { Sparkline } from "@/components/ui/Sparkline";
 import { ServerActionsCard } from "@/components/server/ServerActionsCard";
 import { ServerStatusCard } from "@/components/server/ServerStatusCard";
 import { ServerSleepCard } from "@/components/server/ServerSleepCard";
-import { EventList } from "@/components/server/EventList";
 import { formatBytes, ignoreRejection } from "@/lib/utils";
 import { assignmentAddress, connectionAddress } from "@/lib/connectionAddress";
-import { mapServerEvent, type NormalizedServerEvent } from "@/lib/events";
 import { playerRows } from "@/lib/players";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { conditionMessageText } from "@/lib/i18n/conditionMessage";
 import { defineMessages } from "react-intl";
+import { ServerEvents } from "./Events";
 
 const OVERVIEW_TEXT = defineMessages({
   empty_value: { id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" },
@@ -27,14 +26,14 @@ export function OverviewTab({
   name,
   tmpl,
   ns,
-  onViewAllEvents,
+  revealEvents,
   onOpenConsole,
 }: {
   gs?: GameServer;
   name: string;
   tmpl?: GameTemplate;
   ns?: string;
-  onViewAllEvents?: () => void;
+  revealEvents?: boolean;
   onOpenConsole?: () => void;
 }) {
   const intl = useOptionalIntl();
@@ -43,7 +42,8 @@ export function OverviewTab({
   const access = useResourceAccess();
   const mayCount = hasServerAction(access, "players.count", true);
   const maySeePlayers = mayCount || hasServerAction(access, "players.roster", true);
-  const maySeeEvents = hasServerAction(access,"events.view",true);
+  const legacyEvents = !access || access.isOwner || access.isCollaborator || resourceCan(access.permissions ?? [], "servers:read");
+  const maySeeEvents = hasServerAction(access, "events.view", legacyEvents);
   const { data: roster } = useQuery({
     queryKey: resourceKey(resourceTarget, "players", name, "overview", ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.snapshot(name, ns),
@@ -51,23 +51,6 @@ export function OverviewTab({
     refetchInterval: 10_000,
     retry: false,
   });
-
-  // Kubernetes events for the pod/StatefulSet/GameServer — image pull,
-  // scheduling, crash-loops. Poll faster while not Running so provisioning
-  // diagnostics stay fresh; back off once the server is up.
-  const { data: rawEvents } = useQuery({
-    queryKey: resourceKey(resourceTarget, "events", name, ns),
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.events(name, ns),
-    enabled: maySeeEvents && !!name,
-    refetchInterval: gs?.status?.phase === "Running" ? 30_000 : 5_000,
-    retry: false,
-  });
-
-  // ⚡ Bolt: Memoize raw events mapping to prevent unnecessary array recreation
-  // Expected impact: Eliminates O(N) mapping on every render cycle when polling
-  const events: NormalizedServerEvent[] = useMemo(() => {
-    return (Array.isArray(rawEvents) ? rawEvents : []).map(mapServerEvent);
-  }, [rawEvents]);
 
   if (!gs) return <div className="p-6 text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.loading", defaultMessage: "Loading…", description: "Overview tab: loading text shown until the server status is available" })}</div>;
 
@@ -183,23 +166,7 @@ export function OverviewTab({
             />
           </div>
 
-          {maySeeEvents && <Card className="border border-border bg-card p-0">
-            <CardHeader className="flex flex-col gap-0 border-b border-border px-6 pb-5 pt-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[1px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.recent_events", defaultMessage: "Recent events", description: "Overview tab: small uppercase heading of the recent events card" })}</h3>
-                <button
-                  className="text-xs text-accent hover:underline"
-                  onClick={onViewAllEvents}
-                >{intl.formatMessage({ id: "web.routes.tabs.overview.view_all", defaultMessage: "View all", description: "Overview tab: link-style button in the recent events heading that opens the full events list; keep it short" })}</button>
-              </div>
-            </CardHeader>
-            <CardContent className="px-0">
-              <EventList
-                events={events}
-                emptyMessage={intl.formatMessage({ id: "web.routes.tabs.overview.no_events_yet_lifecycle_backup_and", defaultMessage: "No events yet. Lifecycle, backup, and agent activity will appear here.", description: "Overview tab: empty-state text in the recent events card shown when there are no events yet" })}
-              />
-            </CardContent>
-          </Card>}
+          {maySeeEvents && <ServerEvents name={name} ns={ns} gs={gs} reveal={revealEvents} />}
         </div>
 
         <div className="space-y-6">

@@ -31,9 +31,12 @@ const HISTORY_LIMIT = 100;
 // toolbar (connection indicator + Clear/Download/Fullscreen) bracketing the
 // xterm host, and a dedicated command-input bar. All behavior comes from the
 // useConsoleTerminal handle; this component is presentation + local input.
-export function ConsoleShell({ handle,canDownload=true }: { handle: ConsoleHandle;canDownload?:boolean }) {
+export function ConsoleShell({ handle, canDownload = true, readOnly = false, canSend = true }: {
+  handle: ConsoleHandle; canDownload?: boolean; readOnly?: boolean; canSend?: boolean;
+}) {
   const intl = useOptionalIntl();
   const { hostRef, status, clear, download, toggleFullscreen, sendCommand } = handle;
+  const sendReady = canSend && handle.historyStatus !== "loading";
   const [cmd, setCmd] = useState("");
   // history holds sent commands, oldest first. histIdx is the entry being
   // shown while browsing (null = editing a fresh line), and draft keeps the
@@ -66,8 +69,10 @@ export function ConsoleShell({ handle,canDownload=true }: { handle: ConsoleHandl
     }
   };
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-[18rem] flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+        <h2 className="text-sm font-semibold">{intl.formatMessage({ id: "web.logs.history.console", defaultMessage: "Recent pod output", description: "Heading of the console surface with recent pod output" })}</h2>
+        {readOnly && <span className="rounded bg-surface-secondary px-2 py-1 text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.console_shell.read_only", defaultMessage: "Read-only", description: "Console badge for people who can view output but cannot send commands" })}</span>}
         <span className="inline-flex items-center gap-1.5 font-mono text-xs">
           <span className={cn("h-2 w-2 rounded-full", STATUS_DOT[status])} aria-hidden />
           {intl.formatMessage(STATUS_LABEL[status])}
@@ -105,12 +110,15 @@ export function ConsoleShell({ handle,canDownload=true }: { handle: ConsoleHandl
       <div className="flex-1 min-h-0 p-4">
         <div ref={hostRef} className="h-full rounded-lg border border-border bg-[#0b0b0d] p-2" />
       </div>
-      <form
+      {handle.historyStatus && <p role="status" className="px-4 pb-2 text-xs text-muted">{handle.historyStatus === "loading"
+        ? intl.formatMessage({ id: "web.logs.history.loading", defaultMessage: "Loading history…", description: "A log history page is loading" })
+        : intl.formatMessage({ id: "web.logs.history.failed", defaultMessage: "Could not load log history.", description: "The selected server's log history request failed" })}</p>}
+      {!readOnly && <form
         className="flex items-center gap-2 border-t border-border px-4 py-2"
         onSubmit={(e) => {
           e.preventDefault();
           const line = cmd.trim();
-          if (!line) return;
+          if (!sendReady || !line) return;
           sendCommand(line);
           const h = history.current;
           if (h[h.length - 1] !== line) h.push(line);
@@ -131,9 +139,9 @@ export function ConsoleShell({ handle,canDownload=true }: { handle: ConsoleHandl
           type="submit"
           size="sm"
           variant="primary"
-          isDisabled={!cmd.trim()}
+          isDisabled={!sendReady || !cmd.trim()}
         >{intl.formatMessage({ id: "web.routes.tabs.console_shell.send", defaultMessage: "Send", description: "Console shell: button that sends the typed command to the server; disabled while the command box is empty; keep it short" })}</Button>
-      </form>
+      </form>}
     </div>
   );
 }

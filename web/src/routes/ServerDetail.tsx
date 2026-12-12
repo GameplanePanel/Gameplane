@@ -14,6 +14,7 @@ import {
 import { createResourceClient, type LifecycleVerb } from "@/lib/endpoints";
 import { useGameCodes } from "@/lib/useGameCodes";
 import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { useServerCapabilities } from "@/lib/useServerCapabilities";
 import { fileRequest } from "./tabs/fileActionPreview";
 import { resolveConsoleMode, serverHasMods, serverHasModpacks } from "@/lib/capabilities";
 import { getServerTemplate } from "@/lib/serverTemplate";
@@ -31,7 +32,6 @@ import {ServerMembers} from "@/components/access/ServerMembers";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 
 import { OverviewTab } from "./tabs/Overview";
-import { EventsTab } from "./tabs/Events";
 import { LogsTab } from "./tabs/Logs";
 import { ModsTab } from "./tabs/Mods";
 import { ModpacksTab } from "./tabs/Modpacks";
@@ -51,11 +51,10 @@ const FilesTab = lazy(() =>
 );
 
 type TabKey =
-  | "overview" | "events" | "console" | "logs" | "files" | "mods" | "modpacks" | "players" | "backups" | "capture" | "access" | "settings";
+  | "overview" | "console" | "logs" | "files" | "mods" | "modpacks" | "players" | "backups" | "capture" | "access" | "settings";
 
 const TAB_LABELS = defineMessages({
   overview: { id: "web.routes.server_detail.tab_overview", defaultMessage: "Overview", description: "Server detail: label of the Overview tab" },
-  events: { id: "web.routes.server_detail.tab_events", defaultMessage: "Events", description: "Server detail: label of the Events tab" },
   console: { id: "web.routes.server_detail.tab_console", defaultMessage: "Console", description: "Server detail: label of the Console tab" },
   logs: { id: "web.routes.server_detail.tab_logs", defaultMessage: "Logs", description: "Server detail: label of the Logs tab" },
   files: { id: "web.routes.server_detail.tab_files", defaultMessage: "Files", description: "Server detail: label of the Files tab" },
@@ -70,7 +69,6 @@ const TAB_LABELS = defineMessages({
 
 const tabs: Array<{ key: TabKey; label: MessageDescriptor }> = [
   { key: "overview", label: TAB_LABELS.overview },
-  { key: "events",   label: TAB_LABELS.events },
   { key: "console",  label: TAB_LABELS.console },
   { key: "logs",     label: TAB_LABELS.logs },
   { key: "files",    label: TAB_LABELS.files },
@@ -85,11 +83,11 @@ const tabs: Array<{ key: TabKey; label: MessageDescriptor }> = [
 
 export function ServerDetailPage() {
   const { name } = useParams({ from: "/app-layout/servers/$name" });
-  const { ns, cluster = "local", file, access, uid } = useSearch({ from: "/app-layout/servers/$name" });
-  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name, access, uid])} target={{ cluster, namespace: ns, name }} file={file} openMembers={access==="members"} expectedUid={uid} />;
+  const { ns, cluster = "local", file, access, uid, tab } = useSearch({ from: "/app-layout/servers/$name" });
+  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name, access, uid, tab])} target={{ cluster, namespace: ns, name }} file={file} openMembers={access==="members"} openEvents={tab === "events"} expectedUid={uid} />;
 }
 
-function ResolveServerDetail({ target, file, openMembers, expectedUid }: { target: ResourceTarget; file?: string; openMembers?:boolean; expectedUid?:string }) {
+function ResolveServerDetail({ target, file, openMembers, openEvents, expectedUid }: { target: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean; expectedUid?:string }) {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
   const server = useQuery({
@@ -108,9 +106,9 @@ function ResolveServerDetail({ target, file, openMembers, expectedUid }: { targe
   useEffect(() => {
     if (!target.namespace && server.data?.metadata.namespace) {
       const link = serverLink({ cluster: target.cluster, name: target.name, namespace: server.data.metadata.namespace });
-      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, uid: expectedUid }, replace: true });
+      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, uid: expectedUid, tab: openEvents ? "events" : undefined }, replace: true });
     }
-  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file, openMembers, expectedUid]);
+  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file, openMembers, openEvents, expectedUid]);
   const retry = () => { void server.refetch(); void access.refetch(); };
   if (server.error || access.error) return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_could_not_be_loaded_at_its", defaultMessage: "This server could not be loaded at its recorded cluster. Check your access and the site's connection.", description: "Server detail: error card shown when the server or the user's access to it cannot be loaded at its recorded cluster; a retry button is on the card" })} onRetry={retry} /></div>;
   if (!server.data || !access.data) return <div className="p-6"><LoadingCard message={intl.formatMessage({ id: "web.routes.server_detail.loading_server", defaultMessage: "Loading server…", description: "Server detail: loading text shown while the server and the user's access to it are being fetched" })} /></div>;
@@ -121,12 +119,12 @@ function ResolveServerDetail({ target, file, openMembers, expectedUid }: { targe
   if(expectedUid && expectedUid!==resolved.uid) return <ErrorCard message={intl.formatMessage({id:"web.access.uid_changed",defaultMessage:"This server identity has changed. Refresh the assignment before continuing.",description:"A saved server access link references a different UID"})}/>;
   return (
     <ResourceTargetProvider target={resolved} access={access.data}>
-      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} openMembers={openMembers} />
+      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} openMembers={openMembers} openEvents={openEvents} />
     </ResourceTargetProvider>
   );
 }
 
-function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: ResourceTarget; file?: string; openMembers?:boolean }) {
+function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { lookupTarget: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean }) {
   const intl = useOptionalIntl();
   const target = useResourceTarget(lookupTarget);
   const clusterId = target.cluster;
@@ -220,7 +218,8 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   const uptime = formatUptime(gs?.status?.startedAt, intl);
 
   const can = (action: string, fallback = true) => hasServerAction(access, action, fallback);
-  const consoleAvailable = can("console.send", !!access?.canConsole) && (!tmpl || resolveConsoleMode(tmpl) !== "none");
+  const consoleAvailable = (can("console.send", !!access?.canConsole) && (!tmpl || resolveConsoleMode(tmpl) !== "none")) ||
+    can("logs.live", false) || can("logs.history", false);
   // Mods only appears when this server actually has a mod directory — the
   // template declares the capability AND (for the per-loader model) the
   // active version's loader maps to one. Hidden for e.g. vanilla servers.
@@ -229,14 +228,13 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   // version's loader can run one — hidden for vanilla and plugin loaders
   // (e.g. Paper), which can't load a Modrinth/Forge modpack.
   const modpacksAvailable = serverHasModpacks(tmpl, gs);
-  // Hide Capture only on a confirmed denial. While /users/me is loading or
-  // after it failed, permissions are unknown: keep the tab reachable so the
-  // widget can show its checking / identity-unavailable (retry) state, with
-  // the capture controls still closed.
-  const captureTabVisible = !me || (access?.capture?.read ?? resourceCan(access?.permissions ?? [], "captures:manage"));
+  const canReadCapture = access?.capture?.read ?? resourceCan(access?.permissions ?? [], "captures:manage");
+  const serverCaptureEnabled = access?.capture ? access.capture.enabled === true : gs?.spec.capture?.enabled === true;
+  const captureCapabilities = useServerCapabilities(target, canReadCapture && serverCaptureEnabled);
+  const captureTabVisible = canReadCapture && serverCaptureEnabled && captureCapabilities.isSuccess &&
+    captureCapabilities.data.state === "ready" && captureCapabilities.data.enabled;
   const visibleTabs = tabs.filter((t) => {
     if (t.key === "console") return consoleAvailable;
-    if (t.key === "events") return can("events.view");
     if (t.key === "logs") return can("logs.live") || can("logs.history");
     if (t.key === "files") return can("files.list") || (!!directFile && directFileAccess("read"));
     if (t.key === "players") return can("players.count") || can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
@@ -246,7 +244,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
     if (t.key === "capture") return captureTabVisible;
     if (t.key === "access") return can("members.view", access?.canViewMembers === true);
     if (t.key === "settings" && access?.availableActions) {
-      return access.fullSettings || access.canDelete || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
+      return access.fullSettings || access.canDelete || canReadCapture || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
     }
     return true;
   });
@@ -279,7 +277,7 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
   if (!autoTabApplied && gs) {
     setAutoTabApplied(true);
     const st = gs.status;
-    if (!openMembers && file === undefined && requestedTab === "overview" && can("logs.live") &&
+    if (!openMembers && !openEvents && file === undefined && requestedTab === "overview" && can("logs.live") &&
       (st?.phase === "Pending" || st?.phase === "Starting") && !st.startedAt) {
       setTab("logs");
     }
@@ -412,11 +410,10 @@ function ServerDetailView({ lookupTarget, file, openMembers }: { lookupTarget: R
               name={name}
               tmpl={tmpl}
               ns={ns}
-              onViewAllEvents={can("events.view") ? () => setTab("events") : undefined}
+              revealEvents={openEvents}
               onOpenConsole={consoleAvailable ? () => setTab("console") : undefined}
             />
           )}
-          {tab === "events"   && <EventsTab name={name} ns={ns} gs={gs} />}
           {tab === "console"  && <ConsoleTab name={name} ns={ns} />}
           {tab === "logs"     && (
             <LogsTab

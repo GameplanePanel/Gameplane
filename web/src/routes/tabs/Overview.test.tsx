@@ -194,8 +194,7 @@ describe("OverviewTab players card", () => {
     expect(await screen.findByText("+ 2 more")).toBeInTheDocument();
   });
 
-  it("calls onViewAllEvents when the View all link is clicked", async () => {
-    const onViewAllEvents = vi.fn();
+  it("filters the event list inline on Overview", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {
         return Promise.resolve(jsonRes([
@@ -208,10 +207,12 @@ describe("OverviewTab players card", () => {
       }
       return Promise.resolve(jsonRes({ online: 0, max: 20, players: [], asOf: "now" }));
     });
-    renderWithQuery(
-      <OverviewTab gs={gs()} name="s1" onViewAllEvents={onViewAllEvents} />,
-    );
-    expect(await screen.findByText(/View all/i)).toBeInTheDocument();
+    renderWithQuery(<OverviewTab gs={gs()} name="s1" />);
+    expect(await screen.findByText("Created: Pod created")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", {name: "Warnings"}));
+    expect(screen.queryByText("Created: Pod created")).not.toBeInTheDocument();
+    expect(screen.getByText("No warnings or errors.")).toBeVisible();
+    expect(screen.queryByText(/View all/i)).not.toBeInTheDocument();
   });
 });
 

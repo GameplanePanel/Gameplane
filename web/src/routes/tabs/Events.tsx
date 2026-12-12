@@ -1,5 +1,5 @@
 import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
-import { useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import type { GameServer } from "@/types";
@@ -7,24 +7,31 @@ import type { GameServer } from "@/types";
 import { EventList } from "@/components/server/EventList";
 import { mapServerEvent, type NormalizedServerEvent } from "@/lib/events";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { APIError } from "@/lib/api";
 
 type FilterType = "all" | "info" | "warnings";
 
-export function EventsTab({
+export function ServerEvents({
   name,
   ns,
   gs,
+  reveal,
 }: {
   name: string;
   ns?: string;
   gs?: GameServer;
+  reveal?: boolean;
 }) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
   const [filter, setFilter] = useState<FilterType>("all");
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (reveal) panel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [reveal]);
 
-  const { data: rawEvents } = useQuery({
+  const { data: rawEvents, error } = useQuery({
     queryKey: resourceKey(resourceTarget, "events", name, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.events(name, ns),
     enabled: !!name,
@@ -49,13 +56,15 @@ export function EventsTab({
     });
   }, [events, filter]);
 
+  if (error instanceof APIError && [401, 403, 404, 409].includes(error.status)) return null;
+
   return (
-    <div className="space-y-6 p-6">
-      <Card className="border border-border bg-surface">
+    <section ref={panel} id="server-events" aria-labelledby="server-events-title">
+      <Card className="border border-border bg-card p-0">
         <Card.Header className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-foreground">{intl.formatMessage({ id: "web.routes.tabs.events.events", defaultMessage: "Events", description: "Events tab: heading of the events card that lists the server's events, with filter buttons beside it" })}</h2>
-            <div className="flex gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="server-events-title" className="text-[11px] font-semibold uppercase tracking-[1px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.recent_events", defaultMessage: "Recent events", description: "Overview tab: small uppercase heading of the recent events card" })}</h3>
+            <div className="flex flex-wrap gap-1">
               {["all", "info", "warnings"].map((f) => {
                 const filterValue = f as FilterType;
                 const label =
@@ -69,7 +78,8 @@ export function EventsTab({
                     key={filterValue}
                     size="sm"
                     variant={filter === filterValue ? "primary" : "ghost"}
-                    onClick={() => setFilter(filterValue)}
+                    aria-pressed={filter === filterValue}
+                    onPress={() => setFilter(filterValue)}
                     className="h-7 rounded-full px-3 text-xs font-medium"
                   >
                     {label}
@@ -92,6 +102,6 @@ export function EventsTab({
           />
         </Card.Content>
       </Card>
-    </div>
+    </section>
   );
 }

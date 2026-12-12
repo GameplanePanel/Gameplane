@@ -54,9 +54,10 @@ test.describe("server detail tabs", () => {
     // Visit each tab in sequence. Console and Files lazy-load via
     // React.Suspense; allow time for the chunk to settle.
     // Slice 2b adds Mods and Modpacks tabs; both depend on template capabilities.
-    // Events and Capture are always present; Console, Mods, Modpacks are optional.
-    const labels = ["Overview", "Events", "Console", "Logs", "Files", "Players", "Mods", "Modpacks", "Backups", "Capture", "Settings"];
-    const optionalTabs = ["Console", "Mods", "Modpacks"];
+    const labels = ["Overview", "Console", "Logs", "Files", "Players", "Mods", "Modpacks", "Backups", "Capture", "Settings"];
+    const optionalTabs = ["Console", "Mods", "Modpacks", "Capture"];
+    await expect(page.getByRole("heading", {name: "Recent events"})).toBeVisible();
+    await expect(tabNav.getByRole("tab", {name: "Events", exact: true})).toHaveCount(0);
     for (const label of labels) {
       const tab = tabNav.getByRole("tab", { name: new RegExp(`^${label}$`) });
       if (optionalTabs.includes(label)) {

@@ -4,4 +4,8 @@ The per-server access release requires a maintenance window. Activation removes 
 
 Server Access now brings direct membership, inherited access and access settings together. Role editors group permissions by task. The Server Role Library explains reusable roles and template approvals, and cluster role management shows the scopes an account can administer.
 
+Invitation previews leave accounts, setup links and email untouched until confirmation. Delegated account management now checks the target’s current role. Template creation and changes to workload configuration require the additional cluster permission `templates:admin`.
+
+The server console combines recent output and command input. Overview includes events for authorized viewers. The Capture tab requires both cluster support and Network Capture enabled on the server.
+
 [Operator upgrade procedure](../../docs/upgrades/per-server-access.md) · [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)

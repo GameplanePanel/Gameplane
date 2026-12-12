@@ -2407,6 +2407,10 @@
     "defaultMessage": "Set up your Gameplane account",
     "description": "Title for setting the first password from a member invitation link"
   },
+  "web.access.member_invite.done": {
+    "defaultMessage": "Done",
+    "description": "Close the confirmed invitation and return to server access"
+  },
   "web.access.member_invite.email": {
     "defaultMessage": "Invitation email (optional)",
     "description": "Email address for delivering a new member’s password setup link"
@@ -2440,8 +2444,8 @@
     "description": "How a new member can set their initial password without email"
   },
   "web.access.member_invite.new_account": {
-    "defaultMessage": "Preview creates a panel account if this username is new. Confirm the change to grant server access.",
-    "description": "Explains the two stages of inviting a new server member"
+    "defaultMessage": "If this username is new, confirming the invitation creates the account and grants server access.",
+    "description": "Explains when a new server member’s account is created"
   },
   "web.access.member_invite.new_password": {
     "defaultMessage": "New password",
@@ -2465,7 +2469,7 @@
   },
   "web.access.member_invite.sending": {
     "defaultMessage": "An invitation email is being sent. Check delivery again in one minute.",
-    "description": "Another preview is delivering the existing invitation"
+    "description": "Delivery of the confirmed invitation is in progress"
   },
   "web.access.member_invite.set_password": {
     "defaultMessage": "Set password",
@@ -3534,6 +3538,10 @@
   "web.access.template_impact.suggested": {
     "defaultMessage": "Optional permissions for {role}",
     "description": "An optional set of template rights for a built-in role"
+  },
+  "web.access.template_impact.suspended": {
+    "defaultMessage": "Suspended",
+    "description": "This account will receive the displayed access only after it is re-enabled"
   },
   "web.access.template_impact.unverified": {
     "defaultMessage": "The panel could not verify this game template. Check its installation before enabling roles.",
@@ -9295,17 +9303,13 @@
     "defaultMessage": "Must be a whole number.",
     "description": "Config field validation: integer field value is not a whole number"
   },
-  "web.logs.history.boundary": {
-    "defaultMessage": "Pod logs and the live console use independent streams. Output may overlap or have gaps between them.",
-    "description": "Explain the boundary between the console and the pod output snapshot"
-  },
   "web.logs.history.changed": {
     "defaultMessage": "This log changed or its earlier output expired. Reopen history to read the current log.",
     "description": "A server log cursor no longer matches its source"
   },
   "web.logs.history.console": {
     "defaultMessage": "Recent pod output",
-    "description": "Pod log snapshot shown alongside the live terminal"
+    "description": "Heading of the console surface with recent pod output"
   },
   "web.logs.history.empty": {
     "defaultMessage": "No earlier output.",
@@ -12767,10 +12771,6 @@
     "defaultMessage": "Console",
     "description": "Server detail: label of the Console tab"
   },
-  "web.routes.server_detail.tab_events": {
-    "defaultMessage": "Events",
-    "description": "Server detail: label of the Events tab"
-  },
   "web.routes.server_detail.tab_files": {
     "defaultMessage": "Files",
     "description": "Server detail: label of the Files tab"
@@ -13439,22 +13439,6 @@
     "defaultMessage": "No console available",
     "description": "Console tab: title of the error card shown when the game template provides no console"
   },
-  "web.routes.tabs.console.pty_attached": {
-    "defaultMessage": "— attached —",
-    "description": "Console: line written into the terminal console when the terminal attaches to the server; the dashes are part of the text"
-  },
-  "web.routes.tabs.console.pty_detached": {
-    "defaultMessage": "— detached —",
-    "description": "Console: line written into the terminal console when the terminal detaches from the server; the dashes are part of the text"
-  },
-  "web.routes.tabs.console.rcon_connected": {
-    "defaultMessage": "— connected —",
-    "description": "Console: line written into the RCON console terminal when the connection opens; the dashes are part of the text"
-  },
-  "web.routes.tabs.console.rcon_disconnected": {
-    "defaultMessage": "— disconnected —",
-    "description": "Console: line written into the RCON console terminal when the connection closes; the dashes are part of the text"
-  },
   "web.routes.tabs.console.status_connecting": {
     "defaultMessage": "connecting…",
     "description": "Console: connection status badge while the console stream connects"
@@ -13483,6 +13467,10 @@
     "defaultMessage": "Download terminal buffer",
     "description": "Console shell: icon-only button that downloads the console output as a file; read by screen readers; keep it short"
   },
+  "web.routes.tabs.console_shell.read_only": {
+    "defaultMessage": "Read-only",
+    "description": "Console badge for people who can view output but cannot send commands"
+  },
   "web.routes.tabs.console_shell.send": {
     "defaultMessage": "Send",
     "description": "Console shell: button that sends the typed command to the server; disabled while the command box is empty; keep it short"
@@ -13506,10 +13494,6 @@
   "web.routes.tabs.events.empty_warnings": {
     "defaultMessage": "No warnings or errors.",
     "description": "Events: shown when there are no warning or error events"
-  },
-  "web.routes.tabs.events.events": {
-    "defaultMessage": "Events",
-    "description": "Events tab: heading of the events card that lists the server's events, with filter buttons beside it"
   },
   "web.routes.tabs.events.filter_all": {
     "defaultMessage": "All",
@@ -14379,10 +14363,6 @@
     "defaultMessage": "Memory",
     "description": "Overview tab: label of the memory usage card"
   },
-  "web.routes.tabs.overview.no_events_yet_lifecycle_backup_and": {
-    "defaultMessage": "No events yet. Lifecycle, backup, and agent activity will appear here.",
-    "description": "Overview tab: empty-state text in the recent events card shown when there are no events yet"
-  },
   "web.routes.tabs.overview.no_players_connected": {
     "defaultMessage": "No players connected.",
     "description": "Overview tab: text in the players card shown when no player is connected"
@@ -14434,10 +14414,6 @@
   "web.routes.tabs.overview.used_of_total": {
     "defaultMessage": "{used} / {total}",
     "description": "Overview: memory or disk usage against its limit; {used} is the amount in use, {total} the limit"
-  },
-  "web.routes.tabs.overview.view_all": {
-    "defaultMessage": "View all",
-    "description": "Overview tab: link-style button in the recent events heading that opens the full events list; keep it short"
   },
   "web.routes.tabs.overview.waiting_for_tunnel_address": {
     "defaultMessage": "Waiting for tunnel address…",

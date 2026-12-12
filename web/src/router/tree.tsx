@@ -71,13 +71,13 @@ const serverDetailRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/servers/$name",
   component: ServerDetailPage,
-  validateSearch: (search: Record<string, unknown>): { ns?: string; cluster?: string; file?: string; access?: "members"; uid?: string } => {
+  validateSearch: (search: Record<string, unknown>): { ns?: string; cluster?: string; file?: string; access?: "members"; uid?: string; tab?: "events" } => {
     for (const key of ["cluster", "ns"] as const) {
       if (search[key] !== undefined && (typeof search[key] !== "string" || !search[key])) throw new Error(`Invalid server ${key}`);
     }
     const file = search.file;
     if (file !== undefined && (typeof file !== "string" || !file.startsWith("/") || file.split("/").some(part => part === "." || part === ".."))) throw new Error("Invalid file path");
-    return { ns: search.ns as string | undefined, cluster: search.cluster as string | undefined, file: file as string | undefined, access: search.access === "members" ? "members" : undefined, uid: typeof search.uid === "string" ? search.uid : undefined };
+    return { ns: search.ns as string | undefined, cluster: search.cluster as string | undefined, file: file as string | undefined, access: search.access === "members" ? "members" : undefined, uid: typeof search.uid === "string" ? search.uid : undefined, tab: search.tab === "events" ? "events" : undefined };
   },
 });
 

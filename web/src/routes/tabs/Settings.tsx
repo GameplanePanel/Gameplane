@@ -119,7 +119,7 @@ export function SettingsTab(props: SettingsTabProps) {
         case "backups":
           return access.availableActions?.includes("schedules.view");
         case "capture":
-          return ["captures:manage", "captures:server:read", "captures:node:read"].some((k) =>
+          return access.capture?.read ?? ["captures:manage", "captures:server:read", "captures:node:read"].some((k) =>
             resourceCan(access.permissions ?? [], k),
           );
         default:
