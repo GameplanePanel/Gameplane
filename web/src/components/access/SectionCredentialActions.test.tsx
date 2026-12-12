@@ -2,13 +2,20 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { SinkKind } from "@/lib/config";
+import type { NotifSink, SinkKind } from "@/lib/config";
 import { makeUser } from "@/test/factories";
 import { renderWithQuery } from "@/test/render";
 import { SectionCredentialActions } from "./SectionCredentialActions";
 
 type Write = { method: string; path: string; body?: unknown };
-function mount(section: "modRegistries" | "notifications", duties: string[], kind: SinkKind = "webhook") {
+function mount(
+  section: "modRegistries" | "notifications",
+  duties: string[],
+  kind: SinkKind = "webhook",
+  reference: Pick<NotifSink, "configRef" | "credentialReferenceConfigured" | "credentialReferenceManaged"> = {
+    configRef: "gameplane-notify-ops",
+  },
+) {
   const writes: Write[] = [];
   let failNext = false;
   vi.stubGlobal(
@@ -34,7 +41,7 @@ function mount(section: "modRegistries" | "notifications", duties: string[], kin
       return new Response(null, { status: 204 });
     }),
   );
-  const sink = { name: "ops", kind, enabled: true, configRef: "internal-reference" };
+  const sink = { name: "ops", kind, enabled: true, ...reference };
   const { client } = renderWithQuery(
     section === "notifications" ? (
       <SectionCredentialActions notifications={{ sinks: [sink] }} />
@@ -58,6 +65,29 @@ function mount(section: "modRegistries" | "notifications", duties: string[], kin
   };
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  { configRef: "internal-reference" },
+  { credentialReferenceConfigured: true, credentialReferenceManaged: false },
+  { credentialReferenceConfigured: true },
+])("offers delivery testing but no credential changes on external or unverified sinks", async (reference) => {
+  const { writes } = mount("notifications", ["test", "replaceCredential", "removeCredential"], "webhook", reference);
+  const test = await screen.findByRole("button", { name: "Test delivery" });
+  expect(screen.queryByRole("button", { name: "Replace credential" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove credential" })).toBeNull();
+  await userEvent.click(test);
+  await waitFor(() => expect(writes.map((w) => w.path)).toEqual(["/admin/notifications/sinks/ops/test"]));
+});
+
+it("allows both actions on a managed sink without receiving the reference name", async () => {
+  mount("notifications", ["replaceCredential", "removeCredential"], "webhook", {
+    credentialReferenceConfigured: true,
+    credentialReferenceManaged: true,
+  });
+  expect(await screen.findByRole("button", { name: "Replace credential" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Remove credential" })).toBeVisible();
+  expect(screen.queryByText("gameplane-notify-ops")).toBeNull();
+});
 
 it("forgets an unsubmitted credential when replacement is withdrawn while testing remains available", async () => {
   const { writes, setDuties } = mount("notifications", ["replaceCredential", "test"]);

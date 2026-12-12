@@ -30,7 +30,7 @@ const sinkSecretPrefix = "gameplane-notify-"
 // tight rate limit on top of the global mutation cap — and the managed
 // credential Secret the Add-sink form writes values into.
 func MountNotifications(r chi.Router, n *notify.Notifier, k *kube.Client, controlNS string) {
-	h := notificationsHandler{k: k, ns: controlNS}
+	h := notificationsHandler{k: k, ns: controlNS, notifier: n}
 	r.With(auth.NotifyTestLimiter.Middleware).
 		Post("/admin/notifications/sinks/{name}/test", func(w http.ResponseWriter, req *http.Request) {
 			err := n.DeliverTest(req.Context(), chi.URLParam(req, "name"))
@@ -53,8 +53,21 @@ func MountNotifications(r chi.Router, n *notify.Notifier, k *kube.Client, contro
 }
 
 type notificationsHandler struct {
-	k  *kube.Client
-	ns string
+	k        *kube.Client
+	ns       string
+	notifier *notify.Notifier
+}
+
+func (h notificationsHandler) checkManagedReference(w http.ResponseWriter, req *http.Request, name string) bool {
+	ok, err := h.notifier.CanManageSinkSecret(req.Context(), name, sinkSecretPrefix+name)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return false
+	}
+	if !ok {
+		httperr.WriteCode(w, req, http.StatusConflict, errors.New("sink does not reference its managed credential"))
+	}
+	return ok
 }
 
 // sinkSecretBody carries the credential material for one sink, keyed by
@@ -145,6 +158,9 @@ func (h notificationsHandler) putSecret(w http.ResponseWriter, req *http.Request
 		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 		return
 	}
+	if !h.checkManagedReference(w, req, name) {
+		return
+	}
 	if err := upsertLabelledSecret(req.Context(), h.k, h.ns, secretName, notify.SinkSecretLabel, data); err != nil {
 		if errors.Is(err, errNotManagedSecret) {
 			httperr.WriteCode(w, req, http.StatusConflict, err)
@@ -167,6 +183,9 @@ func (h notificationsHandler) deleteSecret(w http.ResponseWriter, req *http.Requ
 	name := chi.URLParam(req, "name")
 	if !dnsLabelRE.MatchString(name) {
 		httperr.WriteMessage(w, req, messages.New("server.notifications.sink_name_not_dns_label", nil))
+		return
+	}
+	if !h.checkManagedReference(w, req, name) {
 		return
 	}
 	if err := deleteManagedSecret(req.Context(), h.k, h.ns, sinkSecretPrefix+name, notify.SinkSecretLabel); err != nil {

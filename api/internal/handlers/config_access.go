@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -69,10 +70,14 @@ func sectionProjection(u *auth.User, section string, body json.RawMessage) (json
 	if err := json.Unmarshal(doc[group], &rows); err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
+	for i, row := range rows {
 		_, has := row["configRef"]
 		delete(row, "configRef")
-		row["credentialReferenceConfigured"], _ = json.Marshal(has)
+		row["credentialReferenceConfigured"] = json.RawMessage(strconv.FormatBool(has))
+		if notifications, ok := shape.(*notifCfg); ok {
+			sink := notifications.Sinks[i]
+			row["credentialReferenceManaged"] = json.RawMessage(strconv.FormatBool(sink.ConfigRef == sinkSecretPrefix+sink.Name))
+		}
 	}
 	doc[group], err = json.Marshal(rows)
 	if err != nil {
@@ -125,6 +130,12 @@ func reconcileSectionCredentials(u *auth.User, section string, old, body []byte)
 			var value *bool
 			if err := json.Unmarshal(configured, &value); err != nil || value == nil || *value != (prior.Ref != "") {
 				return nil, errors.New("credential reference changed since this settings view")
+			}
+			if managed, ok := row["credentialReferenceManaged"]; ok && section == "notifications" {
+				if err := json.Unmarshal(managed, &value); err != nil || value == nil || *value != (prior.Ref == sinkSecretPrefix+key) {
+					return nil, errors.New("credential reference changed since this settings view")
+				}
+				delete(row, "credentialReferenceManaged")
 			}
 			delete(row, "credentialReferenceConfigured")
 			if _, specified := row["configRef"]; !specified && prior.Ref != "" {

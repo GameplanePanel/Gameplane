@@ -8,11 +8,12 @@ import {
   Notifications,
   type SinkSecretBody,
 } from "@/lib/endpoints";
-import type {
-  ModRegistryEntry,
-  NotifSink,
-  NotificationsCfg,
-  ModRegistriesCfg,
+import {
+  hasManagedSinkReference,
+  type ModRegistryEntry,
+  type NotifSink,
+  type NotificationsCfg,
+  type ModRegistriesCfg,
 } from "@/lib/config";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages } from "./accessMessages";
@@ -134,9 +135,10 @@ function TargetActions({ target }: { target: Target }) {
   const { data: me } = useMe();
   const section = "sink" in target ? "notifications" : "modRegistries";
   const able = (action: string) => can(me, "config:" + section + ":" + action);
-  const replace = able("replaceCredential");
-  const remove = able("removeCredential");
-  const test = "sink" in target && able("test");
+  const managed = "registry" in target || hasManagedSinkReference(target.sink);
+  const replace = managed && able("replaceCredential");
+  const remove = managed && able("removeCredential");
+  const test = "sink" in target && Boolean(target.sink.configRef || target.sink.credentialReferenceConfigured) && able("test");
   if (!replace && !remove && !test) return null;
   const kind = "sink" in target ? target.sink.kind : target.registry.provider;
   return <CredentialForm key={[kind, replace, remove, test].join("/")} target={target} replace={replace} remove={remove} test={test} />;

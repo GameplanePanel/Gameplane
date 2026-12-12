@@ -65,6 +65,16 @@ func TestSectionSettingsProjectionAndWrite(t *testing.T) {
 	if got := request(replace, "PUT", path, initial); got.Code != 200 || strings.Contains(got.Body.String(), "gameplane-notify-alerts") {
 		t.Fatalf("replace response %d %s", got.Code, got.Body)
 	}
+	if got := request(write, "GET", "/admin/config", ""); got.Code != 200 || !strings.Contains(got.Body.String(), `"credentialReferenceManaged":true`) || strings.Contains(got.Body.String(), "gameplane-notify-alerts") {
+		t.Fatalf("managed reference projection %d %s", got.Code, got.Body)
+	}
+	const projected = `{"sinks":[{"name":"alerts","kind":"slack","enabled":false,"credentialReferenceConfigured":true,"credentialReferenceManaged":true}]}`
+	if got := request(write, "PUT", path, projected); got.Code != 200 {
+		t.Fatalf("managed reference round trip %d %s", got.Code, got.Body)
+	}
+	if raw, ok, err := store.ConfigValue(t.Context(), "notifications"); err != nil || !ok || !strings.Contains(raw, "gameplane-notify-alerts") || strings.Contains(raw, "credentialReference") {
+		t.Fatalf("persisted projection metadata or lost the managed reference: %s, %v", raw, err)
+	}
 	if got := request(write, "PUT", path, `{"sinks":[{"name":"alerts","kind":"slack","enabled":false,"credentialReferenceConfigured":true}]}`); got.Code != 200 {
 		t.Fatalf("round trip: %d %s", got.Code, got.Body)
 	}
@@ -76,5 +86,18 @@ func TestSectionSettingsProjectionAndWrite(t *testing.T) {
 	}
 	if got := request(append(write, "config:notifications:removeCredential"), "PUT", path, `{"sinks":[]}`); got.Code != 200 {
 		t.Fatalf("remove: %d %s", got.Code, got.Body)
+	}
+	seedNotifSinks(t, store, strings.Replace(initial, "gameplane-notify-alerts", "custom-webhook", 1))
+	if got := request(write, "GET", "/admin/config", ""); got.Code != 200 || !strings.Contains(got.Body.String(), `"credentialReferenceManaged":false`) || strings.Contains(got.Body.String(), "custom-webhook") {
+		t.Fatalf("external reference projection %d %s", got.Code, got.Body)
+	}
+	if got := request(write, "PUT", path, projected); got.Code != 422 {
+		t.Fatalf("accepted stale managed reference after external replacement: %d", got.Code)
+	}
+	if got := request(write, "PUT", path, strings.Replace(projected, `"credentialReferenceManaged":true`, `"credentialReferenceManaged":false`, 1)); got.Code != 200 {
+		t.Fatalf("external reference round trip %d %s", got.Code, got.Body)
+	}
+	if raw, ok, err := store.ConfigValue(t.Context(), "notifications"); err != nil || !ok || !strings.Contains(raw, "custom-webhook") || strings.Contains(raw, "credentialReference") {
+		t.Fatalf("external reference changed: %s, %v", raw, err)
 	}
 }

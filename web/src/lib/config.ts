@@ -81,6 +81,7 @@ export type NotifEventType =
 
 export interface NotifSink {
   credentialReferenceConfigured?: boolean;
+  credentialReferenceManaged?: boolean;
   name: string;
   kind: SinkKind;
   enabled: boolean;
@@ -92,6 +93,15 @@ export interface NotifSink {
   // BCP 47 tag of a listed language the sink's messages are written in.
   // Omitted = the instance default (I18nCfg.defaultLanguage).
   language?: string;
+}
+
+export const sinkSecretPrefix = "gameplane-notify-";
+
+// Section readers receive flags in place of the Secret name.
+export function hasManagedSinkReference(sink: NotifSink): boolean {
+  return sink.configRef !== undefined
+    ? sink.configRef === sinkSecretPrefix + sink.name
+    : sink.credentialReferenceConfigured === true && sink.credentialReferenceManaged === true;
 }
 
 export interface NotificationsCfg {

@@ -375,6 +375,39 @@ describe("AdminSettings sections", () => {
     expect(screen.getByText("Gameplane")).toBeInTheDocument();
   });
 
+  it.each([true, false])("cleans up only managed sinks after a delegated save (managed=%s)", async (managed) => {
+    const calls: string[] = [];
+    const sink = {
+      name: "alerts", kind: "webhook", enabled: true,
+      credentialReferenceConfigured: true, credentialReferenceManaged: managed,
+    };
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        role: "editor",
+        permissionsByCluster: { local: { "*": [
+          "config:notifications:read", "config:notifications:manage", "config:notifications:removeCredential",
+        ] } },
+      }))),
+      http.get("/admin/config", () => HttpResponse.json({ notifications: { sinks: calls.includes("save") ? [] : [sink] } })),
+      http.put("/admin/config/notifications", async ({ request }) => {
+        expect(await request.json()).toEqual({ sinks: [] });
+        calls.push("save");
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete("/admin/notifications/sinks/alerts/secret", () => {
+        calls.push("delete");
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderWithQuery(<AdminSettingsPage />);
+    const section = within(await screen.findByRole("region", { name: "Notifications" }));
+    await userEvent.click(section.getByRole("button", { name: "Delete sink alerts" }));
+    expect(calls).toEqual([]);
+    await userEvent.click(section.getByRole("button", { name: /Save changes/i }));
+    expect(await section.findByText("Saved")).toBeVisible();
+    await waitFor(() => expect(calls).toEqual(managed ? ["save", "delete"] : ["save"]));
+  });
+
   it("lets a notification tester test a saved sink without offering credential replacement",async()=>{
     const sent=vi.fn();
     server.use(

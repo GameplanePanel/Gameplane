@@ -68,6 +68,8 @@ import { LegacyBackupSettings } from "@/components/clusters/LegacyBackupSettings
 import { can, useMe } from "@/lib/auth";
 import type { ClusterInfo } from "@/types";
 import {
+  hasManagedSinkReference,
+  sinkSecretPrefix,
   useConfig,
   useUpdateConfigSection,
   type AllConfig,
@@ -1203,7 +1205,6 @@ const SINK_URL_EXAMPLES: Record<SinkKind, string> = {
   smtp: "https://example.com/hook",
 };
 
-const sinkSecretPrefix = "gameplane-notify-";
 const maxSinkName = 63 - sinkSecretPrefix.length;
 
 // Option key for "Instance default" in the sink language selects. A sentinel
@@ -1652,7 +1653,7 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
                   // The API-managed Secret is removed only by the Save
                   // that drops this sink; the server refuses user-created
                   // Secrets.
-                  if (s.configRef === sinkSecretPrefix + s.name) {
+                  if (hasManagedSinkReference(s)) {
                     f.stageSecret(`sink:${s.name}`, {
                       kind: "remove",
                       run: () => Notifications.deleteSecret(s.name),

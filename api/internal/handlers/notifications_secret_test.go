@@ -140,6 +140,41 @@ func TestSinkSecret_RefusesForeignSecret(t *testing.T) {
 	}
 }
 
+func TestSinkSecret_RejectsExternalReferenceBeforeWriting(t *testing.T) {
+	store := newTestStore(t)
+	seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","enabled":true,"configRef":"custom-webhook"}]}`)
+	managed := notifSinkSecret("gameplane-notify-alerts", "https://old.example")
+	managed.Labels[ManagedByLabel] = managedByValue
+	client := kubefake.NewClientset(managed, notifSinkSecret("custom-webhook", "https://current.example"))
+	k := &kube.Client{Typed: client}
+	r := chi.NewRouter()
+	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+	body := map[string]string{"kind": "webhook", "url": "https://new.example"}
+	if got := putSinkSecret(t, r, "alerts", body); got.Code != http.StatusConflict || strings.Contains(got.Body.String(), "custom-webhook") {
+		t.Fatalf("external replacement: %d %s", got.Code, got.Body)
+	}
+	del := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/admin/notifications/sinks/alerts/secret", nil)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		return rr
+	}
+	if got := del(); got.Code != http.StatusConflict || strings.Contains(got.Body.String(), "custom-webhook") {
+		t.Fatalf("external deletion: %d %s", got.Code, got.Body)
+	}
+	if len(client.Actions()) != 0 {
+		t.Fatal("an external reference triggered a Kubernetes Secret operation")
+	}
+	seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","enabled":true,"configRef":"gameplane-notify-alerts"}]}`)
+	if got := putSinkSecret(t, r, "alerts", body); got.Code != http.StatusOK {
+		t.Fatalf("managed replacement: %d %s", got.Code, got.Body)
+	}
+	seedNotifSinks(t, store, `{"sinks":[]}`)
+	if got := del(); got.Code != http.StatusNoContent {
+		t.Fatalf("cleanup after sink removal: %d %s", got.Code, got.Body)
+	}
+}
+
 func TestSinkSecret_DeleteManagedOnly(t *testing.T) {
 	managed := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
