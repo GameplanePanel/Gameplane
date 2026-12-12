@@ -387,7 +387,8 @@ func TestBackupDownloadRevokedBeforeCleanEOF(t *testing.T) {
 			resp := &http.Response{Body: io.NopCloser(body)}
 			defer func() { _ = resp.Body.Close() }()
 			defer func() {
-				if got := recover(); got != http.ErrAbortHandler {
+				got := recover()
+				if err, ok := got.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 					t.Fatalf("recovered %v, want http.ErrAbortHandler", got)
 				}
 				if got := w.Body.String(); got != "part" {
