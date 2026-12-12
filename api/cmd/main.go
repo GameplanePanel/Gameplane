@@ -1260,6 +1260,8 @@ func isLargeTransferPath(method, path string) bool {
 		return true
 	}
 	if method == http.MethodPost && strings.HasPrefix(path, "/servers/") {
+		// Editor saves stay here for stream revalidation. requestTimeout
+		// applies their separate 30s deadline before the stream exemption.
 		// Uploads stream their body on req.Context(). URL installs also
 		// wait for the agent's download and extraction, which may exceed 60s.
 		return strings.HasSuffix(path, "/files/upload") ||
