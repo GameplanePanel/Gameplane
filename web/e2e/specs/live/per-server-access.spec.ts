@@ -8,6 +8,7 @@ import { LoginPage } from "../../pages/LoginPage";
 import {
   apiSend,
   seedHeaders,
+  seedRole,
   seedServer,
   seedTemplate,
   seedUser,
@@ -310,6 +311,21 @@ test.describe("per-server access on a live panel", () => {
       ).toBeVisible();
       await expect(alex.getByText(z.name, { exact: true })).toHaveCount(0);
       await openMembers(alex, x.name, x.uid);
+      const memberPath = "/servers/" + x.name + "/access/members";
+      // Server invite authority alone must not reveal which accounts exist.
+      await expect(alex.getByRole("button", { name: "Invite member" })).toHaveCount(0);
+      for (const username of [buddy, "missing-" + stamp]) {
+        const denied = await apiSend(ctx.request, "POST", memberPath + "/preview?namespace=" + namespace, {
+          operation: "invite", subject: username, grants: [{ action: "server.view" }],
+        });
+        expect(denied.status(), await denied.text()).toBe(403);
+      }
+      // Add only exact account lookup. The server grants and login stay unchanged.
+      const lookup = await seedRole(request, { name: "lookup-" + stamp, permissions: ["users:lookup"] });
+      clean.push(lookup);
+      const assigned = await apiSend(request, "PATCH", "/users/" + createdID, { role: lookup.name });
+      expect(assigned.ok(), await assigned.text()).toBe(true);
+      await openMembers(alex, x.name, x.uid);
       await expect(
         alex.getByRole("button", { name: "Invite member" }),
       ).toBeVisible();
@@ -333,7 +349,6 @@ test.describe("per-server access on a live panel", () => {
       ).toBeVisible();
       await alex.getByRole("button", { name: "Confirm change" }).click();
       await expect(alex.getByText(buddy, { exact: true })).toBeVisible();
-      const memberPath = "/servers/" + x.name + "/access/members";
       const over = await apiSend(
         ctx.request,
         "POST",
