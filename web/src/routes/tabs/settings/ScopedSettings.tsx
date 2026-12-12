@@ -249,14 +249,12 @@ function FieldEditor({
   });
   if (query.isPending) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
   if (!data || !baseline) return <p role="alert">{intl.formatMessage(messages.denied)}</p>;
-  const change = (key: string, text: string) => {
+  const change = (key: string, text: string, useDefault = false) => {
     save.reset();
     const edits = { ...draft?.edits };
     const original = baseline.fields[key];
-    if (
-      text === displayInput(original, data.controls?.[key]?.kind ?? "string") &&
-      original !== CONFIG_REDACTED_MARKER
-    )
+    if (text === displayInput(original, data.controls?.[key]?.kind ?? "string") &&
+      !(useDefault && original === CONFIG_REDACTED_MARKER))
       delete edits[key];
     else edits[key] = text;
     changeDraft({ base: baseline, edits });
@@ -343,7 +341,7 @@ function FieldEditor({
                     {intl.formatMessage(messages.image)}
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" onPress={() => change(key, "")}>
+                <Button size="sm" variant="ghost" onPress={() => change(key, "", true)}>
                   {intl.formatMessage(messages.inherit)}
                 </Button>
               </div>

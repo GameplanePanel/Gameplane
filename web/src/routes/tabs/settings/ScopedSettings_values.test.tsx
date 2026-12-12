@@ -189,6 +189,21 @@ it("edits JSON, native booleans and integers while retaining an unsaved field ac
   await waitFor(() => expect(writes[1]?.body?.fields).toEqual({ suspend: true, stopGracePeriodSeconds: 30 }));
 });
 
+it("cancels an erased password replacement while saving an unrelated field", async () => {
+  const { writes } = mount({ game: {
+    fields: { PLAYERS: "8", TOKEN: "__gameplane_redacted__" },
+    controls: { PLAYERS: control("numeric-string", "Max players"), TOKEN: control("password", "Token") },
+  } });
+  const token = await screen.findByLabelText("Token");
+  fireEvent.change(token, { target: { value: "temporary" } });
+  fireEvent.change(token, { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Max players"), { target: { value: "12" } });
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await userEvent.click(save);
+  await waitFor(() => expect(writes[0]?.body?.fields).toEqual({ PLAYERS: "12" }));
+});
+
 it("preserves module string and enum types and keeps password replacements out of preview cache keys", async () => {
   const { writes, previews, client } = mount({
     game: {

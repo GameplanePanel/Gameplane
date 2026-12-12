@@ -34,6 +34,7 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 	if !contentPackDiff(r, b, before, after, desired, content) || !contentIDsDiff(r, b, before, after, desired) || !gameFieldDiff(r, b, before, after, desired) {
 		return false
 	}
+	resourceChange := false
 	for _, section := range []string{"general", "version", "resources", "networking", "lifecycle", "placement", "security"} {
 		id := "settings." + section + ".edit"
 		for _, field := range sa.StaticFields(id) {
@@ -55,6 +56,7 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 						return false
 					}
 				} else {
+					resourceChange = resourceChange || section == "resources"
 					op := b.Server.Request(id, sel, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}"})
 					if settingDecision(r, b, op, value).Status != access.Permitted {
 						return false
@@ -64,6 +66,9 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 			unstructured.RemoveNestedField(before.Object, path...)
 			unstructured.RemoveNestedField(after.Object, path...)
 		}
+	}
+	if resourceChange && !withinResourceLimits(desired) {
+		return false
 	}
 	// Container shape can differ after removing the last selected field.
 	// Compare only remaining leaf values. Indirect changes to decorations,

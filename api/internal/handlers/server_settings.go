@@ -191,6 +191,10 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if section == "resources" && !withinResourceLimits(updated) {
+		http.Error(w, "resource requests must not exceed limits", http.StatusBadRequest)
+		return
+	}
 	k, ok := resolveCluster(w, r, h.reg)
 	if !ok {
 		return
@@ -259,8 +263,10 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 			return nil, security
 		case "settings.version.edit":
 			return nil, b.Server.ValidVersion(value)
-		case "settings.resources.edit", "settings.placement.edit":
-			return nil, true
+		case "settings.resources.edit":
+			return nil, validResourceSetting(rq.Selector.Field, value)
+		case "settings.placement.edit":
+			return nil, validPlacementSetting(rq.Selector.Field, value)
 		case "settings.networking.edit":
 			switch rq.Selector.Field {
 			case "hostname", "expose", "sourceRanges", "addressPool", "address", "dns.publish", "dns.publicMappings", "portOverrides", "tunnel.enabled", "tunnel.tailscale.hostname", "tunnel.tailscale.tags", "tunnel.playit.tunnelName":
