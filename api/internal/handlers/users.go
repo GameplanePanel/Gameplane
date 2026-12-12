@@ -675,8 +675,9 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.users.cannot_delete_self", nil))
 		return
 	}
-	req = req.WithContext(withAccountOwners(req.Context()))
-	tx, err := h.db.BeginUserManagement(req.Context())
+	ctx := withAccountOwners(req.Context())
+	req = req.WithContext(ctx)
+	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -695,11 +696,11 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	// Don't delete the last user who can manage users.
-	if managesNow, err := roles.UserManagesUsers(req.Context(), id); err != nil {
+	if managesNow, err := roles.UserManagesUsers(ctx, id); err != nil {
 		httperr.Write(w, req, err)
 		return
 	} else if managesNow {
-		count, err := roles.UserManagerCount(req.Context())
+		count, err := roles.UserManagerCount(ctx)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
@@ -712,12 +713,12 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 	// One transaction removes the account and every row tied to it (SSO
 	// links, preferences, sessions, bindings) and revokes its share links:
 	// sqlite runs without FK cascade, so nothing else would.
-	before, err := h.db.UsablePrimaryAdminCount(req.Context(), tx)
+	before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	prior, err := readPrimaryAssignment(req.Context(), tx, id)
+	prior, err := readPrimaryAssignment(ctx, tx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
@@ -726,7 +727,7 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	if err := h.db.DeleteUserTx(req.Context(), tx, id); err != nil {
+	if err := h.db.DeleteUserTx(ctx, tx, id); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -778,8 +779,9 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	req = req.WithContext(withAccountOwners(req.Context()))
-	tx, err := h.db.BeginUserManagement(req.Context())
+	ctx := withAccountOwners(req.Context())
+	req = req.WithContext(ctx)
+	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -805,7 +807,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			accountDenied(w, req)
 			return
 		}
-		prior, err = readPrimaryAssignment(req.Context(), tx, id)
+		prior, err = readPrimaryAssignment(ctx, tx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 			return
@@ -822,7 +824,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if body.Role != nil {
-		if ok, err := roles.PanelRoleExists(req.Context(), *body.Role); err != nil {
+		if ok, err := roles.PanelRoleExists(ctx, *body.Role); err != nil {
 			httperr.Write(w, req, err)
 			return
 		} else if !ok {
@@ -836,9 +838,9 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	if body.Role != nil && !panelRoleWithinCeiling(w, req, tx, *body.Role, actor) {
 		return
 	}
-	caller := auth.UserFromContext(req.Context())
+	caller := auth.UserFromContext(ctx)
 	if body.Role != nil {
-		newGrantsManage, err := roles.RoleGrantsUserManagement(req.Context(), *body.Role)
+		newGrantsManage, err := roles.RoleGrantsUserManagement(ctx, *body.Role)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
@@ -854,11 +856,11 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		// System-wide safety net: never demote the last user who can manage
 		// users, or the cluster loses all user administration.
 		if !newGrantsManage {
-			if managesNow, err := roles.UserManagesUsers(req.Context(), id); err != nil {
+			if managesNow, err := roles.UserManagesUsers(ctx, id); err != nil {
 				httperr.Write(w, req, err)
 				return
 			} else if managesNow {
-				count, err := roles.UserManagerCount(req.Context())
+				count, err := roles.UserManagerCount(ctx)
 				if err != nil {
 					httperr.Write(w, req, err)
 					return
@@ -873,13 +875,13 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	if body.RoleSource != nil {
 		// Read in the user-management transaction, so the check and the
 		// write below are serialized with role changes and sign-in resyncs.
-		linked, err := hasSSOLink(req.Context(), tx, id)
+		linked, err := hasSSOLink(ctx, tx, id)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
 		if !linked {
-			if ok, err := userExists(req.Context(), tx, id); err != nil {
+			if ok, err := userExists(ctx, tx, id); err != nil {
 				httperr.Write(w, req, err)
 				return
 			} else if !ok {
@@ -892,7 +894,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 
 	if body.DisplayName != nil {
-		if _, err := tx.ExecContext(req.Context(),
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`,
 			*body.DisplayName, db.NowTimestamp(), id); err != nil {
 			httperr.Write(w, req, err)
@@ -900,7 +902,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if body.Email != nil {
-		if _, err := tx.ExecContext(req.Context(),
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE users SET email = ?, updated_at = ? WHERE id = ?`,
 			*body.Email, db.NowTimestamp(), id); err != nil {
 			httperr.Write(w, req, err)
@@ -909,12 +911,12 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	if body.Role != nil {
 		// Keep sessions active. Requests reload permissions and streams revalidate them.
-		before, err := h.db.UsablePrimaryAdminCount(req.Context(), tx)
+		before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
-		res, err := tx.ExecContext(req.Context(),
+		res, err := tx.ExecContext(ctx,
 			`UPDATE users SET role = ?, updated_at = ? WHERE id = ?`,
 			*body.Role, db.NowTimestamp(), id)
 		if err != nil {
@@ -928,13 +930,13 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		}
 		// Keep the cluster-wide ("*") role binding in sync with the primary
 		// role; per-namespace bindings are left untouched.
-		if err := h.db.SetClusterRoleBinding(req.Context(), tx, id, scope.DefaultCluster, *body.Role); err != nil {
+		if err := h.db.SetClusterRoleBinding(ctx, tx, id, scope.DefaultCluster, *body.Role); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
 		// A role set through this API is set by hand: sign-in keeps it
 		// (FR-010), also when the value did not change.
-		if err := h.db.SetRoleSource(req.Context(), tx, id, db.RoleSourceManual); err != nil {
+		if err := h.db.SetRoleSource(ctx, tx, id, db.RoleSourceManual); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
@@ -945,14 +947,14 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	if body.RoleSource != nil {
 		// Back to SSO control: the role stays until the next sign-in
 		// applies the rules (OD-6), so sessions are left alone.
-		if err := h.db.SetRoleSource(req.Context(), tx, id, db.RoleSourceSSOPending); err != nil {
+		if err := h.db.SetRoleSource(ctx, tx, id, db.RoleSourceSSOPending); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
 	}
 	if prior != nil {
 		var after *primaryAssignment
-		after, err = readPrimaryAssignment(req.Context(), tx, id)
+		after, err = readPrimaryAssignment(ctx, tx, id)
 		if err == nil {
 			err = h.commitPrimary(req, tx, actor, id, http.StatusOK, "primary:assign", prior, after)
 		}
@@ -964,7 +966,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	out, err := h.fetchByID(req.Context(), id)
+	out, err := h.fetchByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
@@ -1014,8 +1016,9 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 	// Bumping session_epoch invalidates every session issued before this
 	// reset, including one a concurrent login that verified the old password
 	// is still creating; deleting the rows in the same transaction is cleanup.
-	req = req.WithContext(withAccountOwners(req.Context()))
-	tx, err := h.db.BeginUserManagement(req.Context())
+	ctx := withAccountOwners(req.Context())
+	req = req.WithContext(ctx)
+	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -1033,7 +1036,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var local int
-	err = tx.QueryRowContext(req.Context(), "SELECT CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END FROM users WHERE id=?", id).Scan(&local)
+	err = tx.QueryRowContext(ctx, "SELECT CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END FROM users WHERE id=?", id).Scan(&local)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
@@ -1046,7 +1049,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		accountDenied(w, req)
 		return
 	}
-	res, err := tx.ExecContext(req.Context(),
+	res, err := tx.ExecContext(ctx,
 		`UPDATE users SET pw_hash = ?, session_epoch = session_epoch + 1, updated_at = ? WHERE id = ?`,
 		hash, db.NowTimestamp(), id)
 	if err != nil {
@@ -1058,7 +1061,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
 	}
-	if _, err := tx.ExecContext(req.Context(), `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
