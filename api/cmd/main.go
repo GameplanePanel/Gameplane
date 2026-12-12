@@ -329,6 +329,7 @@ func main() {
 		}
 	}
 	auditor := audit.New(store, auditOpts...)
+	handlers.WarnInsecureMemberInvitations()
 	// Wire every OIDC provider to the auditor for role-assignment audit events (FR-014):
 	// the Helm-flag provider directly, and the dashboard-managed providers through the
 	// registry, which attaches the func to each provider it builds.
@@ -1177,12 +1178,23 @@ func mutationRateLimit(next http.Handler) http.Handler {
 // write lands after the deadline already fired. nginx in front of this
 // already gives these routes a much longer read timeout, so the
 // app-layer cap is simply the wrong layer for them — they get no
-// deadline here at all, same as before chi.Timeout was ever wired in.
+// deadline here. File-editor writes have their own shorter limit.
 func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 	timeoutMW := middleware.Timeout(d)
 	return func(next http.Handler) http.Handler {
 		timedNext := timeoutMW(next)
+		writeLimit := min(d, 30*time.Second)
+		writeNext := middleware.Timeout(writeLimit)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodPost && strings.HasPrefix(req.URL.Path, "/servers/") && strings.HasSuffix(req.URL.Path, "/files/write") {
+				// A context deadline alone cannot interrupt a stalled request-body read.
+				rc := http.NewResponseController(w)
+				if err := rc.SetReadDeadline(time.Now().Add(writeLimit)); err == nil {
+					defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+				}
+				writeNext.ServeHTTP(w, req)
+				return
+			}
 			if isStreamingRequest(req) {
 				next.ServeHTTP(w, req)
 				return
@@ -1206,11 +1218,8 @@ func revalidateStreams(sessions *auth.SessionStore, fetch rbac.ServerFetcher, in
 	return sessions.RevalidateStreams(isStreamingRequest, interval, rbac.StreamGrantValidator(fetch))
 }
 
-// isStreamingRequest reports whether req is a long-lived stream that must
-// not be cut off by the app-wide request timeout: a WebSocket upgrade
-// (every route under ws.Mount, plus the PTY console-pty and pod-log
-// routes) or the SSE /events feed (handlers.MountEvents mounts it at
-// exactly this GET path).
+// isStreamingRequest includes all streams requiring active revalidation,
+// including bounded file writes.
 func isStreamingRequest(req *http.Request) bool {
 	if strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
 		return true

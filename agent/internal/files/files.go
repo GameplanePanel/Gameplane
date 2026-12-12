@@ -151,10 +151,10 @@ func Mount(r chi.Router, root string, opts ...Option) {
 		r.Get("/archive", h.archive)
 		r.Post("/archive", h.archive)
 		r.Post("/upload", h.upload)
-		r.Post("/write", h.write)
 		r.Put("/stream", h.stream)
 		r.Group(func(bounded chi.Router) {
 			bounded.Use(middleware.Timeout(30 * time.Second))
+			bounded.Post("/write", h.write)
 			bounded.Get("/list", h.list)
 			bounded.Get("/stat", h.stat)
 			bounded.Get("/read", h.read)
@@ -360,6 +360,12 @@ func (h *handler) create(w http.ResponseWriter, req *http.Request) {
 // storeRequest shares the bounded, atomic write path for create and replace.
 // Copy failures leave the destination untouched; body-limit failures are 413.
 func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createOnly bool) {
+	if deadline, ok := req.Context().Deadline(); ok {
+		rc := http.NewResponseController(w)
+		if err := rc.SetReadDeadline(deadline); err == nil {
+			defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+		}
+	}
 	comps, err := h.components(req.URL.Query().Get("path"))
 	if err != nil {
 		h.fail(w, err)
@@ -377,9 +383,20 @@ func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createO
 	}
 	err = store(comps, func(dst io.Writer) error {
 		_, copyErr := io.Copy(dst, body)
-		return copyErr
+		if copyErr != nil {
+			return copyErr
+		}
+		return req.Context().Err()
 	})
 	if err != nil {
+		if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
+			// chi's timeout middleware writes the gateway timeout on return.
+			return
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			http.Error(w, "file write timed out", http.StatusGatewayTimeout)
+			return
+		}
 		h.fail(w, err)
 		return
 	}

@@ -41,10 +41,10 @@ func (h *handler) mountScoped(r chi.Router) {
 		mount(r, "GET", "archive", (*handler).archive)
 		mount(r, "POST", "archive", (*handler).archive)
 		mount(r, "POST", "upload", (*handler).upload)
-		mount(r, "POST", "write", (*handler).write)
 		mount(r, "PUT", "stream", (*handler).stream)
 		r.Group(func(b chi.Router) {
 			b.Use(middleware.Timeout(30 * time.Second))
+			mount(b, "POST", "write", (*handler).write)
 			mount(b, "GET", "list", (*handler).list)
 			mount(b, "GET", "review", (*handler).reviewTree)
 			mount(b, "GET", "stat", (*handler).stat)
