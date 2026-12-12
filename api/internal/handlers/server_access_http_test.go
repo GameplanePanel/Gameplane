@@ -113,6 +113,8 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	}
 	call("POST", "/servers/survival:restart", "", 409, "previous-uid")
 	call("POST", "/servers/production:restart", "", 404, "previous-uid")
+	call("GET", "/ws/servers/survival/logs?expectedUID=previous-uid", "", http.StatusConflict)
+	call("GET", "/ws/servers/survival/logs?expectedUID=uid-survival&expectedUID=uid-survival", "", http.StatusConflict)
 	if got, err := k.GetServer(ctx, ns, "survival"); err != nil || got.GetAnnotations()[restartRequestedAnnotation] != "" {
 		t.Fatalf("stale dashboard restart changed the server: %v", err)
 	}
@@ -291,14 +293,17 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		t.Fatalf("resume changed the undisclosed snapshot class: %v, %v", savedSchedule, err)
 	}
 	exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors) VALUES('schedule',39,'local','cluster-live',?,'ns-live','staging','uid-staging','schedules.view','[]')`, ns)
-	call("GET", "/schedules/nightly", "", 404)
+	hidden := call("GET", "/schedules/nightly", "", 404)
+	if missing := call("GET", "/schedules/missing", "", 404); hidden != missing {
+		t.Fatalf("hidden and missing schedule errors differ: %q vs %q", hidden, missing)
+	}
 	if entries := call("GET", "/fleet/schedules", "", 200); strings.Contains(entries, "nightly") {
 		t.Fatal(entries)
 	}
 	panel := httptest.NewServer(r)
 	defer panel.Close()
 	headers := http.Header{"Cookie": {(&http.Cookie{Name: "gameplane_session", Value: token}).String()}}
-	stream, resp, err := websocket.Dial(ctx, strings.Replace(panel.URL, "http://", "ws://", 1)+"/ws/servers/survival/logs", &websocket.DialOptions{HTTPHeader: headers})
+	stream, resp, err := websocket.Dial(ctx, strings.Replace(panel.URL, "http://", "ws://", 1)+"/ws/servers/survival/logs?expectedUID=uid-survival", &websocket.DialOptions{HTTPHeader: headers})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}

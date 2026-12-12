@@ -5,6 +5,7 @@ package ws
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -294,6 +295,14 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 			return
 		}
 		defer func() { _ = upConn.Close(websocket.StatusNormalClosure, "") }()
+
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		req = req.WithContext(ctx)
+		// Control frames are handled by each socket, so each hop needs its
+		// own keepalive even though user messages are forwarded between them.
+		go keepWebSocketAlive(ctx, downConn, webSocketPingInterval)
+		go keepWebSocketAlive(ctx, upConn, webSocketPingInterval)
 
 		// Bidirectional copy.
 		errCh := make(chan error, 2)

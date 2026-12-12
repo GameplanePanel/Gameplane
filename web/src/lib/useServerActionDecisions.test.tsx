@@ -58,3 +58,24 @@ it("batches selected paths without granting missing decisions or querying an uni
   expect(result["255"]).toBe(false);
   expect(result["256"]).toBe(false);
 });
+
+it("keeps the same decision through one transient refresh and clears it on denial", async () => {
+  const responses = [200, 503, 200, 403];
+  const calls = vi.fn();
+  server.use(http.post("/servers/alpha/access/preview", () => {
+    calls();
+    const status = responses.shift() ?? 403;
+    return HttpResponse.json([{status: "permitted"}], {status});
+  }));
+  const {client} = renderWithQuery(view("first"));
+  const history = screen.getByRole("button", {name: "History"});
+  await waitFor(() => expect(history).toBeEnabled());
+  const refresh = client.invalidateQueries({queryKey: ["resource"]});
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2));
+  expect(history).toBeEnabled();
+  await act(async () => { await refresh; });
+  expect(history).toBeEnabled();
+  await act(async () => { await client.invalidateQueries({queryKey: ["resource"]}); });
+  expect(history).toBeDisabled();
+  expect(calls).toHaveBeenCalledTimes(4);
+});

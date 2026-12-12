@@ -1,5 +1,5 @@
 import {useQuery} from "@tanstack/react-query";
-import {api} from "./api";
+import {api, APIError} from "./api";
 import {resourceKey,useResourceAccess,type ResourceTarget} from "./resourceTarget";
 import type {Selector} from "./serverAccess";
 
@@ -39,7 +39,13 @@ export function useServerActionDecisions(target: ResourceTarget, requests: Recor
   const query = useQuery({
     queryKey: [...resourceKey(target, "decisions"), requests, access?.availableActions],
     enabled: modern && !!target.uid && !!target.namespace && Object.keys(requests).length > 0,
-    retry: false, refetchInterval: 10000,
+    // Keep the current result during one bounded retry of the same scoped
+    // request. Denials, identity conflicts, and exhausted retries fail closed.
+    retry: (count, error) => count === 0 && (error instanceof TypeError ||
+      (error instanceof APIError && [429, 500, 502, 503, 504].includes(error.status))),
+    retryDelay: 300,
+    staleTime: 5_000,
+    refetchInterval: 10_000,
     queryFn: ({ signal }) => readServerActionDecisions(target, requests, signal),
   });
   return (key: string, legacy = false) => modern ? !query.isError && query.data?.[key] === true : legacy;

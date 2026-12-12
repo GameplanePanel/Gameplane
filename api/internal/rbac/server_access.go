@@ -130,6 +130,14 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				http.Error(w, "server identity changed", http.StatusConflict)
 				return
 			}
+			if strings.HasPrefix(r.URL.Path, "/ws/servers/") {
+				// Browser WebSocket upgrades cannot carry X-Gameplane-Server-UID.
+				expected := r.URL.Query()["expectedUID"]
+				if len(expected) != 0 && (len(expected) != 1 || expected[0] != server.Target.UID) {
+					http.Error(w, "server identity changed", http.StatusConflict)
+					return
+				}
+			}
 			ops, dispatch := serverRoute(r, name)
 			permitted := func(s access.Snapshot, srv access.Server, check context.Context) bool {
 				g := srv.Gates(check)

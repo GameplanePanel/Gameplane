@@ -85,6 +85,7 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
+	go keepWebSocketAlive(ctx, conn, webSocketPingInterval)
 
 	// Drain the read side so a client-initiated close cancels ctx and tears
 	// the log stream(s) down promptly.
