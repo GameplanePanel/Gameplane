@@ -4,6 +4,16 @@
   persistence and dashboard blocks are absent.
 */ -}}
 {{- $r := .Values.api.telemetry.receiver }}
+{{- if .Values.api.accessMaintenance }}
+
+The API is held at zero replicas. Keep traffic fenced until access-reset
+activation and verification are complete. Follow docs/upgrades/per-server-access.md
+before setting api.accessMaintenance=false to start the API for verification.
+{{- else if and .Release.IsUpgrade (eq (include "gameplane.apiEnabled" .) "true") }}
+
+Databases from before per-server access require a fenced upgrade with
+api.accessMaintenance=true. See docs/upgrades/per-server-access.md.
+{{- end }}
 {{- if include "gameplane.sourceEdge" . }}
 
 No image.tag set, using edge. These images track current master. For a

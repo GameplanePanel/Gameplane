@@ -25,6 +25,9 @@ nativeRBAC:
   # for existing OIDC, notification or registry settings.
   runtimeSecretNames: []
   gameSecretManagement: true
+  # With gameSecretManagement disabled, permit get on these pre-provisioned
+  # backup destination Secrets in the API's game namespaces.
+  backupDestinationNames: []
   podAttach: true
   # Independent of interactive dashboard access. PTY-only games need attach
   # for their configured graceful-stop sequence.

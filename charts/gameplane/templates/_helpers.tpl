@@ -260,7 +260,7 @@ mergeOverwrite preserves explicit zero/empty values so validation can reject the
 {{- /* helm upgrade --reuse-values can omit a values map introduced by a
 new chart. Preserve the privileges and watch behavior of that installation. */ -}}
 {{- define "gameplane.nativeRBAC" -}}
-{{- $defaults := dict "catalogAdmin" true "remoteClusters" true "gameSecretManagement" true "podAttach" true "operatorStopAttach" true "snapshotContentReclamation" true "runtimeSecretNames" (list) "additionalAPIGameNamespaces" (list) -}}
+{{- $defaults := dict "catalogAdmin" true "remoteClusters" true "gameSecretManagement" true "podAttach" true "operatorStopAttach" true "snapshotContentReclamation" true "runtimeSecretNames" (list) "backupDestinationNames" (list) "additionalAPIGameNamespaces" (list) -}}
 {{- $overrides := dict -}}
 {{- if hasKey .Values "nativeRBAC" }}{{ $overrides = .Values.nativeRBAC }}{{ end -}}
 {{- if not (kindIs "map" $overrides) }}{{ fail "nativeRBAC must be a map" }}{{ end -}}
@@ -271,7 +271,7 @@ new chart. Preserve the privileges and watch behavior of that installation. */ -
 {{- range $key := list "catalogAdmin" "remoteClusters" "gameSecretManagement" "podAttach" "operatorStopAttach" "snapshotContentReclamation" -}}
 {{- if not (kindIs "bool" (index $config $key)) }}{{ fail (printf "nativeRBAC.%s must be a boolean" $key) }}{{ end -}}
 {{- end -}}
-{{- range $key := list "additionalAPIGameNamespaces" "runtimeSecretNames" -}}
+{{- range $key := list "additionalAPIGameNamespaces" "runtimeSecretNames" "backupDestinationNames" -}}
 {{- if not (kindIs "slice" (index $config $key)) }}{{ fail (printf "nativeRBAC.%s must be a list" $key) }}{{ end -}}
 {{- end -}}
 {{- $config | toJson -}}

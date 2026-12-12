@@ -125,6 +125,11 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, list, create, update, patch, delete]
+  {{- else if $rbac.backupDestinationNames }}
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: {{ $rbac.backupDestinationNames | toJson }}
+    verbs: [get]
   {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -236,6 +241,8 @@ metadata:
   name: gameplane-api
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    gameplane.local/access-reset-protocol: "1"
 spec:
   replicas: {{ ternary 0 .Values.api.replicas (.Values.api.accessMaintenance | default false) }}
   {{- if $ha }}

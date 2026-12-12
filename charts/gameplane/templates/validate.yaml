@@ -95,6 +95,19 @@
 {{- if not (regexMatch "^v1\\.[0-9]+$" (.Values.podSecurity.version | default "v1.34")) }}
 {{- fail "podSecurity.version must pin a Kubernetes minor such as v1.34" }}
 {{- end }}
+{{- if and (hasKey .Values.api "accessMaintenance") (not (kindIs "bool" .Values.api.accessMaintenance)) }}
+{{- fail "api.accessMaintenance must be a boolean" }}
+{{- end }}
+{{- if and .Release.IsUpgrade (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.accessMaintenance) }}
+{{- $previous := lookup "apps/v1" "Deployment" .Release.Namespace "gameplane-api" }}
+{{- if and $previous (ne (index ($previous.metadata.annotations | default dict) "gameplane.local/access-reset-protocol") "1") }}
+{{- /* Early 0.7.0 betas already required the reset but predate the annotation. */}}
+{{- $version := index ($previous.metadata.labels | default dict) "app.kubernetes.io/version" | default "0.0.0" }}
+{{- if semverCompare "<0.7.0-0" $version }}
+{{- fail "This installation needs the per-server access reset before the new API can start. Fence ingress and writers, then upgrade with --set api.accessMaintenance=true and follow docs/upgrades/per-server-access.md" }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $ha := .Values.api.postgresHA | default dict }}
 {{- if and (hasKey $ha "enabled") (not (kindIs "bool" $ha.enabled)) }}
 {{- fail "api.postgresHA.enabled must be a boolean" }}
