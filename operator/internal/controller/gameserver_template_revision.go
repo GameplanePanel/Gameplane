@@ -95,6 +95,9 @@ func effectiveGameTemplate(ctx context.Context, reader client.Reader, gs *gamepl
 }
 
 func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (string, error) {
+	if tmpl.Annotations[provenance.ProofAnnotation] == provenance.PendingProof {
+		return "", fmt.Errorf("waiting for verified module origin for template %q", tmpl.Name)
+	}
 	data, revision, err := templateSnapshot(tmpl)
 	if err != nil {
 		return "", err

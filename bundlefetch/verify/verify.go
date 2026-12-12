@@ -56,11 +56,13 @@ type cosignVerifier struct {
 // Publisher returns the identity enforced by this verifier. Its caller must
 // first verify the selected artifact digest successfully.
 func Publisher(verifier Verifier) string {
-	if cv, ok := verifier.(*cosignVerifier); ok {
-		return cv.publisher
+	if v, ok := verifier.(interface{ Publisher() string }); ok {
+		return v.Publisher()
 	}
 	return ""
 }
+
+func (cv *cosignVerifier) Publisher() string { return cv.publisher }
 
 func (cv *cosignVerifier) Verify(ctx context.Context, ref, digest string) error {
 	var opts []name.Option

@@ -21,6 +21,7 @@ type Runtime struct {
 	Registry          *kube.Registry
 	Store             *db.Store
 	OperatorNamespace string
+	LocalOnly         bool
 }
 
 // Server pairs a live object with the verified runtime inputs for decisions.

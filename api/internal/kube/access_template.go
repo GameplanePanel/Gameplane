@@ -39,6 +39,9 @@ func ResolveAccessTemplate(ctx context.Context, client *Client, operatorNamespac
 	proofName := tmpl.GetAnnotations()[provenance.ProofAnnotation]
 	owner := metav1.GetControllerOf(tmpl)
 	if owner != nil && owner.Kind == "Module" && owner.APIVersion == "gameplane.local/v1alpha1" && proofName != "" {
+		if proofName == provenance.PendingProof {
+			return result, fmt.Errorf("verified module origin pending")
+		}
 		if operatorNamespace == "" || client == nil || client.Typed == nil {
 			return result, fmt.Errorf("verified origin store unavailable")
 		}
@@ -50,7 +53,7 @@ func ResolveAccessTemplate(ctx context.Context, client *Client, operatorNamespac
 			var proof provenance.TemplateProof
 			digest, err := provenance.SpecDigest(spec)
 			if err != nil {
-				return result, err
+				return result, fmt.Errorf("digest effective template: %w", err)
 			}
 			proofOwner := metav1.GetControllerOf(cm)
 			if json.Unmarshal([]byte(cm.Data["proof.json"]), &proof) == nil && cm.Immutable != nil && *cm.Immutable && cm.DeletionTimestamp == nil &&

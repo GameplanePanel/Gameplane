@@ -341,9 +341,9 @@ func localesReference(b *modsrc.Bundle) (map[string]pack.Entry, error) {
 	return modlocale.References(modlocale.Derive(module, tmpl)), nil
 }
 
-// localesNamespace keeps published translations with uploaded bundles. Older
+// moduleConfigMapNamespace keeps translations and proofs with uploaded bundles. Older
 // installations without a separate ConfigMap namespace use the module namespace.
-func (r *ModuleReconciler) localesNamespace() string {
+func (r *ModuleReconciler) moduleConfigMapNamespace() string {
 	return cmp.Or(r.FetchOptions.ConfigMapNamespace, r.Namespace, defaultLocalesNamespace)
 }
 
@@ -359,7 +359,7 @@ func (r *ModuleReconciler) applyLocales(ctx context.Context, tmpl *gameplanev1al
 		return nil
 	}
 	logger := log.FromContext(ctx).WithValues("template", tmpl.Name)
-	key := types.NamespacedName{Namespace: r.localesNamespace(), Name: tmpl.Name + localesConfigMapSuffix}
+	key := types.NamespacedName{Namespace: r.moduleConfigMapNamespace(), Name: tmpl.Name + localesConfigMapSuffix}
 
 	if len(b.Locales) == 0 && len(b.OversizedLocales) == 0 {
 		if err := r.deleteLocalesConfigMap(ctx, key); err != nil {

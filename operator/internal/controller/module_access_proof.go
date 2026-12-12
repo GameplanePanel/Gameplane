@@ -18,7 +18,7 @@ import (
 func (r *ModuleReconciler) recordAccessProof(ctx context.Context, mod *gp.Module, tmpl *gp.GameTemplate, identity, bundle string) error {
 	spec, err := provenance.SpecDigest(tmpl.Spec)
 	if err != nil {
-		return err
+		return fmt.Errorf("digest effective template: %w", err)
 	}
 	proof := provenance.TemplateProof{Identity: identity, Bundle: bundle, TemplateUID: string(tmpl.UID), ModuleUID: string(mod.UID), SpecDigest: spec}
 	raw, err := json.Marshal(proof)
@@ -26,7 +26,7 @@ func (r *ModuleReconciler) recordAccessProof(ctx context.Context, mod *gp.Module
 		return fmt.Errorf("encode verified access origin: %w", err)
 	}
 	immutable := true
-	record := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: proof.Name()}, Immutable: &immutable, Data: map[string]string{"proof.json": string(raw)}}
+	record := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: r.moduleConfigMapNamespace(), Name: proof.Name()}, Immutable: &immutable, Data: map[string]string{"proof.json": string(raw)}}
 	if err := controllerutil.SetControllerReference(mod, record, r.Scheme); err != nil {
 		return fmt.Errorf("bind proof to module: %w", err)
 	}

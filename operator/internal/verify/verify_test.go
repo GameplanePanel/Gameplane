@@ -21,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	bfverify "github.com/GameplanePanel/gameplane/bundlefetch/verify"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -180,6 +181,9 @@ func TestBuild_KeyValidPEMReturnsVerifier(t *testing.T) {
 	}
 	if _, ok := v.(Nop); ok {
 		t.Fatal("expected a real verifier, got Nop")
+	}
+	if got := bfverify.Publisher(v); got == "" || got != bfverify.Publisher(v.(*registryVerifier).Verifier) {
+		t.Fatalf("registry guard lost the keyed publisher: %q", got)
 	}
 }
 

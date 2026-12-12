@@ -67,7 +67,7 @@ func TestExternalRCONGrantAppliesToPinnedModuleTemplate(t *testing.T) {
 	}
 	module := &gameplanev1alpha1.Module{ObjectMeta: metav1.ObjectMeta{Name: "module", UID: "module-uid"}}
 	installer := &ModuleReconciler{Client: r.Client, Scheme: r.Scheme}
-	installed, err := installer.applyTemplate(t.Context(), module, &modsrc.Bundle{TemplateYAML: content}, "1.0.0", "catalog")
+	installed, err := installer.applyTemplate(t.Context(), module, &modsrc.Bundle{TemplateYAML: content}, "1.0.0", "catalog", false)
 	if err != nil {
 		t.Fatal(err)
 	}

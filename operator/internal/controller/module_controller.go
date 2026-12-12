@@ -159,7 +159,8 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		// returning here.
 		var tmpl gameplanev1alpha1.GameTemplate
 		err := r.Get(ctx, types.NamespacedName{Name: mod.Status.AppliedTemplate}, &tmpl)
-		if err == nil && (src.Spec.Verify == nil || tmpl.Annotations[provenance.ProofAnnotation] != "") {
+		proof := tmpl.Annotations[provenance.ProofAnnotation]
+		if err == nil && proof != provenance.PendingProof && (src.Spec.Verify == nil || proof != "") {
 			return ctrl.Result{}, nil
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
@@ -211,11 +212,12 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	// Materialize a GameTemplate.
-	tmpl, err := r.applyTemplate(ctx, &mod, bundle, desiredVersion, src.Name)
+	publisher := bfverify.Publisher(verifier)
+	tmpl, err := r.applyTemplate(ctx, &mod, bundle, desiredVersion, src.Name, publisher != "")
 	if err != nil {
 		return r.markFailed(ctx, &mod, "ApplyTemplate", err)
 	}
-	if publisher := bfverify.Publisher(verifier); publisher != "" {
+	if publisher != "" {
 		if err := r.recordAccessProof(ctx, &mod, tmpl, "oci:"+entry.Reference+"#"+publisher, bundle.Digest); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -272,7 +274,7 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	return ctrl.Result{RequeueAfter: localesRetry}, nil
 }
 
-func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1alpha1.Module, bundle *modsrc.Bundle, version, sourceName string) (*gameplanev1alpha1.GameTemplate, error) {
+func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1alpha1.Module, bundle *modsrc.Bundle, version, sourceName string, verified bool) (*gameplanev1alpha1.GameTemplate, error) {
 	parsed := &gameplanev1alpha1.GameTemplate{}
 	if err := yaml.Unmarshal(bundle.TemplateYAML, parsed); err != nil {
 		return nil, fmt.Errorf("parse template.yaml: %w", err)
@@ -309,6 +311,9 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 		desired.Annotations = map[string]string{}
 	}
 	desired.Annotations[gameplanev1alpha1.LabelModuleDigest] = bundle.Digest
+	if verified {
+		desired.Annotations[provenance.ProofAnnotation] = provenance.PendingProof
+	}
 
 	// Set the OwnerReference so deleting the Module GCs the template.
 	if err := controllerutil.SetControllerReference(mod, desired, r.Scheme); err != nil {
@@ -340,9 +345,9 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 	}
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
-	existing.Annotations = mergeAnnotations(existing.Annotations, desired.Annotations)
 	// An unverified replacement cannot keep a previous verified origin.
 	delete(existing.Annotations, provenance.ProofAnnotation)
+	existing.Annotations = mergeAnnotations(existing.Annotations, desired.Annotations)
 	if err := r.Update(ctx, &existing); err != nil {
 		return nil, err
 	}

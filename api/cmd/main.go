@@ -482,7 +482,7 @@ func main() {
 		// pegging the DB or k8s API. Reads go through unlimited (the main
 		// bottleneck there is the dashboard's own polling).
 		p.Use(mutationRateLimit)
-		serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: cfg.namespace}
+		serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: moduleConfigMapNS, LocalOnly: !cfg.remoteClusters}
 		fileAccess.Runtime = serverRuntime
 		p.Use(rbac.MiddlewareWithServerAccess(serverRuntime, fileAccess, auditor))
 		// Every long stream (WebSocket, SSE, file and log transfers) is re-checked on SQLite and

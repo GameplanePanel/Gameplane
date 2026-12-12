@@ -22,6 +22,10 @@ type TemplateProof struct {
 // ProofAnnotation locates an immutable, operator-owned verification record.
 const ProofAnnotation = "gameplane.local/access-proof"
 
+// PendingProof marks the interval before the API server has assigned the UID
+// and defaulted the spec needed for the immutable proof.
+const PendingProof = "pending"
+
 // SpecDigest hashes the same JSON representation for typed and unstructured
 // Kubernetes clients. Preserve numeric precision while sorting object keys.
 func SpecDigest(spec any) (string, error) {
