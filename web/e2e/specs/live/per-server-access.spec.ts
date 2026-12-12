@@ -307,10 +307,16 @@ test.describe("per-server access on a live panel", () => {
         // document's response so a poll from the previous page cannot win.
         const listing = alex
           .waitForEvent("framenavigated", (frame) => frame === alex.mainFrame())
-          .then(() => alex.waitForResponse((response) =>
-            new URL(response.url()).pathname === "/fleet/servers" &&
-            response.request().method() === "GET",
-          ));
+          .then(() => alex.waitForResponse((response) => {
+            if (new URL(response.url()).pathname !== "/fleet/servers" ||
+                response.request().method() !== "GET") return false;
+            // Reloading after the dashboard can exhaust the shared fleet
+            // budget. Verify the backoff signal and wait for the browser's
+            // own retry. Any other response must satisfy the checks below.
+            if (response.status() !== 429) return true;
+            expect(response.headers()["retry-after"]).toBe("1");
+            return false;
+          }, { timeout: 15_000 }));
         const [response] = await Promise.all([listing, alex.goto("/servers")]);
         expect(response.status()).toBe(200);
         const fleet: { items: { target: typeof x }[] } = await response.json();
