@@ -4,6 +4,10 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"testing"
 	"time"
 
@@ -86,6 +90,8 @@ func TestModule_VerifySignedBundleInstalls(t *testing.T) {
 	const (
 		sourceName = "e2e-verify-signed-source"
 		moduleCR   = "e2e-verify-signed-module"
+		registry   = "gameplane-test-registry.gameplane-system.svc:5000"
+		game       = "e2e-test-game"
 	)
 
 	// A verify-enabled OCI source keyed to the cosign-generated public key
@@ -97,9 +103,9 @@ func TestModule_VerifySignedBundleInstalls(t *testing.T) {
 		"spec": map[string]any{
 			"type": "oci",
 			"oci": map[string]any{
-				"url":      "gameplane-test-registry.gameplane-system.svc:5000",
+				"url":      registry,
 				"insecure": true,
-				"modules":  []any{map[string]any{"name": "e2e-test-game"}},
+				"modules":  []any{map[string]any{"name": game}},
 			},
 			"verify":          map[string]any{"key": map[string]any{"name": "e2e-sign-keypair"}},
 			"refreshInterval": "10m",
@@ -133,7 +139,7 @@ func TestModule_VerifySignedBundleInstalls(t *testing.T) {
 		"metadata":   map[string]any{"name": moduleCR},
 		"spec": map[string]any{
 			"source":  map[string]any{"name": sourceName},
-			"name":    "e2e-test-game",
+			"name":    game,
 			"version": "0.1.0",
 		},
 	}}
@@ -183,5 +189,64 @@ func TestModule_VerifySignedBundleInstalls(t *testing.T) {
 	}
 	if verifyPolicy, _, _ := unstructured.NestedString(finalMod.Object, "status", "verifyPolicy"); verifyPolicy != "keyed" {
 		t.Errorf("status.verifyPolicy=%q, want %q", verifyPolicy, "keyed")
+	}
+
+	// The operator writes the proof using its chart credentials. Read it as
+	// the API so a missing grant or a namespace mismatch fails this install.
+	proofName := tmpl.GetAnnotations()["gameplane.local/access-proof"]
+	if proofName == "" || proofName == "pending" {
+		t.Fatalf("Ready module has no completed template proof: %q", proofName)
+	}
+	api := gameplaneServiceAccountClient(t, "gameplane-api")
+	record, err := api.CoreV1().ConfigMaps(credentialsNS).Get(ctx, proofName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("API reading module proof %s/%s: %v", credentialsNS, proofName, err)
+	}
+	if record.Immutable == nil || !*record.Immutable || record.DeletionTimestamp != nil {
+		t.Fatalf("module proof %q is mutable or deleting", proofName)
+	}
+	for _, obj := range []metav1.Object{tmpl, record} {
+		owner := metav1.GetControllerOf(obj)
+		if owner == nil || owner.APIVersion != finalMod.GetAPIVersion() || owner.Kind != "Module" || owner.Name != moduleCR || owner.UID != finalMod.GetUID() {
+			t.Fatalf("%s is not controlled by the installed Module %s (%s)", obj.GetName(), moduleCR, finalMod.GetUID())
+		}
+	}
+
+	raw := []byte(record.Data["proof.json"])
+	var proof struct {
+		Identity    string `json:"identity"`
+		Bundle      string `json:"bundle"`
+		TemplateUID string `json:"templateUid"`
+		ModuleUID   string `json:"moduleUid"`
+		SpecDigest  string `json:"specDigest"`
+	}
+	if err := json.Unmarshal(raw, &proof); err != nil {
+		t.Fatalf("decode proof.json in %s: %v", proofName, err)
+	}
+	if want := fmt.Sprintf("gp-access-%x", sha256.Sum256(raw)); proofName != want {
+		t.Errorf("template proof name=%q, want %q for the recorded proof", proofName, want)
+	}
+	if proof.ModuleUID != string(finalMod.GetUID()) || proof.TemplateUID != string(tmpl.GetUID()) || proof.Bundle != verifiedDigest {
+		t.Errorf("proof for module %s, template %s and bundle %s does not match this verified install", proof.ModuleUID, proof.TemplateUID, proof.Bundle)
+	}
+	spec, err := json.Marshal(tmpl.Object["spec"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x", sha256.Sum256(spec)); proof.SpecDigest != want {
+		t.Errorf("proof specDigest=%q, want %q for the installed template", proof.SpecDigest, want)
+	}
+
+	// Cosign stores the public key as PEM-encoded SubjectPublicKeyInfo.
+	keypair, err := envInstance.K8s.CoreV1().Secrets("gameplane-system").Get(ctx, "e2e-sign-keypair", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read signing fixture's public key: %v", err)
+	}
+	pub, _ := pem.Decode(keypair.Data["cosign.pub"])
+	if pub == nil || pub.Type != "PUBLIC KEY" {
+		t.Fatal("expected a PEM public key in cosign.pub")
+	}
+	if want := fmt.Sprintf("oci:%s/%s#spki-sha256:%x", registry, game, sha256.Sum256(pub.Bytes)); proof.Identity != want {
+		t.Errorf("proof publisher=%q, want %q for the signing key and OCI repository", proof.Identity, want)
 	}
 }
