@@ -146,7 +146,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if accountMutationDuty(actor) {
-		req = withAccountOwners(req)
+		ctx := withAccountOwners(req.Context())
 		editableRoles := map[string]bool{}
 		for i := range out {
 			u := &out[i]
@@ -154,7 +154,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 			if !editable {
 				var known bool
 				if editable, known = editableRoles[u.Role]; !known {
-					editable, err = panelRoleConveyable(req.Context(), h.db.DB, u.Role, actor)
+					editable, err = panelRoleConveyable(ctx, h.db.DB, u.Role, actor)
 					if err != nil {
 						httperr.Write(w, req, err)
 						return
@@ -162,7 +162,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 					editableRoles[u.Role] = editable
 				}
 				if editable {
-					editable, err = accountWithoutWorkloadAccess(req.Context(), h.db.DB, u.ID, access.Target{})
+					editable, err = accountWithoutWorkloadAccess(ctx, h.db.DB, u.ID, access.Target{})
 					if err != nil {
 						httperr.Write(w, req, err)
 						return
@@ -675,7 +675,7 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.users.cannot_delete_self", nil))
 		return
 	}
-	req = withAccountOwners(req)
+	req = req.WithContext(withAccountOwners(req.Context()))
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -778,7 +778,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	req = withAccountOwners(req)
+	req = req.WithContext(withAccountOwners(req.Context()))
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -1014,7 +1014,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 	// Bumping session_epoch invalidates every session issued before this
 	// reset, including one a concurrent login that verified the old password
 	// is still creating; deleting the rows in the same transaction is cleanup.
-	req = withAccountOwners(req)
+	req = req.WithContext(withAccountOwners(req.Context()))
 	tx, err := h.db.BeginUserManagement(req.Context())
 	if err != nil {
 		httperr.Write(w, req, err)

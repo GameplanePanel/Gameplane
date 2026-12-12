@@ -288,8 +288,8 @@ type sftpAdminHandler struct {
 }
 
 func (h *sftpAdminHandler) revokeTx(w http.ResponseWriter, req *http.Request, userID int64, key string) (*sql.Tx, bool) {
-	req = withAccountOwners(req)
-	tx, err := h.store.BeginUserManagement(req.Context())
+	ctx := withAccountOwners(req.Context())
+	tx, err := h.store.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return nil, false
@@ -299,7 +299,7 @@ func (h *sftpAdminHandler) revokeTx(w http.ResponseWriter, req *http.Request, us
 		if !panelCan(actor, "users:manage", "userSftp:read") || !panelCan(actor, "users:manage", key) {
 			ok = accountDenied(w, req)
 		} else {
-			ok = allowTargetChange(w, req.WithContext(auth.WithUser(req.Context(), actor)), tx, userID)
+			ok = allowTargetChange(w, req.WithContext(auth.WithUser(ctx, actor)), tx, userID)
 		}
 	}
 	if !ok {

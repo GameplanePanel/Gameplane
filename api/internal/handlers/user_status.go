@@ -91,8 +91,7 @@ func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
 			httperr.WriteMessage(w, req, messages.New("server.users.bad_id", nil))
 			return
 		}
-		req = withAccountOwners(req)
-		ctx := req.Context()
+		ctx := withAccountOwners(req.Context())
 		caller := auth.UserFromContext(ctx)
 		if caller == nil {
 			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))

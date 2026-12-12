@@ -79,7 +79,7 @@ func TestAccountReviewRejectsConcurrentOwnershipTransfer(t *testing.T) {
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/users", nil)
 	ctx := auth.WithUser(r.Context(), pgUser(77, "users:edit"))
 	ctx = access.WithRuntime(ctx, &access.Runtime{Registry: reg, Store: store})
-	ctx = withAccountOwners(r.WithContext(ctx)).Context()
+	ctx = withAccountOwners(ctx)
 	if ok, err := accountWithoutWorkloadAccess(ctx, store.DB, id, access.Target{}); err != nil || !ok {
 		t.Fatalf("ordinary account: allowed=%v err=%v", ok, err)
 	}

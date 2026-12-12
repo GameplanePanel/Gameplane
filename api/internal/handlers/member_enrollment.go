@@ -271,8 +271,8 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 		accountDenied(w, r)
 		return
 	}
-	r = withAccountOwners(r)
-	ctx = r.Context()
+	ctx = withAccountOwners(ctx)
+	r = r.WithContext(ctx)
 	tx, err := h.store.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, r, err)

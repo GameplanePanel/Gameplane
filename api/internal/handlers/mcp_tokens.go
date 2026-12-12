@@ -189,8 +189,9 @@ func (h *mcpTokenHandler) revokeUser(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	req = withAccountOwners(req)
-	tx, err := h.store.BeginUserManagement(req.Context())
+	ctx := withAccountOwners(req.Context())
+	req = req.WithContext(ctx)
+	tx, err := h.store.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -207,7 +208,7 @@ func (h *mcpTokenHandler) revokeUser(w http.ResponseWriter, req *http.Request) {
 	if !allowTargetChangeAs(w, req, tx, userID, actor) {
 		return
 	}
-	if err := auth.RevokeMCPTokenWith(req.Context(), tx, userID, tokenID); err != nil {
+	if err := auth.RevokeMCPTokenWith(ctx, tx, userID, tokenID); err != nil {
 		writeMCPTokenErr(w, req, err)
 		return
 	}

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -28,14 +27,13 @@ type accountOwners struct {
 // Inventory once per request, before taking the panel writer lock. Standalone
 // registration discovery can use the very same SQLite connection. Never treat
 // a partial inventory as evidence that an account has no ownership.
-func withAccountOwners(r *http.Request) *http.Request {
-	ctx := r.Context()
+func withAccountOwners(ctx context.Context) context.Context {
 	rt, actor := access.RuntimeFrom(ctx), auth.UserFromContext(ctx)
 	if rt == nil || actor == nil || actor.IsPrimaryAdmin() {
-		return r
+		return ctx
 	}
 	owners := readAccountOwners(ctx, rt)
-	return r.WithContext(context.WithValue(ctx, accountOwnersKey{}, owners))
+	return context.WithValue(ctx, accountOwnersKey{}, owners)
 }
 
 func readAccountOwners(ctx context.Context, rt *access.Runtime) accountOwners {

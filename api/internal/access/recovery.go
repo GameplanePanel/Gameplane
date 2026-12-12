@@ -137,7 +137,7 @@ func (rt Runtime) CanViewFailedRestore(ctx context.Context, actor int64, cl, ns 
 	}
 	t := Target{Cluster: cl, RegistrationUID: id.RegistrationUID, Namespace: ns, NamespaceUID: id.NamespaceUID, Name: name, UID: uid}
 	snap, err := readSnapshot(ctx, rt.Store, actor, t)
-	if err != nil || !snap.HasFleet("backups:read") || !(snap.HasFleet("servers:read") || snap.HasFleet("servers:inventory")) {
+	if err != nil || !snap.HasFleet("backups:read") || (!snap.HasFleet("servers:read") && !snap.HasFleet("servers:inventory")) {
 		return false
 	}
 	b := Binding{Server: Server{Target: t}, Snapshot: snap}
