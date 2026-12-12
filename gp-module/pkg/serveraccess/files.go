@@ -25,7 +25,7 @@ func CanonicalFilePath(raw string) (string, bool) {
 		return ".", true
 	}
 	p := strings.TrimPrefix(raw, "/")
-	return p, p != "." && ValidPath(p)
+	return p, p != "." && ValidFilePath(p)
 }
 
 // Encode bounds the policy before placing it in an agent request header.
@@ -63,7 +63,7 @@ func matchesPath(s Selector, p string) bool {
 
 // Allows checks one canonical entry, giving matching Blocks precedence.
 func (p FilePolicy) Allows(action, target string) bool {
-	if !ValidPath(target) {
+	if !ValidFilePath(target) {
 		return false
 	}
 	for _, s := range p.Block[action] {
@@ -117,7 +117,7 @@ func (p FilePolicy) Reachable(action, dir string) bool {
 // AllowsChild reports whether all actions cover at least one immediate child.
 // A finite set of child Blocks cannot exhaust a directory-wide subtree.
 func (p FilePolicy) AllowsChild(dir string, actions ...string) bool {
-	if len(actions) == 0 || !ValidPath(dir) {
+	if len(actions) == 0 || !ValidFilePath(dir) {
 		return false
 	}
 	candidates := map[string]bool{}

@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+func TestLiteralFilePaths(t *testing.T) {
+	for _, name := range []string{"mods/[1.20.1] Sodium.jar", "world/backup:12", "a*b?", `a\b`, "file%20name"} {
+		p, ok := CanonicalFilePath("/" + name)
+		s := Selector{Path: name, Mode: "exact"}
+		g := Grant{Action: "files.read", Selectors: []Selector{s}}
+		if !ok || p != name || !g.Covers(s) || g.Covers(Selector{Path: "axb1", Mode: "exact"}) {
+			t.Errorf("literal selector mismatch for %q", name)
+		}
+	}
+	for _, name := range []string{"a/%2e%2E/b", "a/%252f/b", "../file", "a//b", "a\x00b"} {
+		if ValidFilePath(name) {
+			t.Errorf("ambiguous path %q", name)
+		}
+	}
+}
+
 func TestFilePolicyWireAndCanonicalPaths(t *testing.T) {
 	for raw, want := range map[string]string{"": ".", "/": ".", ".": ".", "dir/file": "dir/file", "/dir/file": "dir/file", "/dir/": "", "/dir//file": "", "dir/../secret": "", "dir/%2f": "", "////": "", "/.": ""} {
 		got, ok := CanonicalFilePath(raw)

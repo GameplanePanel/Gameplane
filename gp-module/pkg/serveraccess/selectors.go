@@ -49,11 +49,22 @@ var (
 	actionName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
-// ValidPath accepts "." as the root. Requiring canonical form before path
-// comparison keeps policy, display and descriptor-based I/O on the same name.
+// ValidPath checks portable paths declared by bundled modules. Actual entries
+// on a Linux volume use ValidFilePath, which allows literal punctuation.
 func ValidPath(p string) bool {
 	return fs.ValidPath(p) && !strings.ContainsAny(p, `\:*?[]`) &&
 		!encodedOctet.MatchString(p) && strings.IndexFunc(p, unicode.IsControl) == -1
+}
+
+// Reject ambiguous encoded separators and dot components, including repeated
+// percent encoding. Other percent sequences are ordinary filename bytes.
+var ambiguousPath = regexp.MustCompile(`(?i)%(25)*2f|(^|/)(\.|%(25)*2e){1,2}(/|$)`)
+
+// ValidFilePath checks an already decoded, data-root-relative POSIX path.
+// Selectors compare literal bytes and component boundaries, never globs.
+func ValidFilePath(p string) bool {
+	return fs.ValidPath(p) && strings.IndexFunc(p, unicode.IsControl) == -1 &&
+		(!strings.Contains(p, "%") || !ambiguousPath.MatchString(p))
 }
 
 // ValidateGrant validates the stored action and the shape of each selector.
@@ -106,7 +117,7 @@ func (a Action) validSelector(s Selector) bool {
 	case NoSelector:
 		return s == (Selector{})
 	case PathSelector:
-		return s.Field == "" && s.ActionID == "" && ValidPath(s.Path) &&
+		return s.Field == "" && s.ActionID == "" && ValidFilePath(s.Path) &&
 			(s.Mode == "exact" || s.Mode == "subtree") && (s.Path != "." || s.Mode == "subtree")
 	case ActionSelector:
 		return s.Template != "" && s.Path == "" && s.Mode == "" && s.Field == "" && actionName.MatchString(s.ActionID)

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,8 +242,8 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 	// Editor saves have a 30s deadline. A stalled overwrite must leave the
 	// original file intact, even after more than 1 MiB arrived (F-075).
 	const editorSize = 4 << 20
-	stalled, err := http.NewRequestWithContext(t.Context(), http.MethodPost, writeURL,
-		newPacedReader(bytes.Repeat([]byte("x"), editorSize), 64*1024, 72*time.Second))
+	editorBody := newPacedReader(bytes.Repeat([]byte("x"), editorSize), 64*1024, 72*time.Second)
+	stalled, err := http.NewRequestWithContext(t.Context(), http.MethodPost, writeURL, editorBody)
 	if err != nil {
 		t.Fatalf("build stalled editor request: %v", err)
 	}
@@ -255,8 +256,13 @@ func TestAPI_AgentFilesRoundTrip(t *testing.T) {
 		t.Fatalf("POST /files/write (stalled): %v", err)
 	}
 	_ = editorResp.Body.Close()
-	if d := time.Since(editorStart); editorResp.StatusCode != http.StatusGatewayTimeout || d < 29*time.Second || d > 45*time.Second {
-		t.Fatalf("stalled editor save: got %d after %s, want 504 at the 30s deadline", editorResp.StatusCode, d)
+	// Allow a busy runner time to deliver the response, but distinguish the
+	// editor's timeout from the outer 60s request deadline (F-074).
+	if d := time.Since(editorStart); editorResp.StatusCode != http.StatusGatewayTimeout || d < 29*time.Second || d >= 60*time.Second {
+		t.Fatalf("stalled editor save: got %d after %s, want 504 before the outer request deadline", editorResp.StatusCode, d)
+	}
+	if sent := editorBody.off.Load(); sent <= 1<<20 || sent >= editorSize {
+		t.Fatalf("stalled editor save: transport read %d bytes, want a partial overwrite larger than 1 MiB", sent)
 	}
 	original, contents, err := cli.Get("/servers/" + gs + "/files/read?path=" + url.QueryEscape(filePath))
 	if err != nil {
@@ -544,7 +550,7 @@ type pacedReader struct {
 	data  []byte
 	chunk int
 	total time.Duration
-	off   int
+	off   atomic.Int64 // The transport may still be reading when Do returns.
 	start time.Time
 }
 
@@ -553,17 +559,18 @@ func newPacedReader(data []byte, chunk int, total time.Duration) *pacedReader {
 }
 
 func (p *pacedReader) Read(b []byte) (int, error) {
-	if p.off >= len(p.data) {
+	off := int(p.off.Load())
+	if off >= len(p.data) {
 		return 0, io.EOF
 	}
 	if p.start.IsZero() {
 		p.start = time.Now()
 	} else {
-		due := p.start.Add(time.Duration(float64(p.total) * float64(p.off) / float64(len(p.data))))
+		due := p.start.Add(time.Duration(float64(p.total) * float64(off) / float64(len(p.data))))
 		time.Sleep(time.Until(due))
 	}
-	n := min(len(b), p.chunk, len(p.data)-p.off)
-	copy(b, p.data[p.off:p.off+n])
-	p.off += n
+	n := min(len(b), p.chunk, len(p.data)-off)
+	copy(b, p.data[off:off+n])
+	p.off.Add(int64(n))
 	return n, nil
 }

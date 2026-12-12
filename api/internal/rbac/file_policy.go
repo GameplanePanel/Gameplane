@@ -31,7 +31,7 @@ func visibleFileNames(p sa.FilePolicy, paths, names []string) []string {
 	}
 	var result []string
 	for _, name := range names {
-		if !sa.ValidPath(name) || name == "." || strings.Contains(name, "/") {
+		if !sa.ValidFilePath(name) || name == "." || strings.Contains(name, "/") {
 			continue
 		}
 		if p.Reachable("files.list", sa.FileChild(parent, name)) {

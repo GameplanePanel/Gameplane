@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -16,9 +17,25 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+func TestScopedMutationLimits(t *testing.T) {
+	h := &handler{root: t.TempDir(), policy: &sa.FilePolicy{}, ctx: t.Context()}
+	if err := h.entryEffects(-1, make([]string, 128), "leaf", "", true); !errors.Is(err, errArchiveLimit) {
+		t.Fatalf("unbounded mutation walk: %v", err)
+	}
+	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes, nil }
+	f, err := os.CreateTemp(h.root, "staged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if n, err := h.stagePart(f, strings.NewReader("data")); n != 0 || !errors.Is(err, errNoSpace) || h.reserved != 0 {
+		t.Fatalf("staged %d bytes with %d reserved, err = %v", n, h.reserved, err)
+	}
+}
+
 func TestScopedFileOperations(t *testing.T) {
 	root := t.TempDir()
-	for _, f := range []string{"private", "maps/event/round", "maps/event/blocked", "maps/sibling"} {
+	for _, f := range []string{"private", "maps/event/round", "maps/event/blocked", "maps/sibling", "maps/event/[1.20.1] Sodium.jar"} {
 		dst := filepath.Join(root, filepath.FromSlash(f))
 		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
 			t.Fatal(err)
@@ -105,6 +122,7 @@ func TestScopedFileOperations(t *testing.T) {
 		{"GET", "stat?path=private", 200}, {"GET", "read?path=private", 403}, {"GET", "stat?path=absent", 403},
 		{"GET", "download?path=maps/event/round", 200}, {"GET", "download?path=maps/event/blocked", 403}, {"GET", "stat?path=maps/event/round", 403},
 		{"GET", "list?path=maps/sibling", 403}, {"GET", "read?path=maps/event/%252e%252e/private", 403},
+		{"GET", "read?path=maps/event/%5B1.20.1%5D+Sodium.jar", 200},
 		{"GET", "archive?path=maps/event", 403}, {"DELETE", "delete?path=maps/event&recursive=true", 403},
 	} {
 		if got := call("one", c.method, c.url, nil, "").Code; got != c.want {

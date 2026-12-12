@@ -20,6 +20,7 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 	type stagedPart struct {
 		name string
 		f    *os.File
+		size uint64
 	}
 	var staged []stagedPart
 	defer func() {
@@ -42,7 +43,7 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 			continue
 		}
 		_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-		if err != nil || name != params["filename"] || !sa.ValidPath(name) || strings.HasPrefix(name, ".") || seen[name] || len(staged) >= maxUploadFiles {
+		if err != nil || name != params["filename"] || !sa.ValidFilePath(name) || strings.HasPrefix(name, ".") || seen[name] || len(staged) >= maxUploadFiles {
 			return errBadPath
 		}
 		seen[name] = true
@@ -65,15 +66,19 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 		if err != nil {
 			return err
 		}
-		staged = append(staged, stagedPart{name, file})
+		staged = append(staged, stagedPart{name: name, f: file})
 		if err = os.Remove(file.Name()); err != nil {
 			return err
 		}
-		n, err := io.Copy(file, io.LimitReader(part, maxUploadFileBytes+1))
-		_ = part.Close()
+		n, err := h.stagePart(file, part)
+		if errors.Is(err, errNoSpace) || errors.Is(err, unix.ENOSPC) {
+			return errNoSpace
+		}
 		if err != nil || n > maxUploadFileBytes {
 			return errBadPath
 		}
+		_ = part.Close()
+		staged[len(staged)-1].size = uint64(n)
 		if _, err = file.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
@@ -85,9 +90,27 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 		return err
 	}
 	for _, part := range staged {
-		if err := h.storePart(parents, part.name, part.f, maxUploadFileBytes); err != nil {
+		// The atomic destination copy temporarily coexists with the staged file.
+		res, err := h.volume().reserve(int(part.f.Fd()), part.size)
+		if err != nil {
+			return err
+		}
+		err = h.storePart(parents, part.name, part.f, maxUploadFileBytes)
+		res.release()
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (h *handler) stagePart(file *os.File, src io.Reader) (int64, error) {
+	fd := int(file.Fd())
+	res, err := h.volume().reserve(fd, streamRecheckBytes)
+	if err != nil {
+		return 0, err
+	}
+	defer res.release()
+	guard := &spaceGuard{res: res, dirFD: fd, r: src, next: streamRecheckBytes}
+	return io.Copy(&consumingWriter{dst: file, res: res}, io.LimitReader(guard, maxUploadFileBytes+1))
 }

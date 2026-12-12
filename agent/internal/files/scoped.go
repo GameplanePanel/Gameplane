@@ -154,8 +154,11 @@ func (h *handler) entryEffects(fd int, parents []string, name, dest string, desc
 	if h.policy == nil {
 		return nil
 	}
+	if len(parents) >= 128 {
+		return errArchiveLimit
+	}
 	if h.reviewRemaining != nil {
-		if *h.reviewRemaining <= 0 || len(parents) >= 128 {
+		if *h.reviewRemaining <= 0 {
 			return errArchiveLimit
 		}
 		*h.reviewRemaining--
@@ -196,7 +199,7 @@ func (h *handler) entryEffects(fd int, parents []string, name, dest string, desc
 	}
 	childParents := append(slices.Clone(parents), name)
 	for _, n := range names {
-		if strings.HasPrefix(n, ".") || !sa.ValidPath(n) {
+		if strings.HasPrefix(n, ".") || !sa.ValidFilePath(n) {
 			return os.ErrPermission
 		}
 		moved := ""
