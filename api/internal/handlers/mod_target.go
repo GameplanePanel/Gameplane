@@ -54,9 +54,16 @@ func updateModTarget(ctx context.Context, target *modTarget, apply func(*unstruc
 				return false, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), original.GetName())
 			}
 			if !reflect.DeepEqual(fresh.Object["spec"], original.Object["spec"]) ||
-				fresh.GetAnnotations()[ownerIDAnnotation] != original.GetAnnotations()[ownerIDAnnotation] ||
-				fresh.GetAnnotations()[collaboratorsAnnotation] != original.GetAnnotations()[collaboratorsAnnotation] {
+				fresh.GetAnnotations()[ownerIDAnnotation] != original.GetAnnotations()[ownerIDAnnotation] {
 				return false, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), original.GetName(), errors.New("server configuration or ownership changed"))
+			}
+			if b, bound := access.ServerFrom(ctx); bound {
+				if b.Revalidate == nil || !b.Revalidate(ctx, b.Snapshot.UserID) {
+					return false, lastConflict
+				}
+			} else if fresh.GetAnnotations()[collaboratorsAnnotation] != original.GetAnnotations()[collaboratorsAnnotation] {
+				// Legacy mounts have no live policy binding to revalidate.
+				return false, lastConflict
 			}
 			current = fresh.DeepCopy()
 		}

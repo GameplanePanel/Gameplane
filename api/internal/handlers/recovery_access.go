@@ -318,6 +318,12 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		clone.SetAnnotations(nil)
 		clone.SetOwnerReferences(nil)
 		unstructured.RemoveNestedField(clone.Object, "status")
+		// The restore worker selects the authorized backup's snapshot.
+		unstructured.RemoveNestedField(clone.Object, "spec", "storage", "dataSource")
+		copiedSpec, found, err := unstructured.NestedMap(clone.Object, "spec")
+		if err != nil || !found {
+			return false
+		}
 		if err := permitProvision(r, k, ns, clone); err != nil {
 			return false
 		}
@@ -332,7 +338,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		}
 		// The controller clones the source spec. A create-time sanitizer must not
 		// authorize a value that the worker would subsequently copy unsanitized.
-		if !reflect.DeepEqual(src.Server.Object.Object["spec"], clone.Object["spec"]) {
+		if !reflect.DeepEqual(copiedSpec, clone.Object["spec"]) {
 			return false
 		}
 		stampRecovery(obj, "gameplane.local/access-source-generation", strconv.FormatInt(src.Server.Object.GetGeneration(), 10))

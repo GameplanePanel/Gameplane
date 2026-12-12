@@ -171,9 +171,8 @@ func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstruct
 	}
 	u := auth.UserFromContext(req.Context())
 	cl := scope.RequestedCluster(req)
-	if _, present, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "storage", "dataSource"); present {
-		return errScopeDenied
-	}
+	// Full writers still pass validateSnapshotDataSource during admission.
+	// Provision-only callers can supply only the storage size below.
 	if !rbac.InfrastructureAllowed(u, cl, ns, "servers:create", "servers:write") {
 		return errScopeDenied
 	}

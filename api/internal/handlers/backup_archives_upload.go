@@ -147,7 +147,7 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	if !grantArchive(req, k, "servers", server, string(gs.UID), "restores.upload") {
-		http.NotFound(w, req)
+		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
 	if gs.DeletionTimestamp != nil {
@@ -488,12 +488,8 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 		h.refuseCode(w, req, auditPath, name, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if r == nil {
+	if r == nil || access.RuntimeFrom(req.Context()) != nil && (body.UID == "" || body.UID != string(r.UID) || !grantArchive(req, k, "restores", name, body.UID, "restores.applyExisting")) {
 		h.refuseCode(w, req, auditPath, name, "not_found", http.StatusNotFound, errors.New("not found"))
-		return
-	}
-	if rt := access.RuntimeFrom(req.Context()); rt != nil && (body.UID == "" || body.UID != string(r.UID) || !grantArchive(req, k, "restores", name, body.UID, "restores.applyExisting")) {
-		http.NotFound(w, req)
 		return
 	}
 	if !awaitingArchiveConfirmation(r, body.Generation) {

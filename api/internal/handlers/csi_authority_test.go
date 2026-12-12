@@ -66,6 +66,22 @@ func checkScopedCSIRecovery(t *testing.T, store *db.Store, k *kube.Client, user 
 		if value, present := pins["gameplane.local/access-template-revision"]; !present || value != "" {
 			t.Fatalf("unpinned revision: %v", pins)
 		}
+		// A previous restore's bootstrap snapshot must neither prevent a
+		// second restore nor replace the source selected by this backup.
+		servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+		old := source.DeepCopy()
+		if err := unstructured.SetNestedMap(old.Object, map[string]any{"kind": "VolumeSnapshot", "name": "old-snapshot"}, "spec", "storage", "dataSource"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := servers.Update(ctx, old, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		again := propose(source.GetName()+"-recover-again", source.GetName()+"-new-again")
+		preview(again, "restores.createNew", access.Permitted)
+		post("/restores", again, http.StatusCreated)
+		if _, err := servers.Update(ctx, source, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	overwrite := propose(source.GetName()+"-overwrite", source.GetName())
 	preview(overwrite, "restores.applyExisting", access.Denied)

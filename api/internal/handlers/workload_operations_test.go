@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -123,6 +124,18 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 		return rec.Body.String()
 	}
 	provisioner := auth.UserFromContext(ctx)
+	fromSnapshot := obj.DeepCopy()
+	if err := unstructured.SetNestedField(fromSnapshot.Object, "VolumeSnapshot", "spec", "storage", "dataSource", "kind"); err != nil {
+		t.Fatal(err)
+	}
+	if err := permitProvision(req, k, ns, fromSnapshot); !errors.Is(err, errScopeDenied) {
+		t.Fatalf("provision-only role could set a snapshot source: %v", err)
+	}
+	full := testAdminUser()
+	full.Perms["remote"] = full.Perms[scope.DefaultCluster]
+	if err := permitProvision(req.WithContext(auth.WithUser(ctx, full)), k, ns, fromSnapshot); err != nil {
+		t.Fatalf("full writer must reach snapshot provenance validation: %v", err)
+	}
 	if strings.Contains(callMounted(provisioner, "GET", "/fleet/servers", nil, 200), "unchanged-uid") {
 		t.Fatal("provisioner discovered another server")
 	}

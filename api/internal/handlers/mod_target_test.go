@@ -15,6 +15,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	ktesting "k8s.io/client-go/testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -112,6 +113,35 @@ func TestClusterModWritesRetryOnlyUnchangedTarget(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUpdateModTargetRechecksRevokedAccessOnConflict(t *testing.T) {
+	remote := modClusterFixture("remote")
+	resource := kube.GVRs["servers"]
+	client := remote.Dynamic.(*dynamicfake.FakeDynamicClient)
+	obj, err := client.Resource(resource).Namespace(scope.DefaultNamespace).Get(t.Context(), "alpha", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates, checks := 0, 0
+	client.PrependReactor("update", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
+		updates++
+		return true, nil, apierrors.NewConflict(resource.GroupResource(), "alpha", errors.New("changed"))
+	})
+	ctx := access.WithBinding(t.Context(), access.Binding{
+		Snapshot: access.Snapshot{UserID: 42},
+		Revalidate: func(_ context.Context, id int64) bool {
+			checks++
+			if id != 42 {
+				t.Fatalf("revalidated wrong user %d", id)
+			}
+			return false
+		},
+	})
+	_, err = updateModTarget(ctx, &modTarget{k: remote, namespace: scope.DefaultNamespace, server: obj}, func(*unstructured.Unstructured) {})
+	if !apierrors.IsConflict(err) || updates != 1 || checks != 1 {
+		t.Fatalf("updates=%d checks=%d, err=%v", updates, checks, err)
 	}
 }
 

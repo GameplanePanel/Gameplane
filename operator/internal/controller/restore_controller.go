@@ -201,10 +201,10 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		return ctrl.Result{}, err
 	}
-	// Binding the target does not change the restore strategy. CSI's own
 	if !matchesAccessPin(rs.Annotations, accessBackupUID, &src) {
 		return r.fail(ctx, &rs, "authorized source backup was replaced")
 	}
+	// Binding the target does not change the restore strategy. CSI's own
 	// preparation path checks that binding before awaiting startup, repairing
 	// references and enforcing the deadline on every subsequent reconcile.
 	all, err := recoveryCaptureMode(&src)
