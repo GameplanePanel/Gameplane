@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -115,27 +116,74 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 		if err := loadResetInput(*fencePath, &f); err != nil {
 			return err
 		}
-		backup, err := os.Open(*backupPath)
+		hash, err := verifyResetBackup(ctx, *backupPath, cfg.dbDSN, store, f, scopes)
 		if err != nil {
-			return err
-		}
-		defer func() { _ = backup.Close() }()
-		hash := sha256.New()
-		size, err := io.Copy(hash, backup)
-		if err != nil || size == 0 {
-			return errors.New("could not verify SQL backup")
+			return fmt.Errorf("verify SQL backup: %w", err)
 		}
 		writer, err := db.Open(ctx, cfg.dbDriver, cfg.dbDSN)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = writer.Close() }()
-		activated, err := reset.Activate(ctx, writer, credential, scopes, f, hex.EncodeToString(hash.Sum(nil)))
+		activated, err := reset.Activate(ctx, writer, credential, scopes, f, hash)
 		if err != nil {
 			return err
 		}
 		return enc.Encode(map[string]bool{"activated": activated, "active": true})
 	}
+}
+
+func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fence reset.Fence, scopes []reset.Scope) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("stat backup: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", errors.New("a non-empty regular backup file is required")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open backup: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	hash := sha256.New()
+	n, err := io.Copy(hash, file)
+	if err != nil {
+		return "", fmt.Errorf("hash backup: %w", err)
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if n != info.Size() || digest != fence.BackupSHA256 {
+		return "", errors.New("backup does not match the fenced SHA-256")
+	}
+	switch live.Driver {
+	case "sqlite":
+		dbPath, _, _ := strings.Cut(strings.TrimPrefix(dsn, "file:"), "?")
+		current, err := os.Stat(dbPath)
+		if err != nil {
+			return "", fmt.Errorf("identify live database: %w", err)
+		}
+		if os.SameFile(info, current) || strings.ContainsAny(path, "?#") || strings.HasPrefix(path, "file:") {
+			return "", errors.New("expected a separate SQLite backup file path")
+		}
+		if err := reset.VerifySQLiteBackup(ctx, live, path, fence, scopes); err != nil {
+			return "", fmt.Errorf("inspect SQLite backup: %w", err)
+		}
+	case "postgres":
+		// Custom archives have an uncompressed header and table of contents,
+		// even when their data blocks are compressed. The operator must also
+		// verify a restore and compare the audit head under the fence.
+		toc, err := io.ReadAll(io.NewSectionReader(file, 0, 16<<20))
+		if err != nil {
+			return "", fmt.Errorf("read pg_dump archive: %w", err)
+		}
+		if len(toc) < 512 || string(toc[:5]) != "PGDMP" || toc[5] != 1 || toc[10] != 1 ||
+			!bytes.Contains(toc, []byte("TABLE DATA")) || !bytes.Contains(toc, []byte("schema_migrations")) || !bytes.Contains(toc, []byte("audit_events")) {
+			return "", errors.New("expected a custom-format pg_dump with panel migrations and audit data")
+		}
+	default:
+		return "", errors.New("unsupported backup driver")
+	}
+	return digest, nil
 }
 
 func loadResetInput(path string, target any) error {

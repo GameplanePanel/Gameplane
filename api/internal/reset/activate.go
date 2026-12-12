@@ -31,6 +31,53 @@ func (f Fence) valid(backupHash string) bool {
 	return f.Window != "" && f.WritersIsolated && f.OldReadersDrained && len(f.Digest) == 64 && len(backupHash) == 64 && backupHash == f.BackupSHA256
 }
 
+// VerifySQLiteBackup opens a distinct recovery copy without creating files
+// or applying migrations. An interrupted migration or a successful retry can
+// have a newer live schema, so compare the original audit fence in either case.
+func VerifySQLiteBackup(ctx context.Context, live *db.Store, path string, fence Fence, scopes []Scope) error {
+	backup, err := db.OpenInspection(ctx, "sqlite", path)
+	if err != nil {
+		return fmt.Errorf("open recovery database: %w", err)
+	}
+	defer func() { _ = backup.Close() }()
+	var health, backupVersion string
+	if err := backup.DB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&health); err != nil {
+		return fmt.Errorf("check recovery database integrity: %w", err)
+	}
+	if health != "ok" {
+		return errors.New("SQLite recovery database failed integrity check")
+	}
+	const latest = "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1"
+	if err := backup.DB.QueryRowContext(ctx, latest).Scan(&backupVersion); err != nil {
+		return fmt.Errorf("read backup migration: %w", err)
+	}
+	_, migrated, err := live.ResetSchema(ctx, live.DB)
+	if err != nil {
+		return fmt.Errorf("inspect live schema: %w", err)
+	}
+	if !migrated {
+		var version string
+		if err := live.DB.QueryRowContext(ctx, latest).Scan(&version); err != nil {
+			return fmt.Errorf("read live migration: %w", err)
+		}
+		if backupVersion != version {
+			return errors.New("backup schema differs from the live database")
+		}
+	}
+	_, upgraded, err := backup.ResetSchema(ctx, backup.DB)
+	if err != nil {
+		return fmt.Errorf("inspect backup schema: %w", err)
+	}
+	report, err := build(ctx, backup.DB, upgraded, scopes)
+	if err != nil {
+		return fmt.Errorf("read backed-up access policy: %w", err)
+	}
+	if report.AuditID != fence.AuditID || report.AuditHash != fence.AuditHash || (!migrated && report.Digest != fence.Digest) {
+		return errors.New("backup access policy or audit position differs from the fenced report")
+	}
+	return nil
+}
+
 // Activate commits the boundary, review evidence, retired rows and audit
 // event together. An interrupted schema migration leaves serving closed.
 func Activate(ctx context.Context, store *db.Store, credential Credential, scopes []Scope, f Fence, backupHash string) (bool, error) {

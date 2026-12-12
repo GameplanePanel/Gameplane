@@ -307,6 +307,8 @@ with `bootstrap-admin` as in [first-time setup](install.md#first-time-setup).
 Users, roles, share links and audit history are then lost, and server owners
 must be assigned again.
 
+If SSO group synchronization demotes the last primary administrator, use a trusted operator session on the API pod and run `/api bootstrap-admin --enable-local-login --username recovery-admin --force --password-stdin` with a new password on protected stdin. This restores local sign-in, clears suspension for that account and invalidates its old sessions. Verify local administration and repair the group mapping before the next SSO login. During an access cutover, follow the [fenced recovery procedure](upgrades/per-server-access.md#before-the-window).
+
 ### 4. Restore the Gameplane objects
 
 With an etcd or cluster backup, restore the Gameplane objects and Secrets
