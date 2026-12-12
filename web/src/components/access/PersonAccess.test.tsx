@@ -14,6 +14,16 @@ const profile: PersonProfileData = {
   createdAt: "2025-01-01T14:00:00Z", lastSignInAt: "2025-02-06T09:00:00Z", activeSessions: 2,
 };
 
+it("never offers revocation for a legacy remote binding outside the workload editor", async () => {
+  server.use(http.get("/access/people/39", () => HttpResponse.json({
+    primary: {role:"viewer", source:"manual"}, memberships:[],
+    bindings:[{cluster:"west", namespace:"games", roleName:"legacy-remote", kind:"legacy"}],
+  })));
+  renderWithQuery(<PersonAccess id={39} name="Casey" onClose={vi.fn()} />);
+  expect(await screen.findByRole("heading", {name:"Cluster / namespace access"})).toBeVisible();
+  expect(screen.queryByRole("button", {name:"Remove"})).not.toBeInTheDocument();
+});
+
 it("shows the person's identity, linked providers and recorded activity above their access", async () => {
   server.use(http.get("/access/people/39", () => HttpResponse.json({
     profile, primary: {role: "viewer", source: "manual"}, bindings: [], memberships: [],

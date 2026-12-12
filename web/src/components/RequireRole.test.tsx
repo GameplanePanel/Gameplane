@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { RequirePermission } from "./RequireRole";
+import { canOpenUsers } from "@/lib/auth";
 import { APIError } from "@/lib/api";
 
 const useMeMock = vi.fn();
@@ -37,6 +38,15 @@ describe("RequirePermission", () => {
       </RequirePermission>,
     );
   }
+
+  it("admits role editors without granting user administration duties", () => {
+    useMeMock.mockReturnValue({
+      data: { id: 7, username: "editor", role: "custom", permissionsByCluster: {local: {"*": ["roles:read", "roles:edit"]}} },
+      error: null, isLoading: false,
+    });
+    render(<RequirePermission perm={canOpenUsers}><div>Panel roles</div></RequirePermission>);
+    expect(screen.getByText("Panel roles")).toBeInTheDocument();
+  });
 
   it("renders children when the permission is held", () => {
     useMeMock.mockReturnValue({

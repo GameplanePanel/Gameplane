@@ -58,7 +58,7 @@ export function can(
     const has = (set: string[] | undefined) =>
       !!set && (set.includes("*") || set.includes(perm));
     if (has(perms["*"])) return true;
-    if (ns && ns !== "*" && has(perms[ns])) return true;
+    if (!clusterWidePermissions.has(perm) && ns && ns !== "*" && has(perms[ns])) return true;
     return false;
   }
 
@@ -72,6 +72,9 @@ export function can(
     if (!nsPerms) return false;
     return nsPerms.includes("*") || nsPerms.includes(perm);
   };
+
+  // These routes always use cluster-wide grants, even with no target in the URL.
+  if (clusterWidePermissions.has(perm)) return cwHolds(cluster || "local") || cwHolds("*");
 
   // A namespace or a cluster argument marks the check as namespaced (the
   // backend's namespaced flag); control-plane checks pass neither.
@@ -99,6 +102,21 @@ export function can(
     }
   }
   return false;
+}
+
+const clusterWidePermissions = new Set([
+  "cluster:read", "cluster:health:read", "cluster:nodes:read", "cluster:storage:read", "cluster:usage:read",
+  "modules:read", "modules:manage", "templates:read", "templates:write", "templates:admin",
+]);
+
+export function canManageAccounts(me: User | undefined) {
+  return ["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read",
+    "users:lookup", "userTokens:read", "userSftp:read"].some((key) => can(me, key));
+}
+
+export function canOpenUsers(me: User | undefined) {
+  return canManageAccounts(me) || (can(me, "roles:read") &&
+    ["roles:manage", "roles:create", "roles:edit", "roles:delete"].some((key) => can(me, key)));
 }
 
 /** Older registries omit accessScopes. Use the caller's declared scopes in

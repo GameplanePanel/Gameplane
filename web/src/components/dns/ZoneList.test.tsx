@@ -334,6 +334,26 @@ describe("ZoneList", () => {
     expect(await screen.findByText("No DNS zones yet")).toBeInTheDocument();
   });
 
+  it("loads zones from registered clusters for a primary administrator", async () => {
+    const seen: Array<string | null> = [];
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({role:"admin", permissionsByCluster: {"*": {"*": ["*"]}}}))),
+      http.get("/admin/installation", () => HttpResponse.json({standalone:true, localCluster:false, version:"0.6.1"})),
+      http.get("/clusters", () => HttpResponse.json({items:[
+        {name:"homelab-01", displayName:"Homelab", phase:"Healthy"},
+        {name:"remote-lab", displayName:"", phase:"Healthy"},
+      ]})),
+      http.get("/dns/zones", ({request}) => {
+        const cluster = new URL(request.url).searchParams.get("cluster");
+        seen.push(cluster);
+        return HttpResponse.json({items:cluster === "homelab-01" ? [{...connected, cluster}] : []});
+      }),
+    );
+    renderWithQuery(<ZoneList />);
+    await waitFor(() => expect(rowOf(connected.zone)).toBeInTheDocument());
+    expect(seen.sort()).toEqual(["homelab-01", "remote-lab"]);
+  });
+
   it("does not query DNS for a workload-scoped wildcard", async () => {
     const seen: Array<string | null> = [];
     server.use(

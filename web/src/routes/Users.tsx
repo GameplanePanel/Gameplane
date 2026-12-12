@@ -66,7 +66,7 @@ import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
 import { APIError, listUserMcpTokens, revokeUserMcpToken, type McpToken } from "@/lib/api";
-import { useMe, can, canTransferPanelRole } from "@/lib/auth";
+import { useMe, can, canManageAccounts, canOpenUsers, canTransferPanelRole } from "@/lib/auth";
 import {
   Users as UsersAPI,
   Roles as RolesAPI,
@@ -154,7 +154,10 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
   const current = location ?? localLocation;
   const choose = onNavigate ?? setLocalLocation;
   const isLibrary = current.tab === "template-roles" || current.tab === "blocks" || current.tab === "library";
-  const tab = isLibrary ? (can(me,"*") ? "library" : "users") : current.tab ?? "users";
+  const roleEditorOnly = !canManageAccounts(me) && canOpenUsers(me);
+  const defaultTab = roleEditorOnly ? "roles" : "users";
+  const tab = isLibrary ? (can(me,"*") ? "library" : defaultTab)
+    : current.tab && current.tab !== "users" ? current.tab : defaultTab;
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
   const [person, setPerson] = useState<{id:number;name?:string}>();
@@ -273,12 +276,12 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
       >
         <div className="flex flex-wrap items-center gap-3">
           <Tabs.List className="users-rbac-tabs min-w-0">
-            <TabComponent id="users">
+            {!roleEditorOnly && <TabComponent id="users">
               <div className="flex items-center gap-2">
                 <span>{intl.formatMessage({ id: "web.routes.users.users", defaultMessage: "Users", description: "Users: name of the Users tab, followed by a count in brackets; keep it short" })}</span>
                 <span className="text-xs text-foreground/60">{intl.formatMessage({ id: "web.routes.users.tab_count", defaultMessage: "({count})", description: "Users: item count shown after a tab name; {count} is the number of items" }, { count: counts.users })}</span>
               </div>
-            </TabComponent>
+            </TabComponent>}
             <TabComponent id="roles">
               <div className="flex items-center gap-2">
                 <span>{intl.formatMessage({ id: "web.routes.users.roles", defaultMessage: "Panel Roles", description: "Users: name of the Roles tab, followed by a count in brackets; keep it short" })}</span>
@@ -301,7 +304,7 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
           </div>}
         </div>
 
-        <Tabs.Panel id="users">
+        {!roleEditorOnly && <Tabs.Panel id="users">
             {(!fullDirectory||can(me,"users:disable")||can(me,"users:enable")) && <AccountSupport directory={fullDirectory?[]:visible} onDelete={setDeleting} onPassword={setResetting} onTokens={setTokensOf} onSftp={setSftpUser}/>}
             {error instanceof APIError && (
               <Alert status="danger">
@@ -441,7 +444,7 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
                 </Table.Content>
               </Table.ScrollContainer>
             </Table.Root>}
-          </Tabs.Panel>
+        </Tabs.Panel>}
 
           {can(me, "*") && <Tabs.Panel id="library"><LibraryTools current={current} choose={choose}/></Tabs.Panel>}
           <Tabs.Panel id="roles">

@@ -415,6 +415,27 @@ describe("ServerDetailPage", () => {
 });
 
 describe("ServerDetailPage dynamic tabs", () => {
+  it("does not let namespace servers:write change membership without member management access", async () => {
+    const target = {name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid"};
+    searchParams = {cluster: target.cluster, ns: target.namespace, uid: target.uid, access: "members"};
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({metadata:{namespace:target.namespace, uid:target.uid}}))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target, canWrite:true, availableActions:["server.view", "members.view"], permissions:["servers:read","servers:write"],
+      })),
+      http.get("/servers/alpha/access/members/options", () => HttpResponse.json({
+        uid:target.uid, roles:[], grants:[], decisions:[], management:{view:true}, inherited:[],
+      })),
+      http.get("/servers/alpha/access/members", () => HttpResponse.json([{userId:39, username:"casey", assignment:{roleIds:[]}}])),
+      http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    const direct = within(await screen.findByRole("region", {name:"Direct memberships"}));
+    expect(await direct.findByText("casey")).toBeVisible();
+    expect(screen.queryByRole("button", {name:"Invite member"})).toBeNull();
+    expect(direct.queryByRole("button", {name:/^(Edit|Remove)/})).toBeNull();
+  });
+
   it("opens memberships from an Access deep link for a member without settings permissions", async () => {
     const target = {name: "alpha", cluster: "remote", namespace: "games", uid: "alpha-uid"};
     searchParams = {cluster: target.cluster, ns: target.namespace, uid: target.uid, access: "members"};

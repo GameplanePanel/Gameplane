@@ -3,6 +3,7 @@ import {
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
+import { canOpenUsers } from "@/lib/auth";
 import { LoginPage } from "@/routes/Login";
 import { SharePage } from "@/routes/Share";
 import { DashboardPage } from "@/routes/Dashboard";
@@ -153,7 +154,7 @@ function RoutedUsersPage() {
   const location = useSearch({from:"/app-layout/users"});
   const navigate = useNavigate();
   return (
-    <RequirePermission perm={["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read","users:lookup","userTokens:read","userSftp:read"]}>
+    <RequirePermission perm={canOpenUsers}>
       <UsersPage location={location} onNavigate={next => void navigate({to:"/users",search:next.tab === "users" ? {} : next})}/>
     </RequirePermission>
   );

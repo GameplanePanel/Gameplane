@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { Clusters, Auth } from "@/lib/endpoints";
-import { useMe, can } from "@/lib/auth";
+import { useMe, can, canOpenUsers } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
 import type { User } from "@/types";
 import { useEffect, useState } from "react";
@@ -203,7 +203,7 @@ export function AppLayout() {
         ...(canViewInventory
           ? [{ to: "/nodes", label: intl.formatMessage({ id: "web.components.app_layout.nodes", defaultMessage: "Nodes", description: "Sidebar: navigation link to nodes across all authorized clusters" }), icon: Server }]
           : []),
-        ...(["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read","users:lookup","userTokens:read","userSftp:read"].some((key) => can(me, key)) || (can(me, "roles:read") && ["roles:manage", "roles:create", "roles:edit", "roles:delete"].some(key => can(me,key)))
+        ...(canOpenUsers(me)
           ? [{ to: "/users", label: intl.formatMessage({ id: "web.components.app_layout.users_rbac", defaultMessage: "Users & RBAC", description: "Sidebar: navigation link to users and roles" }), icon: Users }]
           : []),
         ...(can(me, "audit:read")

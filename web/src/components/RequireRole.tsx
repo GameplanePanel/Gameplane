@@ -3,6 +3,7 @@ import { ShieldAlert, PlugZap } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { APIError } from "@/lib/api";
 import { useMe, can } from "@/lib/auth";
+import type { User } from "@/types";
 import { Button, Card } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { appURL } from "@/lib/appURL";
@@ -12,7 +13,7 @@ function isUnauthorized(error: unknown): boolean {
 }
 
 interface PermProps {
-  perm: string | readonly string[];
+  perm: string | readonly string[] | ((user: User) => boolean);
   /** Checks the permission on this cluster only, as the API does for routes
    *  that take ?cluster=. Without it, a binding on any cluster grants it. */
   cluster?: string;
@@ -35,8 +36,9 @@ export function RequirePermission({ perm, cluster, children }: PermProps) {
   if (isLoading) return <RoleSkeleton />;
   if (isUnauthorized(error)) return <RoleSkeleton />;
   if (!me) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
-  const choices = typeof perm === "string" ? [perm] : perm;
-  if (!choices.some((key) => can(me, key, undefined, cluster))) return <Forbidden />;
+  const allowed = typeof perm === "function" ? perm(me) :
+    (typeof perm === "string" ? [perm] : perm).some((key) => can(me, key, undefined, cluster));
+  if (!allowed) return <Forbidden />;
   return <>{children}</>;
 }
 
