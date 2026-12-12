@@ -3311,6 +3311,10 @@ func (r *GameServerReconciler) reconcileBackupSchedule(
 	}
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, bs, func() error {
+		if bs.Annotations == nil {
+			bs.Annotations = make(map[string]string)
+		}
+		bs.Annotations[accessServerUID] = string(gs.UID)
 		bs.Spec.ServerRef = gameplanev1alpha1.LocalObjectRef{Name: gs.Name}
 		bs.Spec.PowerPolicy = gs.Spec.BackupPolicy.PowerPolicy
 		bs.Spec.VolumePolicy = gs.Spec.BackupPolicy.VolumePolicy

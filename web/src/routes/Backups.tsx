@@ -262,6 +262,7 @@ function BackupsTabPanel({ location, onLocationChange, locations }: LocationFilt
       />
       <BackupDetailDrawer
         name={selectedBackup?.metadata.name ?? null}
+        source={selectedBackup?.accessTarget}
         target={selectedBackup?.fleetTarget}
         permissions={selectedBackup?.fleetPermissions}
         onClose={() => setSelectedBackup(null)}
@@ -533,7 +534,7 @@ function SchedulesTabPanel({ location, onLocationChange, locations }: LocationFi
                     <Table.Cell>
                       <Switch
                         isSelected={!s.spec.suspend}
-                        isDisabled={!hasPermission(s.fleetPermissions, "schedules:write") || toggleSuspend.isPending}
+                        isDisabled={serverManaged(s) || !hasPermission(s.fleetPermissions, "schedules:write") || toggleSuspend.isPending}
                         onChange={(isSelected) =>
                           toggleSuspend.mutate({ item: s, suspend: !isSelected })
                         }
@@ -550,7 +551,7 @@ function SchedulesTabPanel({ location, onLocationChange, locations }: LocationFi
                       <Button
                         size="sm"
                         variant="ghost"
-                        isDisabled={!hasPermission(s.fleetPermissions, "schedules:write")}
+                        isDisabled={serverManaged(s) || !hasPermission(s.fleetPermissions, "schedules:write")}
                         onPress={() => setDeleting(s)}
                       >{intl.formatMessage({ id: "web.routes.backups.delete", defaultMessage: "Delete", description: "Backups: button that starts deleting a schedule row, and the confirm button of the delete schedule dialog; keep it short" })}</Button>
                     </Table.Cell>
@@ -687,7 +688,14 @@ function hasPermission(permissions: string[] | undefined, permission: string): b
   return permissions?.includes(permission) === true || permissions?.includes("*") === true;
 }
 
+function serverManaged(schedule: BackupSchedule): boolean {
+  return schedule.metadata.ownerReferences?.some(owner => owner.controller && owner.kind === "GameServer") === true;
+}
+
 function matchesServer(resource: Located<Backup> | Located<BackupSchedule> | Located<import("@/types").Restore>, key: string, servers: Located<import("@/types").GameServer>[]): boolean {
   const server = servers.find((item) => targetKey(item.fleetTarget) === key);
-  return !!server && resource.fleetTarget.cluster === server.fleetTarget.cluster && resource.fleetTarget.namespace === server.fleetTarget.namespace && resource.spec.serverRef.name === server.metadata.name;
+  if (!server || resource.fleetTarget.cluster !== server.fleetTarget.cluster || resource.fleetTarget.namespace !== server.fleetTarget.namespace) return false;
+  // A CSI restore belongs to the source until the new target has a UID.
+  if ("accessTarget" in resource && resource.accessTarget) return resource.accessTarget.uid === server.fleetTarget.uid;
+  return resource.spec?.serverRef?.name === server.metadata.name;
 }

@@ -817,6 +817,8 @@ export interface BackupCaptureManifest {
 
 export interface Backup {
   metadata: ObjectMeta;
+  accessTarget?: { name: string; uid: string };
+  canDownload?: boolean;
   // strategy: restic-snapshot writes to a restic repo; volume-snapshot takes a
   // CSI snapshot and is restored by provisioning a NEW server from it.
   spec: { serverRef: { name: string }; strategy?: "restic-snapshot" | "volume-snapshot"; powerPolicy?: "preserve" | "stop-copy-restart"; volumePolicy?: "primary-only" | "all-data" };

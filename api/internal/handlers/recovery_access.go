@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"reflect"
-	"slices"
 	"strconv"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -26,6 +25,16 @@ func recoveryAllowed(ctx context.Context, b access.Binding, id string, op sa.Ope
 
 func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, ns, kind string, obj *unstructured.Unstructured, op sa.Operation) (*unstructured.Unstructured, bool) {
 	b, err := rt.ChildBinding(ctx, actor, cl, ns, kind, obj)
+	if err != nil && kind == "restores" && op == recoveryOp("GET", "/fleet/restores") && rt.CanViewFailedRestore(ctx, actor, cl, ns, obj) {
+		// No target, backup name or diagnostic message from an unavailable server.
+		history := &unstructured.Unstructured{Object: map[string]any{}}
+		history.SetName(obj.GetName())
+		history.SetNamespace(ns)
+		history.SetUID(obj.GetUID())
+		copyProjection(history, obj, []string{"status", "phase"})
+		copyProjection(history, obj, []string{"status", "completionTime"})
+		return history, true
+	}
 	if err != nil || !recoveryAllowed(ctx, b, kind+".view", op, nil) {
 		return nil, false
 	}
@@ -46,12 +55,22 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 	}
 	switch kind {
 	case "backups":
+		out.Object["accessTarget"] = map[string]any{"name": b.Server.Target.Name, "uid": b.Server.Target.UID}
+		if op == recoveryOp("GET", "/fleet/backups") {
+			out.Object["canDownload"] = recoveryAllowed(ctx, b, "backups.download", recoveryOp("GET", "/backups/{name}:download"), nil)
+		}
 		// Expose readiness without disclosing the repository snapshot identifier.
 		_ = unstructured.SetNestedField(out.Object, strAt(obj, "status", "snapshotID") != "", "status", "snapshotReady")
 		for _, key := range []string{"startTime", "completionTime", "size", "dataSize", "bytesAdded"} {
 			copyProjection(out, obj, []string{"status", key})
 		}
 	case "schedules":
+		if owner := metav1.GetControllerOf(obj); owner != nil && owner.Kind == "GameServer" && string(owner.UID) == b.Server.Target.UID {
+			out.SetOwnerReferences([]metav1.OwnerReference{*owner})
+		}
+		for _, key := range []string{"nextScheduleTime", "lastSuccessfulTime"} {
+			copyProjection(out, obj, []string{"status", key})
+		}
 		for _, key := range []string{"schedule", "suspend", "startingDeadlineSeconds", "powerPolicy", "volumePolicy", "quiesce", "retention", "concurrencyPolicy"} {
 			copyProjection(out, obj, []string{"spec", key})
 		}
@@ -94,28 +113,10 @@ func approvedRepository(ctx context.Context, k *kube.Client, b access.Binding, o
 	if ref == "" {
 		return "", false
 	}
-	secrets, err := k.Typed.CoreV1().Secrets(b.Server.Target.Namespace).List(ctx, metav1.ListOptions{LabelSelector: destinationLabel + "=true"})
-	if err != nil {
+	options, allowed, err := recoveryDestinations(ctx, k, b, ref)
+	uid := options[ref]
+	if err != nil || uid == "" {
 		return "", false
-	}
-	var names []string
-	var uid string
-	for _, s := range secrets.Items {
-		if s.DeletionTimestamp != nil || s.UID == "" || s.Labels[destinationLabel] != "true" {
-			continue
-		}
-		names = append(names, s.Name)
-		if s.Name == ref {
-			uid = string(s.UID)
-		}
-	}
-	if uid == "" {
-		return "", false
-	}
-	allowed := strAt(b.Server.Object, "spec", "backupPolicy", "repoRef", "name")
-	if allowed == "" {
-		slices.Sort(names)
-		allowed = names[0]
 	}
 	if ref == allowed || b.Snapshot.HasFleet("destinations:manage") {
 		return uid, true
@@ -130,13 +131,15 @@ func preserveScheduleInputs(obj, live *unstructured.Unstructured) {
 	if live == nil {
 		return
 	}
-	for _, key := range []string{"repoRef", "volumeSnapshotClassName"} {
-		if _, found, err := unstructured.NestedFieldNoCopy(obj.Object, "spec", key); err != nil || found {
-			continue
-		}
-		if old, found, err := unstructured.NestedFieldCopy(live.Object, "spec", key); err == nil && found {
-			_ = unstructured.SetNestedField(obj.Object, old, "spec", key)
-		}
+	key := "repoRef"
+	if strAt(obj, "spec", "strategy") == "volume-snapshot" {
+		key = "volumeSnapshotClassName"
+	}
+	if _, found, err := unstructured.NestedFieldNoCopy(obj.Object, "spec", key); err != nil || found {
+		return
+	}
+	if old, found, err := unstructured.NestedFieldCopy(live.Object, "spec", key); err == nil && found {
+		_ = unstructured.SetNestedField(obj.Object, old, "spec", key)
 	}
 }
 
@@ -165,6 +168,11 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 	}
 	if live != nil {
 		if kind == "schedules" {
+			// PUT preserves controller ownership. Retargeting a managed schedule
+			// would leave its new server pin in conflict with that controller.
+			if owner := metav1.GetControllerOf(live); owner != nil && owner.Kind == "GameServer" && strAt(obj, "spec", "serverRef", "name") != owner.Name {
+				return false
+			}
 			preserveScheduleInputs(obj, live)
 		}
 		if (kind == "restores" || obj.GetUID() != "") && obj.GetUID() != live.GetUID() {

@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -98,6 +99,16 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 	}
 	if backup.GetUID() != owner.UID || backup.GetDeletionTimestamp() != nil {
 		return errors.New("data source VolumeSnapshot does not belong to the current Backup UID")
+	}
+	// Supplying a snapshot directly on a server must honor the same source
+	// UID, views and Blocks as recovering a new server through /restores.
+	if rt := access.RuntimeFrom(ctx); rt != nil {
+		source, err := rt.ChildBinding(ctx, user.ID, cluster, namespace, "backups", backup)
+		if err != nil || strAt(backup, "spec", "strategy") != "volume-snapshot" ||
+			!recoveryAllowed(ctx, source, "backups.view", access.Projection("backups.view"), nil) ||
+			!recoveryAllowed(ctx, source, "restores.createNew", recoveryOp("POST", "/restores"), nil) {
+			return errors.New("snapshot recovery is not permitted on the source server")
+		}
 	}
 	// A failed or cancelled CSI capture may remain while the storage driver
 	// reclaims it. Late readyToUse must not turn that capture into a restore

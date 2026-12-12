@@ -17,7 +17,8 @@ import { ServerDetailPage } from "../../pages/ServerDetailPage";
 // shared restic repository. The happy path backs up a running busybox server,
 // writes a marker file, restores the backup and asserts the marker is gone.
 // The second case deletes the selected destination during review and checks both
-// the dialog and the persisted Restore collection.
+// the dialog and the persisted Restore collection. The third deletes a target
+// after admission, while the restore is still pending.
 //
 // PREMISE NOTE (destination): the GameServer does not reference the restic Secret.
 // The Backup references it through spec.repoRef, and the Backups tab only enables
@@ -261,5 +262,46 @@ test.describe("live: backup and restore a running server", () => {
     const context = `kind-${process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e"}`;
     const persisted = execFileSync("kubectl", ["--context", context, "-n", "gameplane-games", "get", "restores.gameplane.local", restoreName, "--ignore-not-found", "-o", "name"], {encoding: "utf8"});
     expect(persisted.trim()).toBe("");
+  });
+
+  test("shows Failed in fleet history when a restore loses its destination after admission", async ({ page, request }) => {
+    test.setTimeout(360_000);
+    const response = await request.get("/backups", { headers: { Accept: "application/json" } });
+    expect(response.ok()).toBeTruthy();
+    const list = await response.json() as {
+      items: Array<{ metadata: { name: string; uid: string }; spec: { serverRef: { name: string } }; status?: { phase?: string } }>;
+    };
+    const backup = list.items.find(b => b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
+    test.skip(!backup, "the happy path did not produce a Succeeded backup");
+
+    const destination = await seedServer(request, { name: serverName + "-lost", template: tmplName });
+    cleanups.unshift(destination.cleanup);
+    await new ServerDetailPage(page).goto(destination.name);
+    expect(await waitForRunning(page)).toBe(true);
+    const detail = await request.get(`/servers/${destination.name}`, { headers: { Accept: "application/json" } });
+    expect(detail.ok()).toBeTruthy();
+    const { metadata } = await detail.json() as { metadata: { uid: string } };
+    const restoreName = "e2e-lost-" + stamp;
+    const created = await request.post("/restores", {
+      headers: { ...await seedHeaders(request), "X-Gameplane-Server-UID": metadata.uid, "X-Gameplane-Backup-UID": backup!.metadata.uid },
+      data: {
+        apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: { name: restoreName },
+        spec: { backupRef: { name: backup!.metadata.name }, serverRef: { name: destination.name } },
+      },
+    });
+    expect(created.status()).toBe(201);
+    const args = ["--context", `kind-${process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e"}`, "-n", "gameplane-games"];
+    try {
+      // Simulate removal by a cluster operator, independent of dashboard
+      // preconditions. Wait for actual deletion before loading fleet history.
+      execFileSync("kubectl", [...args, "delete", "gameservers.gameplane.local", destination.name, "--timeout=120s"]);
+      await page.goto("/backups?tab=restores");
+      const row = page.getByRole("grid", { name: "Restores" }).getByRole("row").filter({ hasText: restoreName });
+      await expect(row.getByText("Failed", { exact: true })).toBeVisible({ timeout: 60_000 });
+      const message = execFileSync("kubectl", [...args, "get", "restores.gameplane.local", restoreName, "-o", "jsonpath={.status.message}"], { encoding: "utf8" });
+      expect(message).toMatch(/target server|destination server/i);
+    } finally {
+      execFileSync("kubectl", [...args, "delete", "restores.gameplane.local", restoreName, "--ignore-not-found", "--wait=false"]);
+    }
   });
 });

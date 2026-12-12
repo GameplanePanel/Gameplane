@@ -11,12 +11,13 @@ import type { Backup } from "@/types";
 import { PhaseChip, backupAwaitingSnapshot } from "@/components/ui/PhaseChip";
 import { ErrorBanner } from "./ErrorBanner";
 import { useOptionalIntl } from "@/lib/i18n/format";
-import { backupReadOptions, isAuthorizationError, useBackupAccessKey } from "@/lib/backupReadOptions";
+import { backupReadOptions, useBackupAccessKey } from "@/lib/backupReadOptions";
 import { useConditionMessage } from "@/lib/i18n/conditionMessage";
 import { canDownloadBackups, isDownloadableBackup, isSnapshotBackup } from "@/lib/backupArchives";
 
 interface Props {
   target?: ResourceTarget;
+  source?: Backup["accessTarget"];
   permissions?: string[];
   name: string | null;
   ns?: string;
@@ -26,7 +27,7 @@ interface Props {
   onDownload?: (backup: Backup) => void;
 }
 
-export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, target: explicitTarget, permissions: explicitPermissions }: Props) {
+export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, source, target: explicitTarget, permissions: explicitPermissions }: Props) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: name ?? "", namespace: ns }, explicitTarget);
   const resourceClient = useResourceClient(resourceTarget);
@@ -35,19 +36,23 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, t
   const qc = useQueryClient();
   const accessKey = useBackupAccessKey(resourceTarget, permissions, "backup");
   const access = useResourceAccess();
-  const open = name !== null && hasServerAction(access, "backups.view", resourceCan(permissions, "backups:read"));
+  // A projected fleet row already passed backups.view. Its resource target
+  // identifies the Backup, while action previews need the source server UID.
+  const open = name !== null && (!!source || hasServerAction(access, "backups.view", resourceCan(permissions, "backups:read")));
   const { data: backupData, error } = useQuery({
     queryKey: [...resourceKey(resourceTarget, "backup", name, ns), "access", accessKey],
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Backups.get(name!, ns),
     ...backupReadOptions(open, 5000),
   });
-  const backup = open && !isAuthorizationError(error) ? backupData : undefined;
+  const current = !source || (backupData?.metadata.uid === resourceTarget.uid && backupData?.accessTarget?.uid === source.uid);
+  const backup = open && current && !error ? backupData : undefined;
   const resource = backup?.metadata.uid ? { name: backup.metadata.name, uid: backup.metadata.uid, generation: backup.metadata.generation } : undefined;
-  const allowed = useServerActionDecisions(resourceTarget, resource ? {
+  const allowed = useServerActionDecisions(source ? { ...resourceTarget, ...source } : resourceTarget, resource ? {
     remove: { ...httpAction("backups.delete", "DELETE /backups/{name}"), resource },
     download: { ...httpAction("backups.download", "GET /backups/{name}:download"), resource },
-  } : {});
-  const canRestore = hasServerAction(access, backup?.spec.strategy === "volume-snapshot" ? "restores.createNew" : "restores.applyExisting", resourceCan(permissions, "backups:restore"));
+  } : {}, !!source);
+  // RestoreDialog verifies the chosen destination, which can differ from the source.
+  const canRestore = !!source || access?.availableActions !== undefined || resourceCan(permissions, "backups:restore");
   const remove = useMutation({
     mutationFn: () => Backups.remove(name!, ns),
     onSuccess: () => {

@@ -44,10 +44,10 @@ export function BackupRow({ backup, showServer, onSelect, onRestore, onDownload,
           <Button
             size="sm"
             variant="outline"
-            isDisabled={!restorable || !resourceCan(permissions, "backups:restore")}
+            isDisabled={!restorable || (!backup.accessTarget && !resourceCan(permissions, "backups:restore"))}
             onPress={() => onRestore(backup)}
           >{intl.formatMessage({ id: "web.components.backups.backup_row.restore", defaultMessage: "Restore", description: "Backup row: button in each backup table row that starts restoring that backup; keep it short" })}</Button>
-          {onDownload && <DownloadAction backup={backup} permissions={permissions} onDownload={onDownload} />}
+          {onDownload && <DownloadAction backup={backup} permissions={permissions} allowed={backup.canDownload} onDownload={onDownload} />}
         </div>
       </Table.Cell>
     </Table.Row>

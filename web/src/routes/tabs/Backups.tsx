@@ -147,10 +147,6 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
     if (!b.metadata.uid) continue;
     const resource = {name: b.metadata.name, uid: b.metadata.uid, generation: b.metadata.generation};
     requests["download/" + resource.uid] = {...httpAction("backups.download", "GET /backups/{name}:download"), resource};
-    requests["restore/" + resource.uid] = {...httpAction(b.spec.strategy === "volume-snapshot" ? "restores.createNew" : "restores.applyExisting", "POST /restores"), resource, value: {
-      apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: {generateName: "restore-"},
-      spec: {serverRef: {name: b.spec.strategy === "volume-snapshot" ? name + "-restored" : name}, backupRef: {name: b.metadata.name}},
-    }};
   }
   const allowed = useServerActionDecisions(resourceTarget, requests);
   const canUpload = allowed("upload", canUploadBackups(permissions));
@@ -396,7 +392,7 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
                           <Button
                             size="sm"
                             variant="outline"
-                            isDisabled={!restorable || !allowed("restore/" + b.metadata.uid, resourceCan(permissions, "backups:restore"))}
+                            isDisabled={!restorable || (access?.availableActions === undefined && !resourceCan(permissions, "backups:restore"))}
                             onPress={() => setRestoringBackup(b)}
                           >{intl.formatMessage({ id: "web.routes.tabs.backups.restore", defaultMessage: "Restore", description: "Backups tab: row button that opens the restore dialog for one backup; disabled when the backup cannot be restored; keep it short" })}</Button>
                           <DownloadAction backup={b} allowed={access?.availableActions ? allowed("download/" + b.metadata.uid) : undefined} permissions={permissions} onDownload={setDownloadingBackup} />

@@ -9,6 +9,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -44,6 +45,16 @@ func ChildServerUID(kind string, obj *unstructured.Unstructured) string {
 	switch kind {
 	case "backups":
 		paths = [][]string{{"status", "captureManifest", "serverUID"}, {"spec", "origin", "serverUID"}}
+	case "schedules":
+		// The owner reference also identifies schedules created before the
+		// operator started stamping the admission pin. Both must agree.
+		if owner := metav1.GetControllerOf(obj); owner != nil && owner.Kind == "GameServer" {
+			name, _, _ := unstructured.NestedString(obj.Object, "spec", "serverRef", "name")
+			if owner.APIVersion != "gameplane.local/v1alpha1" || owner.Name != name || owner.UID == "" || pin != "" && pin != string(owner.UID) {
+				return ""
+			}
+			pin = string(owner.UID)
+		}
 	case "restores":
 		paths = [][]string{{"status", "recoveryPlan", "targetUID"}}
 	}
@@ -93,6 +104,45 @@ func (rt Runtime) ChildBinding(ctx context.Context, actor int64, cl, ns, kind st
 		return Binding{}, errors.New("unverified child server")
 	}
 	return rt.RecoveryBinding(ctx, actor, cl, ns, name, uid)
+}
+
+// CanViewFailedRestore permits only a historical fleet row for a deleted
+// destination. A direct grant on the old UID cannot survive its deletion.
+// Recheck fleet grants and Blocks without manufacturing a live binding or
+// persisting template suspensions based on the missing server.
+func (rt Runtime) CanViewFailedRestore(ctx context.Context, actor int64, cl, ns string, obj *unstructured.Unstructured) bool {
+	if obj == nil || obj.GetNamespace() != ns || obj.GetUID() == "" {
+		return false
+	}
+	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
+	name, _, _ := unstructured.NestedString(obj.Object, "spec", "serverRef", "name")
+	uid := ChildServerUID("restores", obj)
+	if phase != "Failed" || name == "" || uid == "" {
+		return false
+	}
+	id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
+	if err != nil {
+		return false
+	}
+	k, ok := rt.Registry.Get(cl)
+	if !ok {
+		return false
+	}
+	if _, err := k.GetServer(ctx, ns, name); !apierrors.IsNotFound(err) {
+		return false
+	}
+	current, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
+	if err != nil || current != id {
+		return false
+	}
+	t := Target{Cluster: cl, RegistrationUID: id.RegistrationUID, Namespace: ns, NamespaceUID: id.NamespaceUID, Name: name, UID: uid}
+	snap, err := readSnapshot(ctx, rt.Store, actor, t)
+	if err != nil || !snap.HasFleet("backups:read") || !(snap.HasFleet("servers:read") || snap.HasFleet("servers:inventory")) {
+		return false
+	}
+	b := Binding{Server: Server{Target: t}, Snapshot: snap}
+	op := sa.Operation{Transport: "HTTP", Name: "GET /fleet/restores"}
+	return RecoveryDecision(ctx, b, "restores.view", op, nil, true).Status == Permitted
 }
 
 // RecoveryDecision enforces static post-Block dependencies plus the inspected

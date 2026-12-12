@@ -25,6 +25,30 @@ describe("BackupsPage", () => {
     resetTestSearch();
   });
 
+  it("opens a projected backup without fleet reads and previews actions on the source UID", async () => {
+    const target = { cluster: "remote", namespace: "games", name: "nightly", uid: "backup-uid" };
+    const accessTarget = { name: "alpha", uid: "server-uid" };
+    const resource = makeBackup({ metadata: target, accessTarget, canDownload: false });
+    const checked = vi.fn();
+    server.use(
+      http.get("/fleet/backups", () => HttpResponse.json({
+        items: [{ target, resource, permissions: [] }], partial: false, issues: [], totalReturned: 1,
+      })),
+      http.get("/backups/nightly", () => HttpResponse.json(resource)),
+      http.post("/servers/alpha/access/preview", async ({ request }) => {
+        const body = await request.json() as { expectedUid: string; requests: { action: string }[] };
+        checked(body.expectedUid, new URL(request.url).searchParams.get("cluster"));
+        return HttpResponse.json(body.requests.map(({ action }) => ({ status: action === "backups.download" ? "permitted" : "denied" })));
+      }),
+    );
+    renderWithQuery(<BackupsPage />);
+    await userEvent.click(await screen.findByText("nightly"));
+    const drawer = await screen.findByRole("dialog", { name: /Backup details/i });
+    expect(await within(drawer).findByRole("button", { name: "Download" })).toBeEnabled();
+    expect(within(drawer).getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(checked).toHaveBeenCalledWith("server-uid", "remote");
+  });
+
   it("renders the Backups tab and loads rows", async () => {
     server.use(
       http.get("/backups", () =>
@@ -424,6 +448,28 @@ describe("BackupsPage", () => {
     const restoresTab = screen.getByRole("tab", { name: /Restores/i });
     await userEvent.click(restoresTab);
     expect(await screen.findByText(/No restores have been run/)).toBeInTheDocument();
+  });
+
+  it("filters CSI restores without a destination by the verified source UID", async () => {
+    const current = { name: "alpha", uid: "current" };
+    server.use(
+      http.get("/servers", () => HttpResponse.json({ items: [{ metadata: current }] })),
+      http.get("/restores", () => HttpResponse.json({ items: [
+        { metadata: { name: "pending-restore" }, accessTarget: current, status: { phase: "Pending" } },
+        { metadata: { name: "former-restore" }, accessTarget: { ...current, uid: "former" }, status: { phase: "Pending" } },
+        { metadata: { name: "unbound-restore" }, status: { phase: "Failed" } },
+      ] })),
+    );
+    renderWithQuery(<BackupsPage />);
+    await userEvent.click(screen.getByRole("tab", { name: /Restores/i }));
+    await screen.findByText("former-restore");
+    await userEvent.click(screen.getByRole("button", { name: /^Filter$/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Filter by server/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.getByText("pending-restore")).toBeInTheDocument();
+    expect(screen.queryByText("former-restore")).toBeNull();
+    expect(screen.queryByText("unbound-restore")).toBeNull();
   });
 
   it("searches restores by name", async () => {

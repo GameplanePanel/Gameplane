@@ -1,14 +1,58 @@
 package handlers
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"slices"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+// GitOps installations may grant get on named repositories without list.
+// Only a complete list can establish the implicit first repository.
+func recoveryDestinations(ctx context.Context, k *kube.Client, b access.Binding, ref string) (map[string]string, string, error) {
+	approved := strAt(b.Server.Object, "spec", "backupPolicy", "repoRef", "name")
+	options := map[string]string{}
+	secrets := k.Typed.CoreV1().Secrets(b.Server.Target.Namespace)
+	list, err := secrets.List(ctx, metav1.ListOptions{LabelSelector: destinationLabel + "=true"})
+	if apierrors.IsForbidden(err) {
+		if ref == "" {
+			ref = approved
+		}
+		if ref != "" {
+			s, err := secrets.Get(ctx, ref, metav1.GetOptions{})
+			if err != nil {
+				return nil, "", fmt.Errorf("read named backup destination: %w", err)
+			}
+			if s.Name == ref && s.UID != "" && s.DeletionTimestamp == nil && s.Labels[destinationLabel] == "true" {
+				options[s.Name] = string(s.UID)
+			}
+		}
+		return options, approved, nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("list backup destinations: %w", err)
+	}
+	var first string
+	for _, s := range list.Items {
+		if s.UID != "" && s.DeletionTimestamp == nil && s.Labels[destinationLabel] == "true" {
+			options[s.Name] = string(s.UID)
+			if first == "" || s.Name < first {
+				first = s.Name
+			}
+		}
+	}
+	if approved == "" {
+		approved = first
+	}
+	return options, approved, nil
+}
 
 // recoveryOptions lists destination names that this server can use. Repository
 // locations and credentials belong to the separately authorized fleet editor.
@@ -30,26 +74,16 @@ func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, []string{})
 		return
 	}
-	secrets, err := k.Typed.CoreV1().Secrets(t.Namespace).List(ctx, metav1.ListOptions{LabelSelector: destinationLabel + "=true"})
+	options, approved, err := recoveryDestinations(ctx, k, b, "")
 	if err != nil {
 		http.Error(w, "recovery destinations unavailable", http.StatusServiceUnavailable)
 		return
-	}
-	options := map[string]string{}
-	for _, s := range secrets.Items {
-		if s.UID != "" && s.DeletionTimestamp == nil && s.Labels[destinationLabel] == "true" {
-			options[s.Name] = string(s.UID)
-		}
 	}
 	names := make([]string, 0, len(options))
 	for name := range options {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	approved := strAt(b.Server.Object, "spec", "backupPolicy", "repoRef", "name")
-	if approved == "" && len(names) > 0 {
-		approved = names[0]
-	}
 	if !b.Snapshot.HasFleet("destinations:manage") {
 		selected, err := selectedUIDs(ctx, access.RuntimeFrom(ctx), auth.UserFromContext(ctx), t.Cluster, t.Namespace, "destinations:use")
 		if err != nil {

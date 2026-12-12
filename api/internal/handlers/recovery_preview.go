@@ -156,6 +156,12 @@ func previewRecoveryChange(r *http.Request, b access.Binding, rq access.Request,
 			return decide(false)
 		}
 		before, _, _ = unstructured.NestedMap(live.Object, "spec")
+		// A status update changes resourceVersion without changing the reviewed
+		// spec. Only refresh this read-only proposal after verifying its generation.
+		// The real PUT still has to match the current resourceVersion.
+		if kind == "schedules" && ref.Generation > 0 {
+			job.SetResourceVersion(live.GetResourceVersion())
+		}
 	}
 	if kind == "schedules" {
 		preserveScheduleInputs(&job, live)

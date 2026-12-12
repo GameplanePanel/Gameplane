@@ -136,6 +136,43 @@ describe("BackupsTab", () => {
     expect(screen.getByRole("button", { name: /^restore$/i })).toBeDisabled();
   });
 
+  it("lets a scoped viewer replace a taken CSI suggestion before checking the new name", async () => {
+    const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "source" };
+    const backup = makeBackup({
+      metadata: { name: "snapshot", uid: "snapshot-uid" },
+      spec: { serverRef: { name: "alpha" }, strategy: "volume-snapshot" },
+    });
+    server.use(
+      http.get("/backups", () => HttpResponse.json({ items: [backup] })),
+      http.get("/servers", () => HttpResponse.json({ items: [
+        makeServer({ metadata: target }), makeServer({ metadata: { name: "alpha-restored", uid: "taken" } }),
+      ] })),
+      http.get("/servers/alpha/access/recovery-options", () => HttpResponse.json([])),
+      http.post("/servers/alpha/access/preview", async ({ request }) => {
+        const body = await request.json() as { requests: { action: string; value?: { spec: { serverRef: { name: string } } } }[] };
+        return HttpResponse.json(body.requests.map(item => ({
+          status: item.action === "restores.createNew" && item.value?.spec.serverRef.name === "fresh" ? "permitted" : "denied",
+        })));
+      }),
+    );
+    baseRenderWithQuery(
+      <ResourceTargetProvider target={target} access={{
+        availableActions: ["backups.view", "restores.createNew"], canWrite: false, canConsole: false,
+        canControl: false, canDelete: false, isOwner: false, isCollaborator: false,
+      }}>
+        <BackupsTab name="alpha" ns={target.namespace} />
+      </ResourceTargetProvider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    const input = await screen.findByPlaceholderText(/my-restored-server/i);
+    await screen.findByText(/already exists/i);
+    const submit = screen.getByRole("button", { name: /restore to new server/i });
+    expect(submit).toBeDisabled();
+    await userEvent.clear(input);
+    await userEvent.type(input, "fresh");
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
   it("filters out backups, schedules, and restores from other servers", async () => {
     server.use(
       http.get("/backups", () =>
