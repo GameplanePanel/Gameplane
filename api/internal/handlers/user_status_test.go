@@ -18,8 +18,8 @@ func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 	ctx := t.Context()
 	seedRole(t, store, "responder", "users:disable")
 	actor := seedUser(t, store, "responder", "responder", "password-for-responder")
-	target := seedUser(t, store, "alex", "viewer", "password-for-alex")
-	for id, role := range map[int64]string{actor: "responder", target: "viewer"} {
+	target := seedUser(t, store, "alex", assignedServersOnly, "password-for-alex")
+	for id, role := range map[int64]string{actor: "responder", target: assignedServersOnly} {
 		if err := store.SetClusterRoleBinding(ctx, nil, id, "local", role); err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +72,7 @@ func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 		}
 	}
 	profileEditable(target, true)
+	call(http.MethodPost, "/users/"+strconv.FormatInt(actor, 10)+"/disable", actorCookie, false, http.StatusForbidden)
 	admin := seedUser(t, store, "protected-admin", "admin", "password-for-admin")
 	pgBind(t, store, admin, "admin")
 	profileEditable(admin, false)

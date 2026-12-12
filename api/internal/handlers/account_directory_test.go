@@ -15,7 +15,7 @@ func TestGranularDirectoryAndVisibleAccountChanges(t *testing.T) {
 	seedRole(t, store, "directory-peer", "users:list")
 	caller.ID = seedUser(t, store, "directory-operator", "directory-peer", "")
 	bindAccountActor(t, store, caller, "directory-peer")
-	target := seedUser(t, store, "directory-player", "viewer", "")
+	target := seedUser(t, store, "directory-player", assignedServersOnly, "")
 	protected := seedUser(t, store, "directory-admin", "admin", "long-password-123")
 	pgBind(t, store, protected, "admin")
 	path := func(id int64) string { return srv.URL + "/users/" + strconv.FormatInt(id, 10) }

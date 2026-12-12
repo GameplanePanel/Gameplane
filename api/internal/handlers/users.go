@@ -119,7 +119,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 		         WHEN EXISTS (SELECT 1 FROM oidc_links l WHERE l.user_id = u.id) THEN 'oidc'
 		         WHEN u.pw_hash IS NOT NULL AND u.pw_hash <> ''               THEN 'local'
 		         ELSE 'pending'
-		       END AS provider, `+privilegedPrimaryRole+`
+		       END AS provider
 		FROM users u
 		ORDER BY u.id`)
 	if err != nil {
@@ -130,17 +130,39 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	out := []userDTO{}
 	for rows.Next() {
 		var u userDTO
-		var protected bool
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider, &protected); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider); err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
-		if accountMutationDuty(actor) {
-			editable := targetEditable(actor, u.ID, protected)
-			u.Editable = &editable
-		}
 		u.CreatedAt = db.NormalizeTimestamp(u.CreatedAt)
 		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if err := rows.Close(); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if accountMutationDuty(actor) {
+		editableRoles := map[string]bool{}
+		for i := range out {
+			u := &out[i]
+			editable := actor.ID == u.ID || actor.IsPrimaryAdmin()
+			if !editable {
+				var known bool
+				if editable, known = editableRoles[u.Role]; !known {
+					editable, err = panelRoleConveyable(req.Context(), h.db.DB, u.Role, actor)
+					if err != nil {
+						httperr.Write(w, req, err)
+						return
+					}
+					editableRoles[u.Role] = editable
+				}
+			}
+			u.Editable = &editable
+		}
 	}
 	writeJSON(w, out)
 }

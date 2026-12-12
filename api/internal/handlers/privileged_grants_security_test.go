@@ -184,7 +184,7 @@ func TestPrivGrant_AllowTargetChange(t *testing.T) {
 	seedRole(t, store, "pg-target-priv", "config:manage")
 	privileged := seedUser(t, store, "pg-target-admin", "viewer", "")
 	pgBind(t, store, privileged, "pg-target-priv")
-	plain := seedUser(t, store, "pg-target-plain", "viewer", "")
+	plain := seedUser(t, store, "pg-target-plain", assignedServersOnly, "")
 
 	// A delegated manager cannot change a privileged account.
 	rr := httptest.NewRecorder()

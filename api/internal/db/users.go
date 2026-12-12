@@ -55,6 +55,8 @@ func (s *Store) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID int64) erro
 		`DELETE FROM user_installed_themes WHERE user_id = ?`,
 		`DELETE FROM server_access_member_roles WHERE user_id = ?`,
 		`DELETE FROM server_access_memberships WHERE user_id = ?`,
+		`DELETE FROM access_blocks WHERE subject_user = ?`,
+		`DELETE FROM workload_preview_receipts WHERE actor_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
 			return fmt.Errorf("delete user: %s: %w", stmt, err)

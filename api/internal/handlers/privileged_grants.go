@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -54,9 +56,6 @@ const privilegedPrimaryRole = `EXISTS (
 	  AND rp.permission IN ('*', 'users:manage', 'roles:manage', 'config:manage', 'cluster:manage')
 )`
 
-func targetEditable(actor *auth.User, id int64, protected bool) bool {
-	return actor != nil && (actor.ID == id || isFullAdmin(actor) || !protected)
-}
 func userIsPrivileged(ctx context.Context, q db.Reader, userID int64) (bool, error) {
 	var n int
 	if err := q.QueryRowContext(ctx,
@@ -85,26 +84,38 @@ func allowRoleGrant(w http.ResponseWriter, req *http.Request, q db.Reader, role 
 	return true
 }
 
-// allowTargetChange answers 403 and returns false when a caller who is not a
-// full administrator tries to change another account that holds a privileged
-// permission. Callers may still change their own account; the self-demotion
-// guards apply there.
+// allowTargetChange applies the primary-role ceiling to account mutations.
 func allowTargetChange(w http.ResponseWriter, req *http.Request, q db.Reader, targetID int64) bool {
 	return allowTargetChangeAs(w, req, q, targetID, auth.UserFromContext(req.Context()))
 }
 
 func allowTargetChangeAs(w http.ResponseWriter, req *http.Request, q db.Reader, targetID int64, u *auth.User) bool {
-	if isFullAdmin(u) || (u != nil && u.ID == targetID) {
-		return true
-	}
-	privileged, err := userIsPrivileged(req.Context(), q, targetID)
+	allowed, err := accountTargetEditable(req.Context(), q, targetID, u)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return false
 	}
-	if privileged {
-		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-		return false
+	if !allowed {
+		return accountDenied(w, req)
 	}
 	return true
+}
+
+func accountTargetEditable(ctx context.Context, q db.Reader, targetID int64, actor *auth.User) (bool, error) {
+	if actor == nil {
+		return false, nil
+	}
+	if actor.ID == targetID || actor.IsPrimaryAdmin() {
+		return true, nil
+	}
+	var role string
+	err := q.QueryRowContext(ctx, "SELECT role FROM users WHERE id=?", targetID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Leave missing-account handling to the caller's own lookup.
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read target account role: %w", err)
+	}
+	return panelRoleConveyable(ctx, q, role, actor)
 }

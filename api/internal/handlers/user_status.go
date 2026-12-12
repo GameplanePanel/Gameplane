@@ -23,11 +23,11 @@ func credentialEditability(req *http.Request, reader db.Reader, subject int64, r
 	if !panelCan(actor, duties...) {
 		return nil
 	}
-	protected, err := userIsPrivileged(req.Context(), reader, subject)
+	editable, err := accountTargetEditable(req.Context(), reader, subject, actor)
 	if err != nil {
 		return err
 	}
-	result["editable"] = targetEditable(actor, subject, protected)
+	result["editable"] = editable
 	return nil
 }
 
@@ -44,10 +44,9 @@ func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 	}
 	var username, displayName, email, role string
 	var suspended, local int
-	var protected bool
 	err = h.db.DB.QueryRowContext(req.Context(), `
-		SELECT username, COALESCE(display_name, ''), COALESCE(email, ''), suspended,CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END,role, `+privilegedPrimaryRole+` FROM users u WHERE id = ?`, id).
-		Scan(&username, &displayName, &email, &suspended, &local, &role, &protected)
+		SELECT username, COALESCE(display_name, ''), COALESCE(email, ''), suspended, CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END, role FROM users WHERE id = ?`, id).
+		Scan(&username, &displayName, &email, &suspended, &local, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
@@ -59,7 +58,12 @@ func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 	out := map[string]any{"id": id, "username": username, "displayName": displayName, "email": email, "suspended": suspended != 0}
 	actor := auth.UserFromContext(req.Context())
 	if accountMutationDuty(actor) {
-		out["editable"] = targetEditable(actor, id, protected)
+		editable, err := accountTargetEditable(req.Context(), h.db.DB, id, actor)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		out["editable"] = editable
 	}
 	if panelCan(actor, "users:assignRole", "users:manage") && panelCan(actor, "roles:read") {
 		out["primaryRole"] = role
@@ -114,6 +118,10 @@ func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
 			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return
 		}
+		if suspend && caller.ID == id {
+			accountDenied(w, req)
+			return
+		}
 		if !allowTargetChange(w, req, tx, id) {
 			return
 		}
@@ -130,6 +138,25 @@ func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
 		if oldState == state {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if suspend {
+			roles := db.Roles{Reader: tx}
+			manages, err := roles.UserManagesUsers(ctx, id)
+			if err != nil {
+				httperr.Write(w, req, err)
+				return
+			}
+			if manages {
+				count, err := roles.UserManagerCount(ctx)
+				if err != nil {
+					httperr.Write(w, req, err)
+					return
+				}
+				if count <= 1 {
+					httperr.WriteCode(w, req, http.StatusConflict, errors.New("the last user manager cannot be disabled"))
+					return
+				}
+			}
 		}
 		before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
 		if err != nil {

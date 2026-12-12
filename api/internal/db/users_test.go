@@ -99,6 +99,40 @@ func TestDeleteUser_UnknownIDIsNoOp(t *testing.T) {
 	}
 }
 
+func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
+	ctx := t.Context()
+	s := newShareLinksStore(t)
+	gone := insertTestUser(t, s, "deleted-blocked-person")
+	kept := insertTestUser(t, s, "other-blocked-person")
+	for _, row := range []struct {
+		name string
+		id   int64
+	}{{"deleted", gone}, {"kept", kept}} {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+			VALUES (?,?,'local','reg','games','ns','server.view','[]')`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO workload_preview_receipts(token,actor_id,proposal,reviewed,expires_at)
+			VALUES (?,?,'{}','{}',0)`, row.name, row.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteUser(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"SELECT COUNT(*) FROM access_blocks WHERE subject_user=?", "SELECT COUNT(*) FROM workload_preview_receipts WHERE actor_id=?"} {
+		for _, check := range []struct {
+			id   int64
+			want int
+		}{{gone, 0}, {kept, 1}} {
+			var count int
+			if err := s.DB.QueryRowContext(ctx, query, check.id).Scan(&count); err != nil || count != check.want {
+				t.Fatalf("%s for %d returned %d, %v, want %d", query, check.id, count, err, check.want)
+			}
+		}
+	}
+}
+
 func TestDeleteUser_RemovesReceivedAndIssuedMemberInvitations(t *testing.T) {
 	ctx := t.Context()
 	s := newShareLinksStore(t)

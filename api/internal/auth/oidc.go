@@ -741,6 +741,13 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	}
 	if needsAudit && o.commitRoleDecision != nil {
 		err = o.emitRoleDecisionAudit(ctx, user, callbackPath[0], target, out, tx)
+		changesAuthority := out.Result == resultApplied || out.Result == resultUnchanged && out.Source == db.RoleSourceSSOPending
+		if err != nil && !changesAuthority {
+			// A failed decision-only audit can discard a profile refresh, but
+			// must not prevent an existing account from signing in unchanged.
+			slog.WarnContext(ctx, "could not audit unchanged OIDC authority", "err", err)
+			return user, out, nil
+		}
 	} else {
 		err = tx.Commit()
 		if err == nil && needsAudit {

@@ -287,7 +287,7 @@ function ProfileControls({
           </Button>
         </div>
       )}
-      {can(me, profile.suspended ? "users:enable" : "users:disable") && (
+      {me?.id !== profile.id && can(me, profile.suspended ? "users:enable" : "users:disable") && (
         <Button
           size="sm"
           isDisabled={mutation.isPending}

@@ -197,7 +197,13 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 		workloadError(w, req, errScopeDenied)
 		return
 	}
-	if !allowTargetChange(w, req.WithContext(auth.WithUser(req.Context(), a.user)), tx, subject) {
+	protected, err := userIsPrivileged(req.Context(), tx, subject)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if protected && !a.user.IsPrimaryAdmin() {
+		accountDenied(w, req)
 		return
 	}
 	if exists, err := userExists(req.Context(), tx, subject); err != nil {

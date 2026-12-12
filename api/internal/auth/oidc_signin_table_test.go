@@ -436,6 +436,23 @@ func TestSignInAuditFailureRollsBackPrimaryRole(t *testing.T) {
 	f.wantEvents(1)
 }
 
+func TestSignInAuditFailureKeepsManualAccountAvailable(t *testing.T) {
+	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{{Group: "adm", Role: "admin"}}})
+	f.mustLogin("unmapped")
+	f.setSource(db.RoleSourceManual)
+	var attempted bool
+	f.o.AttachRoleDecisionCommitter(func(context.Context, *sql.Tx, string, string, string, string, int) error {
+		attempted = true
+		return errors.New("audit unavailable")
+	})
+	f.mustLogin("adm")
+	if !attempted {
+		t.Fatal("expected the retained manual role decision to be audited")
+	}
+	f.wantStored("viewer", db.RoleSourceManual)
+	f.wantEvents(1)
+}
+
 // --- Users returned to SSO control (T041) ---
 
 func TestSignIn_PendingUserGetsRuleResultAndMovesToSSO(t *testing.T) {

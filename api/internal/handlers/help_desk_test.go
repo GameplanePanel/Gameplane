@@ -15,8 +15,10 @@ func TestHelpDeskResetRequiresProfileLocalCredentialAndFreshAuthority(t *testing
 	seedRole(t, store, "help-desk", "users:profile:read", "users:resetPassword")
 	caller.ID = seedUser(t, store, "help-desk-agent", "help-desk", "")
 	bindAccountActor(t, store, caller, "help-desk")
-	local := seedUser(t, store, "local-player", "viewer", "original-password")
-	pending := seedUser(t, store, "invitee", "viewer", "")
+	local := seedUser(t, store, "local-player", assignedServersOnly, "original-password")
+	pending := seedUser(t, store, "invitee", assignedServersOnly, "")
+	superior := seedUser(t, store, "server-operator", "operator", "original-password")
+	pgBind(t, store, superior, "operator")
 	protected := seedUser(t, store, "protected", "admin", "original-password")
 	pgBind(t, store, protected, "admin")
 	reset := func(id int64) int {
@@ -34,10 +36,10 @@ func TestHelpDeskResetRequiresProfileLocalCredentialAndFreshAuthority(t *testing
 		t.Fatalf("credential-only account deletion = %d", code)
 	}
 	var currentRole string
-	if err := store.DB.QueryRowContext(t.Context(), "SELECT role FROM users WHERE id=?", local).Scan(&currentRole); err != nil || currentRole != "viewer" {
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT role FROM users WHERE id=?", local).Scan(&currentRole); err != nil || currentRole != assignedServersOnly {
 		t.Fatalf("account after denied changes: role=%q err=%v", currentRole, err)
 	}
-	for _, id := range []int64{pending, protected} {
+	for _, id := range []int64{pending, protected, superior} {
 		if got := reset(id); got != 403 {
 			t.Fatalf("protected or nonlocal reset = %d", got)
 		}
@@ -78,7 +80,7 @@ func TestTokenAdministrationRequiresIndependentReadAndRevoke(t *testing.T) {
 	if got := revoke(); got != 403 {
 		t.Fatalf("protected revoke = %d", got)
 	}
-	pgBind(t, env.store, env.bob, "viewer")
+	pgBind(t, env.store, env.bob, assignedServersOnly)
 	if got := revoke(); got != 204 {
 		t.Fatalf("delegated revoke = %d", got)
 	}

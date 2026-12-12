@@ -134,7 +134,7 @@ everything else in that row as it was (the other providers and the
 attempt.
 
 `bootstrap-admin --username <name> --force` resets that account's password,
-promotes it to `admin`, and ends every existing session of the account, the
+lifts its suspension, promotes it to `admin`, and ends every existing session of the account, the
 same way a dashboard password reset does.
 
 ### Client IP extraction from forwarded headers
@@ -1823,6 +1823,13 @@ with status 403; the others with 200. The event is part of the audit hash chain 
 "Audit log integrity"). A sign-in whose rule result equals the stored role writes no
 event, as before, except when it moves an `sso_pending` user to `sso`
 (`result=unchanged`).
+
+Account creation, a primary role change, and a return to SSO control require a
+successful audit commit before sign-in can issue a session. The account change
+and its audit event share a transaction. For a decision that leaves authority
+unchanged, an audit failure logs a warning and the sign-in follows the original
+decision. An existing manual administrator can still sign in with their stored
+role during an audit-write failure.
 
 If no rule and no old-form mapping is configured for a provider, new OIDC users receive
 the fixed `viewer` role and existing users' roles are never re-evaluated.

@@ -13,6 +13,7 @@ import (
 func TestSFTPCredentialRevocationDuties(t *testing.T) {
 	e := newSFTPLoginEnv(t)
 	_, subject := e.seedUser(t, "x")
+	pgBind(t, e.store, subject, assignedServersOnly)
 	key, err := e.sessions.AddSFTPKey(t.Context(), subject, "one", sftpTestEd25519Line(t))
 	if err != nil {
 		t.Fatal(err)

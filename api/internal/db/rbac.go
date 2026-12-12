@@ -111,7 +111,7 @@ func (r Roles) UserManagesUsers(ctx context.Context, userID int64) (bool, error)
 		SELECT COUNT(*)
 		FROM users u
 		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE u.id = ? AND rp.permission IN ('users:manage', '*')`, userID).Scan(&n)
+		WHERE u.id = ? AND u.suspended = 0 AND rp.permission IN ('users:manage', '*')`, userID).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("user manages users: %w", err)
 	}
@@ -132,7 +132,7 @@ func (r Roles) UserManagerCount(ctx context.Context) (int, error) {
 		SELECT COUNT(DISTINCT u.id)
 		FROM users u
 		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE rp.permission IN ('users:manage', '*')`).Scan(&n)
+		WHERE u.suspended = 0 AND rp.permission IN ('users:manage', '*')`).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count user managers: %w", err)
 	}
@@ -154,7 +154,7 @@ func (r Roles) UserManagerCountExcludingRole(ctx context.Context, role string) (
 		SELECT COUNT(DISTINCT u.id)
 		FROM users u
 		JOIN role_permissions rp ON rp.role_name = u.role
-		WHERE rp.permission IN ('users:manage', '*') AND u.role <> ?`, role).Scan(&n)
+		WHERE u.suspended = 0 AND rp.permission IN ('users:manage', '*') AND u.role <> ?`, role).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count user managers outside role: %w", err)
 	}

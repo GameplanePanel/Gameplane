@@ -90,8 +90,9 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 	}
 	defer func() { _ = tx.Rollback() }()
 	var existingID int64
-	row := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, bf.username)
-	switch err := row.Scan(&existingID); {
+	var wasSuspended int
+	row := tx.QueryRowContext(ctx, `SELECT id, suspended FROM users WHERE username = ?`, bf.username)
+	switch err := row.Scan(&existingID, &wasSuspended); {
 	case errors.Is(err, sql.ErrNoRows):
 		// RETURNING id instead of LastInsertId: pgx's database/sql driver
 		// has no LastInsertId, and both SQLite and Postgres support RETURNING.
@@ -123,7 +124,7 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users
-		   SET pw_hash = ?, session_epoch = session_epoch + 1, role = 'admin', display_name = ?, email = ?, updated_at = ?
+		   SET pw_hash = ?, session_epoch = session_epoch + 1, role = 'admin', role_source = 'manual', suspended = 0, display_name = ?, email = ?, updated_at = ?
 		 WHERE id = ?`,
 		hash, display, bf.email, db.NowTimestamp(), existingID,
 	); err != nil {
@@ -140,6 +141,9 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 		return fmt.Errorf("commit reset: %w", err)
 	}
 	_, _ = fmt.Fprintf(stderr, "bootstrap-admin: updated user %q\n", bf.username)
+	if wasSuspended != 0 {
+		_, _ = fmt.Fprintf(stderr, "bootstrap-admin: lifted suspension for user %q\n", bf.username)
+	}
 	return nil
 }
 

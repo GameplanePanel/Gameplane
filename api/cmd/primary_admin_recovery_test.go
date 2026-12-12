@@ -71,3 +71,29 @@ func TestBootstrapRecoversAfterFinalSSOAdminDemotion(t *testing.T) {
 		t.Fatal("operator recovery changed Alex's current rights")
 	}
 }
+
+func TestBootstrapForceRecoversSuspendedAdmin(t *testing.T) {
+	ctx := t.Context()
+	dsn := dsnIn(t)
+	store := mustOpen(t, dsn)
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO users(id, username, role, role_source, suspended)
+		VALUES (1, 'recovery', 'admin', 'sso', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, 1, "local", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runBootstrap(t, dsn, "operator-recovery-passphrase\n", "--username=recovery", "--password-stdin", "--force")
+	if err != nil || !strings.Contains(out, "lifted suspension") {
+		t.Fatalf("bootstrap did not report recovered suspension: %s, %v", out, err)
+	}
+	if n, err := store.UsablePrimaryAdminCount(ctx, store.DB); err != nil || n != 1 {
+		t.Fatalf("after recovery=%d, %v", n, err)
+	}
+	if source, err := store.RoleSource(ctx, 1); err != nil || source != "manual" {
+		t.Fatalf("recovered role source=%q, %v", source, err)
+	}
+}

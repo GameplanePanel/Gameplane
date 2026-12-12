@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -50,20 +51,7 @@ func primaryActor(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*auth.U
 }
 
 func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reader, role string, actor *auth.User) bool {
-	if actor.IsPrimaryAdmin() {
-		return true
-	}
-	grants, err := roleColumn(req.Context(), q, "SELECT permission FROM role_permissions WHERE role_name=? ORDER BY permission", role)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return false
-	}
-	choices, err := readTargetSelections(req.Context(), q, role)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return false
-	}
-	allowed, err := canConveyPanelGrants(req.Context(), q, actor, grants, choices)
+	allowed, err := panelRoleConveyable(req.Context(), q, role, actor)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return false
@@ -72,6 +60,21 @@ func panelRoleWithinCeiling(w http.ResponseWriter, req *http.Request, q db.Reade
 		return accountDenied(w, req)
 	}
 	return true
+}
+
+func panelRoleConveyable(ctx context.Context, q db.Reader, role string, actor *auth.User) (bool, error) {
+	if actor.IsPrimaryAdmin() {
+		return true, nil
+	}
+	grants, err := roleColumn(ctx, q, "SELECT permission FROM role_permissions WHERE role_name=? ORDER BY permission", role)
+	if err != nil {
+		return false, fmt.Errorf("read permissions for account ceiling: %w", err)
+	}
+	choices, err := readTargetSelections(ctx, q, role)
+	if err != nil {
+		return false, fmt.Errorf("read target selections for account ceiling: %w", err)
+	}
+	return canConveyPanelGrants(ctx, q, actor, grants, choices)
 }
 
 // canConveyPanelGrants also drives the dashboard role picker. Writes recheck it under their policy lock.
@@ -91,7 +94,7 @@ func canConveyPanelGrants(ctx context.Context, q db.Reader, actor *auth.User, gr
 			}
 			ok, err := panelChoiceCeiling(ctx, q, actor, grant, values)
 			if err != nil {
-				return false, err
+				return false, fmt.Errorf("check account role selection: %w", err)
 			}
 			if !ok {
 				return false, nil
