@@ -391,12 +391,18 @@ func TestOptionalComponents_Lifecycle(t *testing.T) {
 			}
 		}
 		sort.Strings(names)
-		// Seven tools: the six read tools from research R7 plus propose_fix,
-		// which mcp-server/tools.go also registers and which only returns
-		// suggestion text.
+		// The seven core tools (six read tools from research R7 plus
+		// propose_fix, which only returns suggestion text) and the 21
+		// read-only panel tools from mcp-server/panel_tools.go.
 		want := []string{
-			"get_gameplane_resource", "get_pod", "get_pod_logs", "list_events",
-			"list_gameplane_resources", "list_pods", "propose_fix",
+			"check_mod_versions", "get_cluster_overview", "get_effective_template",
+			"get_fleet", "get_gameplane_resource", "get_installation", "get_pod",
+			"get_pod_logs", "get_server_access", "get_server_capabilities",
+			"get_server_log_history", "get_server_status", "list_audit_events",
+			"list_backup_destinations", "list_captures", "list_clusters",
+			"list_dns_zones", "list_events", "list_gameplane_resources", "list_mods",
+			"list_namespaces", "list_players", "list_pods", "list_roles",
+			"list_users", "propose_fix", "verify_audit_chain", "whoami",
 		}
 		if strings.Join(names, ",") != strings.Join(want, ",") {
 			t.Fatalf("tools/list: got %v, want %v", names, want)
