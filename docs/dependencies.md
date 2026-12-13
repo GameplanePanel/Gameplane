@@ -225,7 +225,7 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 |---|---|---|---|
 | `github.com/go-chi/chi/v5` | v5.5.0 | `cmd/main.go` router setup and nearly every file under `internal/handlers/` and `internal/ws/` — the HTTP router/middleware stack for the whole REST surface | direct-runtime |
 | `github.com/coder/websocket` | v1.8.15 | `internal/ws/attach.go`, `podlogs.go`, `dialer.go` — upgrades HTTP to WebSocket for exec/attach terminal streaming and pod-log tailing, and dials the outbound WS proxy path | direct-runtime |
-| `github.com/coreos/go-oidc/v3` | v3.21.0 | `internal/auth/oidc.go` — `oidc.NewProvider` + `IDTokenVerifier` for OIDC discovery and ID-token verification in the login flow | direct-runtime |
+| `github.com/coreos/go-oidc/v3` | v3.22.0 | `internal/auth/oidc.go` — `oidc.NewProvider` + `IDTokenVerifier` for OIDC discovery and ID-token verification in the login flow | direct-runtime |
 | `golang.org/x/oauth2` | v0.38.0 | `internal/auth/oidc.go` — `oauth2.Config` drives the OIDC authorization-code exchange | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/crypto` | v0.59.0 | `internal/auth/password.go` — `argon2.IDKey` hashes/verifies local-login passwords (argon2id), plus a constant-time dummy-verify path to avoid a user-enumeration timing leak | direct-runtime | <!-- doc-versions: dependency -->
 | `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go` | v0.37.3 | `internal/kube/*.go` (client wrapper, kubeconfig loading, watches, exec streaming), `internal/handlers/*.go`, `internal/notify/sinks.go`, `internal/rbac/rbac.go` — reading/writing CRDs and core objects | direct-runtime | <!-- doc-versions: dependency -->
@@ -233,7 +233,7 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 | `sigs.k8s.io/yaml` | v1.6.0 | `internal/handlers/module_upload.go` — parses `module.yaml` metadata and `template.yaml` from uploaded module bundles | direct-runtime |
 | `github.com/minio/minio-go/v7` | v7.4.1 | `internal/audit/s3.go` — S3-compatible client (`minio.New`, `PutObject`) backing the S3 audit-log sink | direct-runtime |
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/metrics.go` (`promhttp` handler at `/metrics` on the separate metrics listener); `promauto` counters in `internal/notify/notify.go`, `internal/audit/s3.go`, `internal/audit/audit.go` | direct-runtime |
-| `modernc.org/sqlite` | v1.63.0 | `internal/db/db.go` — blank-imported to register the `"sqlite"` `database/sql` driver, the default persistence backend | direct-runtime |
+| `modernc.org/sqlite` | v1.64.0 | `internal/db/db.go` — blank-imported to register the `"sqlite"` `database/sql` driver, the default persistence backend | direct-runtime |
 | `github.com/jackc/pgx/v5` | v5.13.0 | `internal/db/db_postgres.go` (behind `//go:build postgres`) — wraps the `pgx/v5/stdlib` connector (rebinding `?` placeholders to `$n`) when built with `-tags postgres`; the alternative persistence backend | direct-runtime (opt-in build tag) |
 | `golang.org/x/mod` | v0.43.0 | `internal/handlers/semver.go` — `semver.Compare` orders module versions for the version-switch/update-detection UI | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/sync` | v0.25.0 | `internal/registry/registry.go` — `singleflight.Group` collapses concurrent DB + live-Secret registry-credential lookups into one in-flight call | direct-runtime | <!-- doc-versions: dependency -->

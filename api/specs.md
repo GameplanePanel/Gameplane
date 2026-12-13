@@ -652,12 +652,12 @@ audit:read, config:read, config:manage (cluster-scoped)
 **External (go.mod):**
 - `github.com/go-chi/chi/v5` v5.5.0 — HTTP router, middleware
 - `github.com/coder/websocket` v1.8.15 — WebSocket upgrade + streaming
-- `github.com/coreos/go-oidc/v3` v3.21.0 — OIDC provider discovery + token validation
+- `github.com/coreos/go-oidc/v3` v3.22.0 — OIDC provider discovery + token validation
 - `github.com/go-jose/go-jose/v4` v4.1.9 — OIDC JWT parsing (transitive via go-oidc)
 - `github.com/jackc/pgx/v5` v5.13.0 — PostgreSQL driver (build tag: postgres, experimental)
 - `github.com/minio/minio-go/v7` v7.4.1 — S3-compatible client (audit sink)
 - `github.com/prometheus/client_golang` v1.25.0 — Prometheus metrics
-- `modernc.org/sqlite` v1.63.0 — SQLite driver (production, tested)
+- `modernc.org/sqlite` v1.64.0 — SQLite driver (production, tested)
 - `golang.org/x/crypto` v0.59.0 — argon2id password hashing
 - `golang.org/x/oauth2` v0.38.0 — OAuth2 token exchange (OIDC flow)
 - `k8s.io/api` v0.37.3, `k8s.io/apimachinery` v0.37.3, `k8s.io/client-go` v0.37.3 — Kubernetes API
