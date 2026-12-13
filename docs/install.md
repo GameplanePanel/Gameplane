@@ -638,7 +638,8 @@ a slow or down sink never blocks or fails a request.
   [audit-syslog-bridge [optional]](https://github.com/GameplanePanel/audit-syslog-bridge/blob/master/README.md) and point the webhook
   at it automatically, so events are forwarded to a **syslog** collector. Set
   `syslogBridge.syslog.addr` to your collector `host:port` (required when
-  enabled), and optionally `network` (`tcp`/`udp`), `tls`, `facility`, and
+  enabled), and optionally `network` (`tcp`/`udp`), `tls` (`true` or
+  `false`; any other value stops the bridge at startup), `facility`, and
   `severity`. Setting `webhook.url` explicitly overrides the auto-wiring.
   The API and the bridge always share a token: the one in `authSecretRef`,
   or, when that is unset, one the chart generates in the Secret
