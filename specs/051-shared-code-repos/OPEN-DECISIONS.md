@@ -11,11 +11,11 @@ spec 039 too; "for now let just do the spec and wait for merge").
 ## OD-1: Where do the CRD types live? (OPEN)
 
 - A. `api-types` is the only copy. `operator/api/v1alpha1/` is removed from Gameplane; the operator imports `api-types`, and Gameplane's `make generate`/`make manifests` run controller-gen over it to produce deepcopy (in `api-types`) and the CRD YAML (in Gameplane). (Recommended: one copy, nothing to keep in sync.)
-- B. Gameplane keeps `operator/api/v1alpha1/` as the source; a CI job copies it into `api-types` after each merge to master and fails a pull request whose copy drifts. Two copies, but the CRD workflow inside Gameplane does not change.
+- B. Gameplane keeps `operator/api/v1alpha1/` as the source; a CI job copies it into `api-types` after each merge to master and fails a pull request whose copy drifts. Two copies (one generated), but the CRD workflow inside Gameplane does not change. Picking B amends FR-011 and SC-002 as written there.
 
 ## OD-2: How does Gameplane itself use the two repositories? (OPEN)
 
-- A. As submodules (`api-types/`, `shared/`) listed in `go.work`, like the other split components: Gameplane builds against the checked-out commit, so a CRD field change and its operator code can be built and tested together before `api-types` is tagged. Split repositories import a tagged version. (Recommended: matches the existing split-repository pattern and keeps CRD changes in one Gameplane pull request plus one `api-types` pull request.)
+- A. As submodules (`api-types/`, `shared/`) at the Gameplane root, used the way Gameplane's own shared modules are today: each Gameplane module that imports one has a `replace` directive to the submodule path (`../api-types`, as `operator/go.mod` does for `../netguard`) and the submodule is listed in `go.work`, so `GOWORK=off` builds and image builds (which copy the submodule from the repository root, like the other split components) use the checked-out commit. Gameplane builds against that commit, so a CRD field change and its operator code can be built and tested together before `api-types` is tagged. Split repositories import a tagged version. (Recommended: matches the existing split-repository pattern and keeps CRD changes in one Gameplane pull request plus one `api-types` pull request.)
 - B. Plain Go dependencies at a tagged version everywhere, no submodule: a CRD change needs the `api-types` pull request merged and tagged before the Gameplane pull request can build.
 
 ## OD-3: How are versions published? (OPEN)
