@@ -1,0 +1,3 @@
+# Tunnel relay fixes
+
+The frp tunnel now becomes ready when `BACKING_SERVICE_PORT` has an empty entry, such as a trailing comma; before, its health check stayed unknown forever. Unrecoverable relay errors are now recognised by the real exit code (126 or 127) and real permission errors instead of matching error text: a relay that fails to start with "operation not permitted" now stops the pod instead of retrying forever, and unrelated errors that mention those words no longer stop it. The tunnel images are also built with Go 1.27.5 and `golang.org/x/net` v0.64.0 for GO-2026-7051. No action is needed beyond upgrading. [PR #1276](https://github.com/GameplanePanel/Gameplane/pull/1276)
