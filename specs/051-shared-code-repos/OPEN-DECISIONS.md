@@ -1,6 +1,6 @@
 # Open decisions: shared code repos (spec 051)
 
-Each is asked on a decision card; only the maintainer's answer settles one.
+All decisions (OD-1 to OD-3) are settled by the maintainer on decision cards, 2026-12-13. Each is asked on a decision card; only the maintainer's answer settles one.
 
 Settled by the maintainer's own words on 2026-12-13 (not by a card):
 big duplicates get their own repository and small helpers one shared
@@ -15,12 +15,16 @@ spec 039 too; "for now let just do the spec and wait for merge").
 
 **Settled (maintainer picked "Only in api-types" on the decision card, 2026-12-13):** `api-types` is the only copy; `operator/api/v1alpha1/` leaves Gameplane and the operator imports `api-types`.
 
-## OD-2: How does Gameplane itself use the two repositories? (OPEN)
+## OD-2: How does Gameplane itself use the two repositories? (SETTLED: A, maintainer 2026-12-13)
 
 - A. As submodules (`api-types/`, `shared/`) at the Gameplane root, used the way Gameplane's own shared modules are today: each Gameplane module that imports one has a `replace` directive to the submodule path (`../api-types`, as `operator/go.mod` does for `../netguard`) and the submodule is listed in `go.work`, so `GOWORK=off` builds and image builds (which copy the submodule from the repository root, like the other split components) use the checked-out commit. Gameplane builds against that commit, so a CRD field change and its operator code can be built and tested together before `api-types` is tagged. Split repositories import a tagged version. (Recommended: matches the existing split-repository pattern and keeps CRD changes in one Gameplane pull request plus one `api-types` pull request.)
 - B. Plain Go dependencies at a tagged version everywhere, no submodule: a CRD change needs the `api-types` pull request merged and tagged before the Gameplane pull request can build.
 
-## OD-3: How are versions published? (OPEN)
+**Settled (maintainer picked "Submodules in go.work" on the decision card, 2026-12-13):** `api-types/` and `shared/` are submodules at the Gameplane root, listed in `go.work`, with `replace` directives in each Gameplane module that imports them.
+
+## OD-3: How are versions published? (SETTLED: A, maintainer 2026-12-13)
 
 - A. Semver tags (`v0.1.0`, …) pushed by the maintainer after a merge; Dependabot opens the bump pull requests in each consumer. (Recommended: readable versions and automatic bumps; with OD-2 A, Gameplane's own work never waits on a tag.)
 - B. No tags: consumers pin the merged master commit (Go pseudo-version) and a session bumps them right after each merge. No wait on the maintainer, but Dependabot cannot track it and versions are unreadable.
+
+**Settled (maintainer picked "Semver tags you push" on the decision card, 2026-12-13):** semver tags pushed by the maintainer after a merge (sessions give the exact command); Dependabot opens the bump pull requests in the split repositories.

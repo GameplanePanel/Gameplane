@@ -1,7 +1,7 @@
 # Feature Specification: Shared code repos
 
 **Feature**: `051-shared-code-repos`
-**Status**: Draft; OD-1 settled 2026-12-13, OD-2 and OD-3 open (`OPEN-DECISIONS.md`). Implementation waits until spec 039 (per-server access) merges.
+**Status**: Draft; OD-1 to OD-3 settled by the maintainer on 2026-12-13 (see `OPEN-DECISIONS.md`). Implementation waits until spec 039 (per-server access) merges.
 **Asked by**: the maintainer, 2026-12-13 ("all the other duplicate code get either a full repos if it is big things. or a new shared component for all the smaller helper and duplicate code"; "GameplanePanel/gokit -> GameplanePanel/shared"; "api-types creation will wait for spec 039 to merge"; "the shared repos also share a lot of common thing with spec 039"; "for now let just do the spec and wait for merge").
 
 ## Problem
@@ -68,7 +68,7 @@ The users of this change are the people who maintain Gameplane's code
 
 - **FR-001**: Two new public repositories exist under GameplanePanel: `api-types` (the CRD Go types) and `shared` (small shared helpers). The maintainer creates them (sessions cannot create repositories). Both use default branch `master`, the rulesets copied from Gameplane's `protect main` and tag rules, Dependabot grouped as in the other split repositories, and CI as a thin caller of Gameplane's shared `go-component.yaml` (lint with Gameplane's root `.golangci.yml`, race tests on amd64 and arm64 with a coverage gate, govulncheck). They ship no container image.
 - **FR-002**: No work on this spec starts before spec 039's pull requests (Gameplane#1237, sftp#11, module#90, website#86) are merged or closed. Before the first implementation change, every file list in this spec is checked again against master, and files that spec 039 moved, renamed or changed are updated here first.
-- **FR-003**: Split repositories consume each new repository as a Go module dependency at a fixed version (OD-3). Gameplane consumes them as OD-2 settles: with OD-2 A through submodules and `replace` directives to the submodule path, exactly as its modules use `../netguard` today, so the pinned version is the submodule pointer; with OD-2 B at a fixed version in `go.mod`. Every consumer builds with `GOWORK=off` from its own root as today, and every image still builds from the Gameplane repository root.
+- **FR-003**: Split repositories consume each new repository as a Go module dependency at a semver tag the maintainer pushes, bumped by Dependabot (OD-3 A). Gameplane consumes them as submodules at its root, listed in `go.work`, with `replace` directives to the submodule path exactly as its modules use `../netguard` today, so the pinned version is the submodule pointer (OD-2 A). Every consumer builds with `GOWORK=off` from its own root as today, and every image still builds from the Gameplane repository root.
 - **FR-004**: Moving code changes no behaviour except the fixes named in this spec (FR-021, FR-031). Wire formats, environment variable names, defaults, log messages that operators read, and metric names stay the same.
 - **FR-005**: Every test that covers moved code moves with it (or stays in the consumer if it tests the consumer's use). No test is deleted or weakened; any test change needs the maintainer's sign-off as usual. New code in both repositories meets a coverage minimum of 90 % (the level of Gameplane's other shared modules).
 - **FR-006**: Neither repository adds a plain HTTP path. Helpers that build servers or clients default to TLS (TLS 1.2 minimum, 1.3 where both sides are Gameplane), and no helper makes plain HTTP easier to use than HTTPS.
@@ -133,7 +133,7 @@ Gameplane `operator/api/v1alpha1/`, `operator/go.mod`, `Makefile`
 `api/internal/handlers/{pod_events,pods}.go`, `api/cmd/main.go`,
 `agent/internal/auth/`, `agent/internal/rcon/satisfactory.go`,
 `agent/cmd/main.go`, `sentinel/main.go`, `telemetry-receiver/`, `go.work`,
-`.gitmodules` (if OD-2 A), docs; dns `internal/crd/`,
+`.gitmodules`, docs; dns `internal/crd/`,
 `internal/managerapi/tls.go`; tunnel `playit_reporter.go`,
 `tailscale_forward.go`; mcp `internal/kube/`, `internal/panel/client.go`,
 `tools.go`; sftp `internal/apiclient/client.go`, `main.go`; capture-sidecar

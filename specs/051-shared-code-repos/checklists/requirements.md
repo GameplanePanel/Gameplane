@@ -24,10 +24,10 @@
 
 ## Feature Readiness
 
-- [ ] All open decisions settled (OD-1 settled; OD-2, OD-3 open)
+- [x] All open decisions settled (OD-1 to OD-3, 2026-12-13)
 - [x] User scenarios cover primary flows
 - [x] Feature meets measurable outcomes defined in Success Criteria
 
 ## Notes
 
-- OD-1 to OD-3 must be settled before `/speckit-plan`. Implementation waits until spec 039 merges (FR-002).
+- OD-1 to OD-3 settled 2026-12-13. Implementation waits until spec 039 merges (FR-002).
