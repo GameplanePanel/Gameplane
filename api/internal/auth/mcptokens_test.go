@@ -393,6 +393,22 @@ var mcptAllowedExamples = []string{
 	"/kube-events",
 	"/admin/system-logs/api",
 	"/admin/system-logs/operator",
+	"/servers/alpha/status",
+	"/servers/alpha/mods/updates",
+	"/servers/alpha/players/banned",
+	"/servers/alpha/logs/pod/history",
+	"/servers/alpha:captures",
+	"/cluster/stats",
+	"/fleet/inventory",
+	"/backup-destinations",
+	"/backup-destinations/s3-main",
+	"/dns/zones",
+	"/dns/zones/example.org/records",
+	"/admin/audit/verify",
+	"/admin/installation",
+	"/roles/permissions",
+	"/users",
+	"/users/7/bindings",
 }
 
 // mcptGuardRequest builds a request that already carries a token ID, as Authenticate would leave it.
