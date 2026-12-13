@@ -1,0 +1,24 @@
+# Open decisions: shared code repos (spec 051)
+
+Each is asked on a decision card; only the maintainer's answer settles one.
+
+Settled by the maintainer's own words on 2026-12-13 (not by a card):
+big duplicates get their own repository and small helpers one shared
+repository; the small-helper repository is named `shared` (not `gokit`);
+`api-types` waits until spec 039 merges, and so does `shared` (it overlaps
+spec 039 too; "for now let just do the spec and wait for merge").
+
+## OD-1: Where do the CRD types live? (OPEN)
+
+- A. `api-types` is the only copy. `operator/api/v1alpha1/` is removed from Gameplane; the operator imports `api-types`, and Gameplane's `make generate`/`make manifests` run controller-gen over it to produce deepcopy (in `api-types`) and the CRD YAML (in Gameplane). (Recommended: one copy, nothing to keep in sync.)
+- B. Gameplane keeps `operator/api/v1alpha1/` as the source; a CI job copies it into `api-types` after each merge to master and fails a pull request whose copy drifts. Two copies, but the CRD workflow inside Gameplane does not change.
+
+## OD-2: How does Gameplane itself use the two repositories? (OPEN)
+
+- A. As submodules (`api-types/`, `shared/`) listed in `go.work`, like the other split components: Gameplane builds against the checked-out commit, so a CRD field change and its operator code can be built and tested together before `api-types` is tagged. Split repositories import a tagged version. (Recommended: matches the existing split-repository pattern and keeps CRD changes in one Gameplane pull request plus one `api-types` pull request.)
+- B. Plain Go dependencies at a tagged version everywhere, no submodule: a CRD change needs the `api-types` pull request merged and tagged before the Gameplane pull request can build.
+
+## OD-3: How are versions published? (OPEN)
+
+- A. Semver tags (`v0.1.0`, …) pushed by the maintainer after a merge; Dependabot opens the bump pull requests in each consumer. (Recommended: readable versions and automatic bumps; with OD-2 A, Gameplane's own work never waits on a tag.)
+- B. No tags: consumers pin the merged master commit (Go pseudo-version) and a session bumps them right after each merge. No wait on the maintainer, but Dependabot cannot track it and versions are unreadable.
