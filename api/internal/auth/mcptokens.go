@@ -417,9 +417,9 @@ var MCPTokenRoutes = []string{
 	`^/kube-events$`,
 	`^/admin/system-logs/(api|operator)$`,
 	// Panel-only MCP tools (mcp-server internal/panel/views.go): reads with
-	// no Kubernetes equivalent. Server files, downloads, streams and
-	// credential routes stay off this list.
-	`^/servers/[^/:]+/(status|capabilities|access|template|mods|modpack)$`,
+	// no Kubernetes equivalent. Server files and the modpack read (both can
+	// write on GET), downloads, streams and credential routes stay off this list.
+	`^/servers/[^/:]+/(status|capabilities|access|template|mods)$`,
 	`^/servers/[^/:]+/mods/updates$`,
 	`^/servers/[^/:]+/players(/(banned|operators|whitelist))?$`,
 	`^/servers/[^/:]+/logs/(pod/)?history$`,

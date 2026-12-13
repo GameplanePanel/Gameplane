@@ -19,7 +19,6 @@ var mcptPanelToolPaths = []string{
 	"/servers/alpha/players/whitelist",
 	"/servers/alpha/mods",
 	"/servers/alpha/mods/updates",
-	"/servers/alpha/modpack",
 	"/servers/alpha/logs/history",
 	"/servers/alpha/logs/pod/history",
 	"/servers/alpha:captures",
@@ -67,6 +66,7 @@ func TestMCPTokenGuard_RefusesRoutesNextToPanelToolRoutes(t *testing.T) {
 		method string
 		path   string
 	}{
+		{http.MethodGet, "/servers/alpha/modpack"},
 		{http.MethodGet, "/servers/alpha/files/list"},
 		{http.MethodGet, "/servers/alpha/files/read"},
 		{http.MethodGet, "/servers/alpha:capture"},
