@@ -8,10 +8,12 @@ repository; the small-helper repository is named `shared` (not `gokit`);
 `api-types` waits until spec 039 merges, and so does `shared` (it overlaps
 spec 039 too; "for now let just do the spec and wait for merge").
 
-## OD-1: Where do the CRD types live? (OPEN)
+## OD-1: Where do the CRD types live? (SETTLED: A, maintainer 2026-12-13)
 
 - A. `api-types` is the only copy. `operator/api/v1alpha1/` is removed from Gameplane; the operator imports `api-types`, and Gameplane's `make generate`/`make manifests` run controller-gen over it to produce deepcopy (in `api-types`) and the CRD YAML (in Gameplane). (Recommended: one copy, nothing to keep in sync.)
 - B. Gameplane keeps `operator/api/v1alpha1/` as the source; a CI job copies it into `api-types` after each merge to master and fails a pull request whose copy drifts. Two copies (one generated), but the CRD workflow inside Gameplane does not change. Picking B amends FR-011 and SC-002 as written there.
+
+**Settled (maintainer picked "Only in api-types" on the decision card, 2026-12-13):** `api-types` is the only copy; `operator/api/v1alpha1/` leaves Gameplane and the operator imports `api-types`.
 
 ## OD-2: How does Gameplane itself use the two repositories? (OPEN)
 

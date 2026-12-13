@@ -24,7 +24,7 @@
 
 ## Feature Readiness
 
-- [ ] All open decisions settled (OD-1 to OD-3 open)
+- [ ] All open decisions settled (OD-1 settled; OD-2, OD-3 open)
 - [x] User scenarios cover primary flows
 - [x] Feature meets measurable outcomes defined in Success Criteria
 

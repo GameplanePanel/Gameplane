@@ -1,7 +1,7 @@
 # Feature Specification: Shared code repos
 
 **Feature**: `051-shared-code-repos`
-**Status**: Draft; open decisions in `OPEN-DECISIONS.md`. Implementation waits until spec 039 (per-server access) merges.
+**Status**: Draft; OD-1 settled 2026-12-13, OD-2 and OD-3 open (`OPEN-DECISIONS.md`). Implementation waits until spec 039 (per-server access) merges.
 **Asked by**: the maintainer, 2026-12-13 ("all the other duplicate code get either a full repos if it is big things. or a new shared component for all the smaller helper and duplicate code"; "GameplanePanel/gokit -> GameplanePanel/shared"; "api-types creation will wait for spec 039 to merge"; "the shared repos also share a lot of common thing with spec 039"; "for now let just do the spec and wait for merge").
 
 ## Problem
@@ -77,7 +77,7 @@ The users of this change are the people who maintain Gameplane's code
 ### api-types
 
 - **FR-010**: `api-types` holds the Go types of every Gameplane CRD in group `gameplane.local`, version `v1alpha1` (today 12 kinds: Backup, BackupExport, BackupSchedule, Cluster, DNSRecordSet, DNSZone, GameServer, GameTemplate, Module, ModuleSource, NetworkCapture, Restore), the group-version registration, and the generated deepcopy. Its only dependency is `k8s.io/apimachinery` (true of `operator/api/v1alpha1` on master today).
-- **FR-011**: The CRD types have exactly one source copy (see OD-1): with OD-1 A that copy is `api-types`; with OD-1 B it is `operator/api/v1alpha1/` and `api-types` holds only a CI-generated copy that a pull request may not edit by hand. The CRD YAML in `operator/config/crd/`, `charts/gameplane/charts/gameplane-crds/crds/` and `charts/gameplane/crd-manifests/` is still generated from that copy and stays byte-identical to what `make manifests` produces on master for the same types.
+- **FR-011**: The CRD types have exactly one source copy, in `api-types` (OD-1 A): `operator/api/v1alpha1/` is removed from Gameplane, the operator imports `api-types`, and deepcopy is generated in `api-types`. The CRD YAML in `operator/config/crd/`, `charts/gameplane/charts/gameplane-crds/crds/` and `charts/gameplane/crd-manifests/` is still generated from that copy and stays byte-identical to what `make manifests` produces on master for the same types.
 - **FR-012**: The Gameplane operator and API use `api-types` for every CRD they read or write. The hand-written mirrors in `api/internal/kube/capture.go`, `restoreupload.go` and `backupexport.go` are removed; the client functions there stay and use the shared types.
 - **FR-013**: dns uses `api-types` for DNSZone and DNSRecordSet; `internal/crd/types.go`, `deepcopy.go` and `scheme.go` are removed (the scheme comes from the shared registration).
 - **FR-014**: mcp takes its kind and resource table from `api-types` (group, version, resource names, namespaced or not) instead of its own constants. Which kinds mcp exposes stays an mcp decision (today 7 of the CRDs); this spec does not change that list.
@@ -112,7 +112,7 @@ The users of this change are the people who maintain Gameplane's code
 ## Success criteria
 
 - **SC-001**: After the rollout, a search over all seven repositories finds one implementation each of: the mTLS reloader, the CA pool loader, the env readers, the HTTP server defaults, the error trimmer, `peerAddr`, `closeWrite`, `isLoopbackHost`, `eventTime` and the log-tail reader.
-- **SC-002**: No repository outside `api-types` declares a Go struct for a Gameplane CRD kind (with OD-1 B, `operator/api/v1alpha1/` as the source is the one exception); the ~1,200 lines of hand-written mirrors and deepcopy are gone.
+- **SC-002**: No repository outside `api-types` declares a Go struct for a Gameplane CRD kind; the ~1,200 lines of hand-written mirrors and deepcopy are gone.
 - **SC-003**: A dns manager whose serving certificate is replaced on disk presents the new certificate to the next client within one handshake, with no restart (test in dns).
 - **SC-004**: An sftp error message built from an API error body that contains the user's token never shows the token (test in sftp).
 - **SC-005**: CI is green on every repository after each rollout pull request, with coverage at or above each repository's current gate and 90 % in the two new repositories.
