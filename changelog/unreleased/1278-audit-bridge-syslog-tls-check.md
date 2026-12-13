@@ -1,0 +1,3 @@
+# Breaking: audit syslog bridge refuses unknown SYSLOG_TLS values
+
+The audit syslog bridge now refuses to start when `SYSLOG_TLS` is anything other than `true`, `false` or empty. Before, a value such as `TRUE` or `yes` silently sent audit events in plaintext. Chart installs are unaffected unless `api.audit.webhook.syslogBridge.syslog.tls` is set to something other than `true`, `false` or empty, such as `"yes"` or `1`: then the bridge pod stops at startup until the value is changed to `true` or `false`. The error for a missing `SYSLOG_ADDR` also no longer names a `-syslog-addr` flag that never existed. See [Audit log](../../docs/install.md#audit-log). [PR #1278](https://github.com/GameplanePanel/Gameplane/pull/1278)
