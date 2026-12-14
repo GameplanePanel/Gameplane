@@ -133,7 +133,7 @@ func TestReferenceRecoveryAndScheduleDuties(t *testing.T) {
 		{"backups.view", "backups.download", nil}, {"backups.create", "backups.delete", nil},
 		{"backups.delete", "backups.create", nil}, {"backups.download", "restores.applyExisting", nil},
 		{"restores.view", "restores.upload", nil}, {"restores.upload", "restores.applyExisting", nil},
-		{"restores.applyExisting", "restores.createNew", nil}, {"restores.createNew", "restores.applyExisting", nil},
+		{"restores.applyExisting", "restores.createNew", nil}, {"restores.createNew", "restores.applyExisting", []string{"backups.download"}},
 		{"schedules.view", "schedules.create", nil}, {"schedules.create", "schedules.edit", []string{"backups.create"}},
 		{"schedules.edit", "schedules.retarget", []string{"backups.create"}}, {"schedules.retarget", "schedules.retention", []string{"backups.create"}},
 		{"schedules.pause", "schedules.resume", []string{"backups.create"}}, {"schedules.resume", "schedules.pause", []string{"backups.create"}},

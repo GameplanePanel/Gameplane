@@ -113,7 +113,7 @@ func TestViewAndEffectRequirements(t *testing.T) {
 		{"backups.download", "server.view backups.view", "archive-capable-source", ""},
 		{"restores.upload", "server.view restores.view", "bind-staging-to-destination", ""},
 		{"restores.applyExisting", "server.view restores.view", "restore-uid-generation-source-and-destination", ""},
-		{"restores.createNew", "server.view backups.view restores.view", "unused-name-and-provisioning", ""},
+		{"restores.createNew", "server.view backups.view backups.download restores.view", "unused-name-and-provisioning", ""},
 		{"schedules.retarget", "server.view schedules.view", "both-server-uids-destination-and-job-effects", ""},
 	} {
 		a, ok := Lookup(tc.id)

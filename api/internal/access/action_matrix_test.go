@@ -53,7 +53,7 @@ func TestOrdinaryActionMatrix(t *testing.T) {
 		{"backups.download", "backups.view", "restores.upload"},
 		{"restores.upload", "restores.view", "restores.applyExisting"},
 		{"restores.applyExisting", "restores.view", "restores.createNew"},
-		{"restores.createNew", "backups.view restores.view", "restores.applyExisting"},
+		{"restores.createNew", "backups.view backups.download restores.view", "restores.applyExisting"},
 		{"schedules.create schedules.edit schedules.resume schedules.retention", "schedules.view backups.create backups.view", "schedules.retarget"},
 		{"schedules.pause schedules.delete", "schedules.view", "schedules.resume"},
 		{"schedules.retarget", "schedules.view backups.view backups.create", "schedules.resume"},

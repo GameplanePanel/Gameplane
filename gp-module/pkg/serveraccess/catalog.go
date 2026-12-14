@@ -93,7 +93,9 @@ func buildCatalog() map[string]Action {
 	add("backups.download", NoSelector, "backups.view", "archive-capable-source", "")
 	add("restores.upload", NoSelector, "restores.view", "bind-staging-to-destination", "")
 	add("restores.applyExisting", NoSelector, "restores.view", "restore-uid-generation-source-and-destination", "")
-	add("restores.createNew", NoSelector, "backups.view restores.view", "unused-name-and-provisioning", "")
+	// New-server recovery always evaluates on the source. Overwriting an
+	// existing target can involve a different source, checked by the adapter.
+	add("restores.createNew", NoSelector, "backups.view backups.download restores.view", "unused-name-and-provisioning", "")
 	add("schedules.create schedules.edit schedules.resume schedules.retention", NoSelector, "schedules.view", "resulting-job-effects", "")
 	add("schedules.pause schedules.delete", NoSelector, "schedules.view", "verified-resource-uid", "")
 	add("schedules.retarget", NoSelector, "schedules.view", "both-server-uids-destination-and-job-effects", "")

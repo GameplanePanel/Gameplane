@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -44,9 +45,12 @@ func checkScopedCSIRecovery(t *testing.T, store *db.Store, k *kube.Client, user 
 		if err := json.Unmarshal(out.Body.Bytes(), &decisions); err != nil || len(decisions) != 1 || decisions[0].Status != want {
 			t.Fatalf("CSI preview %s: %s (want %s)", action, out.Body, want)
 		}
+		if action == "restores.createNew" && want == access.Denied && !slices.Contains(decisions[0].Missing, "backups.download") {
+			t.Fatalf("CSI preview did not identify missing source data authority: %s", out.Body)
+		}
 	}
 	recovery := propose(source.GetName()+"-recover", source.GetName()+"-new")
-	preview(recovery, "restores.createNew", access.Unavailable)
+	preview(recovery, "restores.createNew", access.Denied)
 	post("/restores", recovery, http.StatusForbidden)
 	if _, err := store.DB.ExecContext(ctx, `UPDATE server_access_memberships SET grants=?
 		WHERE user_id=? AND server_uid=?`, `[{"action":"server.view"},{"action":"backups.view"},{"action":"backups.download"},{"action":"restores.view"},{"action":"restores.createNew"}]`, user, string(source.GetUID())); err != nil {
