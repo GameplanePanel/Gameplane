@@ -11,10 +11,11 @@
 #         pull-requests: write # the sticky PR comment
 #       uses: GameplanePanel/Gameplane/.github/workflows/code-health.yaml@<sha> # master
 #
-# Duplicated code (fails the job): jscpd over production code (tests and
-# generated files left out). It fails when duplicated lines pass
-# max-dup-percent of the repository, or when one change adds more than
-# max-new-dup-lines lines that are part of a clone.
+# Duplicated code (fails the job): jscpd over production code (tests,
+# generated files, specs, docs and frozen migrations left out). It fails when
+# duplicated lines pass max-dup-percent of the repository, or when a change
+# adds one duplicated block of max-dup-block-lines lines or more. Blocks
+# already on master never fail a pull request.
 # File size (never fails): files the change touches that are over max-lines
 # (max-test-lines for tests) are listed in the PR comment and annotated.
 # Both results go to one PR comment, updated on every push, and the job summary.
@@ -35,10 +36,10 @@ on:
         description: Fail when duplicated lines are over this share (%) of production code.
         type: number
         default: 3
-      max-new-dup-lines:
-        description: Fail when a pull request adds more than this many duplicated lines.
+      max-dup-block-lines:
+        description: Fail when a pull request adds one duplicated block of this many lines or more.
         type: number
-        default: 50
+        default: 20
   pull_request:
   push:
     branches: [master]
@@ -74,7 +75,7 @@ jobs:
           MAX_LINES: ${{ inputs.max-lines }}
           MAX_TEST_LINES: ${{ inputs.max-test-lines }}
           MAX_DUP_PERCENT: ${{ inputs.max-dup-percent }}
-          MAX_NEW_DUP_LINES: ${{ inputs.max-new-dup-lines }}
+          MAX_DUP_BLOCK_LINES: ${{ inputs.max-dup-block-lines }}
         run: |
           base=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -85,9 +86,10 @@ jobs:
           """Code health check: file sizes (report only) and duplicated code (gate).
 
           Usage: python3 - <repo-root> <base-sha|""> <out-dir>
-          Env: MAX_LINES, MAX_TEST_LINES, MAX_DUP_PERCENT, MAX_NEW_DUP_LINES, JSCPD (command)
+          Env: MAX_LINES, MAX_TEST_LINES, MAX_DUP_PERCENT, MAX_DUP_BLOCK_LINES, JSCPD (command)
           Writes <out-dir>/comment.md and <out-dir>/result.json; exit 1 when the
-          duplication gate fails.
+          duplication gate fails: duplicated code over MAX_DUP_PERCENT of production code,
+          or a change adding one duplicated block of MAX_DUP_BLOCK_LINES lines or more.
           """
           import json
           import os
@@ -111,7 +113,7 @@ jobs:
               "**/*.min.*", "**/web/src/api/types.ts",
               "**/*_test.go", "**/*.test.*", "**/*.spec.*", "**/*_test.dart", "**/test_*.py", "**/*_test.py",
               "**/*_test.sh", "**/test/**", "**/tests/**", "**/__tests__/**", "**/e2e/**", "**/integration_test/**",
-              "**/testutil/**", "**/testing/**",
+              "**/testutil/**", "**/testing/**", "**/specs/**", "**/docs/**", "**/migrations/**",
           ]
           MARKER = "<!-- gameplane-code-health -->"
 
@@ -181,14 +183,16 @@ jobs:
               """Clones with a copy on lines this change added, and the set of added lines they cover."""
               found, covered = [], set()
               for dup in report.get("duplicates", []):
-                  overlap = 0
-                  for side in (dup["firstFile"], dup["secondFile"]):
+                  overlap, sides = 0, (dup["firstFile"], dup["secondFile"])
+                  for i, side in enumerate(sides):
                       name = side["name"].removeprefix("./")
                       hits = {n for n in range(side["start"], side["end"] + 1) if n in changed.get(name, ())}
                       covered.update((name, n) for n in hits)
-                      overlap = max(overlap, len(hits))
+                      if len(hits) > overlap:
+                          # The side holding the new lines is the copy; the other one the original.
+                          overlap, copy = len(hits), (side, sides[1 - i])
                   if overlap:
-                      found.append((overlap, dup))
+                      found.append((overlap, copy))
               found.sort(key=lambda x: -x[0])
               return found, len(covered)
 
@@ -203,32 +207,36 @@ jobs:
               max_lines = int(os.environ.get("MAX_LINES") or "500")
               max_test_lines = int(os.environ.get("MAX_TEST_LINES") or "1000")
               max_pct = float(os.environ.get("MAX_DUP_PERCENT") or "3")
-              max_new = int(os.environ.get("MAX_NEW_DUP_LINES") or "50")
+              max_block = int(os.environ.get("MAX_DUP_BLOCK_LINES") or "20")
 
               changed = changed_lines(root, base) if base else {}
               sizes = size_report(root, base, changed, max_lines, max_test_lines) if base else []
               report = run_jscpd(root, out_dir)
               total = report["statistics"]["total"]
               pct = round(total["percentage"], 2)
-              fresh, new_lines = new_clones(report, changed) if base else ([], 0)
+              fresh, _ = new_clones(report, changed) if base else ([], 0)
+              big = [(o, d) for o, d in fresh if o >= max_block]
               failures = []
               if pct > max_pct:
                   failures.append(f"duplicated code is {pct}% of production code (limit {max_pct:g}%)")
-              if new_lines > max_new:
-                  failures.append(f"this change adds {new_lines} duplicated lines (limit {max_new})")
+              if big:
+                  failures.append(f"this change adds {len(big)} duplicated block(s) of {max_block} lines or more")
 
               md = [MARKER, "## Code health", ""]
               md.append("### Duplicated code " + ("❌ failed" if failures else "✅ passed"))
               md.append("")
-              md.append(f"- Production code: {total['lines']} lines, {total['duplicatedLines']} duplicated ({pct}%, limit {max_pct:g}%).")
+              md.append(f"- Production code: {total['lines']} lines, {total['duplicatedLines']} duplicated "
+                        f"({pct}%, limit {max_pct:g}%).")
               if base:
-                  md.append(f"- Duplicated lines this change adds: {new_lines} (limit {max_new}).")
+                  md.append(f"- Duplicated blocks this change adds: {len(fresh)}, {len(big)} of them "
+                            f"{max_block} lines or more (limit: none that size).")
               for f in failures:
                   md.append(f"- **Fails:** {f}.")
               if fresh:
-                  md += ["", "| Lines | Copy | Original |", "|---:|---|---|"]
+                  md += ["", "| New lines | Copy | Original |", "|---:|---|---|"]
                   for overlap, dup in fresh[:30]:
-                      md.append(f"| {overlap} | {loc(dup['firstFile'])} | {loc(dup['secondFile'])} |")
+                      mark = " ❌" if overlap >= max_block else ""
+                      md.append(f"| {overlap}{mark} | {loc(dup[0])} | {loc(dup[1])} |")
                   if len(fresh) > 30:
                       md.append(f"| | … {len(fresh) - 30} more | |")
               md += ["", "### File size (report only, never fails)", ""]
@@ -244,13 +252,13 @@ jobs:
               with open(os.path.join(out_dir, "comment.md"), "w", encoding="utf-8") as fh:
                   fh.write("\n".join(md) + "\n")
               with open(os.path.join(out_dir, "result.json"), "w", encoding="utf-8") as fh:
-                  json.dump({"percentage": pct, "new_lines": new_lines, "failures": failures, "sizes": sizes}, fh)
+                  json.dump({"percentage": pct, "max_new_block": max((o for o, _ in fresh), default=0), "failures": failures, "sizes": sizes}, fh)
               for r in sizes:
                   print(f"::warning file={r['path']}::{r['path']} has {r['lines']} lines (limit {r['limit']})")
-              for overlap, dup in fresh:
-                  a = dup["firstFile"]
-                  print(f"::notice file={a['name'].removeprefix('./')},line={a['start']},endLine={a['end']}::"
-                        f"duplicated with {loc(dup['secondFile']).strip('`')}")
+              for overlap, (copy, original) in fresh:
+                  level = "error" if overlap >= max_block else "notice"
+                  print(f"::{level} file={copy['name'].removeprefix('./')},line={copy['start']},endLine={copy['end']}::"
+                        f"duplicated with {loc(original).strip('`')}")
               for f in failures:
                   print(f"::error::{f}")
               return 1 if failures else 0
