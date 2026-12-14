@@ -185,8 +185,8 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 		t.Logf("skipping the credentials-namespace migration checks: %s already keeps API credentials in %s", from, credentialsNS)
 	}
 	migrationDryRun(ctx, t, upgradeArgs, "unfenced legacy access upgrade", "api.accessMaintenance=true")
-	rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUser, adminPass, gs)
-	upgrade := exec.CommandContext(ctx, "helm", upgradeArgs...)
+	checkpoint := rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUser, adminPass, gs)
+	upgrade := exec.CommandContext(ctx, "helm", append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)...)
 	upgrade.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("helm upgrade to the working-tree chart failed: %v\n%s", err, out)
@@ -260,7 +260,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 
 	if os.Getenv("GAMEPLANE_E2E_ARGOCD") == "1" {
 		t.Run("ArgoCD", func(t *testing.T) {
-			checkArgoUpgrade(t, ns, gs, marker, adminUser, adminPass, credentialsNS)
+			checkArgoUpgrade(t, ns, gs, marker, adminUser, adminPass, credentialsNS, checkpoint)
 			checkNativeCatalogAccess(t, tmpl, false)
 		})
 	}
@@ -774,7 +774,7 @@ func verifyDeferredStartupUpgrade(t *testing.T, ns, gs, tmpl string) {
 // defaultUpgradeFromVersion mirrors FROM_VERSION in deploy/kind/upgrade.sh:
 // the published chart the upgrade cluster was installed from. CI sets
 // GAMEPLANE_UPGRADE_FROM for both.
-const defaultUpgradeFromVersion = "0.6.1"
+const defaultUpgradeFromVersion = "0.6.2"
 
 // upgradeFromChartRefFor mirrors CHART_REF in deploy/kind/upgrade.sh.
 // Releases from v0.4.0 on are published under the GameplanePanel GHCR org;

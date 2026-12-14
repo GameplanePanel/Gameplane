@@ -17,7 +17,11 @@ Deleting a CRD deletes every object of its kind, and a GameServer owns its data 
 
 ## Upgrades and rollback
 
-Change the version of both Applications in one commit. The operator expects the CRDs of its own release.
+Change the version of both Applications in one commit. The operator expects the CRDs of its own release. The workload chart renders offline, so the API requires an explicit database choice in `spec.source.helm.valuesObject.api`.
+
+- For a new installation with an empty database, set `accessResetCheckpoint: "fresh"`. After bootstrap, replace it with the `policy` digest from `/api access-reset checkpoint`.
+- For an installation already using per-server access, supply that 64-character digest as `accessResetCheckpoint`. Keep the full checkpoint private.
+- When crossing from the old access model, pause automated sync and self-healing before changing either Application. Follow the [fenced cutover](upgrades/per-server-access.md). With ingress and writers fenced, sync the CRDs first, then the workload with `accessMaintenance: true` and no checkpoint. Confirm all API pods have stopped. After activation, sync again with `accessMaintenance: false` and the new policy digest in `accessResetCheckpoint`. Resume automation only after verifying the API behind the fence.
 
 Roll the operator back only together with its CRDs. From 0.5.0 an older operator cannot update scheduled Backups under the newer Backup CRD, and its retention selects Backups by schedule label alone. Read [Scheduled backup retention and provenance](operator-operations.md#scheduled-backup-retention-and-provenance) before such a rollback.
 
@@ -46,12 +50,13 @@ Provision the release namespace, CA and client Secret before syncing. Keep owner
 
 Carry the installation's `nativeRBAC` settings, additional game namespaces, and credentials namespace into the workload Application. For a single-cluster panel where GitOps owns catalogs, configure the reduced Kubernetes permissions described in the [native RBAC guide](native-rbac.md).
 
-Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry` and `tag` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34.
+Argo CD ordinarily passes the destination cluster’s API capabilities to Helm. Verify that both `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` and `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding` are served and that admission is enabled. For an offline comparison, set `registry`, `tag` and `checkpoint` to the values from the workload Application and pass the discovered capabilities and destination Kubernetes version. This example assumes both kinds on Kubernetes 1.34 and an API outside maintenance.
 
 ```sh
 for run in 1 2; do
   helm template gameplane charts/gameplane -n gameplane-system \
     --set-string "image.registry=$registry" --set-string "image.tag=$tag" \
+    --set-string "api.accessResetCheckpoint=$checkpoint" \
     -f charts/gameplane/examples/argocd-values.yaml --kube-version 1.34.0 \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
     --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding \

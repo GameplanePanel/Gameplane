@@ -455,6 +455,12 @@ instructions apply to combined mode, while standalone uses the API above.
 
 ## Upgrading
 
+If this is the first upgrade to per-server access, follow the
+[fenced upgrade procedure](upgrades/per-server-access.md) first. Run the
+reset command against the existing database with the original panel key.
+Keep the old and new API services stopped until activation succeeds.
+The routine restart below assumes a fresh or already activated database.
+
 Stop the Compose services and back up the database and key separately before upgrading.
 From the repository root, check out the new release or commit, then rebuild both
 panel images:

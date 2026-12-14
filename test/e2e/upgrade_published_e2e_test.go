@@ -29,7 +29,8 @@ func upgradePublishedChart(t *testing.T, chart, admin, password, server string) 
 		// The seeded legacy template uses the original busybox security profile.
 		"--set", "podSecurity.enforceRestricted=false", "--wait", "--timeout", "6m"}
 	if image := os.Getenv("GAMEPLANE_PUBLISHED_ACCESS_RESET_IMAGE"); image != "" {
-		rehearseUpgradeAccessReset(t, args, image, admin, password, server)
+		checkpoint := rehearseUpgradeAccessReset(t, args, image, admin, password, server)
+		args = append(args, "--set-string", "api.accessResetCheckpoint="+checkpoint)
 	}
 	cmd := exec.CommandContext(t.Context(), "helm", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {

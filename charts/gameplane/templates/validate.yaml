@@ -98,14 +98,32 @@
 {{- if and (hasKey .Values.api "accessMaintenance") (not (kindIs "bool" .Values.api.accessMaintenance)) }}
 {{- fail "api.accessMaintenance must be a boolean" }}
 {{- end }}
-{{- if and .Release.IsUpgrade (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.accessMaintenance) }}
+{{- if and (hasKey .Values.api "accessResetCheckpoint") (not (kindIs "string" .Values.api.accessResetCheckpoint)) }}
+{{- fail "api.accessResetCheckpoint must be a string" }}
+{{- end }}
+{{- $checkpoint := .Values.api.accessResetCheckpoint | default "" }}
+{{- $activated := regexMatch "^[0-9a-f]{64}$" $checkpoint }}
+{{- if and $checkpoint (not (or $activated (eq $checkpoint "fresh"))) }}
+{{- fail "api.accessResetCheckpoint must be the policy digest from access-reset checkpoint or fresh for an empty database" }}
+{{- end }}
+{{- if and .Values.api.accessMaintenance $checkpoint }}
+{{- fail "Clear api.accessResetCheckpoint during access maintenance. Collect a new checkpoint after activation" }}
+{{- end }}
+{{- if and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.accessMaintenance) }}
 {{- $previous := lookup "apps/v1" "Deployment" .Release.Namespace "gameplane-api" }}
-{{- if and $previous (ne (index ($previous.metadata.annotations | default dict) "gameplane.local/access-reset-protocol") "1") }}
+{{- if $previous }}
+{{- $protocol := index ($previous.metadata.annotations | default dict) "gameplane.local/access-reset-protocol" | default "" }}
 {{- /* Early 0.7.0 betas already required the reset but predate the annotation. */}}
 {{- $version := index ($previous.metadata.labels | default dict) "app.kubernetes.io/version" | default "0.0.0" }}
-{{- if semverCompare "<0.7.0-0" $version }}
+{{- if and (ne $protocol "1") (ne $protocol "pending") (semverCompare "<0.7.0-0" $version) }}
 {{- fail "This installation needs the per-server access reset before the new API can start. Fence ingress and writers, then upgrade with --set api.accessMaintenance=true and follow docs/upgrades/per-server-access.md" }}
 {{- end }}
+{{- /* Older maintenance renders set protocol 1 even while holding the API at zero. */}}
+{{- if and (or (eq $protocol "pending") (eq (int $previous.spec.replicas) 0)) (not $activated) }}
+{{- fail "The API is fenced. After access-reset activate, set api.accessResetCheckpoint to the policy digest from access-reset checkpoint. See docs/upgrades/per-server-access.md" }}
+{{- end }}
+{{- else if and (not $checkpoint) (or (.Values.argoCD | default dict).enabled (and .Release.IsUpgrade (not (include "gameplane.liveCluster" .)))) }}
+{{- fail "Offline API upgrades and Argo CD require api.accessMaintenance=true for the cutover, or api.accessResetCheckpoint set to the policy digest after activation or fresh for an empty database. See docs/upgrades/per-server-access.md" }}
 {{- end }}
 {{- end }}
 {{- $ha := .Values.api.postgresHA | default dict }}

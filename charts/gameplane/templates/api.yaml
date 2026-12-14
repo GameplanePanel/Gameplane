@@ -242,7 +242,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
   annotations:
-    gameplane.local/access-reset-protocol: "1"
+    gameplane.local/access-reset-protocol: {{ ternary "pending" "1" (.Values.api.accessMaintenance | default false) | quote }}
 spec:
   replicas: {{ ternary 0 .Values.api.replicas (.Values.api.accessMaintenance | default false) }}
   {{- if $ha }}

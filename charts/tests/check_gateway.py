@@ -19,6 +19,10 @@ def render(values=None, failure=None, upgrade=False, namespace="gameplane-system
         values_path = Path(directory) / "values.yaml"
         fixture_values = dict(values or {})
         fixture_values["image"] = {"tag": "dev", **fixture_values.get("image", {})}
+        # Offline upgrade fixtures have no previous API or populated database.
+        api = fixture_values.get("api", {})
+        if upgrade and api.get("enabled") is not False and not api.get("accessMaintenance"):
+            fixture_values["api"] = {"accessResetCheckpoint": "fresh", **api}
         values_path.write_text(yaml.safe_dump(fixture_values), encoding="utf-8")
         result = subprocess.run(
             ["helm", "template", release, str(chart), "--namespace", namespace, "--values", str(values_path)]

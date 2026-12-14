@@ -67,6 +67,8 @@ def check_packaged_crds(example):
 
 def check_api_availability():
     """Singleton upgrades and explicit native PostgreSQL HA."""
+    render({"api": {"accessResetCheckpoint": ""}}, upgrade=True, failure="api.accessResetCheckpoint")
+    render({"api": {"accessResetCheckpoint": False}}, failure="api.accessResetCheckpoint must be a string")
     for standalone in (False, True):
         for driver in ("sqlite", "postgres"):
             values = {"operator": {"enabled": not standalone},
@@ -94,6 +96,7 @@ def check_api_availability():
                     assert not any(c["name"] == "migrate-api-strategy" for c in job["spec"]["template"]["spec"].get("initContainers", []))
             held = render({"operator": values["operator"], "api": {**values["api"], "accessMaintenance": True}}, upgrade=True)
             assert one(held, "Deployment", "gameplane-api")["spec"]["replicas"] == 0
+            assert one(held, "Deployment", "gameplane-api")["metadata"]["annotations"]["gameplane.local/access-reset-protocol"] == "pending"
             for replicas in (0, 2, -1, 1.5):
                 values["api"]["replicas"] = replicas
                 render(values, failure="api requires api.replicas=1")

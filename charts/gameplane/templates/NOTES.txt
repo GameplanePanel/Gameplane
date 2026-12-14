@@ -6,9 +6,10 @@
 {{- $r := .Values.api.telemetry.receiver }}
 {{- if .Values.api.accessMaintenance }}
 
-The API is held at zero replicas. Keep traffic fenced until access-reset
-activation and verification are complete. Follow docs/upgrades/per-server-access.md
-before setting api.accessMaintenance=false to start the API for verification.
+The API is held at zero replicas. After access-reset activate, run access-reset
+checkpoint and supply its policy digest in api.accessResetCheckpoint when
+setting api.accessMaintenance=false. Keep traffic fenced through verification.
+Follow docs/upgrades/per-server-access.md.
 {{- else if and .Release.IsUpgrade (eq (include "gameplane.apiEnabled" .) "true") }}
 
 Databases from before per-server access require a fenced upgrade with

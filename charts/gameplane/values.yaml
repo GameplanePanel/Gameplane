@@ -272,6 +272,11 @@ api:
   # Hold all API pods at zero during a fenced access-reset window. Keep the
   # normal replica setting so reopening restores the configured topology.
   accessMaintenance: false
+  # After activation, acknowledge the policy digest from access-reset
+  # checkpoint when reopening the API. Offline upgrades and Argo CD must
+  # specify that digest or "fresh" for a new empty database. Clear this
+  # value during maintenance. See docs/upgrades/per-server-access.md.
+  accessResetCheckpoint: ""
   postgresHA:
     # Requires a Secret-backed PostgreSQL DSN, 2+ eligible workers and one
     # API replica per worker. Stage the current image at one replica first.

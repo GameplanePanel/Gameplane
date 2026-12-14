@@ -18,7 +18,7 @@ import (
 // Rehearse the documented manual cutover against the published release's
 // actual SQLite PVC. Helm keeps the API down while the new CLI inspects and
 // activates the policy under the API service account. Running games stay up.
-func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, admin, password, server string) {
+func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, admin, password, server string) string {
 	t.Helper()
 	ctx := t.Context()
 	const ns = "gameplane-system"
@@ -34,6 +34,12 @@ func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, ad
 	if err != nil || dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 {
 		t.Fatalf("API fence missing: %v", err)
 	}
+	if dep.Annotations["gameplane.local/access-reset-protocol"] != "pending" {
+		t.Fatal("maintenance advertised an activated API")
+	}
+	migrationDryRun(ctx, t, upgradeArgs, "reopen before activation", "api.accessResetCheckpoint")
+	migrationDryRun(ctx, t, append(upgradeArgs, "--set-string", "api.accessResetCheckpoint=fresh"),
+		"reopen a fenced database as a new installation", "api.accessResetCheckpoint")
 	pods := envInstance.K8s.CoreV1().Pods(ns)
 	envInstance.Eventually(t, time.Minute, func() (bool, string) {
 		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"})
@@ -133,5 +139,10 @@ with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
 			t.Fatalf("activation/retry result %+v: %v", result, err)
 		}
 	}
-	t.Logf("Verified the published release backup, fenced dry run, activation and idempotent retry for %s", server)
+	var checkpoint struct{ Policy string }
+	if err := json.Unmarshal(cli("checkpoint"), &checkpoint); err != nil || len(checkpoint.Policy) != 64 {
+		t.Fatalf("read activated policy checkpoint: %v", err)
+	}
+	t.Logf("Verified the published release backup, fenced dry run, activation, idempotent retry and checkpoint for %s", server)
+	return checkpoint.Policy
 }

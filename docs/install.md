@@ -1,5 +1,10 @@
 # Install
 
+**Upgrading an existing panel to per-server access?** Follow the
+[fenced upgrade procedure](upgrades/per-server-access.md) before starting
+the new API. Back up the policy and workload metadata, enter maintenance,
+activate the reset and record the checkpoint before reopening the panel.
+
 For a central dashboard/API on a host without Kubernetes, use the
 [standalone panel guide](standalone-panel.md), including Docker Compose and a
 panel-only Helm profile. The instructions below describe the default combined

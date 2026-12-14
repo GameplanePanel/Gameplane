@@ -36,7 +36,7 @@ import (
 var argoAppGVR = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}
 var argoSyncOptions = []any{"ServerSideApply=true", "ClientSideApplyMigration=false", "FailOnSharedResource=true"}
 
-func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, credentialsNS string) {
+func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, credentialsNS, checkpoint string) {
 	t.Helper()
 	const system = "gameplane-system"
 	const workload = "gameplane"
@@ -203,9 +203,10 @@ func checkArgoUpgrade(t *testing.T, ns, game, marker, username, password, creden
 		"clientCertRef": map[string]any{"name": clientCert},
 	}
 	apiValues := map[string]any{
-		"credentialsNamespace": credentialsNS,
-		"resources":            map[string]any{"limits": map[string]any{"memory": "1Gi"}},
-		"agentMTLS":            trust,
+		"credentialsNamespace":  credentialsNS,
+		"accessResetCheckpoint": checkpoint,
+		"resources":             map[string]any{"limits": map[string]any{"memory": "1Gi"}},
+		"agentMTLS":             trust,
 	}
 	values := map[string]any{
 		"image":               map[string]any{"registry": "gameplane-test", "tag": envInstance.Tag},

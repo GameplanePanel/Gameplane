@@ -1571,7 +1571,8 @@ jobs:
         # (api.yaml), unlike the surrounding Role/RoleBinding names. Any such
         # release could install but never upgrade.
         run: |
-          helm template gp charts/gameplane --set-string image.tag=dev --namespace gpns --is-upgrade > /tmp/rendered-gp.yaml
+          helm template gp charts/gameplane --set-string image.tag=dev --namespace gpns --is-upgrade \
+            --set-string api.accessResetCheckpoint=fresh > /tmp/rendered-gp.yaml
           python3 - <<'PY'
           import sys, yaml
           docs = list(yaml.safe_load_all(open('/tmp/rendered-gp.yaml')))
@@ -2383,7 +2384,7 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. Bump at release time to the previous
       # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.6.1
+      GAMEPLANE_UPGRADE_FROM: 0.6.2
     steps: *e2e-upgrade-steps
 
   e2e-web-live:
