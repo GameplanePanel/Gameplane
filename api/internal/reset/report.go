@@ -48,29 +48,31 @@ type ServerIdentity struct {
 
 // Item identifies an assignment independently of its display names.
 type Item struct {
-	KnownServers []ServerIdentity `json:"knownServers,omitempty"`
-	Origin       string           `json:"inventoryItem,omitempty"`
-	Unverified   string           `json:"unverified,omitempty"`
-	Primary      string           `json:"retainedPrimary,omitempty"`
-	Permissions  []string         `json:"retainedPrimaryPermissions,omitempty"`
-	MissingViews []string         `json:"missingViews,omitempty"`
-	Observed     string           `json:"observedAt,omitempty"`
-	ID           string           `json:"id"`
-	Source       string           `json:"source"`
-	Subject      int64            `json:"subjectId,omitempty"`
-	Invalid      string           `json:"invalidSubject,omitempty"`
-	Cluster      string           `json:"cluster"`
-	Registration string           `json:"registrationUid"`
-	Namespace    string           `json:"namespace"`
-	NamespaceUID string           `json:"namespaceUid"`
-	Server       string           `json:"server,omitempty"`
-	UID          string           `json:"serverUid,omitempty"`
-	PriorRole    string           `json:"priorRole,omitempty"`
-	RetainsOwner bool             `json:"retainsOwner,omitempty"`
-	Current      int              `json:"currentServers"`
-	Future       bool             `json:"futureServers"`
-	Unknown      bool             `json:"unknown"`
-	Disposition  string           `json:"disposition,omitempty"`
+	KnownServers     []ServerIdentity `json:"knownServers,omitempty"`
+	Origin           string           `json:"inventoryItem,omitempty"`
+	Unverified       string           `json:"unverified,omitempty"`
+	Primary          string           `json:"retainedPrimary,omitempty"`
+	Permissions      []string         `json:"retainedPrimaryPermissions,omitempty"`
+	MissingViews     []string         `json:"missingViews,omitempty"`
+	Observed         string           `json:"observedAt,omitempty"`
+	ID               string           `json:"id"`
+	Source           string           `json:"source"`
+	Subject          int64            `json:"subjectId,omitempty"`
+	Invalid          string           `json:"invalidSubject,omitempty"`
+	Cluster          string           `json:"cluster"`
+	Registration     string           `json:"registrationUid"`
+	Namespace        string           `json:"namespace"`
+	NamespaceUID     string           `json:"namespaceUid"`
+	Server           string           `json:"server,omitempty"`
+	UID              string           `json:"serverUid,omitempty"`
+	PriorRole        string           `json:"priorRole,omitempty"`
+	PriorPermissions []string         `json:"priorPermissions,omitempty"`
+	PriorRouteKeys   []string         `json:"priorRouteKeys,omitempty"`
+	RetainsOwner     bool             `json:"retainsOwner,omitempty"`
+	Current          int              `json:"currentServers"`
+	Future           bool             `json:"futureServers"`
+	Unknown          bool             `json:"unknown"`
+	Disposition      string           `json:"disposition,omitempty"`
 }
 
 // Person shows the surviving authoritative primary assignment and its reach.
@@ -243,22 +245,16 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 	if err := finishRows(rows); err != nil {
 		return out, fmt.Errorf("finish reading access reset accounts: %w", err)
 	}
+	roles, err := rolePermissions(ctx, q)
+	if err != nil {
+		return out, fmt.Errorf("read pre-cutover role permissions: %w", err)
+	}
 	for i := range out.People {
 		p := &out.People[i]
-		rows, err := q.QueryContext(ctx, "SELECT permission FROM role_permissions WHERE role_name=? ORDER BY permission", p.Role)
-		if err != nil {
-			return out, fmt.Errorf("list primary role permissions: %w", err)
-		}
-		for rows.Next() {
-			var key string
-			if err := rows.Scan(&key); err != nil {
-				_ = rows.Close()
-				return out, fmt.Errorf("scan primary role permission: %w", err)
-			}
-			p.Permissions = append(p.Permissions, key)
-		}
-		if err := finishRows(rows); err != nil {
-			return out, fmt.Errorf("finish reading primary role permissions: %w", err)
+		var exists bool
+		p.Permissions, exists = roles[p.Role]
+		if !exists {
+			return out, fmt.Errorf("account %d has no matching primary role definition", p.ID)
 		}
 		p.Expands = p.Role == "admin" && p.Bound && slices.Contains(p.Permissions, "*")
 		p.MissingViews = missingViews(p.Permissions)
@@ -305,21 +301,25 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 				it.Server, it.UID, it.Current = s.Name, s.UID, 1
 				id, err := strconv.ParseInt(raw, 10, 64)
 				_, exists := users[id]
-				if err != nil || !exists {
+				if err != nil || id <= 0 || !exists {
 					it.Invalid = raw
 				} else {
 					it.Subject = id
-					it.RetainsOwner = raw == s.Owner
+					owner, err := strconv.ParseInt(s.Owner, 10, 64)
+					it.RetainsOwner = err == nil && owner == id
+					// The retired fallback matched these route keys on this
+					// UID only. It never granted full-object or owner changes.
+					it.PriorRouteKeys = []string{"servers:console", "servers:read", "servers:write"}
 				}
 				add(it)
 			}
 		}
 	}
-	where := "WHERE NOT (b.cluster='local' AND b.namespace='*' AND b.role_name=u.role)"
+	where := "WHERE u.id IS NULL OR NOT (b.cluster='local' AND b.namespace='*' AND b.role_name=u.role)"
 	if migrated {
 		where = "WHERE b.binding_kind='legacy'"
 	}
-	rows, err = q.QueryContext(ctx, "SELECT b.user_id,b.role_name,b.cluster,b.namespace FROM user_role_bindings b JOIN users u ON b.user_id=u.id "+where+" ORDER BY b.user_id,b.role_name,b.cluster,b.namespace")
+	rows, err = q.QueryContext(ctx, "SELECT b.user_id,b.role_name,b.cluster,b.namespace FROM user_role_bindings b LEFT JOIN users u ON b.user_id=u.id "+where+" ORDER BY b.user_id,b.role_name,b.cluster,b.namespace")
 	if err != nil {
 		return out, fmt.Errorf("list supplemental role bindings: %w", err)
 	}
@@ -329,8 +329,18 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 			_ = rows.Close()
 			return out, fmt.Errorf("scan supplemental role binding: %w", err)
 		}
+		if _, exists := users[it.Subject]; !exists {
+			it.Invalid, it.Subject = strconv.FormatInt(it.Subject, 10), 0
+		}
+		it.PriorPermissions = roles[it.PriorRole]
 		found := false
 		for _, s := range scopes {
+			if s.Cluster == it.Cluster && s.Unknown && s.Namespace == "*" && it.Namespace != "*" {
+				// An offline registration still has an identity, but the
+				// previous namespace UID remains unverified.
+				it.Registration = s.Registration
+				continue
+			}
 			if s.Cluster != it.Cluster || it.Namespace != "*" && s.Namespace != it.Namespace {
 				continue
 			}
@@ -351,14 +361,41 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 		return out, fmt.Errorf("finish reading supplemental role bindings: %w", err)
 	}
 	sort.Slice(out.Items, func(i, j int) bool { return out.Items[i].ID < out.Items[j].ID })
-	data, err := json.Marshal(out)
+	out.Digest, err = fencedDigest(ctx, q, migrated, out)
 	if err != nil {
-		return out, fmt.Errorf("encode access reset report: %w", err)
+		return out, fmt.Errorf("compute access reset digest: %w", err)
 	}
-	digest := sha256.Sum256(data)
-	out.Digest = hex.EncodeToString(digest[:])
 	out.Observed = db.NowTimestamp()
 	return out, nil
+}
+
+// Read each definition once. A custom wildcard cannot supply admin
+// authority or hide a missing view in the retained-permissions report.
+func rolePermissions(ctx context.Context, q db.Reader) (map[string][]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT r.name,r.builtin,p.permission FROM roles r
+		LEFT JOIN role_permissions p ON p.role_name=r.name ORDER BY r.name,p.permission`)
+	if err != nil {
+		return nil, fmt.Errorf("list role permissions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	roles := make(map[string][]string)
+	for rows.Next() {
+		var name string
+		var builtin int
+		var key sql.NullString
+		if err := rows.Scan(&name, &builtin, &key); err != nil {
+			return nil, fmt.Errorf("scan role permission: %w", err)
+		}
+		keys := roles[name]
+		if key.Valid && (key.String != "*" || (name == "admin" && builtin == 1)) {
+			keys = append(keys, key.String)
+		}
+		roles[name] = keys
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate role permissions: %w", err)
+	}
+	return roles, nil
 }
 
 func itemID(it Item) string {
@@ -389,7 +426,12 @@ func missingViews(keys []string) []string {
 				views[op.ID] = true
 			}
 		}
-		if key == "servers:read" {
+		switch key {
+		case "users:read":
+			views["users:lookup"], views["bindings:read"] = true, true
+		case "roles:read":
+			views["scopeRoles:read"] = true
+		case "servers:read":
 			for _, v := range []string{"server.view", "logs.live", "settings.security.view"} {
 				views[v] = true
 			}

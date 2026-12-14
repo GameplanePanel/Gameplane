@@ -56,6 +56,16 @@ func TestDeploymentFenceRequiresNoRemainingPods(t *testing.T) {
 	}
 }
 
+func TestReadPrerequisitesRespectLegacyPanelCoverage(t *testing.T) {
+	keys := []string{"users:manage", "users:read", "roles:read"}
+	if missing := missingViews(keys); len(missing) != 0 {
+		t.Fatalf("historical account and role views were not recognized: %v", missing)
+	}
+	if missing := missingViews(keys[:1]); len(missing) == 0 {
+		t.Fatal("account management without its required reads was reported as usable")
+	}
+}
+
 func TestLocalOnlyInventoryDoesNotListRegistrations(t *testing.T) {
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		kube.GVRs["servers"]: "GameServerList", kube.GVRCluster: "ClusterList",
@@ -82,6 +92,10 @@ func TestLocalOnlyInventoryDoesNotListRegistrations(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("local namespace not inventoried: %+v", scopes)
+	}
+	returning, err := ObserveCluster(t.Context(), reg, "credentials", scope.DefaultCluster)
+	if err != nil || len(returning) != len(scopes) {
+		t.Fatalf("local inventory recovery required remote registration access: %v, %+v", err, returning)
 	}
 	if _, err := Observe(t.Context(), reg, "credentials", true); !errors.Is(err, forbidden) {
 		t.Fatalf("remote-enabled inventory failed to require registration discovery: %v", err)

@@ -30,7 +30,7 @@ func ObserveCluster(ctx context.Context, reg *kube.Registry, secretNamespace, cl
 	if cluster == "" {
 		return nil, errors.New("missing registration name")
 	}
-	return observe(ctx, reg, secretNamespace, cluster, true)
+	return observe(ctx, reg, secretNamespace, cluster, cluster != reg.DefaultID())
 }
 
 func observe(ctx context.Context, reg *kube.Registry, secretNamespace, only string, remoteClusters bool) ([]Scope, error) {

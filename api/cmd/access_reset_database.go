@@ -59,7 +59,17 @@ func (p postgresBackup) restoreCommand(ctx context.Context) *exec.Cmd {
 		"--table=schema_migrations", "--table=audit_events", "--strict-names")
 	if p.policy != nil {
 		cmd.Args = append(cmd.Args, "--table=users", "--table=oidc_links", "--table=roles",
-			"--table=role_permissions", "--table=user_role_bindings")
+			"--table=role_permissions", "--table=user_role_bindings", "--table=config",
+			"--table=api_tokens", "--table=share_links")
+		if _, ok := p.policy["mcp_tokens"]; ok {
+			cmd.Args = append(cmd.Args, "--table=mcp_tokens")
+		}
+		if _, ok := p.policy["sftp_service_tokens"]; ok {
+			cmd.Args = append(cmd.Args, "--table=sftp_service_tokens", "--table=sftp_passwords", "--table=sftp_ssh_keys")
+		}
+		if _, ok := p.policy["sftp_cluster_endpoints"]; ok {
+			cmd.Args = append(cmd.Args, "--table=sftp_cluster_endpoints")
+		}
 	}
 	return cmd
 }
@@ -169,6 +179,9 @@ func checkPostgresCopy(r io.Reader, want postgresBackup, fence reset.Fence) erro
 				projected[i] = fields[index]
 			}
 			if compare {
+				if table == "config" && projected[0] != "auth" {
+					continue
+				}
 				key := copyRowDigest(projected...)
 				if !policy.rows[key] {
 					return fmt.Errorf("backup table %s differs from the fenced access policy", table)
@@ -183,6 +196,9 @@ func checkPostgresCopy(r io.Reader, want postgresBackup, fence reset.Fence) erro
 			id, err := strconv.ParseInt(projected[0], 10, 64)
 			if err != nil || id <= 0 {
 				return errors.New("invalid audit event ID in PostgreSQL backup")
+			}
+			if id == head {
+				return errors.New("duplicate audit head in PostgreSQL backup")
 			}
 			if id > head {
 				head, hash = id, projected[1]

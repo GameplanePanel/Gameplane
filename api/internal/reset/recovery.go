@@ -9,14 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
+const checkpointVersion = 2
+
 // RecoveryCheckpoint is retained independently of the SQL backup. The
 // fingerprint covers current authorization state without disclosing secrets.
 type RecoveryCheckpoint struct {
+	Version   int    `json:"version"`
 	Boundary  string `json:"boundary"`
 	Policy    string `json:"policy"`
 	AuditID   int64  `json:"auditId"`
@@ -26,6 +28,9 @@ type RecoveryCheckpoint struct {
 // Verify requires the recovered decisions, owners, boundary and independent
 // audit head to agree before the operator reopens ingress.
 func (c RecoveryCheckpoint) Verify(expected RecoveryCheckpoint) error {
+	if c.Version != checkpointVersion || expected.Version != checkpointVersion {
+		return errors.New("unsupported recovery checkpoint version; retain a new checkpoint from the trusted live installation before recovery")
+	}
 	if c.Boundary == "" || len(c.Policy) != 64 || c != expected {
 		return errors.New("recovered access or audit position differs from independently retained decisions; keep traffic fenced")
 	}
@@ -35,7 +40,7 @@ func (c RecoveryCheckpoint) Verify(expected RecoveryCheckpoint) error {
 // Checkpoint takes a repeatable read across policy tables. It ignores retired
 // annotations, transient sessions, and personal data unrelated to authority.
 func Checkpoint(ctx context.Context, store *db.Store, credential Credential, scopes []Scope) (RecoveryCheckpoint, error) {
-	var result RecoveryCheckpoint
+	result := RecoveryCheckpoint{Version: checkpointVersion}
 	opts := &sql.TxOptions{ReadOnly: true}
 	if store.Driver == "postgres" {
 		opts.Isolation = sql.LevelRepeatableRead
@@ -60,57 +65,48 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 	}
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
-	// Keep the original column order on both drivers. New metadata columns
-	// must not change an independently retained policy checkpoint.
-	queries := []string{
-		"SELECT id,role,role_source,suspended FROM users",
-		"SELECT name,builtin FROM roles",
-		"SELECT role_name,permission FROM role_permissions",
-		"SELECT user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid FROM user_role_bindings WHERE binding_kind<>'legacy'",
-		"SELECT role_name,permission,target_uid FROM workload_permission_targets",
-		"SELECT id,name,grants,retired,template_identity,revision,target_registration_uid,target_namespace_uid,target_server_uid FROM server_access_roles",
-		"SELECT id FROM deleted_server_role_ids",
-		"SELECT role_name,cluster,namespace,registration_uid,namespace_uid FROM workload_role_scopes",
-		"SELECT role_name,server_role_id FROM workload_role_inheritance",
-		"SELECT user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants FROM server_access_memberships",
-		"SELECT user_id,registration_uid,namespace_uid,server_uid,role_id FROM server_access_member_roles",
-		"SELECT id,subject_user,subject_role,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors FROM access_blocks",
-		"SELECT template_identity,policy FROM access_template_reviews",
-		"SELECT template_identity,permission_id,definition,grant_json,approval_epoch FROM access_template_permissions",
-		"SELECT template_identity,base_id,permission_id,source FROM access_template_contributions",
-		"SELECT role_id,template_identity,permission_id FROM access_template_role_permissions",
-		"SELECT registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch FROM access_template_suspensions",
-		"SELECT registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch,departure FROM access_template_observations",
-		"SELECT operation_id,receipt,audit_event FROM access_owner_transfer_journal",
-		"SELECT id,source,subject_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,prior_role,disposition,decided_by,decided_at,evidence,observed_at FROM access_reset_review",
-		"SELECT revision FROM access_reset_state",
+	queries, err := LegacyCredentialQueries(ctx, tx)
+	if err != nil {
+		return result, fmt.Errorf("inspect recovery credential tables: %w", err)
 	}
-	for _, query := range queries {
-		rows, err := tx.QueryContext(ctx, query)
-		if err != nil {
-			return result, fmt.Errorf("query recovery policy (%s): %w", query, err)
-		}
-		records, err := canonicalRows(rows)
-		if err != nil {
-			return result, fmt.Errorf("read recovery policy (%s): %w", query, err)
-		}
-		// The original checkpoint included the query text as a table label.
-		// Preserve those labels without executing any wildcard projections.
-		label := query
-		_, table, _ := strings.Cut(query, " FROM ")
-		if table != "users" && table != "roles" && table != "access_reset_state" {
-			label = "SELECT * FROM " + table
-		}
-		if err := encoder.Encode([]any{label, records}); err != nil {
-			return result, fmt.Errorf("encode recovery policy records: %w", err)
-		}
+	// Use named columns. Only authorization fields belong in a checkpoint.
+	for name, query := range map[string]string{
+		"users":                            "SELECT id,username,role,role_source,suspended,pw_hash,session_epoch,sftp_username FROM users",
+		"roles":                            "SELECT name,builtin FROM roles",
+		"role_permissions":                 "SELECT role_name,permission FROM role_permissions",
+		"user_role_bindings":               "SELECT user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid FROM user_role_bindings WHERE binding_kind<>'legacy'",
+		"workload_permission_targets":      "SELECT role_name,permission,target_uid FROM workload_permission_targets",
+		"server_access_roles":              "SELECT id,name,grants,retired,template_identity,revision,target_registration_uid,target_namespace_uid,target_server_uid FROM server_access_roles",
+		"deleted_server_role_ids":          "SELECT id FROM deleted_server_role_ids",
+		"workload_role_scopes":             "SELECT role_name,cluster,namespace,registration_uid,namespace_uid FROM workload_role_scopes",
+		"workload_role_inheritance":        "SELECT role_name,server_role_id FROM workload_role_inheritance",
+		"server_access_memberships":        "SELECT user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants FROM server_access_memberships",
+		"server_access_member_roles":       "SELECT user_id,registration_uid,namespace_uid,server_uid,role_id FROM server_access_member_roles",
+		"access_blocks":                    "SELECT id,subject_user,subject_role,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors FROM access_blocks",
+		"access_template_reviews":          "SELECT template_identity,policy FROM access_template_reviews",
+		"access_template_permissions":      "SELECT template_identity,permission_id,definition,grant_json,approval_epoch FROM access_template_permissions",
+		"access_template_contributions":    "SELECT template_identity,base_id,permission_id,source FROM access_template_contributions",
+		"access_template_role_permissions": "SELECT role_id,template_identity,permission_id FROM access_template_role_permissions",
+		"access_template_suspensions":      "SELECT registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch FROM access_template_suspensions",
+		"access_template_observations":     "SELECT registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch,departure FROM access_template_observations",
+		"access_owner_transfer_journal":    "SELECT operation_id,receipt,audit_event FROM access_owner_transfer_journal",
+		"access_reset_review":              "SELECT id,source,subject_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,prior_role,disposition,decided_by,decided_at,evidence,observed_at FROM access_reset_review",
+		"access_reset_state":               "SELECT revision FROM access_reset_state",
+		"sftp_service_tokens":              "SELECT id,cluster,digest,revoked_at,seeded,registration_uid FROM sftp_service_tokens",
+		"sftp_cluster_endpoints":           "SELECT cluster,address,host_key_fingerprint,registration_uid FROM sftp_cluster_endpoints",
+		"member_account_invitations":       "SELECT user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash,expires_at FROM member_account_invitations",
+	} {
+		queries[name] = query
+	}
+	if err := encodePolicies(ctx, tx, encoder, queries); err != nil {
+		return result, fmt.Errorf("hash recovery policy: %w", err)
 	}
 	for _, s := range scopes {
 		if err := encoder.Encode([]any{s.Cluster, s.Registration, s.Namespace, s.NamespaceUID, s.Unknown}); err != nil {
 			return result, fmt.Errorf("encode recovery scope identity: %w", err)
 		}
 		for _, server := range s.Servers {
-			if err := encoder.Encode([]string{server.UID, server.Owner, server.HistoryDigest}); err != nil {
+			if err := encoder.Encode([]string{server.Name, server.UID, server.Owner, server.HistoryDigest}); err != nil {
 				return result, fmt.Errorf("encode recovery server identity: %w", err)
 			}
 		}

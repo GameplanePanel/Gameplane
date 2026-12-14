@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,6 +71,7 @@ func TestPostgresBackupRequiresFencedAuditHead(t *testing.T) {
 		{"incomplete table", strings.TrimSuffix(data, "\\.\n"), false},
 		{"legacy table markers only", "-- TABLE DATA audit_events schema_migrations\n", false},
 		{"ambiguous backup", data + data, false},
+		{"duplicate audit head", strings.Replace(data, "\t40\n", "\t42\n", 1), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkPostgresCopy(strings.NewReader(tc.copy), postgresBackup{schema: "panel", version: "028.sql"}, fence)
@@ -95,6 +97,10 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 		CREATE TABLE users(id INTEGER,username TEXT,role TEXT,pw_hash TEXT,session_epoch INTEGER,role_source TEXT);
 		INSERT INTO users VALUES (1,'admin','admin','hash',1,'manual'),(2,'alex','custom',NULL,0,'sso');
 		CREATE TABLE oidc_links(user_id INTEGER,issuer TEXT,subject TEXT);
+		CREATE TABLE config(key TEXT,value TEXT);
+		INSERT INTO config VALUES ('auth','provider');
+		CREATE TABLE api_tokens(token TEXT,user_id INTEGER);
+		CREATE TABLE share_links(id TEXT,namespace TEXT,server_name TEXT,created_by INTEGER,can_start INTEGER,token_hash TEXT,expires_at TEXT,revoked_at TEXT,cluster TEXT,server_uid TEXT);
 		CREATE TABLE roles(name TEXT,builtin INTEGER);
 		INSERT INTO roles VALUES ('admin',1),('custom',0);
 		CREATE TABLE role_permissions(role_name TEXT,permission TEXT);
@@ -109,6 +115,9 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	const links = "COPY panel.oidc_links (user_id, issuer, subject) FROM stdin;\n2\tissuer\tsub\\t\\\\\\n\n\\.\n"
 	const data = "COPY panel.schema_migrations (version) FROM stdin;\n028.sql\n\\.\n" +
 		"COPY panel.audit_events (id, hash) FROM stdin;\n42\tlatest\n\\.\n" + links +
+		"COPY panel.config (key, value) FROM stdin;\nauth\tprovider\ntelemetry\tignored\n\\.\n" +
+		"COPY panel.api_tokens (token, user_id) FROM stdin;\n\\.\n" +
+		"COPY panel.share_links (id, namespace, server_name, created_by, can_start, token_hash, expires_at, revoked_at, cluster, server_uid) FROM stdin;\n\\.\n" +
 		"COPY panel.users (username, id, \"role\", role_source, session_epoch, pw_hash, extra) FROM stdin;\n" +
 		"alex\t2\tcustom\tsso\t0\t\\N\tignored\nadmin\t1\tadmin\tmanual\t1\thash\tignored\n\\.\n" +
 		"COPY panel.roles (name, builtin) FROM stdin;\ncustom\t0\nadmin\t1\n\\.\n" +
@@ -129,6 +138,7 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	}
 	for name, changed := range map[string]string{
 		"stale password":          strings.Replace(data, "\thash\t", "\told\t", 1),
+		"stale provider":          strings.Replace(data, "\tprovider\n", "\told\n", 1),
 		"literal null marker":     strings.Replace(data, "\t\\N\t", "\t\\\\N\t", 1),
 		"missing OIDC links":      strings.Replace(data, links, "", 1),
 		"changed source":          strings.Replace(data, "\tsso\t", "\tmanual\t", 1),
@@ -159,6 +169,28 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	}
 	if err := check(strings.Replace(data, "manual\t1\thash", "manual\t0\thash", 1), ""); err == nil {
 		t.Fatal("accepted a stale session epoch before the role_source migration")
+	}
+}
+
+func TestPostgresRestoreUsesOnlyLiteralSelectors(t *testing.T) {
+	p := postgresBackup{
+		schema:  "--dbname=invalid",
+		version: "--create",
+		policy: map[string]postgresPolicyTable{
+			"users": {}, "config": {}, "mcp_tokens": {}, "sftp_service_tokens": {}, "--use-list=untrusted": {},
+		},
+	}
+	args := p.restoreCommand(t.Context()).Args
+	if !slices.Equal(args[:5], []string{"pg_restore", "--format=custom", "--file=-", "--data-only", "--table=schema_migrations"}) {
+		t.Fatalf("unexpected restore mode: %v", args)
+	}
+	for _, arg := range []string{"--strict-names", "--table=users", "--table=config", "--table=mcp_tokens", "--table=sftp_service_tokens"} {
+		if !slices.Contains(args, arg) {
+			t.Errorf("missing %s in %v", arg, args)
+		}
+	}
+	if strings.Contains(strings.Join(args, " "), "untrusted") || slices.Contains(args, p.schema) || slices.Contains(args, p.version) {
+		t.Fatal("restore command contains untrusted arguments")
 	}
 }
 

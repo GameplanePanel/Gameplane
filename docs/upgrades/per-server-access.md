@@ -35,6 +35,8 @@ Prove the credential with the **new** binary. This dry run reads the same databa
 
 Resolve accounts whose reported `hasPrimaryBinding` is false against the authoritative primary assignment and administrative records. An OIDC account with a manual override keeps the stored override. OIDC sign-ins using group-controlled assignments continue to synchronize the primary role. If group changes demote the last primary administrator, recover a dedicated local account with `/api bootstrap-admin --enable-local-login --username recovery-admin --force --password-stdin` using a protected password on stdin. Run the deployed version before migration or the upgraded version after activation. Correct the group mapping before relying on SSO again.
 
+Read each supplemental assignment's `priorPermissions` alongside the primary role's `retainedPrimaryPermissions` and `missingViews`. The collaborator entries list `priorRouteKeys` for the old single-server fallback. Those keys covered reads, console access and supported subresource writes on that server. They never conferred a namespace role, full-object updates or owner-only operations. A missing namespace UID on an offline registration means its identity still needs verification.
+
 ## Fence and activate
 
 1. Close ingress to all panel replicas and gateways. Drain live WebSockets, MCP, Files and SFTP transfers. Stop old API replicas, bootstrap jobs, sign-ins, GitOps jobs and out-of-band writers that could change authorization or ownership. Isolate old database credentials and routes so an old binary cannot return after activation. Retain this fence until verification is complete. Before activation clears collaborator access, export the GameServer objects with their annotations and UIDs, registration and namespace identities, immutable template and permission-history ConfigMaps, and module provenance records. Store this workload backup securely alongside the matching SQL recovery point. Record any offline inventories and keep them fenced until their metadata can be verified.
@@ -64,7 +66,9 @@ For Helm, scale the published API Deployment to zero while ingress and external 
 /api access-reset checkpoint < /run/secrets/panel-session > activated.json
 ```
 
-The command checks the SHA-256 of a private backup copy before opening the database for writes. For SQLite, it checks the copy read-only for database integrity, the pre-migration version, access report and audit position. For PostgreSQL, it reads the custom archive without executing its SQL. Before migration it compares accounts and credentials, roles, role permissions, bindings and OIDC identities with the fenced database. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence. The command reruns the live report and commits schema migrations, the review queue, the reset boundary and the audit event in one transaction. After an interruption, restart the same command with the original fenced inputs. A successful retry for the same boundary returns `active: true` and `activated: false`. It preserves decisions made since activation.
+The command checks the SHA-256 of a private backup copy before opening the database for writes. SQLite checks the copy read-only for integrity. PostgreSQL reads the custom archive without executing its SQL. Both compare the accounts, authentication settings, durable credentials, OIDC identities, roles, permissions and bindings against the fenced installation. A matching audit head alone is insufficient. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence.
+
+The command reruns the live report and commits schema migrations, the review queue, the reset boundary and the audit event in one transaction. After an interruption, restart the same command with the original fenced inputs, including the audit position and primary binding confirmations. An inactive upgraded database still requires a matching backup. A successful retry for the same boundary returns `active: true` and `activated: false`. It preserves decisions made since activation.
 
 ## Verify and reopen
 
@@ -95,6 +99,21 @@ In **Users → Review assignments**, expand the outstanding inventory for the cl
 The preview lists previously unrecorded collaborator annotations on the observed server UIDs. Each entry identifies whether the former namespace or server UID was unknown, the server was replaced, or the former relationship could not be verified. Select **Record observations for review** to retain those findings. This writes review evidence only. The original marker stays pending until a primary administrator selects **Keep access removed**. Repeating the inspection skips recorded or decided observations.
 
 The API accepts `POST /access/review/{inventoryItemId}/returning/preview` with `{}`. Confirm using `PUT /access/review/{inventoryItemId}/returning` with the returned `preview` token. Confirmation checks the live inventory again. If it changed, inspect it again before saving. For a replacement, unknown former UID, or newly observed relationship, use the ordinary access editor and preview a fresh grant on the current identity.
+
+## Refresh the recovery checkpoint
+
+Recovery requires a **version 2 checkpoint**. Earlier beta checkpoints omit credential and revocation data. Before relying on a backup, run the current binary against the trusted, activated installation with writers fenced, take a matching SQL and workload backup, and verify the checkpoint while the installation is still trusted.
+
+```sh
+umask 077
+/api access-reset checkpoint < /run/secrets/panel-session > checkpoint-v2.json
+jq -e '.version == 2' checkpoint-v2.json
+/api access-reset verify-recovery --checkpoint-file checkpoint-v2.json < /run/secrets/panel-session
+```
+
+Retain that file and the audit head independently of the backup. Refresh both after credential issuance, password resets, provider or login changes, revocations and access changes. The fingerprint includes password hashes, session epochs, OIDC links, sign-in settings, MCP and SFTP credentials, endpoint identities, share links and member setup tokens. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
+
+If the trusted installation is unavailable and you have only an older checkpoint, keep traffic fenced. Recover a matching independently verified backup or reconcile the missing decisions and credential revocations against trusted external evidence before establishing a new recovery point. Generating a checkpoint from an unverified restore cannot prove that revocations survived.
 
 ## Restore under a fence
 

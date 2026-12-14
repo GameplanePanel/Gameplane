@@ -55,7 +55,12 @@ func VerifySQLiteBackup(ctx context.Context, live *db.Store, path string, fence 
 	if err != nil {
 		return fmt.Errorf("inspect live schema: %w", err)
 	}
-	if !migrated {
+	var active int
+	if migrated {
+		if err := live.DB.QueryRowContext(ctx, "SELECT active FROM access_reset_state WHERE id=1").Scan(&active); err != nil {
+			return fmt.Errorf("read live cutover state: %w", err)
+		}
+	} else {
 		var version string
 		if err := live.DB.QueryRowContext(ctx, latest).Scan(&version); err != nil {
 			return fmt.Errorf("read live migration: %w", err)
@@ -72,7 +77,7 @@ func VerifySQLiteBackup(ctx context.Context, live *db.Store, path string, fence 
 	if err != nil {
 		return fmt.Errorf("read backed-up access policy: %w", err)
 	}
-	if report.AuditID != fence.AuditID || report.AuditHash != fence.AuditHash || (!migrated && report.Digest != fence.Digest) {
+	if report.AuditID != fence.AuditID || report.AuditHash != fence.AuditHash || (active != 1 && report.Digest != fence.Digest) {
 		return errors.New("backup access policy or audit position differs from the fenced report")
 	}
 	return nil
@@ -172,7 +177,11 @@ func (f Fence) AlreadyActivated(ctx context.Context, q db.Reader) (bool, error) 
 		return false, nil
 	}
 	var prior Fence
-	if err := json.Unmarshal([]byte(point), &prior); err != nil || prior.Window != f.Window || prior.Digest != f.Digest || prior.BackupSHA256 != f.BackupSHA256 {
+	if err := json.Unmarshal([]byte(point), &prior); err != nil || prior.Window != f.Window ||
+		prior.Digest != f.Digest || prior.BackupSHA256 != f.BackupSHA256 ||
+		prior.AuditID != f.AuditID || prior.AuditHash != f.AuditHash ||
+		prior.OldReadersDrained != f.OldReadersDrained || prior.WritersIsolated != f.WritersIsolated ||
+		!slices.Equal(prior.ConfirmPrimary, f.ConfirmPrimary) {
 		return false, errors.New("installation already active at a different recovery point")
 	}
 	return true, nil

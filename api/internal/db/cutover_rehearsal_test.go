@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,27 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if len(report.Items) != 7 || report.People[4].Bound || !report.People[0].Expands || len(report.People[2].MissingViews) == 0 || len(report.People[3].Owned) != 1 {
 		t.Fatalf("unexpected dry run %+v", report)
 	}
+	var reviewed int
+	for _, item := range report.Items {
+		switch {
+		case item.Source == "supplemental" && item.Subject == 3:
+			if !item.Unknown || item.Registration != "reg2" || !item.Future ||
+				!slices.Contains(item.PriorPermissions, "backups:restore") ||
+				!slices.Equal(item.Permissions, []string{"servers:write"}) || len(item.MissingViews) == 0 {
+				t.Fatalf("missing remote losses, surviving rights or view requirements: %+v", item)
+			}
+			reviewed++
+		case item.Source == "collaborator" && item.Subject == 4:
+			if !item.RetainsOwner || item.UID != "server1" ||
+				!slices.Equal(item.PriorRouteKeys, []string{"servers:console", "servers:read", "servers:write"}) {
+				t.Fatalf("missing former route coverage and retained ownership: %+v", item)
+			}
+			reviewed++
+		}
+	}
+	if reviewed != 2 {
+		t.Fatalf("found %d of the two independently retained sources", reviewed)
+	}
 	if _, err := reset.Inspect(ctx, s, reset.BrowserSession("invalid"), input); err == nil {
 		t.Fatal("unauthenticated dry run disclosed review inventory")
 	}
@@ -157,6 +179,16 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 		}
 	}
 	apply(s, true)
+	tampered := f
+	tampered.AuditHash += "changed"
+	if _, err := reset.Activate(ctx, s, cookie, input, tampered, f.BackupSHA256); err == nil {
+		t.Fatal("accepted a retry with a different audit position")
+	}
+	tampered = f
+	tampered.ConfirmPrimary = []int64{2}
+	if _, err := reset.Activate(ctx, s, cookie, input, tampered, f.BackupSHA256); err == nil {
+		t.Fatal("accepted different primary confirmations on retry")
+	}
 	if err := s.PrepareServing(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +269,7 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if err := stable.Verify(stable); err != nil {
 		t.Fatal(err)
 	}
+	checkRecoveryCredentials(t, s, cookie, input, stable)
 	exec("ALTER TABLE server_access_roles ADD COLUMN unrelated_metadata TEXT NOT NULL DEFAULT ''")
 	if current, err := reset.Checkpoint(ctx, s, cookie, input); err != nil || current.Verify(stable) != nil {
 		t.Fatalf("adding a non-policy column changed the recovery checkpoint: %v", err)

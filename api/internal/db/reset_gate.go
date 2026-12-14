@@ -21,7 +21,7 @@ func (s *Store) BeginAccessReset(ctx context.Context) (*sql.Tx, error) {
 		return nil, fmt.Errorf("begin fenced migration: %w", err)
 	}
 	if s.Driver == "postgres" {
-		if _, err := tx.ExecContext(ctx, "LOCK TABLE users,roles,role_permissions,user_role_bindings,audit_events IN ACCESS EXCLUSIVE MODE NOWAIT"); err != nil {
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE users,roles,role_permissions,user_role_bindings,audit_events,oidc_links,config,sessions,api_tokens,share_links IN ACCESS EXCLUSIVE MODE NOWAIT"); err != nil {
 			_ = tx.Rollback()
 			return nil, fmt.Errorf("lock legacy access tables under maintenance: %w", err)
 		}
@@ -29,6 +29,13 @@ func (s *Store) BeginAccessReset(ctx context.Context) (*sql.Tx, error) {
 	if err := s.migrate(ctx, tx); err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("migrate fenced database: %w", err)
+	}
+	if s.Driver == "postgres" {
+		// Older predecessors do not have these tables until migration.
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE mcp_tokens,sftp_passwords,sftp_ssh_keys,sftp_service_tokens,sftp_cluster_endpoints IN ACCESS EXCLUSIVE MODE NOWAIT"); err != nil {
+			_ = tx.Rollback()
+			return nil, fmt.Errorf("lock durable credential tables under maintenance: %w", err)
+		}
 	}
 	return tx, nil
 }

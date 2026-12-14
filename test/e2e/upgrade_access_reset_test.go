@@ -139,9 +139,17 @@ with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
 			t.Fatalf("activation/retry result %+v: %v", result, err)
 		}
 	}
-	var checkpoint struct{ Policy string }
-	if err := json.Unmarshal(cli("checkpoint"), &checkpoint); err != nil || len(checkpoint.Policy) != 64 {
+	raw := cli("checkpoint")
+	var checkpoint struct {
+		Version int
+		Policy  string
+	}
+	if err := json.Unmarshal(raw, &checkpoint); err != nil || checkpoint.Version != 2 || len(checkpoint.Policy) != 64 {
 		t.Fatalf("read activated policy checkpoint: %v", err)
+	}
+	run(string(raw), "python3", "-c", `import sys,pathlib; pathlib.Path("/work/checkpoint.json").write_bytes(sys.stdin.buffer.read())`)
+	if verified := cli("verify-recovery", "--checkpoint-file=/work/checkpoint.json"); !bytes.Equal(verified, raw) {
+		t.Fatal("the independently saved checkpoint does not match the post-activation database and workload inventory")
 	}
 	t.Logf("Verified the published release backup, fenced dry run, activation, idempotent retry and checkpoint for %s", server)
 	return checkpoint.Policy
