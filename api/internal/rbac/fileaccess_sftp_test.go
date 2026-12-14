@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -117,6 +118,56 @@ func TestServeFileRoute_SFTPCallerRecordsFileTarget(t *testing.T) {
 	if got := holder.Target(); got != "" {
 		t.Fatalf("dashboard request set audit target %q", got)
 	}
+}
+
+func TestListedStatAuthorizesTheCurrentUIDAndPath(t *testing.T) {
+	store := migratedStore(t)
+	target := access.Target{Cluster: scope.DefaultCluster, RegistrationUID: "cluster-id",
+		Namespace: scope.DefaultNamespace, NamespaceUID: "ns-id", Name: "srv", UID: "server-id"}
+	user := faBare(9)
+	const grants = `[{"action":"server.view"},{"action":"sftp.connect"},
+		{"action":"files.list","selectors":[{"mode":"subtree","path":"."}]},
+		{"action":"files.stat","selectors":[{"mode":"exact","path":"notes"}]}]`
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := store.DB.ExecContext(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO roles(name) VALUES ('assigned-only')")
+	exec("INSERT INTO users(id,username,role) VALUES (9,'alex','assigned-only')")
+	exec(`INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES(9,?,?,'srv','cluster-id','ns-id','server-id',?)`, target.Cluster, target.Namespace, grants)
+	call := func(query string, sftp bool, want int) {
+		t.Helper()
+		ctx := auth.WithUser(t.Context(), user)
+		if sftp {
+			ctx = auth.WithSFTPCaller(ctx, auth.SFTPCaller{SessionID: 4, Cluster: target.Cluster})
+		}
+		snapshot, err := access.Load(ctx, store, user.ID, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx = access.WithRuntime(ctx, &access.Runtime{Store: store})
+		ctx = access.WithBinding(ctx, access.Binding{Server: access.Server{Target: target}, Snapshot: snapshot})
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/srv/files/stat?"+query, nil)
+		rec := httptest.NewRecorder()
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+		serveFileRoute(rec, req, next, nil, nil, user, FileStat, "srv")
+		if rec.Code != want || want == http.StatusNoContent && rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("stat %s (sftp=%t): got %d %s, want %d", query, sftp, rec.Code, rec.Body, want)
+		}
+	}
+	const listed = "expectedUID=server-id&listed=1&path=/notes"
+	call(listed, true, http.StatusNoContent)
+	call(listed, false, http.StatusOK)
+	call("expectedUID=server-id&path=/notes", true, http.StatusOK)
+	call("expectedUID=server-id&listed=1&path=/other", true, http.StatusForbidden)
+	call("expectedUID=old&listed=1&path=/notes", true, http.StatusForbidden)
+	call(listed+"&intent=read", true, http.StatusForbidden)
+	exec(`UPDATE server_access_memberships SET grants='[{"action":"server.view"},{"action":"sftp.connect"},
+		{"action":"files.list","selectors":[{"mode":"subtree","path":"."}]}]' WHERE user_id=9`)
+	call(listed, true, http.StatusForbidden)
 }
 
 func TestVisibleServers_ListerErrorDeletedAndNamespaceOrder(t *testing.T) {

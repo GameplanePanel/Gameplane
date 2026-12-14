@@ -211,7 +211,18 @@ func serveFileRoute(w http.ResponseWriter, req *http.Request, next http.Handler,
 	}
 	if _, isSFTP := auth.SFTPCallerFromContext(req.Context()); isSFTP {
 		// SFTP rows name the file target (spec 040 FR-020); the path is a query parameter on these routes.
-		auth.SetAuditTarget(req.Context(), cl+"/"+ns+"/"+server+" "+req.URL.Query().Get("path"))
+		q := req.URL.Query()
+		auth.SetAuditTarget(req.Context(), cl+"/"+ns+"/"+server+" "+q.Get("path"))
+		// The daemon already holds the metadata from a recent listing.
+		// Only a full, UID-bound stat decision can authorize its reuse.
+		// Operation probes still need the actual object at the agent.
+		if action == FileStat && q.Get("listed") == "1" && !q.Has("intent") && len(q["path"]) == 1 {
+			if _, bound := BoundFilePolicy(ctx); bound {
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 	}
 	next.ServeHTTP(w, req.WithContext(ctx))
 }

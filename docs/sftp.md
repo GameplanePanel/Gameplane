@@ -193,18 +193,21 @@ purpose, so a refusal does not reveal which servers exist.
 
 ### Listing cache
 
-Each SFTP connection remembers the folders it listed, so commands that list a
-folder and then work on every file in it, such as `rm *`, make one API call
-per file instead of three while the listing is cached. For 5 seconds after a listing, `stat` answers from
-it, so a change made by another client or in the dashboard can show up to
-5 seconds late. `rm` uses a listed entry for up to 2 minutes to tell a file
-from a folder, but the delete itself only removes a file, so if another client
-put a folder in place of a listed file, `rm` fails and the folder stays.
-`rmdir` likewise only removes an empty folder. Changes made through the same
-connection are never answered from the cache. A connection caches at most
-20,000 entries in all: a listing that would go past that is not cached, even a
-folder smaller than 20,000 entries when the connection already holds many, and
-then each file costs a check again.
+An SFTP connection can cache up to 20,000 listed entries for 5 seconds.
+The cache includes the server UID. A change made by another client can take
+up to 5 seconds to appear. Changes made on this connection invalidate the
+affected entries. A listing that would exceed the limit stays uncached.
+
+For a cached `stat` or `lstat`, the daemon still asks the API to check the
+session, server UID and `files.stat` grant on that path. The API can confirm
+permission without asking the agent to fetch the same metadata again.
+When a client runs `rm *`, each file then needs one typed delete. The agent
+checks the current grant and file type. If a folder replaced the file, the
+delete fails. Likewise, `rmdir` only removes an empty folder.
+
+Active downloads recheck access every 5 seconds. After a pause of at least
+one second the daemon rechecks before returning buffered bytes. A new
+download or range request always checks access itself.
 
 ## Remote clusters
 

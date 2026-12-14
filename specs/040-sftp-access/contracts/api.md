@@ -25,12 +25,14 @@ Request: `{"sessionTokens": ["gpsftp_…", …]}` (up to 500). Response 204, no 
 
 Only these routes accept a session token (guard like `MCPTokenGuard`); `cluster` is forced to the token's cluster:
 
-- `GET /sftp/v1/servers` (root listing: `{namespace, server, write}` items from the file-access check's `VisibleServers` for the token's cluster; `write` is the same check's `create` decision for that server, so the endpoint refuses an upload when the file is opened)
+- `GET /sftp/v1/servers` returns `{namespace, server, uid, write}` items from the file-access check's `VisibleServers` for the token's cluster. On a UID-pinned server, `write` is a hint. The API decides each operation on its own path.
 - `GET /servers/{name}/files/{list,stat,download}`
 - `POST /servers/{name}/files/{mkdir,rename}`, `DELETE /servers/{name}/files/delete`
 - `PUT /servers/{name}/files/stream?path=…&offset=N` (OD-6)
 
-`stat`, `rename` and `stream` are new and also mounted for the dashboard session; every file route, old and new, is authorized by the file-access check below; the dashboard Files tab uploads through `stream` (OD-6). The multipart `files/upload` route stays for one release. On a stopped or asleep server every file route first ensures file-only access (R3) and answers `503` with `server.files.starting` after 60 s if it is not ready.
+Every file route uses the file-access check below. A daemon that receives a UID supplies `expectedUID` on every file request. For a listing entry younger than 5 seconds it can send `GET /servers/{name}/files/stat?path=…&expectedUID=…&listed=1`. After checking the live target, session, SFTP access and independent stat permission, the API can return 204 without contacting the agent. This authorizes reuse of that entry for the current request only. Open probes with `intent` still reach the agent. A typed delete (`type=file` or `type=dir`) verifies the current permissions and object type without requiring a separate stat.
+
+`stat`, `rename` and `stream` are also mounted for the dashboard session. The Files tab uploads through `stream` (OD-6). The multipart `files/upload` route stays for one release. On a stopped or asleep server a request that needs the agent first ensures file-only access (R3) and answers `503` with `server.files.starting` after 60 s if it is not ready.
 
 ## Called by the dashboard (cookie session)
 
