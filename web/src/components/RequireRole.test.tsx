@@ -94,6 +94,16 @@ describe("RequirePermission", () => {
     expect(screen.getByText(/HTTP 502/)).toBeInTheDocument();
   });
 
+  it("rejects a stale privileged identity after its refresh failed", () => {
+    useMeMock.mockReturnValue({
+      data:{id:1,username:"former",role:"admin",permissions:{"*":["*"]}},
+      error:new APIError(403,"forbidden"),isLoading:false,refetch:refetchMock,
+    });
+    renderPerm("users:manage");
+    expect(screen.queryByText("secret")).toBeNull();
+    expect(screen.getByText(/HTTP 403/)).toBeVisible();
+  });
+
   it("RequirePermission redirects 401 to login", () => {
     useMeMock.mockReturnValue({
       data: undefined,

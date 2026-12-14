@@ -14,6 +14,52 @@ const profile: PersonProfileData = {
   createdAt: "2025-01-01T14:00:00Z", lastSignInAt: "2025-02-06T09:00:00Z", activeSessions: 2,
 };
 
+it.each([false,true])("opens only this person's pending server review with blank choices even for a current member (%s)", async existing => {
+  const user = userEvent.setup();
+  const item = {id:"former",source:"collaborator",subjectId:39,cluster:"west",registrationUid:"registered",namespace:"games",
+    namespaceUid:"namespace",server:"match",serverUid:"original",currentServers:1,futureServers:false,unknown:false};
+  const access = "/servers/match/access/members";
+  let pending = true;
+  const preview = vi.fn();
+  const outside = vi.fn();
+  server.use(
+    http.get("/access/people/39", () => HttpResponse.json({
+      primary:{role:"viewer", source:"manual"}, memberships:[], bindings:[],
+      review:pending ? [item,{...item,id:"other",server:"unrelated",subjectId:41}] : [],
+    })),
+    http.get("/access/review", () => {outside(); return new HttpResponse(null,{status:403});}),
+    http.get(access+"/options", () => HttpResponse.json({
+      uid:item.serverUid,roles:[{id:"reader",name:"Reader"}],grants:[],decisions:[],
+      management:{view:true,invite:true,lookupAccounts:true,edit:true,remove:true},
+    })),
+    http.get(access, () => HttpResponse.json(existing ? [{userId:39,username:"casey",editable:true,assignment:{roleIds:["reader"]}}] : [])),
+    http.post(access+"/preview", async ({request}) => {
+      preview(request.headers.get("X-Gameplane-Server-UID"),await request.json());
+      return HttpResponse.json({uid:item.serverUid,preview:"receipt",decisions:[]});
+    }),
+  );
+  const {client} = renderWithQuery(<PersonAccess id={39} onClose={vi.fn()}/>);
+  await user.click(await screen.findByRole("button",{name:"Review assignments"}));
+  expect(screen.queryByText(/unrelated/)).toBeNull();
+  await user.click(screen.getByRole("button",{name:"Review target"}));
+  const review = await screen.findByRole("button",{name:"Preview impact"});
+  expect(review).toBeDisabled();
+  expect(screen.getByRole("radio",{name:"Named roles"})).not.toBeChecked();
+  expect(screen.queryByLabelText("Exact username")).toBeNull();
+  await user.click(screen.getByRole("radio",{name:"Named roles"}));
+  await user.click(screen.getByRole("checkbox",{name:"Reader"}));
+  await user.click(review);
+  await screen.findByRole("button",{name:"Confirm change"});
+  expect(preview).toHaveBeenCalledWith(item.serverUid,{
+    userId:39,reviewId:item.id,operation:existing ? "edit" : "invite",roleIds:["reader"],grants:[],
+  });
+  expect(outside).not.toHaveBeenCalled();
+  pending = false;
+  await client.invalidateQueries({queryKey:["access","people",39]});
+  await waitFor(() => expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull());
+  expect(screen.queryByRole("button",{name:"Review assignments"})).toBeNull();
+});
+
 it("never offers revocation for a legacy remote binding outside the workload editor", async () => {
   server.use(http.get("/access/people/39", () => HttpResponse.json({
     primary: {role:"viewer", source:"manual"}, memberships:[],

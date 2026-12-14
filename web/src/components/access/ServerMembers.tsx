@@ -9,6 +9,7 @@ import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { createRequestClient } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { ASSIGNED_SERVERS_ONLY, panelRoleLabel } from "@/lib/panelRole";
 import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { expandGrantSelectors, type Grant, grantKey } from "@/lib/serverAccess";
 import { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
@@ -59,6 +60,7 @@ interface Assignment {
 interface Member {
   userId: number;
   username: string;
+  editable?: boolean;
   enrollment?: "manual" | "email";
   assignment?: Assignment;
 }
@@ -111,23 +113,24 @@ interface ServerMembersProps {
   templateForReview?: string;
   initialUser?: number;
   reviewId?: string;
-  onSaved?: () => void;
+  onReviewClose?: () => void;
 }
 
 export function ServerMembers(props: ServerMembersProps) {
-  return <ServerMemberPanel key={JSON.stringify(resourceKey(props.target, "members"))} {...props} />;
+  const key = [...resourceKey(props.target, "members"), props.initialUser, props.reviewId];
+  return <ServerMemberPanel key={JSON.stringify(key)} {...props} />;
 }
 
-function ServerMemberPanel({target, templateForReview, initialUser, reviewId, onSaved}: ServerMembersProps) {
+function ServerMemberPanel({target, templateForReview, initialUser, reviewId, onReviewClose}: ServerMembersProps) {
   const intl = useOptionalIntl(),
     qc = useQueryClient();
   const { namespace, name, uid } = target;
   const base = "/servers/" + encodeURIComponent(name) + "/access/members";
   const request = createRequestClient(target).api;
   const keys = resourceKey(target, "members");
-  const [editing, setEditing] = useState<
+  const [selection, setEditing] = useState<
     { operation: Op; member?: Member } | undefined
-  >(reviewId ? { operation: "invite" } : undefined);
+  >();
   const focusId = useId();
   const listHeading = useRef<HTMLHeadingElement>(null);
   const returnFocusTo = useRef<string | null>(null);
@@ -148,18 +151,28 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
   const members = useQuery({
     queryKey: keys,
     queryFn: ({signal}) => request<Member[]>(base, {signal}),
-    enabled: !!uid && !!namespace && !opts.isError && opts.data?.uid === uid,
+    enabled: !!uid && !!namespace && !opts.isError && opts.data?.uid === uid && !!opts.data?.management?.view,
     retry: false,
     refetchInterval: 5000,
   });
-  if (!uid || !namespace || (opts.data && opts.data.uid !== uid)) return <div role="alert"><ErrorCard message={intl.formatMessage(m.denied)} /></div>;
+  if (!uid || !namespace || (opts.data && (opts.data.uid !== uid || !opts.data.management?.view))) return <div role="alert"><ErrorCard message={intl.formatMessage(m.denied)} /></div>;
   if (opts.isError) return <div role="alert"><ErrorCard message={opts.error.message} onRetry={() => void opts.refetch()} /></div>;
   if (members.isError) return <div role="alert"><ErrorCard message={members.error.message} onRetry={() => void members.refetch()} /></div>;
   if (!opts.data || members.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   const options = opts.data;
   const canInvite = options.management?.invite && options.management.lookupAccounts;
-  if (editing && (editing.operation === "invite" ? canInvite : options.management?.[editing.operation])) {
+  const liveMember = members.data?.find(m => m.userId === (reviewId ? initialUser : selection?.member?.userId));
+  const editing = reviewId
+    ? {operation:liveMember ? "edit" as const : "invite" as const, member:liveMember}
+    : selection;
+  const canChange = liveMember?.editable && liveMember.assignment && liveMember.username === editing?.member?.username &&
+    JSON.stringify(liveMember.assignment) === JSON.stringify(editing?.member?.assignment);
+  const allowed = editing && (editing.operation === "invite" ? canInvite : canChange && options.management?.[editing.operation]);
+  if (reviewId && (!initialUser || !allowed)) return <div role="alert"><ErrorCard message={intl.formatMessage(m.denied)} /></div>;
+  if (selection && !allowed) setEditing(undefined);
+  if (editing && allowed) {
     const closeEditor = () => {
+      if (reviewId) { onReviewClose?.(); return; }
       returnFocusTo.current = actionId(editing.operation, editing.member?.userId);
       setEditing(undefined);
     };
@@ -178,7 +191,6 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
           await qc.invalidateQueries({ queryKey: resourceKey(target) });
           await qc.invalidateQueries({ queryKey: ["access"] });
           closeEditor();
-          onSaved?.();
         }}
       />
     );
@@ -218,7 +230,7 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
             });
             const custom = member.assignment?.grants;
             return <AccessRow key={member.userId} label={member.username} icon={UserRound}
-              actions={member.assignment && <>
+              actions={member.editable && member.assignment && <>
                 {options.management?.edit && <Button id={actionId("edit", member.userId)} size="sm" variant="outline" onPress={() => setEditing({operation:"edit", member})}>{intl.formatMessage(m.edit)}</Button>}
                 {options.management?.remove && <Button id={actionId("remove", member.userId)} size="sm" variant="ghost" onPress={() => setEditing({operation:"remove", member})}>{intl.formatMessage(m.remove)}</Button>}
               </>}
@@ -226,7 +238,7 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
               {!!assignedRoles.length && <div className="flex flex-wrap gap-1">
                 {assignedRoles.map(role => <Chip key={role.id} size="sm" variant="soft">{role.name}</Chip>)}
               </div>}
-              {member.assignment && options.management?.invite && ((member.enrollment === "manual" && options.management.setupLinks) || (member.enrollment === "email" && options.management.emailInvites)) &&
+              {member.assignment && canInvite && options.management?.inviteAccounts && ((member.enrollment === "manual" && options.management.setupLinks) || (member.enrollment === "email" && options.management.emailInvites)) &&
                 <MemberSetup renew={() => request<Enrollment>(base+"/"+member.userId+"/invitation", {method:"POST"})} />}
               {!member.assignment && <p className="text-xs text-muted">{intl.formatMessage(copy.hiddenDetails)}</p>}
             </AccessRow>;
@@ -280,9 +292,9 @@ function MemberEditor({
 }) {
   const intl = useOptionalIntl();
   const [draft, setDraft] = useState<AccountDraft>({username: "", email: ""}),
-    [roles, setRoles] = useState<string[]>(member?.assignment?.roleIds ?? []);
+    [roles, setRoles] = useState<string[]>(reviewId ? [] : member?.assignment?.roleIds ?? []);
   const [grants, setGrants] = useState<Grant[]>(
-    expandGrantSelectors(member?.assignment?.grants ?? []),
+    reviewId ? [] : expandGrantSelectors(member?.assignment?.grants ?? []),
   );
   const [mode, setMode] = useState<"named" | "custom" | "">(
     roles.length ? "named" : grants.length ? "custom" : "",
@@ -297,20 +309,24 @@ function MemberEditor({
   const id = member?.userId ?? initialUser;
   const username = draft.username.trim();
   const chosenId = id ?? draft.id;
+  const canCreate = operation === "invite" && !chosenId && !reviewId && !!options.management?.inviteAccounts;
+  const email = draft.email.trim();
+  const lostCreation = draft.create && (!canCreate || (!!email && !options.management?.emailInvites));
   const body = {
     ...current,
     operation,
     ...(chosenId ? { userId: chosenId } : { subject: username }),
-    ...(operation === "invite" && !chosenId && !reviewId && options.management?.inviteAccounts
-      ? {newAccount: draft.email.trim() ? {email: draft.email.trim()} : {}} : {}),
+    ...(draft.create && canCreate && !lostCreation
+      ? {newAccount: {role: ASSIGNED_SERVERS_ONLY, ...(email ? {email} : {})}} : {}),
     ...(reviewId ? { reviewId } : {}),
   };
   const preview = useMutation({
     gcTime: 0,
     mutationFn: async () => {
       const result = await request<MemberImpact>(base + "/preview", {method: "POST", body});
-      if (!target.uid || result.uid !== target.uid) throw new Error(intl.formatMessage(m.denied));
-      return result;
+      if (!target.uid || result.uid !== target.uid || !result.preview ||
+          (result.account?.status === "new") !== !!body.newAccount) throw new Error(intl.formatMessage(m.denied));
+      return {...result, body, draft, roles, grants, mode};
     },
   });
   const save = useMutation({
@@ -323,7 +339,7 @@ function MemberEditor({
             : operation === "edit"
               ? "PUT"
               : "DELETE",
-        body: { ...body, preview: preview.data!.preview },
+        body: { ...preview.data!.body, preview: preview.data!.preview },
       }),
     onSuccess: async result => {
       if (!result?.account || result.account.status === "existing") await onSaved();
@@ -333,7 +349,12 @@ function MemberEditor({
     gcTime: 0,
     mutationFn: (userId: number) => request<Enrollment>(base+"/"+userId+"/invitation", {method:"POST"}),
   });
-  const p = preview.data;
+  // Withdrawing enrollment clears only that choice. A late response for the
+  // old draft must never become a confirmation for the new account choice.
+  if (lostCreation) setDraft({...draft, create:false, email:""});
+  const receipt = preview.data;
+  const p = receipt?.draft === draft && receipt.roles === roles && receipt.grants === grants &&
+    receipt.mode === mode && !lostCreation ? receipt : undefined;
   const heading = useRef<HTMLHeadingElement>(null);
   const reviewing = !!p;
   useEffect(() => {
@@ -343,10 +364,13 @@ function MemberEditor({
   const account = member?.username ?? (id ? intl.formatMessage(m.accountNumber, {id}) : username.trim());
   const enrolled = retryDelivery.data ?? save.data?.account;
   if (enrolled && enrolled.status !== "existing") {
+    const show = canCreate && (enrolled.status === "pending" ||
+      (enrolled.status === "manual" ? options.management?.setupLinks : options.management?.emailInvites));
     return <Card className="space-y-4 p-4 sm:p-6">
       <h2 className="break-all text-xl font-semibold">{account}</h2>
-      <EnrollmentNotice account={enrolled} onRetry={() => retryDelivery.mutate(enrolled.userId)} busy={retryDelivery.isPending} />
-      {retryDelivery.error && <p role="alert" className="text-sm text-danger">{retryDelivery.error.message}</p>}
+      {show ? <EnrollmentNotice account={enrolled} onRetry={() => retryDelivery.mutate(enrolled.userId)} busy={retryDelivery.isPending} />
+        : <p role="alert" className="text-sm text-danger">{intl.formatMessage(m.denied)}</p>}
+      {show && retryDelivery.error && <p role="alert" className="text-sm text-danger">{retryDelivery.error.message}</p>}
       <Button variant="primary" isDisabled={retryDelivery.isPending} onPress={() => void onSaved()}>
         {intl.formatMessage({id:"web.access.member_invite.done",defaultMessage:"Done",description:"Close the confirmed invitation and return to server access"})}
       </Button>
@@ -374,7 +398,7 @@ function MemberEditor({
           <p className="break-all font-medium">{account}</p>
         ) : (
           <MemberInviteAccount value={draft} onChange={setDraft} list={options.management?.listAccounts}
-            invite={options.management?.inviteAccounts} email={options.management?.emailInvites} setup={options.management?.setupLinks} />
+            invite={canCreate} email={options.management?.emailInvites} setup={options.management?.setupLinks} />
         )}
         {operation !== "remove" && (
           <>
@@ -423,7 +447,10 @@ function MemberEditor({
           {operation !== "remove" && <Button size="sm" variant="outline" isDisabled={save.isPending}
             onPress={() => { preview.reset(); save.reset(); }}>{intl.formatMessage(copy.editSelections)}</Button>}
         </div>
-        {p.account?.status === "new" && draft.email.trim() && <p className="break-all text-sm">{draft.email.trim()}</p>}
+        {p.account?.status === "new" && p.body.newAccount && <>
+          <p className="text-sm">{panelRoleLabel(intl,p.body.newAccount.role)}</p>
+          {p.body.newAccount.email && <p className="break-all text-sm">{p.body.newAccount.email}</p>}
+        </>}
         <ImpactComparison before={<AssignmentSummary assignment={p.before ?? member?.assignment} options={options} />}
           after={<AssignmentSummary assignment={p.after ?? current} options={options} />} />
         <MemberDecisionSummary changes={p.decisions ?? []} />
@@ -433,7 +460,7 @@ function MemberEditor({
         destructive={operation === "remove"}
         busy={preview.isPending || save.isPending}
         disabled={
-          (!id && !username.trim()) ||
+          lostCreation || (!id && !username.trim()) ||
           (operation !== "remove" &&
             !current.roleIds.length &&
             !current.grants.length) ||

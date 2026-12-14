@@ -32,6 +32,7 @@ interface Scope {
   registrationUid: string;
   namespaceUid?: string;
 }
+type ReviewScope = Pick<Scope, "registrationUid" | "namespaceUid">;
 interface InheritedServerRole {
   id: string;
   name?: string;
@@ -235,33 +236,40 @@ export function ScopeAccess({
   initialNamespace,
   initialUser,
   reviewId,
+  reviewScope,
+  onReviewClose,
   accessScopes,
 }: {
   cluster: string;
   initialNamespace?: string;
   initialUser?: number;
   reviewId?: string;
+  reviewScope?: ReviewScope;
+  onReviewClose?: () => void;
   accessScopes?: string[];
 }) {
   const intl = useOptionalIntl();
   const principal = useMe(scopeRefreshInterval);
-  const declared = readableAccessScopes(principal.data, cluster, accessScopes);
+  const linkedScopes = reviewId && initialNamespace ? [initialNamespace] : accessScopes;
+  const declared = readableAccessScopes(principal.data, cluster, linkedScopes);
   // Older registries only projected grants. Include the linked scope after
   // checking the caller, and discover other managed namespaces when allowed.
-  const legacy = accessScopes === undefined && declared.includes("*");
+  const legacy = linkedScopes === undefined && declared.includes("*");
   const inventory = useQuery({queryKey:["namespaces",cluster],queryFn:({signal})=>Namespaces.list(cluster,signal),
     enabled:legacy && can(principal.data,"servers:read","*",cluster),retry:false});
   const scopes = legacy ? readableAccessScopes(principal.data, cluster, [...new Set([
     ...declared, ...(initialNamespace ? [initialNamespace] : []), ...(inventory.data?.namespaces ?? []),
   ])]) : declared;
   const [chosen, setNamespace] = useState(initialNamespace);
-  const namespace = chosen ?? scopes[0];
+  const namespace = reviewId ? initialNamespace : chosen ?? scopes[0];
   const canOpen = namespace && scopes.includes(namespace);
   if (principal.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   if (principal.isError) return <ErrorCard message={intl.formatMessage(m.denied)} onRetry={() => void principal.refetch()} />;
+  if (reviewId && (!initialUser || !reviewScope?.registrationUid || principal.data?.role !== "admin" || !can(principal.data,"*")))
+    return <ErrorCard message={intl.formatMessage(m.denied)} />;
   return (
     <section className="space-y-4">
-      {scopes.length > 0 && (
+      {!reviewId && scopes.length > 0 && (
         <div className="rounded-xl border border-border bg-surface p-4">
           <div className="max-w-sm">
             <KnownResourceField label={intl.formatMessage({id:"web.access.scope_picker",defaultMessage:"Access scope",description:"Select which part of a cluster to manage"})}
@@ -276,11 +284,13 @@ export function ScopeAccess({
         </div>
       )}
       {canOpen ? <ScopePanel
-        key={cluster + "/" + namespace}
+        key={JSON.stringify([cluster, namespace, initialUser, reviewId, reviewScope])}
         scope={{ cluster, namespace }}
         principal={principal}
         initialUser={initialUser}
         reviewId={reviewId}
+        reviewScope={reviewScope}
+        onReviewClose={onReviewClose}
       /> : <ErrorCard message={intl.formatMessage({id:"web.access.scope_unavailable",defaultMessage:"You don’t have access to roles or assignments in this scope.",description:"Selected scope cannot be opened by this person"})}/>}
     </section>
   );
@@ -290,11 +300,15 @@ function ScopePanel({
   principal,
   initialUser,
   reviewId,
+  reviewScope,
+  onReviewClose,
 }: {
   scope: Pick<Scope, "cluster" | "namespace">;
   principal: ReturnType<typeof useMe>;
   initialUser?: number;
   reviewId?: string;
+  reviewScope?: ReviewScope;
+  onReviewClose?: () => void;
 }) {
   const intl = useOptionalIntl(), qc = useQueryClient();
   const { cluster, namespace } = scope;
@@ -397,6 +411,7 @@ function ScopePanel({
   ) setAssignment(undefined);
   async function refresh() {
     await qc.invalidateQueries({ queryKey: ["access"] });
+    if (reviewId) onReviewClose?.();
     setEdit(undefined);
     setAssignment(undefined);
   }
@@ -433,13 +448,18 @@ function ScopePanel({
         username={currentBinding?.username ?? visibleBindings?.find((b) => b.userId === initialUser)?.username}
         canLookup={canLookup}
         reviewId={reviewId}
+        reviewScope={reviewScope}
         roles={availableRoles ?? []}
         cluster={cluster}
         namespace={assignment.namespace ?? namespace}
-        onCancel={() => setAssignment(undefined)}
+        onCancel={() => reviewId ? onReviewClose?.() : setAssignment(undefined)}
         onSave={refresh}
       />
     );
+  if (reviewId) {
+    if (roles.isLoading || bindings.isLoading) return <LoadingCard message={intl.formatMessage(m.loading)} />;
+    return <ErrorCard message={intl.formatMessage(m.denied)} />;
+  }
   return (
     <div className="space-y-4">
       {(bindings.error || roles.error) && (
@@ -848,6 +868,7 @@ export function BindingForm({
   operation,
   rebind,
   reviewId,
+  reviewScope,
   roles,
   onCancel,
   onSave,
@@ -859,6 +880,7 @@ export function BindingForm({
   operation: "assign" | "revoke";
   rebind?: boolean;
   reviewId?: string;
+  reviewScope?: ReviewScope;
   roles: ScopeRole[];
 }) {
   const intl = useOptionalIntl();
@@ -875,13 +897,16 @@ export function BindingForm({
     rebind,
     reviewId,
   };
-  const authority = JSON.stringify([cluster, namespace, userId, lookupByName, subject, selected, roles.find(r => r.name === selected)]);
+  const authority = JSON.stringify([cluster, namespace, userId, lookupByName, subject, selected, roles.find(r => r.name === selected), reviewId, reviewScope]);
   const preview = useScopePreview(authority, async () => {
     const account = lookupByName
       ? await lookupAccount(subject)
       : {id: userId ?? Number(subject), username};
     if (!Number.isSafeInteger(account.id) || account.id <= 0) throw new Error(intl.formatMessage(m.denied));
     const impact = await api<BindingImpact>(`/users/${account.id}/bindings/preview`, {method: "POST", cluster, body});
+    if (!impact.preview || impact.scope.cluster !== cluster || impact.scope.namespace !== namespace ||
+        (reviewId && (!reviewScope || impact.scope.registrationUid !== reviewScope.registrationUid ||
+          (impact.scope.namespaceUid ?? "") !== (reviewScope.namespaceUid ?? "")))) throw new Error(intl.formatMessage(m.denied));
     return {...impact, account};
   });
   const save = useMutation({
@@ -955,7 +980,7 @@ export function BindingForm({
         ready={!!preview.data && !save.error}
         busy={preview.isPending || save.isPending}
         destructive={operation === "revoke"}
-        disabled={!selected || !validSubject}
+        disabled={!selected || !validSubject || (operation === "assign" && !roles.some(r => r.name === selected))}
         error={save.error ?? preview.error}
         onPreview={() => {
           save.reset();

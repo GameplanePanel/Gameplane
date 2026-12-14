@@ -986,6 +986,8 @@ export type UserRoleSource = "sso" | "sso_pending" | "manual";
 export interface User {
   id: number;
   editable?: boolean;
+  /** Only /users/me indicates a removed beta assignment. Never includes the target. */
+  accessResetNotice?: boolean;
   username: string;
   displayName: string;
   email: string;

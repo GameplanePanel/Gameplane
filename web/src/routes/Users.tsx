@@ -3,7 +3,6 @@ import { Blocks } from "@/components/access/Blocks";
 import {useInstallation} from "@/lib/useInstallation";
 import { TemplateReview, gameTemplateRolesLabel, type TemplateBrowseLocation } from "@/components/access/TemplateReview";
 import { ScopeAccess } from "@/components/access/ScopeAccess";
-import { ServerMembers } from "@/components/access/ServerMembers";
 import { AccountInvitation } from "@/components/access/AccountInvitation";
 import {
   useMutation,
@@ -60,7 +59,7 @@ import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
 import {PersonAccess} from "@/components/access/PersonAccess";
 import { KnownResourceField } from "@/components/access/KnownResourceField";
 import {AccountSupport,type AccountIdentity} from "@/components/access/AccountSupport";
-import {AccessReview,type ReviewItem} from "@/components/access/AccessReview";
+import {AccessReview} from "@/components/access/AccessReview";
 import {accessMessages} from "@/components/access/accessMessages";
 import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
@@ -161,7 +160,6 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
   const [person, setPerson] = useState<{id:number;name?:string}>();
-  const [replacement,setReplacement]=useState<ReviewItem>();
   const [editing, setEditing] = useState<ExtendedUser | null>(null);
   const [resetting, setResetting] = useState<AccountIdentity | null>(null);
   const [deleting, setDeleting] = useState<AccountIdentity | null>(null);
@@ -253,21 +251,7 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
         }
       />
 
-      {can(me, "*") && <AccessReview onReplace={setReplacement} />}
-      {can(me, "*") && replacement && (
-        <section className="space-y-3">
-          <Button variant="ghost" size="sm" onPress={() => setReplacement(undefined)}>{intl.formatMessage(accessMessages.cancel)}</Button>
-          {replacement.source === "collaborator" && replacement.server && replacement.serverUid && (
-            <ServerMembers key={replacement.id} initialUser={replacement.subjectId} reviewId={replacement.id}
-              target={{ cluster: replacement.cluster, namespace: replacement.namespace, name: replacement.server, uid: replacement.serverUid }}
-              onSaved={() => setReplacement(undefined)} />
-          )}
-          {replacement.source === "supplemental" && (
-            <ScopeAccess key={replacement.id} cluster={replacement.cluster} initialNamespace={replacement.namespace}
-              initialUser={replacement.subjectId} reviewId={replacement.id} />
-          )}
-        </section>
-      )}
+      {me?.role === "admin" && can(me, "*") && <AccessReview />}
 
       <Tabs
         selectedKey={tab}

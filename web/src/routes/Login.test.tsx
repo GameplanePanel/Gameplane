@@ -75,6 +75,8 @@ describe("LoginPage", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
     });
+    client.setQueryData(["access","review"], {items:[{subjectId:51}]});
+    client.setQueryData(["servers","west"], [{name:"hidden-server"}]);
     renderWithQuery(<LoginPage />, { client });
     fireEvent.change(screen.getByLabelText(/email or username/i), { target: { value: "admin" } });
     // The show/hide toggle also carries "password" in its aria-label, so
@@ -87,6 +89,8 @@ describe("LoginPage", () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
     // Verify no hard reload triggered
     expect(assignMock).not.toHaveBeenCalled();
+    expect(client.getQueryData(["access","review"])).toBeUndefined();
+    expect(client.getQueryData(["servers","west"])).toBeUndefined();
     expect(client.getQueryData(["me"])).toEqual({
       id: 1,
       username: "admin",

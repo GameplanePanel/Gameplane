@@ -6,6 +6,8 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import { panelRoleLabel } from "@/lib/panelRole";
 import { accessMessages as m } from "./accessMessages";
 import { ImpactPanel } from "./ImpactPanel";
+import { ScopeAccess } from "./ScopeAccess";
+import { ServerMembers } from "./ServerMembers";
 
 export interface ReviewItem {
   id: string;
@@ -39,7 +41,9 @@ interface Report {
 
 interface ReturningPreview {
   preview: string;
+  grantsAdded?: number;
   review: {
+    marker?: ReviewItem;
     scopes: {
       namespace: string;
       registrationUid: string;
@@ -69,13 +73,19 @@ function ReturningInventory({ row }: { row: ReviewItem }) {
   const qc = useQueryClient();
   const path = `/access/review/${encodeURIComponent(row.id)}/returning`;
   const preview = useMutation({
-    mutationFn: () => api<ReturningPreview>(`${path}/preview`, { method: "POST", cluster: "local", body: {} }),
+    mutationFn: async () => {
+      const result = await api<ReturningPreview>(`${path}/preview`, {method:"POST", cluster:"local", body:{}});
+      if (!result.preview || (result.grantsAdded ?? 0) !== 0 ||
+          (result.review.marker && result.review.marker.id !== row.id)) throw new Error(intl.formatMessage(m.denied));
+      return result;
+    },
   });
   const save = useMutation({
     mutationFn: (token: string) => api(path, { method: "PUT", cluster: "local", body: { preview: token } }),
+    onError: () => preview.reset(),
     onSuccess: async () => {
       preview.reset();
-      await qc.invalidateQueries({ queryKey: ["access", "review"] });
+      await qc.invalidateQueries({ queryKey: ["access"] });
     },
   });
   const result = preview.data;
@@ -119,26 +129,53 @@ function ReturningInventory({ row }: { row: ReviewItem }) {
     </div>
   );
 }
+
+function canReplace(row: ReviewItem) {
+  if (!row.id || !row.cluster || !row.namespace || !row.registrationUid ||
+      !Number.isSafeInteger(row.subjectId) || !row.subjectId || row.subjectId < 0 ||
+      row.invalidSubject || row.unverified || (row.disposition && row.disposition !== "pending")) return false;
+  if (row.source === "supplemental") return row.namespace === "*" ? !row.namespaceUid : !!row.namespaceUid;
+  return row.source === "collaborator" && row.namespace !== "*" && !!row.namespaceUid && !!row.server && !!row.serverUid;
+}
+
+function personReport(person: {id: number; items: ReviewItem[]}): Report {
+  const items = person.items.filter(row => row.subjectId === person.id && (!row.disposition || row.disposition === "pending"));
+  const count = (source: string) => items.filter(row => row.source === source).length;
+  return {items,people:1,servers:count("collaborator"),scopes:count("supplemental"),
+    unknown:count("inventory"),observations:count("returning-observation")};
+}
+
 export function AccessReview({
   onReplace,
+  person,
 }: {
-  onReplace: (item: ReviewItem) => void;
+  onReplace?: (item: ReviewItem) => void;
+  person?: {id: number; items: ReviewItem[]};
 }) {
   const intl = useOptionalIntl(),
     qc = useQueryClient();
   const [expanded, setExpanded] = useState(false),
     [item, setItem] = useState<ReviewItem>();
+  const [replacement,setReplacement] = useState<ReviewItem>();
   const report = useQuery({
     queryKey: ["access", "review"],
-    queryFn: () => api<Report>("/access/review", { cluster: "local" }),
+    queryFn: ({signal}) => api<Report>("/access/review", { cluster: "local", signal }),
+    enabled: !person,
+    refetchInterval: 10_000,
+    gcTime: 0,
+    retry: false,
   });
   const operation = "keep-removed";
   const preview = useMutation({
-    mutationFn: (id: string) =>
-      api<{ preview: string; grantsAdded: number }>(
+    mutationFn: async (id: string) => {
+      const result = await api<{preview: string; grantsAdded: number; item?: ReviewItem}>(
         `/access/review/${encodeURIComponent(id)}/preview`,
         { method: "POST", body: { operation }, cluster: "local" },
-      ),
+      );
+      if (!result.preview || result.grantsAdded !== 0 || (result.item && result.item.id !== id))
+        throw new Error(intl.formatMessage(m.denied));
+      return result;
+    },
   });
   const save = useMutation({
     mutationFn: (id: string) =>
@@ -151,13 +188,18 @@ export function AccessReview({
     onSuccess: async () => {
       setItem(undefined);
       preview.reset();
-      await qc.invalidateQueries({ queryKey: ["access", "review"] });
+      await qc.invalidateQueries({ queryKey: ["access"] });
     },
   });
-  if (report.isError) return <p role="alert">{report.error.message}</p>;
-  const data = report.data;
+  const data = person ? personReport(person) : report.isError ? undefined : report.data;
+  const current = (choice: ReviewItem) => data?.items.some(row => row.id === choice.id &&
+    JSON.stringify(row) === JSON.stringify(choice));
+  if (replacement && !current(replacement)) setReplacement(undefined);
+  if (item && !current(item)) setItem(undefined);
+  if (!person && report.isError) return <p role="alert">{report.error.message}</p>;
   if (!data || !data.items.length) return null;
-  return (
+  const close = () => setReplacement(undefined);
+  return (<>
     <Card className="space-y-3 border border-warning/40 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -174,7 +216,7 @@ export function AccessReview({
               {
                 id: "web.access.reset_counts",
                 defaultMessage:
-                  "{people} people · {servers} server assignments · {scopes} scope assignments · {unknown} unknown",
+                  "{people, plural, one {# person} other {# people}} · {servers, plural, one {# server assignment} other {# server assignments}} · {scopes, plural, one {# scope assignment} other {# scope assignments}} · {unknown, number} unknown",
                 description: "Outstanding reset inventory counts",
               },
               {
@@ -288,13 +330,17 @@ export function AccessReview({
               </ImpactPanel>
             )}
             <div className="flex flex-wrap gap-2">
-              {row.subjectId && !row.unverified && !!row.registrationUid &&
-                (row.namespace === "*" || !!row.namespaceUid) &&
-                (row.source === "supplemental" || (row.source === "collaborator" && !!row.serverUid)) && (
+              {canReplace(row) && (
                 <Button
                   size="sm"
                   variant="outline"
-                  onPress={() => onReplace(row)}
+                  isDisabled={!!replacement || save.isPending || preview.isPending}
+                  onPress={() => {
+                    setItem(undefined);
+                    preview.reset();
+                    save.reset();
+                    (onReplace ?? setReplacement)(row);
+                  }}
                 >
                   {intl.formatMessage({
                     id: "web.access.review_target",
@@ -316,7 +362,7 @@ export function AccessReview({
                 <Button
                   size="sm"
                   variant="ghost"
-                  isDisabled={save.isPending || preview.isPending}
+                  isDisabled={!!replacement || save.isPending || preview.isPending}
                   onPress={() => {
                     setItem(row);
                     preview.reset();
@@ -339,5 +385,18 @@ export function AccessReview({
         <p role="alert">{(save.error ?? preview.error)?.message}</p>
       )}
     </Card>
-  );
+    {replacement && current(replacement) && <section className="space-y-3">
+      <Button variant="ghost" size="sm" onPress={close}>{intl.formatMessage(m.cancel)}</Button>
+      {replacement.source === "collaborator" && replacement.server && replacement.serverUid && (
+        <ServerMembers key={replacement.id} initialUser={replacement.subjectId} reviewId={replacement.id}
+          target={{ cluster:replacement.cluster, namespace:replacement.namespace, name:replacement.server, uid:replacement.serverUid }}
+          onReviewClose={close} />
+      )}
+      {replacement.source === "supplemental" && (
+        <ScopeAccess key={replacement.id} cluster={replacement.cluster} initialNamespace={replacement.namespace}
+          initialUser={replacement.subjectId} reviewId={replacement.id} onReviewClose={close}
+          reviewScope={{registrationUid:replacement.registrationUid!,namespaceUid:replacement.namespaceUid}} />
+      )}
+    </section>}
+  </>);
 }

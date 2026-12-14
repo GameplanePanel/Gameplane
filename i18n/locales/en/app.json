@@ -2407,6 +2407,10 @@
     "defaultMessage": "Set up your Gameplane account",
     "description": "Title for setting the first password from a member invitation link"
   },
+  "web.access.member_invite.create_account": {
+    "defaultMessage": "Create account with Assigned servers only",
+    "description": "Choose to create a new account with no panel permissions for this server invitation"
+  },
   "web.access.member_invite.done": {
     "defaultMessage": "Done",
     "description": "Close the confirmed invitation and return to server access"
@@ -2443,10 +2447,6 @@
     "defaultMessage": "Without an email address, share the one-time setup link with the new member privately.",
     "description": "How a new member can set their initial password without email"
   },
-  "web.access.member_invite.new_account": {
-    "defaultMessage": "If this username is new, confirming the invitation creates the account and grants server access.",
-    "description": "Explains when a new server member’s account is created"
-  },
   "web.access.member_invite.new_password": {
     "defaultMessage": "New password",
     "description": "New member’s initial account password"
@@ -2454,6 +2454,10 @@
   "web.access.member_invite.password_length": {
     "defaultMessage": "Use at least 12 characters.",
     "description": "Minimum password length for first-time setup"
+  },
+  "web.access.member_invite.password_limit": {
+    "defaultMessage": "Use a password of at most {limit, number} bytes.",
+    "description": "The initial password exceeds the server’s UTF-8 byte limit"
   },
   "web.access.member_invite.password_set": {
     "defaultMessage": "Your password is ready. Sign in with your invited username.",
@@ -2948,7 +2952,7 @@
     "description": "Replace the write-only credential for this saved registration or sink"
   },
   "web.access.reset_counts": {
-    "defaultMessage": "{people} people · {servers} server assignments · {scopes} scope assignments · {unknown} unknown",
+    "defaultMessage": "{people, plural, one {# person} other {# people}} · {servers, plural, one {# server assignment} other {# server assignments}} · {scopes, plural, one {# scope assignment} other {# scope assignments}} · {unknown, number} unknown",
     "description": "Outstanding reset inventory counts"
   },
   "web.access.reset_review": {
@@ -3883,6 +3887,10 @@
     "defaultMessage": "·",
     "description": "Visual separator between two items"
   },
+  "web.components.app_layout.access_reset_notice": {
+    "defaultMessage": "Your access changed during the upgrade. Contact a panel administrator if you need access restored.",
+    "description": "Generic upgrade notice for an affected account without identifying other people or hidden resources"
+  },
   "web.components.app_layout.admin": {
     "defaultMessage": "Admin",
     "description": "Sidebar: heading of the admin navigation group"
@@ -3910,6 +3918,10 @@
   "web.components.app_layout.dashboard": {
     "defaultMessage": "Dashboard",
     "description": "Sidebar: navigation link to the dashboard"
+  },
+  "web.components.app_layout.dismiss_access_reset": {
+    "defaultMessage": "Dismiss",
+    "description": "Hide the access-change notice for this account in the current tab"
   },
   "web.components.app_layout.general": {
     "defaultMessage": "General",

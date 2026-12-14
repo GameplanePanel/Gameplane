@@ -25,6 +25,7 @@ import { dnsZoneQuery } from "@/components/dns/model";
 import { GlobalSearch } from "@/components/ui/GlobalSearch";
 import { NotificationsPanel } from "@/components/ui/NotificationsPanel";
 import { AppLoadingSkeleton } from "@/components/ui/AppLoadingSkeleton";
+import { IdentityUnavailable } from "@/components/RequireRole";
 import type { AppearanceMode } from "@/components/ui/AppearanceToggle";
 import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import {
@@ -97,11 +98,36 @@ function useAppearance(
   return [theme, setTheme, isCustomColorsActive];
 }
 
+function AccessResetNotice({account}: {account:number}) {
+  const intl = useOptionalIntl();
+  const key = "gameplane-access-notice:" + account;
+  const [dismissed,setDismissed] = useState(() => {
+    try { return window.sessionStorage.getItem(key) === "dismissed"; }
+    catch { return false; }
+  });
+  if (dismissed) return null;
+  return <div role="note" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">
+    <span>{intl.formatMessage({
+      id:"web.components.app_layout.access_reset_notice",
+      defaultMessage:"Your access changed during the upgrade. Contact a panel administrator if you need access restored.",
+      description:"Generic upgrade notice for an affected account without identifying other people or hidden resources",
+    })}</span>
+    <button type="button" className="font-medium text-accent hover:underline" onClick={() => {
+      setDismissed(true);
+      try { window.sessionStorage.setItem(key,"dismissed"); }
+      catch { /* Dismiss for the mounted session when storage is unavailable. */ }
+    }}>{intl.formatMessage({
+      id:"web.components.app_layout.dismiss_access_reset",defaultMessage:"Dismiss",description:"Hide the access-change notice for this account in the current tab",
+    })}</button>
+  </div>;
+}
+
 export function AppLayout() {
   const intl = useOptionalIntl();
-  const { data: me, error, isLoading } = useMe();
+  const { data: me, error, isLoading, refetch } = useMe(10_000);
   const installation = useInstallation();
-  const { data: registry } = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list() });
+  const registryQuery = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list() });
+  const registry = registryQuery.isError ? undefined : registryQuery.data;
   const canViewInventory = registry?.items.some((item) => item.canViewInventory === true || item.registrationActions?.includes("cluster:joinNode")) === true;
   const canManageInfrastructure = (registry?.canRegister ?? can(me, "cluster:manage")) || (registry?.items.length ?? 0) > 0;
   const { pathname, search } = useLocation();
@@ -168,7 +194,9 @@ export function AppLayout() {
   // on logout. The stored stylesheet itself is never deleted.
   useEffect(() => () => unmountCustomCssOverlay(), []);
 
-  if (showSkeleton) return <AppLoadingSkeleton />;
+  if (showSkeleton || (error instanceof APIError && error.status === 401)) return <AppLoadingSkeleton />;
+  if (!me || (error instanceof APIError && error.status === 403))
+    return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
 
   const onLogout = async () => {
     unmountCustomCssOverlay();
@@ -279,6 +307,7 @@ export function AppLayout() {
         {/* First-login telemetry notice (spec 022 FR-004): admins only; the
             API also answers {pending:false} to callers without config:manage. */}
         {can(me, "config:manage") && <TelemetryNotice onOpenSettings={openTelemetrySettings} />}
+        {me.accessResetNotice && <AccessResetNotice key={me.id} account={me.id} />}
         {centralManagement && (
           <div role="note" className="border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">
             <strong className="font-medium text-foreground">{intl.formatMessage({ id: "web.components.app_layout.central_management_lead", defaultMessage: "Central management.", description: "Bold lead-in of the central-management note shown above page content" })}</strong> {intl.formatMessage({ id: "web.components.app_layout.this_catalog_account_or_installation", defaultMessage: "This catalog, account or installation setting belongs to the central Gameplane installation. Server actions use each server’s cluster.", description: "App layout: note shown when central management applies; catalog, account or installation settings belong to the central installation, while server actions use each server's cluster" })}</div>

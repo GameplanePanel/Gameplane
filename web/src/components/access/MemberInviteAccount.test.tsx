@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
@@ -11,13 +11,16 @@ const target = {cluster:"west", namespace:"games", name:"match", uid:"match-1"};
 const base = "/servers/match/access/members";
 const caps = {view:true,invite:true,lookupAccounts:true,edit:false,remove:false,inviteAccounts:true,setupLinks:true,emailInvites:true};
 
-it.each(["known", "new", "manual"] as const)("confirms the reviewed %s member before issuing a setup link", async kind => {
+const create = "Create account with Assigned servers only";
+
+it.each(["known", "existing", "new", "manual"] as const)("confirms the reviewed %s member before issuing a setup link", async kind => {
   const user = userEvent.setup();
   const lookup = vi.fn();
   const preview = vi.fn();
   const save = vi.fn();
   const known = kind === "known";
   const manual = kind === "manual";
+  const creating = kind === "new" || manual;
   const grant = {action:"server.view"};
   server.use(
     http.get(base+"/options", () => HttpResponse.json({uid:target.uid, roles:[],grants:[grant],decisions:[],management:{...caps,listAccounts:known}})),
@@ -29,11 +32,11 @@ it.each(["known", "new", "manual"] as const)("confirms the reviewed %s member be
     http.post(base+"/preview", async ({request}) => {
       expect(request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid);
       preview(await request.json());
-      return HttpResponse.json({uid:target.uid, preview:"receipt", decisions:[], ...(known?{}:{account:{status:"new"}})});
+      return HttpResponse.json({uid:target.uid, preview:"receipt", decisions:[], ...(creating ? {account:{status:"new"}} : {})});
     }),
     http.post(base, async ({request}) => {
       save(await request.json());
-      if (known) return new HttpResponse(null,{status:204});
+      if (!creating) return new HttpResponse(null,{status:204});
       return HttpResponse.json({account: manual ? {userId:4,status:"manual",setupUrl:"https://panel.test/#invite=secret"} : {userId:4,status:"emailed"}});
     }),
   );
@@ -41,22 +44,34 @@ it.each(["known", "new", "manual"] as const)("confirms the reviewed %s member be
   await user.click(await screen.findByRole("button",{name:"Invite member"}));
   const name = screen.getByRole(known ? "combobox" : "textbox", {name:"Exact username"});
   await user.type(name, known ? "ale" : "new-player");
+  const createAccount = screen.getByRole("checkbox", {name:create});
+  expect(createAccount).not.toBeChecked();
+  expect(screen.queryByLabelText("Invitation email (optional)")).toBeNull();
+  expect(screen.queryByText(/Without an email address/)).toBeNull();
   if (known) {
     await screen.findByRole("option",{name:"alexander"});
     await user.keyboard("{ArrowDown}{Enter}");
     expect(name).toHaveValue("alexander");
+    expect(screen.queryByRole("checkbox",{name:create})).toBeNull();
     expect(screen.queryByLabelText("Invitation email (optional)")).not.toBeInTheDocument();
     expect(lookup).toHaveBeenCalledWith("ale");
-  } else if (!manual) {
-    await user.type(screen.getByRole("textbox",{name:"Invitation email (optional)"}),"player@example.test");
+  } else if (creating) {
+    await user.click(createAccount);
+    expect(screen.getByText(/Without an email address/)).toBeVisible();
+    if (!manual) await user.type(screen.getByRole("textbox",{name:"Invitation email (optional)"}),"player@example.test");
   }
   await user.click(screen.getByRole("radio",{name:"Custom permissions"}));
   await user.click(screen.getByRole("checkbox",{name:"View server"}));
   await user.click(screen.getByRole("button",{name:"Preview impact"}));
   const confirm = await screen.findByRole("button",{name:"Confirm change"});
   const assignment = {operation:"invite", roleIds:[], grants:[grant]};
-  const reviewed = {...assignment,...(known?{userId:4}:{subject:"new-player",newAccount:manual?{}:{email:"player@example.test"}})};
+  const reviewed = {
+    ...assignment, ...(known ? {userId:4} : {subject:"new-player"}),
+    ...(creating ? {newAccount:{role:"@assigned-servers-only", ...(manual ? {} : {email:"player@example.test"})}} : {}),
+  };
   expect(preview).toHaveBeenCalledWith(reviewed);
+  if (creating) expect(screen.getByText("Assigned servers only")).toBeVisible();
+  else expect(screen.queryByText("Assigned servers only")).toBeNull();
   if (!known) {
     expect(lookup).not.toHaveBeenCalled();
     expect(screen.queryByText(/was emailed/)).not.toBeInTheDocument();
@@ -65,13 +80,48 @@ it.each(["known", "new", "manual"] as const)("confirms the reviewed %s member be
   expect(save).not.toHaveBeenCalled();
   await user.click(confirm);
   await waitFor(() => expect(save).toHaveBeenCalledWith({...reviewed, preview:"receipt"}));
-  if (!known) {
+  if (creating) {
     if (manual) expect(await screen.findByLabelText("Private setup link")).toHaveValue("https://panel.test/#invite=secret");
     else expect(await screen.findByRole("status")).toHaveTextContent("was emailed");
     await user.click(screen.getByRole("button",{name:"Done"}));
     await screen.findByRole("button",{name:"Invite member"});
     expect(screen.queryByLabelText("Private setup link")).not.toBeInTheDocument();
   }
+});
+
+it("clears account creation and delivery choices on username changes and authority loss", async () => {
+  const user = userEvent.setup();
+  let canCreate = true;
+  const save = vi.fn();
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({uid:target.uid, roles:[], grants:[{action:"server.view"}], decisions:[],
+      management:{...caps, inviteAccounts:canCreate, emailInvites:canCreate, setupLinks:canCreate}})),
+    http.get(base, () => HttpResponse.json([])),
+    http.post(base+"/preview", () => HttpResponse.json({uid:target.uid, preview:"receipt", decisions:[], account:{status:"new"}})),
+    http.post(base, () => {save(); return new HttpResponse(null,{status:204});}),
+  );
+  const {client} = renderWithQuery(<ServerMembers target={target}/>);
+  await user.click(await screen.findByRole("button",{name:"Invite member"}));
+  const name = screen.getByRole("textbox",{name:"Exact username"});
+  const createAccount = screen.getByRole("checkbox",{name:create});
+  await user.type(name,"one");
+  await user.click(createAccount);
+  await user.type(screen.getByLabelText("Invitation email (optional)"),"one@example.test");
+  await user.type(name,"-two");
+  expect(createAccount).not.toBeChecked();
+  expect(screen.queryByLabelText("Invitation email (optional)")).toBeNull();
+  await user.click(createAccount);
+  expect(screen.getByLabelText("Invitation email (optional)")).toHaveValue("");
+  await user.click(screen.getByRole("radio",{name:"Custom permissions"}));
+  await user.click(screen.getByRole("checkbox",{name:"View server"}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  await screen.findByRole("button",{name:"Confirm change"});
+  canCreate = false;
+  await client.invalidateQueries();
+  await waitFor(() => expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull());
+  expect(screen.queryByRole("checkbox",{name:create})).toBeNull();
+  expect(screen.queryByLabelText("Invitation email (optional)")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
 });
 
 it("requires account lookup before displaying an invitation editor", async () => {
@@ -95,6 +145,11 @@ it("sets a first password without opening a session or making a server assignmen
   renderWithQuery(<AcceptMemberInvitation token="opaque-token" onSignIn={signIn} />);
   const submit=screen.getByRole("button",{name:"Set password"});
   expect(submit).toBeDisabled();
+  const password = screen.getByLabelText("New password");
+  fireEvent.change(password, {target:{value:"é".repeat(513)}});
+  expect(submit).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("1,024");
+  await user.clear(password);
   await user.type(screen.getByLabelText("New password"),"player-secret-passphrase");
   await user.click(submit);
   expect(await screen.findByRole("status")).toHaveTextContent("Your password is ready");

@@ -33,7 +33,7 @@ it("shows the source, role and scope on each inherited member, keeping editing o
       ],
       management:{view:true,edit:true,remove:true},
     })),
-    http.get(base, () => HttpResponse.json([{userId:3,username:"casey",assignment:{roleIds:["observer"]}}])),
+    http.get(base, () => HttpResponse.json([{userId:3,username:"casey",editable:true,assignment:{roleIds:["observer"]}}])),
   );
   renderWithQuery(<ServerMembers target={target}/>);
   const direct = within(await screen.findByRole("region",{name:"Direct memberships"}));
@@ -83,9 +83,53 @@ it("does not load a membership list for a replacement server with the same name"
   expect(list).not.toHaveBeenCalled();
 });
 
+it("does not fetch or render memberships after the view decision is withdrawn", async () => {
+  const list = vi.fn();
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({...options, management:{...options.management, view:false}})),
+    http.get(base, () => {list(); return HttpResponse.json([]);}),
+  );
+  renderWithQuery(<ServerMembers target={target}/>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Access details are unavailable");
+  expect(screen.queryByRole("button",{name:"Invite member"})).toBeNull();
+  expect(list).not.toHaveBeenCalled();
+});
+
+it.each([false, undefined])("keeps read-only member details visible without a positive edit decision (%s)",async editable=>{
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({...options, management:{...options.management,edit:true,remove:true}})),
+    http.get(base, () => HttpResponse.json([{userId:3,username:"devon",editable,assignment:{roleIds:["observer"]}}])),
+  );
+  renderWithQuery(<ServerMembers target={target}/>);
+  const row = within(await screen.findByRole("listitem",{name:"devon"}));
+  expect(row.getByText("Match observer")).toBeVisible();
+  expect(row.queryByRole("button",{name:"Edit"})).toBeNull();
+  expect(row.queryByRole("button",{name:"Remove"})).toBeNull();
+});
+
+it.each(["edit","remove"] as const)("withdraws a member %s confirmation when delegation is redacted",async operation=>{
+  const user = userEvent.setup();
+  let authorized = true;
+  const member = {userId:3,username:"devon"};
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({...options, management:{...options.management,edit:true,remove:true}})),
+    http.get(base, () => HttpResponse.json([authorized ? {...member,editable:true,assignment:{roleIds:["observer"],grants:[]}} : member])),
+    http.post(base+"/preview", () => HttpResponse.json({uid:target.uid,preview:"reviewed",decisions:[]})),
+  );
+  const {client} = renderWithQuery(<ServerMembers target={target}/>);
+  await user.click(await screen.findByRole("button",{name:operation === "edit" ? "Edit" : "Remove"}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  await screen.findByRole("button",{name:"Confirm change"});
+  authorized = false;
+  await client.invalidateQueries();
+  await screen.findByText("Your role can view this member’s name only.");
+  expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
+  expect(screen.queryByText("Match observer")).toBeNull();
+});
+
 it("moves keyboard focus through the editor and back to the membership list", async () => {
   const user = userEvent.setup();
-  let members = [{userId: 3, username: "devon", assignment: {roleIds: ["observer"]}}];
+  let members = [{userId: 3, username: "devon", editable:true, assignment: {roleIds: ["observer"]}}];
   server.use(
     http.get(base + "/options", () => HttpResponse.json({
       ...options, management: {...options.management, edit: true, remove: true},
@@ -150,7 +194,7 @@ it.each(["edit","remove"] as const)("keeps the reviewed UID during a %s if the t
   const method = operation === "edit" ? http.put : http.delete;
   server.use(
     http.get(base+"/options",()=>HttpResponse.json({...options,management:{...options.management,edit:true,remove:true}})),
-    http.get(base,()=>HttpResponse.json([{userId:3,username:"devon",assignment:{roleIds:["observer"],grants:[]}}])),
+    http.get(base,()=>HttpResponse.json([{userId:3,username:"devon",editable:true,assignment:{roleIds:["observer"],grants:[]}}])),
     http.post(base+"/preview",({request})=>{checkTarget(request);return HttpResponse.json({uid:target.uid,preview:"old-preview",decisions:[]});}),
     method(base+"/3",({request})=>{
       attempts();checkTarget(request);
@@ -231,7 +275,7 @@ it("compares the reviewed direct assignment and keeps unchanged effective permis
   const view = {request:{action:"server.view"},status:"permitted"};
   server.use(
     http.get(base+"/options",()=>HttpResponse.json({...options,roles:[viewer,operator],management:{...options.management,edit:true}})),
-    http.get(base,()=>HttpResponse.json([{userId:3,username:"devon",assignment:{roleIds:[operator.id],grants:[]}}])),
+    http.get(base,()=>HttpResponse.json([{userId:3,username:"devon",editable:true,assignment:{roleIds:[operator.id],grants:[]}}])),
     http.post(base+"/preview",()=>HttpResponse.json({
       uid:target.uid,preview:"verified",before:{roleIds:[viewer.id],grants:[]},after:{roleIds:[operator.id],grants:[]},
       decisions:[{before:view,after:view}],
@@ -265,7 +309,7 @@ it("edits only the selected custom fields and sends a fresh removal receipt for 
   server.use(
     http.get(base+"/options",()=>HttpResponse.json({...options,management,grants:[field([first]),field([second])],
       decisions:[first,second].map(selector=>({request:{action:"settings.networking.view",selector},status:"permitted"}))})),
-    http.get(base,()=>HttpResponse.json(active ? [{userId:3,username:"devon",assignment:{roleIds:[],grants:[field(selected)]}}] : [])),
+    http.get(base,()=>HttpResponse.json(active ? [{userId:3,username:"devon",editable:true,assignment:{roleIds:[],grants:[field(selected)]}}] : [])),
     http.post(base+"/preview",async({request})=>{
       const body=await request.json() as {operation:string;userId:number};
       expect(body.userId).toBe(3);
@@ -331,7 +375,7 @@ it("lets a reviewer search a named role's nested permissions without changing th
   ]};
   server.use(
     http.get(base + "/options", () => HttpResponse.json({...options, roles: [role], management: {...options.management, edit: true}})),
-    http.get(base, () => HttpResponse.json([{userId: 3, username: "devon", assignment}])),
+    http.get(base, () => HttpResponse.json([{userId: 3, username: "devon", editable:true, assignment}])),
     http.post(base + "/preview", async ({request}) => {
       preview(await request.json());
       return HttpResponse.json({uid: target.uid, preview: "named-review", decisions: []});
@@ -383,7 +427,7 @@ it("cannot confirm a member preview returned for a replacement server",async()=>
   const user=userEvent.setup(), remove=vi.fn();
   server.use(
     http.get(base+"/options",()=>HttpResponse.json({...options,management:{view:true,remove:true}})),
-    http.get(base,()=>HttpResponse.json([{userId:8,username:"alex",assignment:{roleIds:["observer"],grants:[]}}])),
+    http.get(base,()=>HttpResponse.json([{userId:8,username:"alex",editable:true,assignment:{roleIds:["observer"],grants:[]}}])),
     http.post(base+"/preview",()=>HttpResponse.json({uid:"other-uid",preview:"other-receipt",decisions:[]})),
     http.delete(base+"/8",()=>{remove();return new HttpResponse(null,{status:204});}),
   );

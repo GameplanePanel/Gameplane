@@ -889,7 +889,7 @@ export function buildScreenshotHandlers() {
       ],
       owner:{username:"Baylem",scope:"local / gameplane-games"},
     })),
-    http.get("/servers/mc-survival/access/members",()=>HttpResponse.json([{userId:2,username:"Alex",assignment:{roleIds:["power-user"],grants:[]}}])),
+    http.get("/servers/mc-survival/access/members",()=>HttpResponse.json([{userId:2,username:"Alex",editable:true,assignment:{roleIds:["power-user"],grants:[]}}])),
     http.post("/servers/mc-survival/access/members/preview", async ({request}) => {
       const assignment = await request.json() as {operation:string; userId:number; roleIds:string[]; grants:{action:string}[]};
       if (assignment.operation !== "edit" || assignment.userId !== 2) return new HttpResponse(null, {status:400});

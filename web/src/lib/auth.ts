@@ -22,11 +22,11 @@ export function useMe(refetchInterval?: number) {
     queryKey: ["me"],
     queryFn: () => api<User>("/users/me"),
     refetchInterval,
-    // A 401 is a definitive answer: retrying only delays the /login redirect.
+    // A 401 or 403 is a definitive denial. Do not retain a stale identity.
     // Anything else (API rollout, proxy hiccup, a stalled DB connection) is
     // transient, and must not be mistaken for "you are not allowed here".
     retry: (failureCount, err) =>
-      !(err instanceof APIError && err.status === 401) && failureCount < ME_ATTEMPTS,
+      !(err instanceof APIError && [401,403].includes(err.status)) && failureCount + 1 < ME_ATTEMPTS,
   });
 }
 

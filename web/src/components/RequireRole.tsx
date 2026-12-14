@@ -14,8 +14,7 @@ function isUnauthorized(error: unknown): boolean {
 
 interface PermProps {
   perm: string | readonly string[] | ((user: User) => boolean);
-  /** Checks the permission on this cluster only, as the API does for routes
-   *  that take ?cluster=. Without it, a binding on any cluster grants it. */
+  /** Cluster-scoped checks use this target. Other checks use the primary role. */
   cluster?: string;
   children: ReactNode;
 }
@@ -35,7 +34,7 @@ export function RequirePermission({ perm, cluster, children }: PermProps) {
 
   if (isLoading) return <RoleSkeleton />;
   if (isUnauthorized(error)) return <RoleSkeleton />;
-  if (!me) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
+  if (!me || error) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
   const allowed = typeof perm === "function" ? perm(me) :
     (typeof perm === "string" ? [perm] : perm).some((key) => can(me, key, undefined, cluster));
   if (!allowed) return <Forbidden />;

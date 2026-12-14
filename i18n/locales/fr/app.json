@@ -391,6 +391,10 @@
     "defaultMessage": "La configuration de la source de modules est invalide.",
     "description": "Module condition for a broken source setup."
   },
+  "condition.pulling.sourceidentitychanged": {
+    "defaultMessage": "La source de module approuvée a été remplacée.",
+    "description": "Module installation stops when the source registration UID changes."
+  },
   "condition.pulling.sourcenotfound": {
     "defaultMessage": "La source de modules est introuvable.",
     "description": "Module condition when the named ModuleSource does not exist."
@@ -426,6 +430,10 @@
   "condition.ready.crashloopbackoff": {
     "defaultMessage": "Le conteneur de jeu plante en boucle au démarrage ({restartCount} redémarrages jusqu'ici). Consultez les journaux.",
     "description": "Ready condition when the game container crash-loops. restartCount is the number of restarts."
+  },
+  "condition.ready.dataclaimnotowned": {
+    "defaultMessage": "{detail}",
+    "description": "Ready condition while a volume claim named <server>-data already exists, is not controlled by this server and is not marked for re-attachment to it. detail is the English message from the operator; it names the claim and the gameplane.local/reattach-to annotation to add."
   },
   "condition.ready.digestmismatch": {
     "defaultMessage": "Le contenu du module ne correspond pas à son digest épinglé.",
@@ -483,6 +491,10 @@
     "defaultMessage": "La configuration de la source de modules est invalide.",
     "description": "Module condition for a broken source setup."
   },
+  "condition.ready.sourceidentitychanged": {
+    "defaultMessage": "La source de module approuvée a été remplacée.",
+    "description": "Module installation stops when the source registration UID changes."
+  },
   "condition.ready.sourcenotfound": {
     "defaultMessage": "La source de modules est introuvable.",
     "description": "Module condition when the named ModuleSource does not exist."
@@ -519,9 +531,25 @@
     "defaultMessage": "En attente de l'indexation de ce module par la source de modules.",
     "description": "Module condition while the source has no catalog entry yet."
   },
+  "condition.recoveryintervention.orphanbackuprecoverypending": {
+    "defaultMessage": "Le nettoyage d’une sauvegarde supprimée reste à terminer. Une fois les tâches arrêtées, l’opérateur tente de réactiver l’enregistrement automatique pour le processus de jeu d’origine ou vérifie que ce processus s’est arrêté.",
+    "description": "GameServer recovery condition while cleanup of a deleted backup is pending."
+  },
   "condition.recoveryintervention.provenanceunavailable": {
     "defaultMessage": "La récupération ne peut pas continuer en toute sécurité, car les métadonnées de l’opération d’origine sont indisponibles. Un administrateur doit examiner le serveur et ses tâches actives.",
     "description": "Recovery requires intervention when the original operation provenance cannot be established."
+  },
+  "condition.recoverypoint.nobackupdestination": {
+    "defaultMessage": "Aucune sauvegarde de sécurité n’a été effectuée, car ni le dépôt de sauvegarde du serveur ni la destination de sauvegarde de l’espace de noms ne sont entièrement configurés.",
+    "description": "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on an uploaded-archive Restore with no usable repository. The message names any incomplete Secret."
+  },
+  "condition.recoverypoint.norepository": {
+    "defaultMessage": "Aucune sauvegarde de sécurité n’a été effectuée, car aucun dépôt de sauvegarde n’est défini pour cette restauration.",
+    "description": "(dynamic: reason comes from the recovery point source) RecoveryPoint condition on a Restore that had no repository for a safety backup."
+  },
+  "condition.recoverypoint.taken": {
+    "defaultMessage": "Une sauvegarde de sécurité du serveur a été effectuée avant que la restauration ne modifie les données.",
+    "description": "RecoveryPoint condition on a Restore whose pre-restore safety backup succeeded. The message names the snapshot and repository."
   },
   "condition.retentionstopfailed.sidecar_stop_failed": {
     "defaultMessage": "L'arrêt du sidecar de capture à la fin de la rétention a échoué.",
@@ -535,6 +563,10 @@
     "defaultMessage": "La politique de rétention a été appliquée.",
     "description": "RetentionTrimmed condition after a successful trim."
   },
+  "condition.runtimecompatible.primaryvolumecapture": {
+    "defaultMessage": "L’image du jeu et la version installée n’ont pas pu être vérifiées pour cette copie du volume principal.",
+    "description": "The source backup lacks runtime compatibility evidence."
+  },
   "condition.schedulevalid.cronparseerror": {
     "defaultMessage": "La planification n'est pas une expression cron valide.",
     "description": "ScheduleValid condition for an unparseable schedule."
@@ -542,6 +574,10 @@
   "condition.schedulevalid.cronvalid": {
     "defaultMessage": "La planification est une expression cron valide.",
     "description": "ScheduleValid condition for a good schedule."
+  },
+  "condition.schedulevalid.targetreplaced": {
+    "defaultMessage": "Le serveur autorisé pour cette planification n’existe plus.",
+    "description": "A schedule cannot target another server created under the same name."
   },
   "condition.sidecarstopfailed.sidecar_stop_failed": {
     "defaultMessage": "L'arrêt du sidecar de capture a échoué.",
@@ -679,6 +715,26 @@
     "defaultMessage": "clientSecret est requis",
     "description": "API error from the auth provider credentials API (auth_provider_secret.go:put)."
   },
+  "server.backup.download.busy": {
+    "defaultMessage": "Trop de téléchargements sont en cours. Réessayez dans une minute.",
+    "description": "API error from the backup archive download (backup_archives.go:download) when the namespace already has the maximum number of active exports (backups.maxConcurrentExports)."
+  },
+  "server.backup.download.failed": {
+    "defaultMessage": "Impossible de démarrer le téléchargement. Réessayez.",
+    "description": "API error from the backup archive download (backup_archives.go:awaitExport) when the export worker reports Failed or Expired. The worker's reason is logged and audited, never shown to the client."
+  },
+  "server.backup.download.not_ready": {
+    "defaultMessage": "Cette sauvegarde n’est pas encore terminée.",
+    "description": "API error from the backup archive download (backup_archives.go:download) when the Backup is not in the Succeeded phase."
+  },
+  "server.backup.download.snapshot_strategy": {
+    "defaultMessage": "Les sauvegardes par instantané restent dans le système de stockage et ne peuvent pas être téléchargées.",
+    "description": "API error from the backup archive download (backup_archives.go:download) when the Backup uses the volume-snapshot strategy, which has no restic snapshot to export."
+  },
+  "server.backup.download.start_timeout": {
+    "defaultMessage": "Le téléchargement n’a pas démarré dans le délai imparti. Réessayez.",
+    "description": "API error from the backup archive download (backup_archives.go:awaitExport) when the export is not Ready within the start timeout."
+  },
   "server.bad_request": {
     "defaultMessage": "requête incorrecte",
     "description": "API error for a malformed request that does not fit a more specific message."
@@ -722,6 +778,10 @@
   "server.empty_body": {
     "defaultMessage": "corps vide",
     "description": "API error when a route that expects a JSON body receives none."
+  },
+  "server.files.starting": {
+    "defaultMessage": "le service de fichiers démarre, réessayez dans un instant",
+    "description": "API error when a stopped or asleep server's file-only pod is not ready within 60 s (ws/ensure_files.go:ensureFiles); retry after a short wait."
   },
   "server.forbidden": {
     "defaultMessage": "interdit",
@@ -799,6 +859,10 @@
     "defaultMessage": "la confirmation ne correspond pas au nom du serveur",
     "description": "API error from the server lifecycle API (lifecycle.go:wipeDataHandler)."
   },
+  "server.lifecycle.name_invalid": {
+    "defaultMessage": "le nom du serveur doit commencer par une lettre minuscule et comporter au plus 57 caractères parmi les lettres minuscules, les chiffres et les tirets",
+    "description": "API error when a new server's name cannot name its Kubernetes Services (resources.go:createHandler, lifecycle.go:cloneHandler)."
+  },
   "server.lifecycle.new_name_required": {
     "defaultMessage": "newName requis",
     "description": "API error from the server lifecycle API (lifecycle.go:cloneHandler)."
@@ -834,6 +898,42 @@
   "server.remote_cluster_not_implemented": {
     "defaultMessage": "non implémenté : aucun agent inter-cluster pour le moment ; cette route ne dessert que le cluster d'origine",
     "description": "API response for a home-cluster-only route called with a ?cluster= value that names another cluster. No cross-cluster agent exists yet."
+  },
+  "server.restore.confirm.bad_request": {
+    "defaultMessage": "La demande de confirmation est invalide.",
+    "description": "API error from the restore confirm route (backup_archives.go:confirm) when the body does not carry a positive generation."
+  },
+  "server.restore.confirm.not_ready": {
+    "defaultMessage": "Cette restauration n’attend pas de confirmation. Actualisez la page et réessayez.",
+    "description": "API error from the restore confirm route (backup_archives.go:confirm) when the Restore is not in AwaitingConfirmation or its generation does not match the request."
+  },
+  "server.restore.confirm.top_folder_choice_required": {
+    "defaultMessage": "Choisissez si vous souhaitez conserver le dossier racine de l’archive avant de confirmer.",
+    "description": "API error from the restore confirm route (backup_archives_upload.go:confirm) when the uploaded archive has a single top folder and the request does not say whether to keep it."
+  },
+  "server.restore.upload.bad_request": {
+    "defaultMessage": "Demande d’envoi invalide ({message}).",
+    "description": "API error from the upload route (backup_archives.go:upload) for a bad format, file name, server or template. {message} names the problem."
+  },
+  "server.restore.upload.failed": {
+    "defaultMessage": "Impossible de recevoir le fichier. Réessayez.",
+    "description": "API error from the upload route (backup_archives.go:upload) when the restore cannot take the archive. The reason from the operator or the archive receiver is logged, never shown to the client."
+  },
+  "server.restore.upload.length_required": {
+    "defaultMessage": "L’envoi nécessite un en-tête Content-Length.",
+    "description": "API error from the upload route (backup_archives.go:upload) when the request has no usable Content-Length."
+  },
+  "server.restore.upload.no_storage_class": {
+    "defaultMessage": "Aucune classe de stockage n’est disponible pour vérifier les fichiers envoyés. Demandez à un administrateur de définir la valeur Helm backups.uploadStagingStorageClass ou d’ajouter une classe de stockage par défaut.",
+    "description": "API error from the upload route (backup_archives.go:upload) when the operator reports NoStagingStorageClass: no storage class is configured or defaulted for the temporary staging volume."
+  },
+  "server.restore.upload.server_busy": {
+    "defaultMessage": "Une sauvegarde, une restauration ou un effacement est en cours sur ce serveur. Réessayez une fois l’opération terminée.",
+    "description": "API error from the upload route (backup_archives.go:upload) when a non-terminal Backup or Restore targets the server, or a data wipe is running."
+  },
+  "server.restore.upload.too_large": {
+    "defaultMessage": "L’archive dépasse la taille maximale autorisée pour l’envoi.",
+    "description": "API error from the upload route (backup_archives.go:upload) when the declared Content-Length is larger than backups.maxUploadSize."
   },
   "server.roles.admin_not_editable": {
     "defaultMessage": "le rôle admin ne peut pas être modifié",
@@ -1579,6 +1679,10 @@
     "defaultMessage": "Retour aux utilisateurs",
     "description": "Return to the account directory"
   },
+  "web.access.backup_export_effect": {
+    "defaultMessage": "Le téléchargement d’une sauvegarde exporte l’archive complète, y compris les mots de passe enregistrés et les fichiers de configuration.",
+    "description": "Scope of a whole-server backup download"
+  },
   "web.access.before": {
     "defaultMessage": "Avant",
     "description": "Current grants in an access impact preview"
@@ -1855,6 +1959,10 @@
     "defaultMessage": "Configurer votre compte Gameplane",
     "description": "Title for setting the first password from a member invitation link"
   },
+  "web.access.member_invite.create_account": {
+    "defaultMessage": "Créer un compte avec le rôle « Serveurs attribués uniquement »",
+    "description": "Choose to create a new account with no panel permissions for this server invitation"
+  },
   "web.access.member_invite.email": {
     "defaultMessage": "Adresse e-mail d’invitation (facultative)",
     "description": "Email address for delivering a new member’s password setup link"
@@ -1891,10 +1999,6 @@
     "defaultMessage": "Sans adresse e-mail, transmettez le lien de configuration à usage unique en privé au nouveau membre.",
     "description": "How a new member can set their initial password without email"
   },
-  "web.access.member_invite.new_account": {
-    "defaultMessage": "Si ce nom d’utilisateur est nouveau, la confirmation de l’invitation crée le compte et accorde l’accès au serveur.",
-    "description": "Explains when a new server member’s account is created"
-  },
   "web.access.member_invite.new_password": {
     "defaultMessage": "Nouveau mot de passe",
     "description": "New member’s initial account password"
@@ -1902,6 +2006,10 @@
   "web.access.member_invite.password_length": {
     "defaultMessage": "Utilisez au moins 12 caractères.",
     "description": "Minimum password length for first-time setup"
+  },
+  "web.access.member_invite.password_limit": {
+    "defaultMessage": "Utilisez un mot de passe de {limit, number} octets maximum.",
+    "description": "The initial password exceeds the server’s UTF-8 byte limit"
   },
   "web.access.member_invite.password_set": {
     "defaultMessage": "Votre mot de passe est prêt. Connectez-vous avec le nom d’utilisateur de l’invitation.",
@@ -2027,6 +2135,10 @@
     "defaultMessage": "Les commandes de la console peuvent modifier les paramètres du jeu et modérer les joueurs si le jeu accepte ces commandes.",
     "description": "Access review notice when a role grants raw console input"
   },
+  "web.access.raw_file_effect": {
+    "defaultMessage": "L’écriture directe dans les fichiers peut modifier les paramètres du jeu ou son comportement au démarrage si les chemins sélectionnés incluent ces fichiers.",
+    "description": "Effect of raw file edits within the granted selectors"
+  },
   "web.access.preview": {
     "defaultMessage": "Prévisualiser les effets",
     "description": "Request the server's current before and after access projection"
@@ -2095,6 +2207,10 @@
     "defaultMessage": "{state, select, suspended {Suspendu} pending {En attente} other {Actif}}",
     "description": "Account status on its profile"
   },
+  "web.access.profile.username": {
+    "defaultMessage": "@{username}",
+    "description": "Account handle shown below the display name, with the sign-in username"
+  },
   "web.access.profile_email": {
     "defaultMessage": "Adresse e-mail de contact",
     "description": "Ordinary contact address in an account profile"
@@ -2128,12 +2244,16 @@
     "description": "Replace the write-only credential for this saved registration or sink"
   },
   "web.access.reset_counts": {
-    "defaultMessage": "{people} personnes · {servers} attributions serveur · {scopes} attributions de périmètre · {unknown} inconnues",
+    "defaultMessage": "{people, plural, one {# personne} other {# personnes}} · {servers, plural, one {# attribution de serveur} other {# attributions de serveur}} · {scopes, plural, one {# attribution de périmètre} other {# attributions de périmètre}} · Inventaires inconnus : {unknown, number}",
     "description": "Outstanding reset inventory counts"
   },
   "web.access.reset_review": {
     "defaultMessage": "Examiner les accès retirés pendant la mise à niveau",
     "description": "Breaking access reset review banner for primary administrators"
+  },
+  "web.access.restore_overwrite_effect": {
+    "defaultMessage": "Confirmer une restauration peut écraser les données du serveur sélectionné.",
+    "description": "Effect of confirming recovery into an existing server"
   },
   "web.access.resume_schedule": {
     "defaultMessage": "Reprendre la planification",
@@ -2176,7 +2296,7 @@
     "description": "Open the exact subject and workload of a removed assignment"
   },
   "web.access.role_count.direct": {
-    "defaultMessage": "Affectations directes",
+    "defaultMessage": "Attributions directes",
     "description": "Exact number of stored assignments of this server role to people on specific servers."
   },
   "web.access.role_count.people": {
@@ -2258,6 +2378,10 @@
   "web.access.scope_counts.unverified": {
     "defaultMessage": "Le nombre actuel de serveurs est inconnu. L’identité du périmètre de travail doit être vérifiée avant de confirmer cette modification.",
     "description": "The selected workload API is unreachable, so the panel cannot issue a confirmation for this scope."
+  },
+  "web.access.scope_location": {
+    "defaultMessage": "{cluster} / {namespace}",
+    "description": "Access scope location with the cluster name and its namespace or cluster-wide label"
   },
   "web.access.scope_roles": {
     "defaultMessage": "Définitions des rôles",
@@ -2399,6 +2523,10 @@
     "defaultMessage": "·",
     "description": "Visual separator between two items"
   },
+  "web.components.app_layout.access_reset_notice": {
+    "defaultMessage": "Vos droits d’accès ont changé lors de la mise à niveau. Pour les rétablir, contactez un administrateur du panneau.",
+    "description": "Generic upgrade notice for an affected account without identifying other people or hidden resources"
+  },
   "web.backups.destination_edit_hint": {
     "defaultMessage": "Pour changer uniquement le mot de passe, laissez les champs de connexion vides. Pour remplacer les identifiants du fournisseur, saisissez-les tous. Pour modifier une URL associée à des identifiants, saisissez un nouveau mot de passe pour le dépôt et les identifiants du nouveau point de terminaison.",
     "description": "Backup destination update form: distinguish a password rotation from changing the repository or its provider credentials"
@@ -2410,6 +2538,10 @@
   "web.backups.manage_destinations": {
     "defaultMessage": "Gérer les destinations",
     "description": "Link from backups to the selected cluster's destination configuration"
+  },
+  "web.backups.volume_size": {
+    "defaultMessage": "taille du volume",
+    "description": "Label under the size of a backup taken before data size was recorded: the size shown is the volume capacity, not the data stored"
   },
   "web.cluster_configuration.scoped_backup_destinations": {
     "defaultMessage": "Dépôts Restic pour les instantanés. Les identifiants sont stockés dans l’espace de noms {namespace}.",
@@ -2442,6 +2574,10 @@
   "web.components.app_layout.dashboard": {
     "defaultMessage": "Tableau de bord",
     "description": "Sidebar: navigation link to the dashboard"
+  },
+  "web.components.app_layout.dismiss_access_reset": {
+    "defaultMessage": "Masquer",
+    "description": "Hide the access-change notice for this account in the current tab"
   },
   "web.components.app_layout.general": {
     "defaultMessage": "Général",
@@ -2487,6 +2623,10 @@
     "defaultMessage": "Suppression…",
     "description": "Backup detail drawer: delete button label while the delete request is pending"
   },
+  "web.components.backups.backup_detail_drawer.download": {
+    "defaultMessage": "Télécharger",
+    "description": "Backup details drawer: footer button that opens the download dialog for this backup; keep it short"
+  },
   "web.components.backups.backup_detail_drawer.phase": {
     "defaultMessage": "Phase",
     "description": "Backup details drawer: field label above the backup's current phase, shown as a status chip"
@@ -2507,6 +2647,10 @@
     "defaultMessage": "Taille",
     "description": "Backup details drawer: field label above the backup's size; a dash is shown when the size is unknown"
   },
+  "web.components.backups.backup_detail_drawer.snapshot_download_note": {
+    "defaultMessage": "Les sauvegardes par instantané restent dans le système de stockage.",
+    "description": "Backup details drawer: note in the footer, shown instead of a Download button for a volume snapshot backup"
+  },
   "web.components.backups.backup_detail_drawer.snapshot_id": {
     "defaultMessage": "ID du snapshot",
     "description": "Backup details drawer: field label above the snapshot identifier of the backup; a dash is shown when there is none"
@@ -2514,6 +2658,50 @@
   "web.components.backups.backup_detail_drawer.started": {
     "defaultMessage": "Démarré",
     "description": "Backup details drawer: field label above the time the backup started, shown in relative time"
+  },
+  "web.components.backups.backup_download_dialog.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "Download dialog: button that closes the dialog; keep it short"
+  },
+  "web.components.backups.backup_download_dialog.contains_everything": {
+    "defaultMessage": "Cette archive contient tous les fichiers du serveur",
+    "description": "Download dialog: warning heading saying the archive holds all server files"
+  },
+  "web.components.backups.backup_download_dialog.contains_everything_hint": {
+    "defaultMessage": "Elle inclut des fichiers de configuration qui peuvent contenir des mots de passe. Gardez-la confidentielle.",
+    "description": "Download dialog warning about the contents of an authorized whole-backup export"
+  },
+  "web.components.backups.backup_download_dialog.download": {
+    "defaultMessage": "Télécharger",
+    "description": "Download dialog: button that starts the download; keep it short"
+  },
+  "web.components.backups.backup_download_dialog.estimated_size": {
+    "defaultMessage": "Taille estimée",
+    "description": "Download dialog: label before the estimated size of the archive"
+  },
+  "web.components.backups.backup_download_dialog.format": {
+    "defaultMessage": "Format",
+    "description": "Download dialog: label of the archive format choice (.tar.gz or .zip)"
+  },
+  "web.components.backups.backup_download_dialog.tar_gz": {
+    "defaultMessage": ".tar.gz (par défaut)",
+    "description": "Download dialog: option label for the .tar.gz archive format; keep the .tar.gz extension as is"
+  },
+  "web.components.backups.backup_download_dialog.tar_gz_hint": {
+    "defaultMessage": "Conserve les permissions des fichiers",
+    "description": "Download dialog: hint under the .tar.gz option"
+  },
+  "web.components.backups.backup_download_dialog.title": {
+    "defaultMessage": "Télécharger la sauvegarde",
+    "description": "Download dialog: title of the dialog for downloading one backup as an archive file"
+  },
+  "web.components.backups.backup_download_dialog.zip": {
+    "defaultMessage": ".zip",
+    "description": "Download dialog: option label for the .zip archive format; keep the .zip extension as is"
+  },
+  "web.components.backups.backup_download_dialog.zip_hint": {
+    "defaultMessage": "S’ouvre partout. La restauration réinitialise les permissions.",
+    "description": "Download dialog: hint under the .zip option; a zip archive loses file permissions when it is restored"
   },
   "web.components.backups.backup_filters.all_phases": {
     "defaultMessage": "Toutes les phases",
@@ -2602,6 +2790,26 @@
   "web.components.backups.backup_row.restore": {
     "defaultMessage": "Restaurer",
     "description": "Backup row: button in each backup table row that starts restoring that backup; keep it short"
+  },
+  "web.components.backups.download_action.download": {
+    "defaultMessage": "Télécharger",
+    "description": "Backups list: row button that opens the download dialog for one backup; keep it short"
+  },
+  "web.components.backups.download_action.snapshot_note": {
+    "defaultMessage": "Les sauvegardes par instantané restent dans le système de stockage.",
+    "description": "Backups list: tooltip on the dash shown instead of a Download button for a volume snapshot backup"
+  },
+  "web.components.backups.download_started_note.dismiss": {
+    "defaultMessage": "Masquer",
+    "description": "Backups: accessible name of the button that closes the download note; keep it short"
+  },
+  "web.components.backups.download_started_note.hint": {
+    "defaultMessage": "Le téléchargement apparaît dans votre navigateur sous environ 30 secondes. En cas d’échec, la liste des téléchargements du navigateur en indique la raison.",
+    "description": "Backups: rest of the download note; the backup worker needs up to about 30 seconds before the file appears, and the page cannot see a failed download"
+  },
+  "web.components.backups.download_started_note.title": {
+    "defaultMessage": "Téléchargement démarré.",
+    "description": "Backups: start of the note shown above the backups table after a backup download was handed to the browser"
   },
   "web.components.backups.restore_dialog.a_server_named_target_already_exists": {
     "defaultMessage": "Un serveur nommé \"{target}\" existe déjà : choisissez un nouveau nom.",
@@ -2775,6 +2983,286 @@
     "defaultMessage": "Snapshot de volume (CSI)",
     "description": "Schedule form: option in the backup type dropdown for a cluster volume snapshot that needs no repository; CSI is a technical term, usually left untranslated; keep it short"
   },
+  "web.components.backups.upload_backup_dialog.bad_file": {
+    "defaultMessage": "Choisissez un fichier .tar.gz ou .zip.",
+    "description": "Upload dialog: error when the chosen file is not a .tar.gz or .zip archive; keep the extensions as is"
+  },
+  "web.components.backups.upload_backup_dialog.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "Upload dialog: button that closes the dialog without restoring; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.cancel_failed": {
+    "defaultMessage": "Impossible d’annuler l’envoi. Réessayez.",
+    "description": "Upload dialog: fallback error when deleting the unconfirmed upload fails"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check": {
+    "defaultMessage": "Gameplane ne peut pas vérifier le contenu",
+    "description": "Upload dialog: warning heading for a plain archive"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check_archive": {
+    "defaultMessage": "Gameplane ne peut pas vérifier cette archive",
+    "description": "Upload dialog: warning heading for a plain archive before upload"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check_archive_hint": {
+    "defaultMessage": "Seuls les contrôles de sécurité des chemins, liens, fichiers de périphérique et de la taille sont effectués.",
+    "description": "Upload dialog: warning text for a plain archive before upload"
+  },
+  "web.components.backups.upload_backup_dialog.cannot_check_hint": {
+    "defaultMessage": "Seuls les contrôles de sécurité ont été effectués. Le contenu de l’archive est écrit tel quel sur le volume de données principal.",
+    "description": "Upload dialog: warning text for a plain archive"
+  },
+  "web.components.backups.upload_backup_dialog.captured_at": {
+    "defaultMessage": "Date de capture",
+    "description": "Upload dialog: review row label for when the archive was captured"
+  },
+  "web.components.backups.upload_backup_dialog.checking": {
+    "defaultMessage": "Vérification de l’archive…",
+    "description": "Upload dialog: heading while the archive is checked"
+  },
+  "web.components.backups.upload_backup_dialog.checking_hint": {
+    "defaultMessage": "Vérification du format, de l’intégrité, des chemins, des liens, des fichiers de périphérique et de la taille. Aucune donnée n’est écrite sur le serveur.",
+    "description": "Upload dialog: text while the archive is checked"
+  },
+  "web.components.backups.upload_backup_dialog.choose": {
+    "defaultMessage": "Choisissez un fichier .tar.gz ou .zip",
+    "description": "Upload dialog: file picker label; keep the .tar.gz and .zip extensions as is"
+  },
+  "web.components.backups.upload_backup_dialog.choose_hint": {
+    "defaultMessage": "Sauvegardes Gameplane ou simples archives du dossier de données.",
+    "description": "Upload dialog: hint under the file picker"
+  },
+  "web.components.backups.upload_backup_dialog.close": {
+    "defaultMessage": "Fermer",
+    "description": "Upload dialog: button that closes the dialog after an outcome; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.confirm": {
+    "defaultMessage": "Confirmer la restauration",
+    "description": "Upload dialog: button that confirms and starts the restore; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.confirm_failed": {
+    "defaultMessage": "Impossible de confirmer la restauration.",
+    "description": "Upload dialog: fallback error when confirming fails"
+  },
+  "web.components.backups.upload_backup_dialog.done": {
+    "defaultMessage": "Terminé",
+    "description": "Upload dialog: button that closes the dialog after the restore finished; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.failed": {
+    "defaultMessage": "Échec de la restauration",
+    "description": "Upload dialog: title of the screen shown when the restore failed after it started"
+  },
+  "web.components.backups.upload_backup_dialog.failed_heading": {
+    "defaultMessage": "La restauration a échoué",
+    "description": "Upload dialog: fallback heading when a restore failed without a reason"
+  },
+  "web.components.backups.upload_backup_dialog.failed_hint": {
+    "defaultMessage": "Les données du serveur ont peut-être été remplacées en partie. Le serveur reste à l’arrêt.",
+    "description": "Upload dialog: text under the failed heading, after the copy onto the server began"
+  },
+  "web.components.backups.upload_backup_dialog.failed_subtitle": {
+    "defaultMessage": "Les données ont peut-être été remplacées en partie",
+    "description": "Upload dialog: subtitle saying the server's data may have been partly overwritten"
+  },
+  "web.components.backups.upload_backup_dialog.finished": {
+    "defaultMessage": "Restauration terminée",
+    "description": "Upload dialog: title of the screen shown when the restore finished"
+  },
+  "web.components.backups.upload_backup_dialog.game": {
+    "defaultMessage": "Jeu",
+    "description": "Upload dialog: review row label for the game the archive is for"
+  },
+  "web.components.backups.upload_backup_dialog.game_version": {
+    "defaultMessage": "Version du jeu",
+    "description": "Upload dialog: review row label for the game version the archive was captured with"
+  },
+  "web.components.backups.upload_backup_dialog.keeps_running": {
+    "defaultMessage": "Le serveur reste en marche pendant l’envoi et la vérification du fichier.",
+    "description": "Upload dialog: note during the upload that the server is not stopped"
+  },
+  "web.components.backups.upload_backup_dialog.next": {
+    "defaultMessage": "Suivant",
+    "description": "Upload dialog: button that uploads the chosen file and moves to the next step; keep it short"
+  },
+  "web.components.backups.upload_backup_dialog.no_storage_class": {
+    "defaultMessage": "Aucune classe de stockage temporaire définie",
+    "description": "Upload dialog: heading when the cluster has no storage class for the temporary upload volume"
+  },
+  "web.components.backups.upload_backup_dialog.no_storage_class_hint": {
+    "defaultMessage": "Définissez backups.uploadStagingStorageClass dans les valeurs Helm, puis réessayez.",
+    "description": "Upload dialog: text under the no-storage-class heading; backups.uploadStagingStorageClass is a Helm value name and stays as is"
+  },
+  "web.components.backups.upload_backup_dialog.not_gameplane": {
+    "defaultMessage": "Cette archive n’est pas une sauvegarde Gameplane",
+    "description": "Upload dialog: checkbox for an archive made outside Gameplane, which has no manifest"
+  },
+  "web.components.backups.upload_backup_dialog.not_restored": {
+    "defaultMessage": "Restauration non démarrée",
+    "description": "Upload dialog: title of the screen shown when the restore never started"
+  },
+  "web.components.backups.upload_backup_dialog.not_started": {
+    "defaultMessage": "Envoi non démarré",
+    "description": "Upload dialog: title of an outcome screen shown when the upload was refused before it began"
+  },
+  "web.components.backups.upload_backup_dialog.nothing_changed": {
+    "defaultMessage": "Aucune modification",
+    "description": "Upload dialog: subtitle of an outcome screen saying the server was not touched"
+  },
+  "web.components.backups.upload_backup_dialog.nothing_uploaded": {
+    "defaultMessage": "Aucun fichier envoyé",
+    "description": "Upload dialog: subtitle saying no data was uploaded"
+  },
+  "web.components.backups.upload_backup_dialog.primary_volume": {
+    "defaultMessage": "Volume de données principal",
+    "description": "Upload dialog: review value, the server's main data volume"
+  },
+  "web.components.backups.upload_backup_dialog.progress": {
+    "defaultMessage": "{loaded} sur {total} · {percent} %",
+    "description": "Upload dialog: upload progress; {loaded} and {total} are sizes with units and {percent} is a whole number"
+  },
+  "web.components.backups.upload_backup_dialog.refused": {
+    "defaultMessage": "Envoi refusé",
+    "description": "Upload dialog: title of the screen shown when the archive failed its checks"
+  },
+  "web.components.backups.upload_backup_dialog.refused_heading": {
+    "defaultMessage": "Refusé ({reason})",
+    "description": "Upload dialog: heading with the reason the archive was refused; {reason} is the checker's message"
+  },
+  "web.components.backups.upload_backup_dialog.refused_hint": {
+    "defaultMessage": "Aucune donnée n’a été écrite sur {server} et le serveur n’a pas été arrêté.",
+    "description": "Upload dialog: text under the refused heading; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.refused_unknown": {
+    "defaultMessage": "l’archive n’a pas passé les contrôles",
+    "description": "Upload dialog: fallback reason when the checker gave none"
+  },
+  "web.components.backups.upload_backup_dialog.replaces": {
+    "defaultMessage": "Toutes les données de {server} seront remplacées",
+    "description": "Upload dialog: danger heading before confirming; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.replaces_partial": {
+    "defaultMessage": "Si la copie échoue en cours de route, les données peuvent être remplacées en partie et le serveur reste à l’arrêt.",
+    "description": "Upload dialog: second line of the danger note; the risk of a failed copy"
+  },
+  "web.components.backups.upload_backup_dialog.replaces_stop": {
+    "defaultMessage": "Le serveur s’arrête pendant la restauration.",
+    "description": "Upload dialog: first line of the danger note"
+  },
+  "web.components.backups.upload_backup_dialog.restore_running": {
+    "defaultMessage": "Restauration en cours",
+    "description": "Upload dialog: subtitle while the restore runs"
+  },
+  "web.components.backups.upload_backup_dialog.restored": {
+    "defaultMessage": "Restauration de {server} terminée",
+    "description": "Upload dialog: heading when the restore finished; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.restored_hint": {
+    "defaultMessage": "Les données ont été remplacées à partir de {file}. Le serveur fonctionne à nouveau.",
+    "description": "Upload dialog: text under the restored heading; {file} is the uploaded file name"
+  },
+  "web.components.backups.upload_backup_dialog.restores_onto": {
+    "defaultMessage": "Destination de la restauration",
+    "description": "Upload dialog: review row label for where the archive is written"
+  },
+  "web.components.backups.upload_backup_dialog.restoring": {
+    "defaultMessage": "Restauration de {server}",
+    "description": "Upload dialog: title while the restore runs; {server} is the server name"
+  },
+  "web.components.backups.upload_backup_dialog.restoring_hint": {
+    "defaultMessage": "Le serveur est à l’arrêt. Gardez cette fenêtre ouverte jusqu’à la fin de la restauration.",
+    "description": "Upload dialog: text while the restore runs"
+  },
+  "web.components.backups.upload_backup_dialog.result": {
+    "defaultMessage": "Résultat",
+    "description": "Upload dialog: subtitle of the finished screen"
+  },
+  "web.components.backups.upload_backup_dialog.select_game": {
+    "defaultMessage": "Sélectionnez un jeu…",
+    "description": "Upload dialog: placeholder of the game dropdown"
+  },
+  "web.components.backups.upload_backup_dialog.source": {
+    "defaultMessage": "Source",
+    "description": "Upload dialog: review row label for where the archive came from"
+  },
+  "web.components.backups.upload_backup_dialog.source_plain": {
+    "defaultMessage": "Archive simple sans manifeste Gameplane",
+    "description": "Upload dialog: review value for an archive without a Gameplane manifest"
+  },
+  "web.components.backups.upload_backup_dialog.source_server": {
+    "defaultMessage": "Serveur source",
+    "description": "Upload dialog: review row label for the server the archive was taken from"
+  },
+  "web.components.backups.upload_backup_dialog.status_failed": {
+    "defaultMessage": "Impossible de lire l’état de la restauration.",
+    "description": "Upload dialog: fallback heading when the restore cannot be read after the upload"
+  },
+  "web.components.backups.upload_backup_dialog.step": {
+    "defaultMessage": "Étape {n} sur 4 · {label}",
+    "description": "Upload dialog: subtitle naming the current step; {n} is the step number from 1 to 4 and {label} its name (File, Upload, Check or Review)"
+  },
+  "web.components.backups.upload_backup_dialog.step_check": {
+    "defaultMessage": "Vérification",
+    "description": "Upload dialog: name of step 3, checking the archive"
+  },
+  "web.components.backups.upload_backup_dialog.step_file": {
+    "defaultMessage": "Fichier",
+    "description": "Upload dialog: name of step 1, choosing the archive file"
+  },
+  "web.components.backups.upload_backup_dialog.step_review": {
+    "defaultMessage": "Examen",
+    "description": "Upload dialog: name of step 4, reviewing the checked archive"
+  },
+  "web.components.backups.upload_backup_dialog.step_upload": {
+    "defaultMessage": "Envoi",
+    "description": "Upload dialog: name of step 2, sending the file"
+  },
+  "web.components.backups.upload_backup_dialog.timed_out": {
+    "defaultMessage": "Délai de confirmation expiré",
+    "description": "Upload dialog: subtitle when the user did not confirm in time"
+  },
+  "web.components.backups.upload_backup_dialog.timed_out_hint": {
+    "defaultMessage": "Aucune donnée n’a été restaurée. L’envoi partiel a été supprimé et le serveur fonctionne comme auparavant.",
+    "description": "Upload dialog: text under the timed-out heading"
+  },
+  "web.components.backups.upload_backup_dialog.title": {
+    "defaultMessage": "Envoyer une sauvegarde",
+    "description": "Upload dialog: title of the dialog for restoring a server from an uploaded archive file"
+  },
+  "web.components.backups.upload_backup_dialog.too_large": {
+    "defaultMessage": "Le fichier dépasse la taille maximale autorisée pour l’envoi",
+    "description": "Upload dialog: heading when the chosen file is bigger than the configured upload limit"
+  },
+  "web.components.backups.upload_backup_dialog.too_large_hint": {
+    "defaultMessage": "Ce fichier fait {size}. Demandez à un administrateur d’augmenter backups.maxUploadSize dans les valeurs Helm ou utilisez une archive plus petite.",
+    "description": "Upload dialog: text under the too-large heading; {size} is the file size including its unit; backups.maxUploadSize is a Helm value name and stays as is"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_drop": {
+    "defaultMessage": "Utiliser le contenu du dossier",
+    "description": "Upload dialog: choice that copies what is inside the archive's top folder, without the folder itself"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_drop_hint": {
+    "defaultMessage": "Les fichiers sont placés à la racine du volume de données.",
+    "description": "Upload dialog: hint under the use-the-contents choice"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_keep": {
+    "defaultMessage": "Conserver le dossier",
+    "description": "Upload dialog: choice that keeps the archive's top folder on the server"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_keep_hint": {
+    "defaultMessage": "Les fichiers sont placés dans {folder}/ sur le volume de données.",
+    "description": "Upload dialog: hint under the keep-the-folder choice; {folder} is the top folder's name and the slash after it marks a folder"
+  },
+  "web.components.backups.upload_backup_dialog.top_folder_question": {
+    "defaultMessage": "Tous les fichiers se trouvent dans le dossier « {folder} ». Où faut-il les placer ?",
+    "description": "Upload dialog: question above two choices on the review step, shown when all files of a plain archive sit in one top folder; {folder} is that folder's name"
+  },
+  "web.components.backups.upload_backup_dialog.upload_failed": {
+    "defaultMessage": "Échec de l’envoi. Réessayez.",
+    "description": "Upload dialog: fallback error when the upload fails"
+  },
+  "web.components.backups.upload_backup_dialog.volumes": {
+    "defaultMessage": "Volumes",
+    "description": "Upload dialog: review row label for the volumes inside the archive"
+  },
   "web.components.capture_widget.actions": {
     "defaultMessage": "Actions",
     "description": "Capture widget: column heading for the per-capture row actions in the captures table; keep it short"
@@ -2884,7 +3372,7 @@
     "description": "Capture widget: column heading for the packet filter used by each capture in the captures table; keep it short"
   },
   "web.components.capture_widget.gb": {
-    "defaultMessage": "GB",
+    "defaultMessage": "Go",
     "description": "Capture widget: option in the size unit dropdown meaning gigabytes; keep it short"
   },
   "web.components.capture_widget.hours": {
@@ -2940,7 +3428,7 @@
     "description": "Capture widget: first part of the hint under the maximum size field, followed by the server's size limit formatted with a unit"
   },
   "web.components.capture_widget.mb": {
-    "defaultMessage": "MB",
+    "defaultMessage": "Mo",
     "description": "Capture widget: option in the size unit dropdown meaning megabytes; keep it short"
   },
   "web.components.capture_widget.minutes": {
@@ -4095,6 +4583,10 @@
     "defaultMessage": "Toutes",
     "description": "Registry browser: category chip that clears the category filter"
   },
+  "web.components.registry_browser.all_loaders": {
+    "defaultMessage": "Tous les chargeurs",
+    "description": "Registry browser: switch label that lists modpack versions for every loader and game version the server can run, not only the server's own"
+  },
   "web.components.registry_browser.category_unavailable": {
     "defaultMessage": "Le filtrage par catégorie n’est pas disponible pour {provider}.",
     "description": "Registry browser: tooltip when a provider has no category filter; {provider} is the provider label"
@@ -4216,7 +4708,7 @@
     "description": "Clone server dialog: example value shown inside the empty new name field; a sample name, not a default value"
   },
   "web.components.server.clone_server_dialog.name_must_be_lowercase_letters_digits": {
-    "defaultMessage": "Le nom doit contenir uniquement des lettres minuscules, des chiffres et des tirets (63 caractères max)",
+    "defaultMessage": "Le nom doit commencer par une lettre et contenir uniquement des lettres minuscules, des chiffres et des tirets (57 caractères maximum)",
     "description": "Clone server dialog: validation error under the new name field shown when the name has invalid characters or is longer than the limit"
   },
   "web.components.server.clone_server_dialog.name_taken": {
@@ -4607,6 +5099,250 @@
     "defaultMessage": "En cours…",
     "description": "Wipe server dialog: submit button label while the wipe runs"
   },
+  "web.components.sftp.add_key": {
+    "defaultMessage": "Ajouter une clé",
+    "description": "SFTP add-key dialog: submit button label; keep it short"
+  },
+  "web.components.sftp.add_key_failed": {
+    "defaultMessage": "Impossible d’ajouter la clé.",
+    "description": "SFTP add-key dialog: fallback error when the server gives no message"
+  },
+  "web.components.sftp.add_ssh_key": {
+    "defaultMessage": "Ajouter une clé SSH",
+    "description": "SFTP add-key dialog: heading and the title of the dialog"
+  },
+  "web.components.sftp.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "SFTP dialogs: button that closes the dialog without changes; keep it short"
+  },
+  "web.components.sftp.change_sftp_username": {
+    "defaultMessage": "Modifier le nom d’utilisateur SFTP",
+    "description": "SFTP change-username dialog: heading and the title of the dialog"
+  },
+  "web.components.sftp.characters": {
+    "defaultMessage": "{count} caractères",
+    "description": "SFTP shown-once dialog: password length; {count} is a number"
+  },
+  "web.components.sftp.cluster_drawer.address": {
+    "defaultMessage": "Adresse",
+    "description": "Cluster SFTP drawer: label for the SFTP address field (host or host:port)"
+  },
+  "web.components.sftp.cluster_drawer.address_placeholder": {
+    "defaultMessage": "sftp.example.com:2222",
+    "description": "Cluster SFTP drawer: example value shown inside the empty address field; a sample, not a default"
+  },
+  "web.components.sftp.cluster_drawer.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "Cluster SFTP drawer: button that closes the drawer without further changes; keep it short"
+  },
+  "web.components.sftp.cluster_drawer.copied": {
+    "defaultMessage": "Copié",
+    "description": "Cluster SFTP token shown-once dialog: button label after the token was copied"
+  },
+  "web.components.sftp.cluster_drawer.copy": {
+    "defaultMessage": "Copier",
+    "description": "Cluster SFTP token shown-once dialog: button that copies the token to the clipboard; keep it short"
+  },
+  "web.components.sftp.cluster_drawer.create_failed": {
+    "defaultMessage": "Impossible de créer le jeton.",
+    "description": "Cluster SFTP drawer: fallback error when creating an endpoint token fails"
+  },
+  "web.components.sftp.cluster_drawer.create_token": {
+    "defaultMessage": "Créer un jeton",
+    "description": "Cluster SFTP drawer: button that creates a new endpoint token; disabled at the token limit; keep it short"
+  },
+  "web.components.sftp.cluster_drawer.created_description": {
+    "defaultMessage": "Copiez-le maintenant. Gameplane ne conserve qu’une empreinte et ne pourra plus l’afficher.",
+    "description": "Cluster SFTP token shown-once dialog: instruction under the heading"
+  },
+  "web.components.sftp.cluster_drawer.created_title": {
+    "defaultMessage": "Jeton du point de terminaison créé",
+    "description": "Cluster SFTP token shown-once dialog: heading"
+  },
+  "web.components.sftp.cluster_drawer.created_warning": {
+    "defaultMessage": "Ce jeton ne sera plus affiché. Placez-le dans le secret SFTP du cluster distant avant de fermer cette fenêtre.",
+    "description": "Cluster SFTP token shown-once dialog: warning that the token cannot be shown again and must go into the remote cluster's SFTP secret"
+  },
+  "web.components.sftp.cluster_drawer.description": {
+    "defaultMessage": "Les utilisateurs se connectent à cette adresse avec leur propre clé SSH ou leur mot de passe SFTP. Leurs permissions sur ce cluster déterminent les ressources accessibles.",
+    "description": "Cluster SFTP drawer: explains that users connect to the address and their cluster permissions decide what they reach"
+  },
+  "web.components.sftp.cluster_drawer.done": {
+    "defaultMessage": "Terminé",
+    "description": "Cluster SFTP token shown-once dialog: button that closes the dialog; keep it short"
+  },
+  "web.components.sftp.cluster_drawer.host_key_fingerprint": {
+    "defaultMessage": "Empreinte de la clé d’hôte (issue de l’enregistrement du cluster)",
+    "description": "Cluster SFTP drawer: label for the host key fingerprint field; the value comes from the cluster registration"
+  },
+  "web.components.sftp.cluster_drawer.last_used": {
+    "defaultMessage": "Dernière utilisation {time}",
+    "description": "Cluster SFTP drawer: when a token was last used; {time} is a relative time"
+  },
+  "web.components.sftp.cluster_drawer.limit_message": {
+    "defaultMessage": "Ce cluster a déjà atteint la limite de {limit} jetons actifs. Révoquez un jeton avant d’en créer un autre.",
+    "description": "Cluster SFTP drawer: warning shown when the cluster has the maximum number of active tokens; {limit} is a number"
+  },
+  "web.components.sftp.cluster_drawer.load_failed": {
+    "defaultMessage": "Impossible de charger le point de terminaison SFTP.",
+    "description": "Cluster SFTP drawer: error when the cluster's SFTP endpoint cannot be loaded"
+  },
+  "web.components.sftp.cluster_drawer.loading": {
+    "defaultMessage": "Chargement…",
+    "description": "Cluster SFTP drawer: loading text"
+  },
+  "web.components.sftp.cluster_drawer.local_note": {
+    "defaultMessage": "Il s’agit du cluster du panneau. Son adresse provient du chart Helm et son empreinte de la clé d’hôte du panneau.",
+    "description": "Cluster SFTP drawer: note for the panel's own cluster, whose endpoint is read-only and comes from the chart and host key"
+  },
+  "web.components.sftp.cluster_drawer.never_used": {
+    "defaultMessage": "Jamais utilisé",
+    "description": "Cluster SFTP drawer: a token that has never been used"
+  },
+  "web.components.sftp.cluster_drawer.no_tokens": {
+    "defaultMessage": "Aucun jeton actif.",
+    "description": "Cluster SFTP drawer: shown when the cluster has no active endpoint token"
+  },
+  "web.components.sftp.cluster_drawer.revoke": {
+    "defaultMessage": "Révoquer",
+    "description": "Cluster SFTP drawer: button that revokes one endpoint token; keep it short"
+  },
+  "web.components.sftp.cluster_drawer.revoke_failed": {
+    "defaultMessage": "Impossible de révoquer le jeton.",
+    "description": "Cluster SFTP drawer: fallback error when revoking an endpoint token fails"
+  },
+  "web.components.sftp.cluster_drawer.save_endpoint": {
+    "defaultMessage": "Enregistrer le point de terminaison",
+    "description": "Cluster SFTP drawer: button that saves the cluster's SFTP address and host key fingerprint; keep it short"
+  },
+  "web.components.sftp.cluster_drawer.save_failed": {
+    "defaultMessage": "Impossible d’enregistrer le point de terminaison.",
+    "description": "Cluster SFTP drawer: fallback error when saving the endpoint fails"
+  },
+  "web.components.sftp.cluster_drawer.title": {
+    "defaultMessage": "SFTP · {cluster}",
+    "description": "Cluster SFTP drawer: heading; {cluster} is the cluster display name"
+  },
+  "web.components.sftp.cluster_drawer.token_limit_hint": {
+    "defaultMessage": "Un cluster peut avoir au plus {limit} jetons actifs. La révocation d’un jeton empêche le point de terminaison correspondant de connecter les utilisateurs.",
+    "description": "Cluster SFTP drawer: explains the per-cluster token limit and what revoking does; {limit} is a number"
+  },
+  "web.components.sftp.cluster_drawer.token_meta": {
+    "defaultMessage": "Créé {created} · {lastUsed}",
+    "description": "Cluster SFTP drawer: when an endpoint token was created and when it was last used; {created} and {lastUsed} are relative times"
+  },
+  "web.components.sftp.cluster_drawer.token_use_hint": {
+    "defaultMessage": "Seul le serveur SFTP de ce cluster utilise ces jetons pour joindre l’API centrale. Ne les donnez jamais aux utilisateurs.",
+    "description": "Cluster SFTP drawer: explains that endpoint tokens are for the cluster's SFTP server only"
+  },
+  "web.components.sftp.cluster_drawer.tokens_heading": {
+    "defaultMessage": "Jetons du point de terminaison · {count} sur {limit} utilisés",
+    "description": "Cluster SFTP drawer: heading of the endpoint token list with the active count and the per-cluster limit; {count} and {limit} are numbers"
+  },
+  "web.components.sftp.copied": {
+    "defaultMessage": "Copié",
+    "description": "SFTP shown-once dialog: button label after the password was copied"
+  },
+  "web.components.sftp.copy": {
+    "defaultMessage": "Copier",
+    "description": "SFTP shown-once dialog: button that copies the password to the clipboard; keep it short"
+  },
+  "web.components.sftp.copy_it_now": {
+    "defaultMessage": "Copiez-le maintenant. Gameplane ne conserve qu’une empreinte et ne pourra plus l’afficher.",
+    "description": "SFTP shown-once dialog: instruction under the heading"
+  },
+  "web.components.sftp.done": {
+    "defaultMessage": "Terminé",
+    "description": "SFTP dialogs: button that closes the dialog; keep it short"
+  },
+  "web.components.sftp.each_character_is_drawn": {
+    "defaultMessage": "Un générateur cryptographiquement sûr choisit chaque caractère au hasard parmi les 94 caractères ASCII imprimables, sans espace.",
+    "description": "SFTP generate dialog: explains how the password is generated"
+  },
+  "web.components.sftp.fingerprint_placeholder": {
+    "defaultMessage": "SHA256:",
+    "description": "Cluster SFTP drawer: placeholder in the host key fingerprint field; the fingerprint format prefix, keep as is"
+  },
+  "web.components.sftp.generate": {
+    "defaultMessage": "Générer",
+    "description": "SFTP generate dialog: submit button label; keep it short"
+  },
+  "web.components.sftp.generate_failed": {
+    "defaultMessage": "Impossible de générer un mot de passe.",
+    "description": "SFTP generate dialog: fallback error when the server gives no message"
+  },
+  "web.components.sftp.generate_sftp_password": {
+    "defaultMessage": "Générer un mot de passe SFTP",
+    "description": "SFTP generate dialog: heading and the title of the dialog"
+  },
+  "web.components.sftp.key_name_type": {
+    "defaultMessage": "{name} · {type}",
+    "description": "Admin SFTP access drawer: an SSH key row, its name then its key type"
+  },
+  "web.components.sftp.laptop": {
+    "defaultMessage": "portable",
+    "description": "SFTP add-key dialog: example key name shown in the empty name field; a sample name, not a default value"
+  },
+  "web.components.sftp.length": {
+    "defaultMessage": "Longueur",
+    "description": "SFTP generate dialog: label of the password length slider"
+  },
+  "web.components.sftp.length_characters": {
+    "defaultMessage": "{count} caractères",
+    "description": "SFTP generate dialog: the chosen password length; {count} is a number"
+  },
+  "web.components.sftp.login_name_failed": {
+    "defaultMessage": "Impossible de modifier le nom d’utilisateur SFTP.",
+    "description": "SFTP change-username dialog: fallback error when the server gives no message"
+  },
+  "web.components.sftp.login_name_hint": {
+    "defaultMessage": "64 caractères maximum, sans espace ni caractère « / » ou « + ».",
+    "description": "SFTP change-username dialog: hint under the username field listing the rules"
+  },
+  "web.components.sftp.name": {
+    "defaultMessage": "Nom",
+    "description": "SFTP add-key dialog: label above the key name field"
+  },
+  "web.components.sftp.paste_one_line_from_your_pub": {
+    "defaultMessage": "Collez une ligne de votre fichier .pub. Les clés Ed25519, ECDSA et RSA sont acceptées.",
+    "description": "SFTP add-key dialog: hint under the public key box listing the accepted key types"
+  },
+  "web.components.sftp.paste_one_openssh_public_key": {
+    "defaultMessage": "Collez une seule clé publique OpenSSH.",
+    "description": "SFTP add-key dialog: instruction under the heading"
+  },
+  "web.components.sftp.public_key": {
+    "defaultMessage": "Clé publique",
+    "description": "SFTP add-key dialog: label above the public key text box"
+  },
+  "web.components.sftp.public_key_placeholder": {
+    "defaultMessage": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN7d... portable",
+    "description": "SFTP add-key dialog: example public key in the empty key box; keep the key text, only the trailing name may be translated"
+  },
+  "web.components.sftp.replaces_your_current_password": {
+    "defaultMessage": "Remplace votre mot de passe actuel.",
+    "description": "SFTP generate dialog: note that the new password replaces the existing one"
+  },
+  "web.components.sftp.reset_to_default": {
+    "defaultMessage": "Rétablir la valeur par défaut",
+    "description": "SFTP change-username dialog: button that restores the default username; keep it short"
+  },
+  "web.components.sftp.save": {
+    "defaultMessage": "Enregistrer",
+    "description": "SFTP change-username dialog: submit button label; keep it short"
+  },
+  "web.components.sftp.sftp_username": {
+    "defaultMessage": "Nom d’utilisateur SFTP",
+    "description": "SFTP change-username dialog: label above the username field"
+  },
+  "web.components.sftp.you_will_not_see_this_again": {
+    "defaultMessage": "Ce mot de passe ne sera plus affiché. Enregistrez-le dans un gestionnaire de mots de passe avant de fermer cette fenêtre.",
+    "description": "SFTP shown-once dialog: warning that the password cannot be shown again"
+  },
+  "web.components.sftp.your_sftp_password": {
+    "defaultMessage": "Votre mot de passe SFTP",
+    "description": "SFTP shown-once dialog: heading"
+  },
   "web.components.ui.admin.edit_user_dialog.cancel": {
     "defaultMessage": "Annuler",
     "description": "Edit user dialog: button that closes the dialog without saving; keep it short"
@@ -4956,7 +5692,7 @@
     "description": "Filter popover: small heading above the game choices in the filter menu"
   },
   "web.components.ui.filter_popover.namespace": {
-    "defaultMessage": "Namespace",
+    "defaultMessage": "Espace de noms",
     "description": "Filter popover: small heading above the namespace choices in the filter menu"
   },
   "web.components.ui.global_search.no_matches_in_available_results": {
@@ -5015,6 +5751,14 @@
     "defaultMessage": "En veille",
     "description": "Phase badge: label for a suspended server that is asleep (derived display state)"
   },
+  "web.components.ui.phase_chip.awaiting_confirmation": {
+    "defaultMessage": "En attente de confirmation",
+    "description": "Phase badge: label for an uploaded restore that was checked and waits for the user to confirm it"
+  },
+  "web.components.ui.phase_chip.awaiting_snapshot": {
+    "defaultMessage": "En attente de l’identifiant de l’instantané",
+    "description": "Phase badge: label for a backup whose copy finished but whose snapshot ID is not recorded yet, so it cannot be restored yet (derived display state)"
+  },
   "web.components.ui.phase_chip.failed": {
     "defaultMessage": "Échec",
     "description": "Phase badge: label for a resource whose last operation failed"
@@ -5022,6 +5766,10 @@
   "web.components.ui.phase_chip.pending": {
     "defaultMessage": "En attente",
     "description": "Phase badge: label for a resource that is waiting to start"
+  },
+  "web.components.ui.phase_chip.receiving": {
+    "defaultMessage": "Réception en cours",
+    "description": "Phase badge: label for a restore that is receiving an uploaded archive"
   },
   "web.components.ui.phase_chip.resuming": {
     "defaultMessage": "Reprise",
@@ -5147,6 +5895,10 @@
     "defaultMessage": "À propos",
     "description": "Settings nav: label of the About settings section"
   },
+  "web.components.ui.settings_nav.account": {
+    "defaultMessage": "Compte",
+    "description": "Settings nav: heading of the group of per-user settings (Theme, MCP tokens, SFTP); shown in uppercase"
+  },
   "web.components.ui.settings_nav.authentication": {
     "defaultMessage": "Authentification",
     "description": "Settings nav: label of the Authentication settings section"
@@ -5154,6 +5906,10 @@
   "web.components.ui.settings_nav.general": {
     "defaultMessage": "Général",
     "description": "Settings nav: label of the General settings section"
+  },
+  "web.components.ui.settings_nav.mcp_tokens": {
+    "defaultMessage": "Jetons MCP",
+    "description": "Settings nav: label of the MCP tokens settings page"
   },
   "web.components.ui.settings_nav.mod_registries": {
     "defaultMessage": "Registres de mods",
@@ -5167,9 +5923,17 @@
     "defaultMessage": "Notifications",
     "description": "Settings nav: label of the Notifications settings section"
   },
+  "web.components.ui.settings_nav.server": {
+    "defaultMessage": "Serveur",
+    "description": "Settings nav: heading of the group of admin server settings; shown in uppercase"
+  },
   "web.components.ui.settings_nav.settings_sections": {
     "defaultMessage": "Sections des paramètres",
     "description": "Settings navigation: screen-reader name of the list of settings sections; not visible on screen"
+  },
+  "web.components.ui.settings_nav.sftp": {
+    "defaultMessage": "SFTP",
+    "description": "Settings nav: label of the personal SFTP access page; a protocol name, keep it as is"
   },
   "web.components.ui.settings_nav.telemetry": {
     "defaultMessage": "Télémétrie",
@@ -5178,6 +5942,10 @@
   "web.components.ui.settings_nav.theme": {
     "defaultMessage": "Thème",
     "description": "Settings nav: label of the Theme settings page"
+  },
+  "web.components.ui.settings_nav.theme_sources": {
+    "defaultMessage": "Sources de thèmes",
+    "description": "Settings nav: label of the Theme sources settings page (admins with themes:manage)"
   },
   "web.components.ui.settings_nav.updates": {
     "defaultMessage": "Mises à jour",
@@ -5218,6 +5986,14 @@
   "web.components.ui.sidebar.sign_out": {
     "defaultMessage": "Se déconnecter",
     "description": "Sidebar: icon-only button that signs the user out; screen-reader name, not visible on screen; keep it short"
+  },
+  "web.components.ui.storage_input.unit_label": {
+    "defaultMessage": "Unité de {name}",
+    "description": "Storage input: accessible name of the unit select; {name} is the field name, e.g. Storage size"
+  },
+  "web.components.ui.storage_input.value_label": {
+    "defaultMessage": "Valeur de {name}",
+    "description": "Storage input: accessible name of the number field; {name} is the field name, e.g. Storage size"
   },
   "web.components.ui.telemetry_notice.anonymous_usage_metrics_are_on_for_this": {
     "defaultMessage": "Les métriques d’usage anonymes sont activées pour cette installation.",
@@ -5282,6 +6058,10 @@
   "web.components.ui.top_bar.guest": {
     "defaultMessage": "invité",
     "description": "Top bar: name shown for a user with no display name or username"
+  },
+  "web.components.ui.top_bar.mcp_tokens": {
+    "defaultMessage": "Jetons MCP",
+    "description": "Top bar: user menu item that opens the personal MCP tokens settings; keep it short"
   },
   "web.components.ui.top_bar.open_navigation": {
     "defaultMessage": "Ouvrir la navigation",
@@ -5656,12 +6436,44 @@
     "description": "Admin settings: label of the optional Authorization header field for a webhook notification sink"
   },
   "web.routes.admin_settings.azure_account_container": {
-    "defaultMessage": "azure:account/container",
+    "defaultMessage": "azure:container:/path",
     "description": "Admin settings: example Restic URL format for Azure"
   },
+  "web.routes.admin_settings.azure_account_key": {
+    "defaultMessage": "Clé du compte",
+    "description": "Admin settings: label of the Azure storage account key field of a backup destination"
+  },
+  "web.routes.admin_settings.azure_credentials": {
+    "defaultMessage": "Identifiants Azure",
+    "description": "Admin settings: heading of the Azure credential fields in the backup destination form"
+  },
+  "web.routes.admin_settings.azure_credentials_hint": {
+    "defaultMessage": "Le compte de stockage qui contient le conteneur et l’une de ses clés d’accès.",
+    "description": "Admin settings: help under the Azure credentials heading of the backup destination form"
+  },
+  "web.routes.admin_settings.azure_storage_account_name": {
+    "defaultMessage": "Nom du compte de stockage",
+    "description": "Admin settings: label of the Azure storage account name field of a backup destination"
+  },
+  "web.routes.admin_settings.b2_application_key": {
+    "defaultMessage": "Clé d’application",
+    "description": "Admin settings: label of the Backblaze B2 application key field of a backup destination"
+  },
   "web.routes.admin_settings.b2_bucket": {
-    "defaultMessage": "b2:bucket",
+    "defaultMessage": "b2:bucket:/path",
     "description": "Admin settings: example Restic URL format for Backblaze B2"
+  },
+  "web.routes.admin_settings.b2_credentials": {
+    "defaultMessage": "Identifiants B2",
+    "description": "Admin settings: heading of the Backblaze B2 credential fields in the backup destination form"
+  },
+  "web.routes.admin_settings.b2_credentials_hint": {
+    "defaultMessage": "Une clé d’application Backblaze donnant accès à ce compartiment.",
+    "description": "Admin settings: help under the B2 credentials heading of the backup destination form"
+  },
+  "web.routes.admin_settings.b2_key_id": {
+    "defaultMessage": "Identifiant de la clé",
+    "description": "Admin settings: label of the Backblaze B2 application key ID field of a backup destination"
   },
   "web.routes.admin_settings.backup_destinations": {
     "defaultMessage": "Destinations de sauvegarde",
@@ -6163,13 +6975,25 @@
     "defaultMessage": "URL Restic",
     "description": "Admin settings: label of the field for the Restic repository URL (Restic: technical term, usually left untranslated)"
   },
+  "web.routes.admin_settings.restic_url_hint_sftp": {
+    "defaultMessage": "Stocké dans un Secret portant le libellé {secret}. Les URL restic acceptent notamment les formats {s3}, {b2}, {azure} et {sftp}.",
+    "description": "Admin settings: hint under the backup destination form; {secret} is the Secret label, {s3}, {b2}, {azure} and {sftp} are example Restic URL formats"
+  },
   "web.routes.admin_settings.s3_host_bucket": {
     "defaultMessage": "s3:host/bucket",
     "description": "Admin settings: example Restic URL format for S3"
   },
+  "web.routes.admin_settings.s3_region_optional": {
+    "defaultMessage": "Région (facultative)",
+    "description": "Admin settings: label of the optional S3 region field of a backup destination"
+  },
   "web.routes.admin_settings.s3_s3_example_com_gameplane_bucket": {
     "defaultMessage": "s3:s3.example.com/gameplane-bucket",
     "description": "Admin settings: grey example Restic URL inside the URL field, pointing at an S3 bucket (S3: technical term, usually left untranslated)"
+  },
+  "web.routes.admin_settings.s3_secret_access_key": {
+    "defaultMessage": "Clé d’accès secrète",
+    "description": "Admin settings: label of the S3 secret access key field of a backup destination"
   },
   "web.routes.admin_settings.save": {
     "defaultMessage": "Enregistrer",
@@ -6235,6 +7059,10 @@
     "defaultMessage": "Définir",
     "description": "Admin settings: verb on the button that sets an API key for the first time"
   },
+  "web.routes.admin_settings.sftp_user_host_path": {
+    "defaultMessage": "sftp:user@host:/path",
+    "description": "Admin settings: example Restic URL format for an SFTP server reached over SSH"
+  },
   "web.routes.admin_settings.sink_kind": {
     "defaultMessage": "Type de canal",
     "description": "Admin settings: accessible name of the dropdown that picks the notification sink type, such as Discord, Slack, ntfy, email or webhook"
@@ -6286,6 +7114,38 @@
   "web.routes.admin_settings.space_or_comma_separated": {
     "defaultMessage": ". Séparées par des espaces ou des virgules.",
     "description": "Admin settings: end of the scopes hint telling the user to separate several scopes with spaces or commas"
+  },
+  "web.routes.admin_settings.ssh_connection": {
+    "defaultMessage": "Connexion SSH",
+    "description": "Admin settings: heading of the SSH fields shown in the backup destination form when the Restic URL is an sftp: address"
+  },
+  "web.routes.admin_settings.ssh_connection_hint": {
+    "defaultMessage": "Les dépôts sftp: utilisent une clé SSH pour se connecter. Gameplane se connecte uniquement aux serveurs dont la clé d’hôte figure dans la liste des hôtes connus.",
+    "description": "Admin settings: text under the SSH connection heading of the backup destination form; sftp: is part of a URL and not translated"
+  },
+  "web.routes.admin_settings.ssh_known_hosts": {
+    "defaultMessage": "Hôtes connus",
+    "description": "Admin settings: label of the field for the known_hosts lines that pin the SSH host key of an sftp: backup destination"
+  },
+  "web.routes.admin_settings.ssh_known_hosts_hint": {
+    "defaultMessage": "Une ou plusieurs lignes known_hosts pour ce serveur, par exemple la sortie de ssh-keyscan. Vérifiez l’empreinte auprès du serveur avant d’enregistrer.",
+    "description": "Admin settings: help under the Known hosts field; known_hosts and ssh-keyscan are technical names and not translated"
+  },
+  "web.routes.admin_settings.ssh_known_hosts_placeholder": {
+    "defaultMessage": "nas.lan ssh-ed25519 AAAAC3NzaC1lZDI1NTE5…",
+    "description": "Admin settings: grey example known_hosts line inside the Known hosts field; not translated"
+  },
+  "web.routes.admin_settings.ssh_private_key": {
+    "defaultMessage": "Clé privée",
+    "description": "Admin settings: label of the field for the SSH private key of an sftp: backup destination"
+  },
+  "web.routes.admin_settings.ssh_private_key_hint": {
+    "defaultMessage": "Clé privée OpenSSH ou PEM sans phrase secrète. Ajoutez sa clé publique au fichier authorized_keys de l’utilisateur sur le serveur.",
+    "description": "Admin settings: help under the SSH private key field; authorized_keys is a file name and not translated"
+  },
+  "web.routes.admin_settings.ssh_private_key_placeholder": {
+    "defaultMessage": "-----BEGIN OPENSSH PRIVATE KEY-----",
+    "description": "Admin settings: grey example inside the SSH private key field, the first line of a key file; not translated"
   },
   "web.routes.admin_settings.strong_unique_passphrase": {
     "defaultMessage": "Phrase de passe forte et unique",
@@ -6507,6 +7367,10 @@
     "defaultMessage": "Actualiser",
     "description": "Audit log: button that reloads the audit events; keep it short"
   },
+  "web.routes.audit_log.source_sftp": {
+    "defaultMessage": "SFTP",
+    "description": "Audit log: chip next to an action that was made through the SFTP endpoint; keep it short"
+  },
   "web.routes.audit_log.status_all": {
     "defaultMessage": "Tous",
     "description": "Audit log: status filter tab that shows every event"
@@ -6575,6 +7439,10 @@
     "defaultMessage": "Chargement des sauvegardes…",
     "description": "Backups: loading text on the backups tab while backup data is fetched"
   },
+  "web.routes.backups.loading_clusters_for_destinations": {
+    "defaultMessage": "Chargement des clusters…",
+    "description": "Backups: destinations tab text shown while the list of clusters is fetched"
+  },
   "web.routes.backups.loading_restores": {
     "defaultMessage": "Chargement des restaurations…",
     "description": "Backups: loading text on the restores tab while restore data is fetched"
@@ -6614,6 +7482,10 @@
   "web.routes.backups.no_backups_yet": {
     "defaultMessage": "Aucune sauvegarde pour l'instant. Utilisez \"Sauvegarder maintenant\" pour créer la première.",
     "description": "Backups: empty state when no backups exist; quoted text is the Back up now button label"
+  },
+  "web.routes.backups.no_clusters_for_destinations": {
+    "defaultMessage": "Aucun cluster disponible.",
+    "description": "Backups: destinations tab text shown when no cluster could be listed"
   },
   "web.routes.backups.no_restore_data_available": {
     "defaultMessage": "Aucune donnée de restauration disponible.",
@@ -6702,6 +7574,10 @@
   "web.routes.backups.tab_backups": {
     "defaultMessage": "Sauvegardes",
     "description": "Backups: label of the backups tab"
+  },
+  "web.routes.backups.tab_destinations": {
+    "defaultMessage": "Destinations",
+    "description": "Backups: label of the tab listing each cluster's backup destinations (restic repositories); keep it short"
   },
   "web.routes.backups.tab_restores": {
     "defaultMessage": "Restaurations",
@@ -6871,6 +7747,14 @@
     "defaultMessage": "Supprime la connexion de ce panneau au cluster. Les charges de travail en cours restent sur le cluster.",
     "description": "Clusters: text in the remove-cluster confirmation dialog saying the panel's connection is removed while running workloads stay on the cluster"
   },
+  "web.routes.clusters.sftp": {
+    "defaultMessage": "SFTP",
+    "description": "Clusters: button on a cluster card that opens the cluster's SFTP endpoint drawer; shown only to users who can manage clusters; keep it short"
+  },
+  "web.routes.clusters.sftp_for": {
+    "defaultMessage": "SFTP pour {name}",
+    "description": "Clusters: accessible label of the SFTP button on a cluster card; {name} is the cluster display name"
+  },
   "web.routes.clusters.view_nodes": {
     "defaultMessage": "Voir les nœuds",
     "description": "Clusters: button on a cluster card that opens the node inventory for that cluster; shown only when the user can view inventory; keep it short"
@@ -6898,6 +7782,14 @@
   "web.routes.create_server.address_preference_ignored": {
     "defaultMessage": "Préférence d'adresse ignorée",
     "description": "Create server: warning title of a notice shown when an address pool or requested address is set but Expose is not LoadBalancer"
+  },
+  "web.routes.create_server.advanced_invalid": {
+    "defaultMessage": "Corrigez les valeurs de sécurité avancées avant de continuer.",
+    "description": "Create server: reason the Configure step cannot continue because a security override is not a whole number from 0 to 4294967295"
+  },
+  "web.routes.create_server.advanced_refused_title": {
+    "defaultMessage": "Création impossible, paramètres de sécurité refusés",
+    "description": "Create server: error title when the API refuses the Advanced security overrides"
   },
   "web.routes.create_server.back": {
     "defaultMessage": "Retour",
@@ -7480,7 +8372,7 @@
     "description": "Create server: validation message shown when the memory limit is above the largest node; {gib} is the memory of the largest node in GiB"
   },
   "web.routes.create_server.validation_name_format": {
-    "defaultMessage": "Le nom doit contenir uniquement des lettres minuscules, des chiffres et des tirets (63 caractères max)",
+    "defaultMessage": "Le nom doit commencer par une lettre et contenir uniquement des lettres minuscules, des chiffres et des tirets (57 caractères maximum)",
     "description": "Create server: validation message shown when the server name is not a valid Kubernetes name"
   },
   "web.routes.create_server.validation_name_required": {
@@ -7664,11 +8556,11 @@
     "description": "Dashboard: empty-state text in the recent activity card shown when there are no audit events"
   },
   "web.routes.dashboard.node_cpu": {
-    "defaultMessage": "cpu {percent}%",
+    "defaultMessage": "CPU : {percent} %",
     "description": "Dashboard: CPU usage on a node row; {percent} is the rounded percentage"
   },
   "web.routes.dashboard.node_pods": {
-    "defaultMessage": "{count} pods",
+    "defaultMessage": "{count, plural, one {# pod} other {# pods}}",
     "description": "Dashboard: pod count on a node row; {count} is the number of pods"
   },
   "web.routes.dashboard.nodes": {
@@ -7895,6 +8787,158 @@
     "defaultMessage": "Bienvenue sur Gameplane.",
     "description": "Login: short line under the sign-in heading that greets the user"
   },
+  "web.routes.mcp_tokens.actions": {
+    "defaultMessage": "Actions",
+    "description": "MCP tokens: accessible name of the actions column; keep it short"
+  },
+  "web.routes.mcp_tokens.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "MCP tokens: button that closes a dialog without changes; keep it short"
+  },
+  "web.routes.mcp_tokens.client_configuration": {
+    "defaultMessage": "Configuration du client MCP",
+    "description": "MCP tokens: label above the MCP client configuration snippet"
+  },
+  "web.routes.mcp_tokens.copy": {
+    "defaultMessage": "Copier",
+    "description": "MCP tokens: button that copies the token or the client configuration; keep it short"
+  },
+  "web.routes.mcp_tokens.copy_failed": {
+    "defaultMessage": "Échec de la copie. Sélectionnez le texte et copiez-le manuellement.",
+    "description": "MCP tokens: hint shown in the token reveal dialog when the clipboard refuses a copy"
+  },
+  "web.routes.mcp_tokens.copy_warning": {
+    "defaultMessage": "Copiez ce jeton maintenant. Il ne sera plus affiché.",
+    "description": "MCP tokens: warning that the full token is shown only once"
+  },
+  "web.routes.mcp_tokens.create": {
+    "defaultMessage": "Créer",
+    "description": "MCP tokens: submit button of the create-token dialog; keep it short"
+  },
+  "web.routes.mcp_tokens.create_hint": {
+    "defaultMessage": "Le jeton peut lire les données auxquelles vous avez actuellement accès. Vous pouvez le révoquer à tout moment.",
+    "description": "MCP tokens: note in the create dialog about what the token can access"
+  },
+  "web.routes.mcp_tokens.create_mcp_token": {
+    "defaultMessage": "Créer un jeton MCP",
+    "description": "MCP tokens: title of the create-token dialog"
+  },
+  "web.routes.mcp_tokens.create_token": {
+    "defaultMessage": "Créer un jeton",
+    "description": "MCP tokens: button that opens the create-token dialog; keep it short"
+  },
+  "web.routes.mcp_tokens.created": {
+    "defaultMessage": "Créé le",
+    "description": "MCP tokens: column heading for when the token was created; keep it short"
+  },
+  "web.routes.mcp_tokens.description": {
+    "defaultMessage": "Les jetons personnels permettent à un assistant IA de consulter Gameplane via le serveur MCP avec vos permissions. Ils donnent uniquement accès en lecture.",
+    "description": "MCP tokens: description under the page title"
+  },
+  "web.routes.mcp_tokens.done": {
+    "defaultMessage": "Terminé",
+    "description": "MCP tokens: button that closes the token reveal dialog; keep it short"
+  },
+  "web.routes.mcp_tokens.empty_body": {
+    "defaultMessage": "Un jeton permet à un client MCP, par exemple un assistant IA, de consulter Gameplane avec vos permissions. Créez-en un pour connecter un client.",
+    "description": "MCP tokens: empty-state text explaining what a token is for"
+  },
+  "web.routes.mcp_tokens.expired": {
+    "defaultMessage": "Expiré",
+    "description": "MCP tokens: badge on a token past its expiry date; keep it short"
+  },
+  "web.routes.mcp_tokens.expires": {
+    "defaultMessage": "Expire le",
+    "description": "MCP tokens: column heading for when the token expires; keep it short"
+  },
+  "web.routes.mcp_tokens.expires_in": {
+    "defaultMessage": "Expire dans",
+    "description": "MCP tokens: label above the lifetime select in the create dialog"
+  },
+  "web.routes.mcp_tokens.how_to_connect": {
+    "defaultMessage": "Comment connecter un client MCP",
+    "description": "MCP tokens: link to the MCP server README that explains how to connect a client"
+  },
+  "web.routes.mcp_tokens.last_used": {
+    "defaultMessage": "Dernière utilisation",
+    "description": "MCP tokens: column heading for when the token was last used; keep it short"
+  },
+  "web.routes.mcp_tokens.lifetime_days": {
+    "defaultMessage": "{count, plural, one {# jour} other {# jours}}",
+    "description": "MCP tokens: a token lifetime option; {count} is the number of days"
+  },
+  "web.routes.mcp_tokens.load_failed": {
+    "defaultMessage": "Impossible de charger les jetons MCP.",
+    "description": "MCP tokens: error shown when the token list cannot be loaded"
+  },
+  "web.routes.mcp_tokens.mcp_tokens": {
+    "defaultMessage": "Jetons MCP",
+    "description": "MCP tokens: page title at the top of the screen; keep it short"
+  },
+  "web.routes.mcp_tokens.name": {
+    "defaultMessage": "Nom",
+    "description": "MCP tokens: column heading for the token name; keep it short"
+  },
+  "web.routes.mcp_tokens.name_field": {
+    "defaultMessage": "Nom",
+    "description": "MCP tokens: label above the token name field in the create dialog"
+  },
+  "web.routes.mcp_tokens.name_placeholder": {
+    "defaultMessage": "par ex. claude-desktop",
+    "description": "MCP tokens: placeholder of the token name field"
+  },
+  "web.routes.mcp_tokens.never": {
+    "defaultMessage": "Jamais",
+    "description": "MCP tokens: shown in Last used when the token has never been used; keep it short"
+  },
+  "web.routes.mcp_tokens.no_mcp_tokens_yet": {
+    "defaultMessage": "Aucun jeton MCP pour le moment",
+    "description": "MCP tokens: heading of the empty state shown when the user has no tokens"
+  },
+  "web.routes.mcp_tokens.request_failed": {
+    "defaultMessage": "Échec de la demande. Réessayez.",
+    "description": "MCP tokens: fallback error text when a create or revoke request fails without a message"
+  },
+  "web.routes.mcp_tokens.revoke": {
+    "defaultMessage": "Révoquer",
+    "description": "MCP tokens: button that asks to revoke a token; keep it short"
+  },
+  "web.routes.mcp_tokens.revoke_body": {
+    "defaultMessage": "Tout client MCP qui utilise ce jeton cesse immédiatement de fonctionner.",
+    "description": "MCP tokens: body of the revoke confirmation"
+  },
+  "web.routes.mcp_tokens.revoke_confirm": {
+    "defaultMessage": "Révoquer",
+    "description": "MCP tokens: confirm button of the revoke dialog; keep it short"
+  },
+  "web.routes.mcp_tokens.revoke_token_name": {
+    "defaultMessage": "Révoquer le jeton {name}",
+    "description": "MCP tokens: accessible name of the Revoke button on a row; {name} is the token name"
+  },
+  "web.routes.mcp_tokens.revoke_token_title": {
+    "defaultMessage": "Révoquer le jeton {name} ?",
+    "description": "MCP tokens: title of the revoke confirmation; {name} is the token name"
+  },
+  "web.routes.mcp_tokens.revoked": {
+    "defaultMessage": "Révoqué",
+    "description": "MCP tokens: badge on a revoked token; keep it short"
+  },
+  "web.routes.mcp_tokens.token": {
+    "defaultMessage": "Jeton",
+    "description": "MCP tokens: column heading for the token prefix; keep it short"
+  },
+  "web.routes.mcp_tokens.token_created": {
+    "defaultMessage": "Jeton créé",
+    "description": "MCP tokens: title of the dialog that shows the new token once"
+  },
+  "web.routes.mcp_tokens.token_field": {
+    "defaultMessage": "Jeton",
+    "description": "MCP tokens: label above the new token in the reveal dialog"
+  },
+  "web.routes.mcp_tokens.tokens_list": {
+    "defaultMessage": "Liste des jetons MCP",
+    "description": "MCP tokens: accessible name of the tokens table"
+  },
   "web.routes.modules.all_categories": {
     "defaultMessage": "Toutes les catégories",
     "description": "Modules: category filter chip that shows every category"
@@ -8003,6 +9047,194 @@
     "defaultMessage": "La page que vous recherchez n'existe pas ou a été déplacée.",
     "description": "Not found: explanation under the heading saying the page does not exist or has moved"
   },
+  "web.routes.profile_sftp.add_key": {
+    "defaultMessage": "Ajouter une clé",
+    "description": "SFTP page: button that opens the add SSH key dialog; keep it short"
+  },
+  "web.routes.profile_sftp.change": {
+    "defaultMessage": "Modifier",
+    "description": "SFTP page: button that opens the change SFTP username dialog; keep it short"
+  },
+  "web.routes.profile_sftp.copy": {
+    "defaultMessage": "Copier",
+    "description": "SFTP page: button that copies a value; keep it short"
+  },
+  "web.routes.profile_sftp.copy_host": {
+    "defaultMessage": "Copier l’hôte",
+    "description": "SFTP page: button that copies the host name"
+  },
+  "web.routes.profile_sftp.copy_host_key": {
+    "defaultMessage": "Copier la clé d’hôte",
+    "description": "SFTP page: button that copies the host key fingerprint"
+  },
+  "web.routes.profile_sftp.description": {
+    "defaultMessage": "Vos identifiants SFTP personnels pour les fichiers des serveurs de jeu. Les administrateurs peuvent consulter et révoquer vos accès.",
+    "description": "SFTP page: description under the page title"
+  },
+  "web.routes.profile_sftp.generate_password": {
+    "defaultMessage": "Générer un mot de passe",
+    "description": "SFTP page: button that opens the generate password dialog; keep it short"
+  },
+  "web.routes.profile_sftp.host": {
+    "defaultMessage": "Hôte",
+    "description": "SFTP page: label of the host name row"
+  },
+  "web.routes.profile_sftp.host_key_sha256": {
+    "defaultMessage": "Clé d’hôte (SHA256)",
+    "description": "SFTP page: label of the host key fingerprint row; SHA256 is a technical term"
+  },
+  "web.routes.profile_sftp.key_added_last_used": {
+    "defaultMessage": "Ajoutée {added} · {lastUsed}",
+    "description": "SFTP page: when a key was added and when it was last used; {added} and {lastUsed} are relative times"
+  },
+  "web.routes.profile_sftp.key_type_fingerprint": {
+    "defaultMessage": "{type} · {fingerprint}",
+    "description": "SFTP page: an SSH key row, its key type then its fingerprint"
+  },
+  "web.routes.profile_sftp.load_failed": {
+    "defaultMessage": "Impossible de charger vos accès SFTP.",
+    "description": "SFTP page: error shown when the credentials cannot be loaded"
+  },
+  "web.routes.profile_sftp.loading": {
+    "defaultMessage": "Chargement des accès SFTP…",
+    "description": "SFTP page: loading text shown while the credentials are fetched"
+  },
+  "web.routes.profile_sftp.log_in_with_one_of": {
+    "defaultMessage": "Connectez-vous avec l’un de ces noms d’utilisateur et votre clé SSH ou votre mot de passe SFTP.",
+    "description": "SFTP page: instruction above the username forms"
+  },
+  "web.routes.profile_sftp.never_used": {
+    "defaultMessage": "Jamais utilisé",
+    "description": "SFTP page: a key or password that has never logged in"
+  },
+  "web.routes.profile_sftp.no_keys": {
+    "defaultMessage": "Aucune clé SSH pour le moment.",
+    "description": "SFTP page: shown when the user has no SSH keys"
+  },
+  "web.routes.profile_sftp.not_enabled": {
+    "defaultMessage": "SFTP est désactivé sur ce cluster. Un administrateur peut l’activer avec la valeur Helm sftp.enabled. Vous pouvez toujours gérer ici vos clés SSH et votre mot de passe.",
+    "description": "SFTP page: shown when the cluster has no SFTP endpoint; sftp.enabled is a Helm value name, keep it as is"
+  },
+  "web.routes.profile_sftp.password_help": {
+    "defaultMessage": "Le mot de passe est affiché une seule fois à sa création. Seule son empreinte est conservée. Il n’expire jamais. Le régénérer ou le révoquer invalide immédiatement l’ancien mot de passe.",
+    "description": "SFTP page: explains the password is shown once, stored as a hash, never expires, and that regenerating or revoking stops the old one"
+  },
+  "web.routes.profile_sftp.password_not_set": {
+    "defaultMessage": "Non défini · Vous n’avez pas encore de mot de passe SFTP",
+    "description": "SFTP page: password status when none is set"
+  },
+  "web.routes.profile_sftp.password_not_set_help": {
+    "defaultMessage": "Générez-en un pour vous connecter avec un mot de passe ou ajoutez une clé SSH ci-dessus. Le mot de passe ne s’affiche qu’une seule fois et n’expire jamais.",
+    "description": "SFTP page: explains how to get a password when none is set"
+  },
+  "web.routes.profile_sftp.password_set": {
+    "defaultMessage": "Défini · Créé {created} · {lastUsed}",
+    "description": "SFTP page: password status line; {created} and {lastUsed} are relative times"
+  },
+  "web.routes.profile_sftp.port": {
+    "defaultMessage": "Port",
+    "description": "SFTP page: label of the port row"
+  },
+  "web.routes.profile_sftp.public_keys_that_can_log_in": {
+    "defaultMessage": "Clés publiques autorisant la connexion SFTP. Gameplane conserve uniquement la partie publique de chaque clé.",
+    "description": "SFTP page: explains that only public keys are stored"
+  },
+  "web.routes.profile_sftp.regenerate": {
+    "defaultMessage": "Régénérer",
+    "description": "SFTP page: button that replaces the password with a new one; keep it short"
+  },
+  "web.routes.profile_sftp.remove": {
+    "defaultMessage": "Supprimer",
+    "description": "SFTP page: button that removes an SSH key or revokes the password; keep it short"
+  },
+  "web.routes.profile_sftp.remove_key_description": {
+    "defaultMessage": "Les sessions SFTP ouvertes avec cette clé prendront fin dans la minute. Vous pourrez rajouter la clé ultérieurement.",
+    "description": "SFTP page: explains what removing an SSH key does"
+  },
+  "web.routes.profile_sftp.remove_key_question": {
+    "defaultMessage": "Supprimer la clé SSH ?",
+    "description": "SFTP page: title of the confirm dialog that removes a key"
+  },
+  "web.routes.profile_sftp.revoke": {
+    "defaultMessage": "Révoquer",
+    "description": "SFTP page: button that revokes the SFTP password; keep it short"
+  },
+  "web.routes.profile_sftp.revoke_password_description": {
+    "defaultMessage": "Le mot de passe cesse immédiatement de fonctionner et ne pourra plus être utilisé. Les sessions SFTP ouvertes avec ce mot de passe prendront fin dans la minute.",
+    "description": "SFTP page: explains what revoking the password does"
+  },
+  "web.routes.profile_sftp.revoke_password_question": {
+    "defaultMessage": "Révoquer le mot de passe SFTP ?",
+    "description": "SFTP page: title of the confirm dialog that revokes the password"
+  },
+  "web.routes.profile_sftp.sftp_access": {
+    "defaultMessage": "Accès SFTP",
+    "description": "SFTP page: page title, at the top of the screen"
+  },
+  "web.routes.profile_sftp.sftp_address": {
+    "defaultMessage": "Adresse SFTP",
+    "description": "SFTP page: heading of the address card"
+  },
+  "web.routes.profile_sftp.sftp_password": {
+    "defaultMessage": "Mot de passe SFTP",
+    "description": "SFTP page: heading of the password card"
+  },
+  "web.routes.profile_sftp.sftp_username": {
+    "defaultMessage": "Nom d’utilisateur SFTP",
+    "description": "SFTP page: label of the row that shows the username to type in an SFTP client"
+  },
+  "web.routes.profile_sftp.ssh_keys": {
+    "defaultMessage": "Clés SSH",
+    "description": "SFTP page: heading of the SSH keys card"
+  },
+  "web.routes.profile_sftp.use_these_settings": {
+    "defaultMessage": "Utilisez ces paramètres dans le client SFTP de votre choix. À la première connexion, vérifiez que l’empreinte affichée par le client correspond à celle de la clé d’hôte.",
+    "description": "SFTP page: instruction under the address heading"
+  },
+  "web.routes.profile_sftp.username": {
+    "defaultMessage": "Nom d’utilisateur",
+    "description": "SFTP page: heading of the username forms"
+  },
+  "web.routes.profile_sftp.username_all_servers": {
+    "defaultMessage": "Affiche chaque serveur auquel vous avez accès en lecture dans un dossier distinct",
+    "description": "SFTP page: explains the plain username form"
+  },
+  "web.routes.profile_sftp.username_custom": {
+    "defaultMessage": "Personnalisé",
+    "description": "SFTP page: small tag beside the SFTP username when the user chose it"
+  },
+  "web.routes.profile_sftp.username_default": {
+    "defaultMessage": "Par défaut",
+    "description": "SFTP page: small tag beside the SFTP username when it is the default"
+  },
+  "web.routes.profile_sftp.username_help": {
+    "defaultMessage": "Votre nom d’affichage est utilisé par défaut. Votre nom d’utilisateur du panneau ({username}) fonctionne également.",
+    "description": "SFTP page: explains the default SFTP username; {username} is the panel username"
+  },
+  "web.routes.profile_sftp.username_namespace": {
+    "defaultMessage": "Ouvre un serveur dans un autre espace de noms (mods)",
+    "description": "SFTP page: explains the user+namespace/server username form; mods is an example namespace name"
+  },
+  "web.routes.profile_sftp.username_namespace_form": {
+    "defaultMessage": "{username}+mods/'<'serveur'>'",
+    "description": "SFTP page: the user+namespace/server username form; mods is an example namespace, <server> a placeholder"
+  },
+  "web.routes.profile_sftp.username_one_server": {
+    "defaultMessage": "Ouvre directement les fichiers de ce serveur",
+    "description": "SFTP page: explains the user+server username form"
+  },
+  "web.routes.profile_sftp.username_server_form": {
+    "defaultMessage": "{username}+'<'serveur'>'",
+    "description": "SFTP page: the user+server username form; <server> is a placeholder the user replaces with a server name"
+  },
+  "web.routes.server_detail.autosave_recovery_body": {
+    "defaultMessage": "Une sauvegarde a été supprimée avant la réactivation de l’enregistrement. Gameplane continue ses tentatives. Redémarrez le serveur pour rétablir l’enregistrement immédiatement.",
+    "description": "Server detail: body of the autosave warning banner; explains that a backup was removed while game saving was paused, that Gameplane keeps retrying, and that a restart restores saving"
+  },
+  "web.routes.server_detail.autosave_recovery_title": {
+    "defaultMessage": "L’enregistrement automatique est peut-être suspendu",
+    "description": "Server detail: title of the warning banner shown while a removed backup may have left the game with autosave turned off"
+  },
   "web.routes.server_detail.loading": {
     "defaultMessage": "Chargement…",
     "description": "Server detail: loading text shown in the body of a tab while that tab's content is still loading"
@@ -8095,6 +9327,194 @@
     "defaultMessage": "Réveiller",
     "description": "Server detail: header button that wakes a sleeping server; disabled without control access; keep it short"
   },
+  "web.routes.server_settings.security_advanced_title": {
+    "defaultMessage": "Sécurité avancée",
+    "description": "Advanced security: title of the collapsible security section on the server settings and create-server pages"
+  },
+  "web.routes.server_settings.security_applied": {
+    "defaultMessage": "Valeur appliquée · {value}",
+    "description": "Advanced security: status line showing the value the running server applied; {value} is the value, a number or a word such as image default"
+  },
+  "web.routes.server_settings.security_check_built_in": {
+    "defaultMessage": "Uniquement en cas d’erreur (valeur intégrée)",
+    "description": "Advanced security: module default text for the volume ownership check when the module sets none; the built-in Gameplane default is Only when wrong"
+  },
+  "web.routes.server_settings.security_check_every_start": {
+    "defaultMessage": "À chaque démarrage",
+    "description": "Advanced security: volume ownership check that runs on every start"
+  },
+  "web.routes.server_settings.security_check_only_when_wrong": {
+    "defaultMessage": "Uniquement en cas d’erreur",
+    "description": "Advanced security: volume ownership check that runs only when the data volume's group is wrong"
+  },
+  "web.routes.server_settings.security_description": {
+    "defaultMessage": "Identité d’exécution du jeu et correction du groupe du volume de données. Conservez la valeur par défaut du module sauf si le jeu nécessite un autre réglage.",
+    "description": "Advanced security: description under the Advanced security title"
+  },
+  "web.routes.server_settings.security_file_warning_body": {
+    "defaultMessage": "Ce serveur contient déjà des données. Au prochain redémarrage, le jeu s’exécutera avec le nouvel utilisateur ou groupe. Les fichiers existants conservent leur propriétaire. Si le jeu ne peut plus les lire ou les modifier, définissez un groupe pour le système de fichiers ou supprimez la dérogation. L’enregistrement ne redémarre pas le serveur.",
+    "description": "Settings: body of the confirmation shown before saving a new run-as user or group on a server that already has data; explains files keep their old owner and saving does not restart"
+  },
+  "web.routes.server_settings.security_file_warning_confirm": {
+    "defaultMessage": "Enregistrer quand même",
+    "description": "Settings: confirm button label in the run-as user or group warning, saving the change despite the existing files"
+  },
+  "web.routes.server_settings.security_file_warning_title": {
+    "defaultMessage": "Modifier l’identité d’exécution du jeu ?",
+    "description": "Settings: title of the confirmation shown before saving a new run-as user or group on a server that already has data"
+  },
+  "web.routes.server_settings.security_fs_group": {
+    "defaultMessage": "Groupe du système de fichiers",
+    "description": "Advanced security: label of the setting for the group that owns the data volume"
+  },
+  "web.routes.server_settings.security_fs_group_help": {
+    "defaultMessage": "Groupe propriétaire du volume de données permettant au jeu d’y écrire.",
+    "description": "Advanced security: help text under the Filesystem group label"
+  },
+  "web.routes.server_settings.security_held_back_running_body": {
+    "defaultMessage": "Une dérogation root est définie alors que ce cluster n’autorise pas les dérogations root. Le serveur reste en marche. Pour pouvoir le redémarrer, supprimez la dérogation ou demandez à un administrateur d’autoriser les dérogations root dans la configuration du cluster.",
+    "description": "Advanced security: default warning body when a running server holds a root override the cluster does not allow"
+  },
+  "web.routes.server_settings.security_held_back_running_title": {
+    "defaultMessage": "Le serveur reste en marche, mais ne pourra pas redémarrer",
+    "description": "Advanced security: warning title when a server with a root override is running but cannot start again because root overrides are off"
+  },
+  "web.routes.server_settings.security_held_back_stopped_body": {
+    "defaultMessage": "Une dérogation root est définie alors que ce cluster n’autorise pas les dérogations root. Supprimez-la ou demandez à un administrateur d’autoriser les dérogations root dans la configuration du cluster.",
+    "description": "Advanced security: default warning body when a stopped server holds a root override the cluster does not allow"
+  },
+  "web.routes.server_settings.security_held_back_stopped_title": {
+    "defaultMessage": "Démarrage impossible en raison d’une dérogation root interdite",
+    "description": "Advanced security: warning title when a stopped server has a root override that the cluster does not allow"
+  },
+  "web.routes.server_settings.security_id_range_error": {
+    "defaultMessage": "Saisissez un nombre entier compris entre 0 et 4294967295.",
+    "description": "Advanced security: error under a numeric ID box when the entry is not a whole number from 0 to 4294967295"
+  },
+  "web.routes.server_settings.security_mode_custom_value": {
+    "defaultMessage": "Valeur personnalisée",
+    "description": "Advanced security: option in the setting's dropdown that lets the owner type a numeric ID"
+  },
+  "web.routes.server_settings.security_mode_module_default": {
+    "defaultMessage": "Valeur par défaut du module",
+    "description": "Advanced security: option in the setting's dropdown that keeps the module's default value"
+  },
+  "web.routes.server_settings.security_mode_use_image_default": {
+    "defaultMessage": "Utiliser la valeur par défaut de l’image",
+    "description": "Advanced security: option in the setting's dropdown that uses the container image's default user or group"
+  },
+  "web.routes.server_settings.security_module_default_value": {
+    "defaultMessage": "Valeur par défaut du module · {value}",
+    "description": "Advanced security: line under a setting that shows the value the game module sets; {value} is a number or the words image default"
+  },
+  "web.routes.server_settings.security_next_start": {
+    "defaultMessage": "Prochain démarrage · {value}",
+    "description": "Advanced security: status line showing the value the server will use on its next start, before it has ever started; {value} is the value"
+  },
+  "web.routes.server_settings.security_no_fs_group": {
+    "defaultMessage": "Sans effet en l’absence de groupe du système de fichiers",
+    "description": "Advanced security: chip on the volume ownership check when no filesystem group applies, so the check does nothing"
+  },
+  "web.routes.server_settings.security_override_count": {
+    "defaultMessage": "{count, plural, one {# dérogation} other {# dérogations}}",
+    "description": "Advanced security: chip with the number of settings the owner has overridden; {count} is the number"
+  },
+  "web.routes.server_settings.security_pending": {
+    "defaultMessage": "Valeur en attente · {value} · appliquée au prochain redémarrage",
+    "description": "Advanced security: warning chip for a saved value that is not applied yet; {value} is the saved value; the middle dot separates it from the rest of the sentence"
+  },
+  "web.routes.server_settings.security_read_only": {
+    "defaultMessage": "Lecture seule",
+    "description": "Advanced security: chip shown when the user can see the security settings but not change them"
+  },
+  "web.routes.server_settings.security_read_only_note": {
+    "defaultMessage": "Vous pouvez consulter ces paramètres. Leur modification nécessite la permission servers:security.",
+    "description": "Advanced security: note shown to users who can see but not change the security settings; servers:security is a permission name, keep it unchanged"
+  },
+  "web.routes.server_settings.security_restart_body": {
+    "defaultMessage": "L’enregistrement ne redémarre jamais le serveur. Les valeurs en attente prennent effet au prochain démarrage.",
+    "description": "Advanced security: notice body saying saving does not restart the server and pending values apply on the next start"
+  },
+  "web.routes.server_settings.security_restart_title": {
+    "defaultMessage": "Application au prochain redémarrage",
+    "description": "Advanced security: accent notice title saying saved security values take effect when the server next starts"
+  },
+  "web.routes.server_settings.security_risky": {
+    "defaultMessage": "Risqué",
+    "description": "Advanced security: warning chip on a setting the module marks as risky when the owner has overridden it"
+  },
+  "web.routes.server_settings.security_risky_confirm": {
+    "defaultMessage": "Conserver la valeur",
+    "description": "Advanced security: confirm button label in the risky value dialog, keeping the value the owner entered"
+  },
+  "web.routes.server_settings.security_risky_intro": {
+    "defaultMessage": "Le module signale que ce paramètre présente un risque.",
+    "description": "Advanced security: confirmation dialog sentence saying the module marks the setting as risky, used when the module gives no reason"
+  },
+  "web.routes.server_settings.security_risky_intro_reason": {
+    "defaultMessage": "Le module signale que ce paramètre présente un risque pour la raison suivante.",
+    "description": "Advanced security: confirmation dialog sentence before the module's plain-text reason for marking a setting risky"
+  },
+  "web.routes.server_settings.security_risky_outro": {
+    "defaultMessage": "Cette valeur peut empêcher le serveur de démarrer. Vous pourrez supprimer la dérogation pour revenir à la valeur par défaut du module.",
+    "description": "Advanced security: confirmation dialog sentence warning the server may fail to start and how to undo the override"
+  },
+  "web.routes.server_settings.security_risky_title": {
+    "defaultMessage": "Conserver une valeur risquée pour {setting} ?",
+    "description": "Advanced security: confirmation dialog title before keeping a value the module marks as risky; {setting} is the setting name, such as Run-as user"
+  },
+  "web.routes.server_settings.security_run_as_group": {
+    "defaultMessage": "Groupe d’exécution",
+    "description": "Advanced security: label of the setting for the group ID the game process runs as"
+  },
+  "web.routes.server_settings.security_run_as_group_help": {
+    "defaultMessage": "Identifiant du groupe sous lequel le processus de jeu s’exécute.",
+    "description": "Advanced security: help text under the Run-as group label"
+  },
+  "web.routes.server_settings.security_run_as_user": {
+    "defaultMessage": "Utilisateur d’exécution",
+    "description": "Advanced security: label of the setting for the user ID the game process runs as"
+  },
+  "web.routes.server_settings.security_run_as_user_help": {
+    "defaultMessage": "Identifiant de l’utilisateur sous lequel le processus de jeu s’exécute.",
+    "description": "Advanced security: help text under the Run-as user label"
+  },
+  "web.routes.server_settings.security_source_built_in_default": {
+    "defaultMessage": "Valeur intégrée par défaut",
+    "description": "Advanced security: source chip for the default built into Gameplane"
+  },
+  "web.routes.server_settings.security_source_image_default": {
+    "defaultMessage": "Valeur par défaut de l’image",
+    "description": "Advanced security: source chip for the container image's default user or group"
+  },
+  "web.routes.server_settings.security_source_image_default_override": {
+    "defaultMessage": "Valeur par défaut de l’image (dérogation)",
+    "description": "Advanced security: source chip for an override that asks for the container image's default user or group"
+  },
+  "web.routes.server_settings.security_source_module_default": {
+    "defaultMessage": "Valeur par défaut du module",
+    "description": "Advanced security: source chip for a value that comes from the game module's default"
+  },
+  "web.routes.server_settings.security_source_override": {
+    "defaultMessage": "Dérogation",
+    "description": "Advanced security: source chip for a value the server owner overrode"
+  },
+  "web.routes.server_settings.security_value_image_default": {
+    "defaultMessage": "valeur par défaut de l’image",
+    "description": "Advanced security: value shown when a security ID is the container image's default, not a number"
+  },
+  "web.routes.server_settings.security_value_input_label": {
+    "defaultMessage": "Valeur de {setting}",
+    "description": "Advanced security: accessible label of the number box for a setting's numeric ID; {setting} is the setting name, such as Run-as user"
+  },
+  "web.routes.server_settings.security_volume_ownership_check": {
+    "defaultMessage": "Vérification du propriétaire du volume",
+    "description": "Advanced security: label of the setting that decides when the data volume's group is fixed on start"
+  },
+  "web.routes.server_settings.security_volume_ownership_check_help": {
+    "defaultMessage": "Moment où le groupe du volume de données est corrigé au démarrage.",
+    "description": "Advanced security: help text under the Volume ownership check label"
+  },
   "web.routes.servers.actions": {
     "defaultMessage": "Actions",
     "description": "Servers: column heading for the row buttons such as start, stop and restart; keep it short"
@@ -8120,7 +9540,7 @@
     "description": "Servers: CPU usage in cores when no limit is set; {cores} is the core count with two decimals"
   },
   "web.routes.servers.cpu_percent": {
-    "defaultMessage": "{percent}%",
+    "defaultMessage": "{percent} %",
     "description": "Servers: CPU usage as a percent of the limit; {percent} is the rounded number"
   },
   "web.routes.servers.create_server": {
@@ -8160,7 +9580,7 @@
     "description": "Servers: column heading for memory use per server; keep it short"
   },
   "web.routes.servers.memory_percent": {
-    "defaultMessage": "{percent}%",
+    "defaultMessage": "{percent} %",
     "description": "Servers: memory usage as a percent of the limit; {percent} is the rounded number"
   },
   "web.routes.servers.name": {
@@ -8190,6 +9610,10 @@
   "web.routes.servers.of_total": {
     "defaultMessage": "sur {count} au total",
     "description": "Servers: sub-label on the Running card; {count} is the total number of servers"
+  },
+  "web.routes.servers.overcommitted": {
+    "defaultMessage": "Capacité dépassée",
+    "description": "Servers: amber badge on the Storage provisioned card when provisioned storage exceeds capacity; keep it short"
   },
   "web.routes.servers.peak_players": {
     "defaultMessage": "pic {count}",
@@ -8282,6 +9706,10 @@
   "web.routes.servers.storage_provisioned": {
     "defaultMessage": "Stockage provisionné",
     "description": "Servers: label of the summary card with the total provisioned storage; the line under it says whether it covers returned or all authorized inventory"
+  },
+  "web.routes.servers.unavailable": {
+    "defaultMessage": "Indisponible",
+    "description": "Servers: amber badge on a summary card whose data cannot be read; keep it short"
   },
   "web.routes.servers.vcpus": {
     "defaultMessage": "vCPUs",
@@ -8467,9 +9895,17 @@
     "defaultMessage": "Taille totale des données",
     "description": "Backups tab: stat card label for the combined size of all backups of this server"
   },
+  "web.routes.tabs.backups.total_size_coverage": {
+    "defaultMessage": "pour {covered} sur {total} {total, plural, one {sauvegarde} other {sauvegardes}}",
+    "description": "Backups tab: line under the Total data size card when some successful backups have no recorded data size and are left out of the total; {covered} backups are counted out of {total} successful ones"
+  },
   "web.routes.tabs.backups.unavailable": {
     "defaultMessage": "Indisponible",
     "description": "Backups: stat value shown when the backup or schedule data could not be loaded"
+  },
+  "web.routes.tabs.backups.upload_backup": {
+    "defaultMessage": "Envoyer une sauvegarde",
+    "description": "Backups tab: button that opens the dialog for restoring this server from an uploaded .tar.gz or .zip archive; keep it short"
   },
   "web.routes.tabs.console.loading_console": {
     "defaultMessage": "Chargement de la console…",
@@ -8555,6 +9991,10 @@
     "defaultMessage": "Annuler",
     "description": "Files tab: button in the name prompt dialog that closes it without creating anything; keep it short"
   },
+  "web.routes.tabs.files.cancel_all": {
+    "defaultMessage": "Tout annuler",
+    "description": "Upload tray: cancels every waiting and running upload"
+  },
   "web.routes.tabs.files.config_yaml": {
     "defaultMessage": "config.yaml",
     "description": "Files tab: example placeholder in the new file name field; an example name, not a default"
@@ -8639,6 +10079,10 @@
     "defaultMessage": "Actualiser",
     "description": "Files tab: icon-only button that reloads the file list; read by screen readers; keep it short"
   },
+  "web.routes.tabs.files.retry": {
+    "defaultMessage": "Réessayer",
+    "description": "Retry a failed action such as an upload or a files-starting request; keep it short"
+  },
   "web.routes.tabs.files.root_crumb": {
     "defaultMessage": "/",
     "description": "Files: breadcrumb button that jumps to the server data root, shown as a slash"
@@ -8654,6 +10098,66 @@
   "web.routes.tabs.files.upload": {
     "defaultMessage": "Importer",
     "description": "Files tab: button that uploads a file to the current folder; shows a spinner while the upload runs; keep it short"
+  },
+  "web.routes.tabs.files.upload_cancel": {
+    "defaultMessage": "Annuler",
+    "description": "Upload tray: cancels one upload"
+  },
+  "web.routes.tabs.files.upload_cancelled": {
+    "defaultMessage": "Annulé",
+    "description": "Upload tray row for a file the user cancelled"
+  },
+  "web.routes.tabs.files.upload_connection_lost": {
+    "defaultMessage": "La connexion au serveur a été interrompue. L’ancien fichier est intact. Réessayez pour relancer l’envoi.",
+    "description": "Upload error: the connection dropped mid-upload; the previous file is kept and the user can retry"
+  },
+  "web.routes.tabs.files.upload_done": {
+    "defaultMessage": "Terminé",
+    "description": "Upload tray row for a file that finished uploading"
+  },
+  "web.routes.tabs.files.upload_failed": {
+    "defaultMessage": "Échec de l’envoi.",
+    "description": "Upload error when the cause is not known"
+  },
+  "web.routes.tabs.files.upload_failed_at": {
+    "defaultMessage": "Échec à {percent} %",
+    "description": "Upload tray row for a failed file: whole percent sent before it failed"
+  },
+  "web.routes.tabs.files.upload_no_space": {
+    "defaultMessage": "Espace libre insuffisant sur le serveur",
+    "description": "Upload error: the server's volume has too little free space for the file"
+  },
+  "web.routes.tabs.files.upload_note": {
+    "defaultMessage": "Les fichiers sont envoyés directement sur le volume du serveur. En cas d’annulation, la partie déjà écrite est supprimée et l’ancien fichier est conservé.",
+    "description": "Upload tray footnote explaining that uploads write directly to the volume and what cancelling does"
+  },
+  "web.routes.tabs.files.upload_progress": {
+    "defaultMessage": "{loaded} sur {total} · {percent} %",
+    "description": "Upload tray row while a file uploads: bytes sent, total size and whole percent"
+  },
+  "web.routes.tabs.files.upload_too_large": {
+    "defaultMessage": "Dépasse la limite d’envoi",
+    "description": "Upload error: the file is larger than the server's upload limit, when the limit is not known"
+  },
+  "web.routes.tabs.files.upload_too_large_limit": {
+    "defaultMessage": "Dépasse la limite d’envoi de {limit}",
+    "description": "Upload error: the file is larger than the server's upload limit; {limit} is the limit with its unit, such as 20 GiB"
+  },
+  "web.routes.tabs.files.upload_tray": {
+    "defaultMessage": "Progression de l’envoi",
+    "description": "Accessible name of the bottom-right tray that lists file uploads and their progress"
+  },
+  "web.routes.tabs.files.upload_waiting": {
+    "defaultMessage": "En attente",
+    "description": "Upload tray row for a file queued behind the one that is uploading"
+  },
+  "web.routes.tabs.files.uploads_failed": {
+    "defaultMessage": "Envois · {count, plural, one {# échec} other {# échecs}}",
+    "description": "Upload tray title when every remaining upload has failed; {count} is the number of failed files"
+  },
+  "web.routes.tabs.files.uploads_title": {
+    "defaultMessage": "Envois · {count, plural, one {# fichier} other {# fichiers}}",
+    "description": "Upload tray title with the number of files in the batch"
   },
   "web.routes.tabs.files.working": {
     "defaultMessage": "En cours…",
@@ -8687,6 +10191,10 @@
     "defaultMessage": "Filtrer les lignes…",
     "description": "Logs tab: placeholder in the search box that filters the log lines by the text typed"
   },
+  "web.routes.tabs.logs.filter_aria": {
+    "defaultMessage": "Filtrer les lignes du journal",
+    "description": "Logs tab: screen-reader name of the search box that filters the log lines; not shown on screen"
+  },
   "web.routes.tabs.logs.follow_the_pod_s_setup_game_container": {
     "defaultMessage": "Suit la sortie de configuration du pod et du conteneur de jeu (installation et démarrage)",
     "description": "Logs tab: tooltip on the plain container output label explaining it holds the pod setup and game container output for install and startup"
@@ -8708,7 +10216,7 @@
     "description": "Logs: number of lines shown after a log level tab label; {count} is that count"
   },
   "web.routes.tabs.logs.level_debug": {
-    "defaultMessage": "Debug",
+    "defaultMessage": "Débogage",
     "description": "Logs: tab label of the DEBUG log level filter"
   },
   "web.routes.tabs.logs.level_error": {
@@ -9732,7 +11240,7 @@
     "description": "General: separator shown between a label key and its value"
   },
   "web.routes.tabs.settings.general.labels": {
-    "defaultMessage": "Labels",
+    "defaultMessage": "Étiquettes",
     "description": "General: field label for the list of Kubernetes labels set on the server"
   },
   "web.routes.tabs.settings.general.long_standing_survival_realm_invite_only": {
@@ -10603,6 +12111,10 @@
     "defaultMessage": "Sauvegardes planifiées",
     "description": "Settings: name of the Scheduled backups section in the settings tab list"
   },
+  "web.routes.tabs.settings.section_security": {
+    "defaultMessage": "Sécurité",
+    "description": "Settings: name of the Security section in the settings tab list"
+  },
   "web.routes.tabs.settings.section_share_links": {
     "defaultMessage": "Liens de partage",
     "description": "Settings: name of the Share links section in the settings tab list"
@@ -10852,7 +12364,7 @@
     "description": "Version: heading of the game version section, where the version and loader are picked"
   },
   "web.routes.tabs.settings.version.loader_meta": {
-    "defaultMessage": "loader {loader}",
+    "defaultMessage": "Chargeur : {loader}",
     "description": "Version: metadata line for a version entry naming its mod loader; {loader} is the loader name"
   },
   "web.routes.tabs.settings.version.no_catalog": {
@@ -11315,6 +12827,46 @@
     "defaultMessage": "Gérer l'accès au plan de contrôle Gameplane.",
     "description": "Users: description under the title saying the page manages access to the Gameplane control plane"
   },
+  "web.routes.users.mcp_tokens": {
+    "defaultMessage": "Jetons MCP",
+    "description": "Users: row menu item that opens the dialog listing a user's MCP tokens; keep it short"
+  },
+  "web.routes.users.mcp_tokens_close": {
+    "defaultMessage": "Fermer",
+    "description": "Users: MCP tokens dialog, button that closes the dialog; keep it short"
+  },
+  "web.routes.users.mcp_tokens_expired": {
+    "defaultMessage": "Expiré",
+    "description": "Users: MCP tokens dialog, badge on an expired token; keep it short"
+  },
+  "web.routes.users.mcp_tokens_expires_on": {
+    "defaultMessage": "Expire le {date}",
+    "description": "Users: MCP tokens dialog, expiry line of a token; {date} is a formatted date"
+  },
+  "web.routes.users.mcp_tokens_for_username": {
+    "defaultMessage": "Jetons MCP de {username}",
+    "description": "Users: title of the dialog listing a user's MCP tokens; {username} is the user name"
+  },
+  "web.routes.users.mcp_tokens_last_used": {
+    "defaultMessage": "Dernière utilisation {when}",
+    "description": "Users: MCP tokens dialog, last-used line of a token; {when} is a relative time or Never"
+  },
+  "web.routes.users.mcp_tokens_never": {
+    "defaultMessage": "jamais",
+    "description": "Users: MCP tokens dialog, shown after Last used when the token was never used; lower case"
+  },
+  "web.routes.users.mcp_tokens_none": {
+    "defaultMessage": "Aucun jeton MCP.",
+    "description": "Users: text in the MCP tokens dialog when the user has no tokens"
+  },
+  "web.routes.users.mcp_tokens_revoke": {
+    "defaultMessage": "Révoquer",
+    "description": "Users: MCP tokens dialog, button that revokes one token; keep it short"
+  },
+  "web.routes.users.mcp_tokens_revoked": {
+    "defaultMessage": "Révoqué",
+    "description": "Users: MCP tokens dialog, badge on a revoked token; keep it short"
+  },
   "web.routes.users.new_role": {
     "defaultMessage": "Nouveau rôle",
     "description": "Users: button that opens the dialog to create a new role; keep it short"
@@ -11391,6 +12943,10 @@
     "defaultMessage": "Définir un nouveau mot de passe",
     "description": "Users: submit button label in the reset-password dialog"
   },
+  "web.routes.users.sftp_access": {
+    "defaultMessage": "Accès SFTP",
+    "description": "Users: menu item that opens the admin SFTP drawer for a user's keys and password; keep it short"
+  },
   "web.routes.users.tab_count": {
     "defaultMessage": "({count})",
     "description": "Users: item count shown after a tab name; {count} is the number of items"
@@ -11464,85 +13020,85 @@
     "description": "Note under the language options explaining untranslated text falls back to English"
   },
   "web.components.capture_widget.capture_access_unavailable": {
-    "defaultMessage": "L'accès aux captures est temporairement indisponible à cet emplacement."
+    "defaultMessage": "L’accès aux captures est temporairement indisponible sur ce cluster."
   },
   "web.routes.dashboard.no_issues_partial": {
-    "defaultMessage": "Aucun problème parmi les serveurs renvoyés ; certains emplacements sont indisponibles."
+    "defaultMessage": "Aucun problème parmi les serveurs renvoyés. Certains clusters sont indisponibles."
   },
   "web.routes.clusters.administration_of_registered_locations": {
-    "defaultMessage": "Administration des emplacements enregistrés, de leur connectivité et de l'inventaire des nœuds."
+    "defaultMessage": "Clusters enregistrés, connectivité et inventaire des nœuds."
   },
   "web.components.fleet_scope.location_options": {
-    "defaultMessage": "Options d'emplacement"
+    "defaultMessage": "Options de cluster"
   },
   "web.routes.create_server.changing_location_starts_a_fresh_draft": {
-    "defaultMessage": "Changer d'emplacement crée un nouveau brouillon. L'emplacement choisi gère toutes les étapes de création."
+    "defaultMessage": "Changer de cluster crée un nouveau brouillon. Le cluster choisi gère toutes les étapes de création."
   },
   "web.routes.create_server.some_locations_are_unavailable": {
-    "defaultMessage": "Certains emplacements sont indisponibles. Seuls les emplacements disponibles sont affichés."
+    "defaultMessage": "Certains clusters sont indisponibles. Seuls les clusters disponibles sont affichés."
   },
   "web.routes.servers.location": {
-    "defaultMessage": "Emplacement"
+    "defaultMessage": "Cluster"
   },
   "web.routes.backups.snapshots_schedules_and_restores_across": {
-    "defaultMessage": "Instantanés, planifications et restaurations dans vos emplacements autorisés."
+    "defaultMessage": "Instantanés, planifications et restaurations dans vos clusters autorisés."
   },
   "web.components.fleet_scope.filter_by_location": {
-    "defaultMessage": "Filtrer par emplacement"
+    "defaultMessage": "Filtrer par cluster"
   },
   "web.routes.create_server.unable_to_load_authorized_server": {
-    "defaultMessage": "Impossible de charger les emplacements de serveur autorisés."
+    "defaultMessage": "Impossible de charger les clusters de serveurs autorisés."
   },
   "web.components.capture_widget.gateway_update_needed": {
-    "defaultMessage": "Cet emplacement nécessite une mise à jour de la passerelle avant que les captures puissent y être gérées."
+    "defaultMessage": "Ce cluster nécessite une mise à jour de la passerelle pour y gérer les captures."
   },
   "web.routes.create_server.finding_available_locations": {
-    "defaultMessage": "Recherche des emplacements disponibles…"
+    "defaultMessage": "Recherche des clusters disponibles…"
   },
   "web.routes.create_server.no_available_location": {
-    "defaultMessage": "Aucun emplacement disponible"
+    "defaultMessage": "Aucun cluster disponible"
   },
   "web.lib.use_server_capabilities.capture_unavailable": {
-    "defaultMessage": "Les limites de capture ne sont pas disponibles pour cet emplacement."
+    "defaultMessage": "Les limites de capture ne sont pas disponibles pour ce cluster."
   },
   "web.routes.servers.manage_your_game_servers_across_all": {
-    "defaultMessage": "Gérez vos serveurs de jeu dans tous les emplacements autorisés."
+    "defaultMessage": "Gérez vos serveurs de jeu dans tous les clusters autorisés."
   },
   "web.routes.create_server.location": {
-    "defaultMessage": "Emplacement"
+    "defaultMessage": "Cluster / espace de noms"
   },
   "web.components.backups.backup_filters.location": {
-    "defaultMessage": "Emplacement"
+    "defaultMessage": "Cluster"
   },
   "web.routes.dashboard.your_game_servers_and_resources_across": {
-    "defaultMessage": "Vos serveurs de jeu et ressources dans les emplacements autorisés."
+    "defaultMessage": "Vos serveurs de jeu et vos ressources dans les clusters autorisés."
   },
   "web.components.capture_widget.captures_disabled_at_location": {
-    "defaultMessage": "Les nouvelles captures sont désactivées à cet emplacement. Les fichiers de capture existants restent disponibles."
+    "defaultMessage": "Les nouvelles captures sont désactivées sur ce cluster. Les fichiers de capture existants restent disponibles."
   },
   "web.routes.create_server.locations_unavailable": {
-    "defaultMessage": "Emplacements indisponibles"
+    "defaultMessage": "Clusters indisponibles"
   },
   "web.components.fleet_scope.all_locations": {
-    "defaultMessage": "Tous les emplacements"
+    "defaultMessage": "Tous les clusters"
   },
   "web.routes.server_detail.this_server_could_not_be_loaded_at_its": {
-    "defaultMessage": "Ce serveur n'a pas pu être chargé à son emplacement enregistré. Vérifiez vos accès et la connexion du site."
+    "defaultMessage": "Impossible de charger ce serveur sur son cluster enregistré. Vérifiez vos accès et la connexion du site."
   },
   "web.components.fleet_scope.all_locations_text": {
-    "defaultMessage": "Tous les emplacements"
+    "defaultMessage": "Tous les clusters"
   },
   "web.components.app_layout.this_catalog_account_or_installation": {
-    "defaultMessage": "Ce catalogue, ce compte ou ce paramètre d’installation appartient à l’installation Gameplane centrale. Les actions sur les serveurs utilisent l’emplacement de chaque serveur."
+    "defaultMessage": "Ce catalogue, ce compte ou ce paramètre d’installation appartient à l’installation Gameplane centrale. Les actions sur les serveurs utilisent le cluster de chaque serveur."
   },
   "web.routes.create_server.the_selected_location_is_unavailable_or": {
-    "defaultMessage": "L'emplacement sélectionné est indisponible, ou aucun emplacement accessible n'autorise la création. Rétablissez son accès ou revenez à la liste des serveurs pour choisir un emplacement disponible."
+    "defaultMessage": "Le cluster sélectionné est indisponible ou aucun cluster accessible n’autorise la création. Rétablissez son accès ou revenez à la liste des serveurs pour choisir un cluster disponible."
   },
   "web.routes.create_server.review_location": {
-    "defaultMessage": "Emplacement"
+    "defaultMessage": "Cluster / espace de noms"
   },
   "condition.captureready.snapshotcapturepending": {
-    "defaultMessage": "En attente de la capture CSI dans le délai imparti persistant."
+    "defaultMessage": "En attente de la capture CSI dans le délai enregistré."
   },
   "condition.captureready.workerauthorized": {
     "defaultMessage": "Le worker préparé est autorisé à capturer les données dans son délai imparti."
@@ -11628,6 +13184,66 @@
   "web.components.ui.admin.role_rules_editor.used_when_no_rule_matches": {
     "defaultMessage": "Utilisé lorsqu’aucune règle ne correspond. Les utilisateurs dont le rôle a été défini à la main sont toujours admis."
   },
+  "web.components.ui.admin.sftp_access_drawer.action_failed": {
+    "defaultMessage": "Impossible d’enregistrer la modification.",
+    "description": "Admin SFTP drawer: fallback error when a remove or revoke fails"
+  },
+  "web.components.ui.admin.sftp_access_drawer.description": {
+    "defaultMessage": "Supprimez une clé ou révoquez le mot de passe. L’utilisateur conserve son compte.",
+    "description": "Admin SFTP drawer: explains that the admin removes keys or revokes the password and the account stays"
+  },
+  "web.components.ui.admin.sftp_access_drawer.done": {
+    "defaultMessage": "Terminé",
+    "description": "Admin SFTP drawer: button that closes the drawer; keep it short"
+  },
+  "web.components.ui.admin.sftp_access_drawer.key_added_last_used": {
+    "defaultMessage": "Ajoutée {added} · {lastUsed}",
+    "description": "Admin SFTP drawer: when a key was added and last used; {added} and {lastUsed} are relative times"
+  },
+  "web.components.ui.admin.sftp_access_drawer.load_failed": {
+    "defaultMessage": "Impossible de charger les accès SFTP.",
+    "description": "Admin SFTP drawer: error when the user's SFTP credentials cannot be loaded"
+  },
+  "web.components.ui.admin.sftp_access_drawer.loading": {
+    "defaultMessage": "Chargement…",
+    "description": "Admin SFTP drawer: loading text"
+  },
+  "web.components.ui.admin.sftp_access_drawer.never_used": {
+    "defaultMessage": "Jamais utilisé",
+    "description": "Admin SFTP drawer: a key that has never logged in"
+  },
+  "web.components.ui.admin.sftp_access_drawer.no_keys": {
+    "defaultMessage": "Aucune clé SSH.",
+    "description": "Admin SFTP drawer: shown when the user has no SSH keys"
+  },
+  "web.components.ui.admin.sftp_access_drawer.password": {
+    "defaultMessage": "Mot de passe",
+    "description": "Admin SFTP drawer: heading of the password section"
+  },
+  "web.components.ui.admin.sftp_access_drawer.password_not_set": {
+    "defaultMessage": "Non défini.",
+    "description": "Admin SFTP drawer: the user has no SFTP password"
+  },
+  "web.components.ui.admin.sftp_access_drawer.password_set": {
+    "defaultMessage": "Défini · Créé {created} · {lastUsed}",
+    "description": "Admin SFTP drawer: password status line; {created} and {lastUsed} are relative times"
+  },
+  "web.components.ui.admin.sftp_access_drawer.remove": {
+    "defaultMessage": "Supprimer",
+    "description": "Admin SFTP drawer: button that removes a user's SSH key or revokes the password; keep it short"
+  },
+  "web.components.ui.admin.sftp_access_drawer.revoke": {
+    "defaultMessage": "Révoquer",
+    "description": "Admin SFTP drawer: button that revokes the user's SFTP password; keep it short"
+  },
+  "web.components.ui.admin.sftp_access_drawer.ssh_keys_count": {
+    "defaultMessage": "Clés SSH ({count})",
+    "description": "Admin SFTP drawer: heading of the key list with the number of keys; {count} is a number"
+  },
+  "web.components.ui.admin.sftp_access_drawer.title": {
+    "defaultMessage": "Accès SFTP · {username}",
+    "description": "Admin SFTP drawer: heading; {username} is the account name"
+  },
   "condition.portallocation.rolloutportconflict": {
     "defaultMessage": "La mise à jour du modèle attend le port de Service {port}, détenu par {holder} dans le pool de ports ''{pool}'' ; le serveur garde sa révision actuelle sur les ports {ports}."
   },
@@ -11667,6 +13283,10 @@
   "web.components.modpack_version_picker.loading_versions": {
     "defaultMessage": "Chargement des versions…"
   },
+  "web.components.modpack_version_picker.no_runnable_versions": {
+    "defaultMessage": "Ce serveur ne peut exécuter aucune version de ce pack.",
+    "description": "Modpack version picker: empty state with All loaders on; the server's game version and loader cannot run any version of this pack"
+  },
   "web.components.ui.admin.role_rules_editor.add_rule": {
     "defaultMessage": "Ajouter une règle"
   },
@@ -11692,7 +13312,7 @@
     "defaultMessage": "Configuration"
   },
   "web.routes.tabs.backups.schedules_access_denied": {
-    "defaultMessage": "Vous n’avez pas l’autorisation de voir les planifications dans ce cluster et ce namespace."
+    "defaultMessage": "Vous n’avez pas l’autorisation de voir les planifications dans ce cluster et cet espace de noms."
   },
   "web.nodes.unavailable": {
     "defaultMessage": "Inventaire indisponible"
@@ -11725,7 +13345,7 @@
     "defaultMessage": "vous avez déjà 10 jetons actifs ; révoquez-en un avant d’en créer un autre"
   },
   "web.logs.history.older": {
-    "defaultMessage": "Charger plus ancien"
+    "defaultMessage": "Charger les lignes précédentes"
   },
   "web.routes.tabs.modpacks.minecraft_version": {
     "defaultMessage": "Minecraft {version}"
@@ -11734,7 +13354,7 @@
     "defaultMessage": "Sortie antérieure"
   },
   "web.routes.tabs.backups.backups_access_denied": {
-    "defaultMessage": "Vous n’avez pas l’autorisation de voir les sauvegardes dans ce cluster et ce namespace."
+    "defaultMessage": "Vous n’avez pas l’autorisation de voir les sauvegardes dans ce cluster et cet espace de noms."
   },
   "web.nodes.cluster": {
     "defaultMessage": "Cluster"
@@ -11880,6 +13500,14 @@
   "web.components.modpack_version_picker.release_type_release": {
     "defaultMessage": "Stable"
   },
+  "web.components.modpack_version_picker.runs_on": {
+    "defaultMessage": "Compatible avec {serverVersionName}",
+    "description": "Modpack version picker: row line naming the server version the pack version needs when it differs from the server's current one; {serverVersionName} is that version's display name"
+  },
+  "web.components.modpack_version_picker.showing_all_loaders": {
+    "defaultMessage": "Toutes les versions compatibles avec ce serveur sont affichées, de la plus récente à la plus ancienne.",
+    "description": "Modpack version picker: subtitle when All loaders is on; lists every pack version the server can run, whatever loader it needs, newest first"
+  },
   "web.components.ui.admin.role_rules_editor.no_rules": {
     "defaultMessage": "Aucune règle. Les utilisateurs SSO reçoivent viewer et leur rôle n’est jamais modifié à la connexion."
   },
@@ -11908,7 +13536,7 @@
     "defaultMessage": "Plus ancienne"
   },
   "web.nodes.status_ready": {
-    "defaultMessage": "Prête"
+    "defaultMessage": "Prêt"
   },
   "web.components.modpack_confirm_dialog.cancel": {
     "defaultMessage": "Annuler"
@@ -11965,7 +13593,7 @@
     "defaultMessage": "{count, plural, one {# fichier doit être téléchargé} other {# fichiers doivent être téléchargés}} manuellement"
   },
   "web.routes.tabs.backups.restores_access_denied": {
-    "defaultMessage": "Vous n’avez pas l’autorisation de voir les restaurations dans ce cluster et ce namespace."
+    "defaultMessage": "Vous n’avez pas l’autorisation de voir les restaurations dans ce cluster et cet espace de noms."
   },
   "web.components.modpack_active_card.chip_removing": {
     "defaultMessage": "Suppression"
@@ -11997,11 +13625,23 @@
   "web.components.modpack_confirm_dialog.remove_warning": {
     "defaultMessage": "Tous les mods du dossier mods sont supprimés, y compris ceux ajoutés à la main. Le dossier du monde n’est pas modifié."
   },
+  "web.components.modpack_confirm_dialog.server_version_warning_body": {
+    "defaultMessage": "La version du serveur passe de {from} à {to}.",
+    "description": "Modpack confirm dialog: body of the server version warning; {from} is the server's current version name, {to} the version it switches to"
+  },
+  "web.components.modpack_confirm_dialog.server_version_warning_restart": {
+    "defaultMessage": "Le serveur redémarre immédiatement avec la nouvelle version, avant la fin de toute sauvegarde.",
+    "description": "Modpack confirm dialog: sentence after the server version warning; the server switches version and restarts before the requested backup completes"
+  },
+  "web.components.modpack_confirm_dialog.server_version_warning_title": {
+    "defaultMessage": "La version du serveur change",
+    "description": "Modpack confirm dialog: heading of the warning shown when the chosen pack version makes the server switch its version"
+  },
   "web.cluster_detail.connectivity_description": {
     "defaultMessage": "L’état indique la connectivité à l’API Kubernetes, pas la santé du jeu ni de la passerelle."
   },
   "web.lib.destinations.access_denied": {
-    "defaultMessage": "Vous n’avez pas l’autorisation de voir les destinations de sauvegarde dans ce cluster et ce namespace."
+    "defaultMessage": "Vous n’avez pas l’autorisation de voir les destinations de sauvegarde dans ce cluster et cet espace de noms."
   },
   "web.components.modpack_active_card.message_removing": {
     "defaultMessage": "Suppression du pack et vidage du dossier mods au prochain démarrage…"
@@ -12039,6 +13679,14 @@
   "server.modpack.not_found": {
     "defaultMessage": "ce serveur n’a pas de modpack"
   },
+  "server.modpack.server_version_forbidden": {
+    "defaultMessage": "changer la version du serveur nécessite l’autorisation de modifier le serveur",
+    "description": "API error from the modpack API (registry.go:installModpack) when a modpack install would switch the server version (serverVersion) and the caller lacks servers:write in the server's namespace."
+  },
+  "server.modpack.server_version_mismatch": {
+    "defaultMessage": "la version choisie du pack ne fonctionne pas avec cette version du serveur",
+    "description": "API error from the modpack API (registry.go:installModpack, registry_server_version.go:serverVersionTarget) when a modpack install names a server version (serverVersion) that is not a template version or cannot run the chosen pack version."
+  },
   "web.components.modpack_version_picker.pinned": {
     "defaultMessage": "Épinglée"
   },
@@ -12049,7 +13697,7 @@
     "defaultMessage": "Impossible de charger les versions."
   },
   "web.routes.tabs.files.partial_delete": {
-    "defaultMessage": "{count} sur {total} supprimés. {errors}"
+    "defaultMessage": "Suppressions réussies : {count} sur {total}. {errors}"
   },
   "web.components.modpack_version_picker.cancel": {
     "defaultMessage": "Annuler"
@@ -12068,6 +13716,14 @@
   },
   "web.components.modpack_confirm_dialog.backup_help_destination": {
     "defaultMessage": "Effectue une sauvegarde vers la destination de sauvegarde du cluster ({destination}) avant la modification. Si la sauvegarde échoue, rien ne change."
+  },
+  "web.components.modpack_confirm_dialog.backup_help_destination_version_change": {
+    "defaultMessage": "Enregistre une sauvegarde dans la destination du cluster ({destination}). La version du serveur change immédiatement. Le pack ne sera installé qu’une fois la sauvegarde réussie.",
+    "description": "Modpack confirm dialog: help text under the back-up checkbox when the change also switches the server version; the server version changes immediately, the modpack is installed only after the backup succeeds, and the backup goes to the named cluster backup destination; {destination} is the destination name"
+  },
+  "web.components.modpack_confirm_dialog.backup_help_version_change": {
+    "defaultMessage": "Enregistre une sauvegarde dans la destination de ce serveur. La version du serveur change immédiatement. Le pack ne sera installé qu’une fois la sauvegarde réussie.",
+    "description": "Modpack confirm dialog: help text under the back-up checkbox when the change also switches the server version and the cluster has no named destination; the server version changes immediately, the modpack is installed only after the backup succeeds"
   },
   "web.cluster_configuration.backups_moved_description": {
     "defaultMessage": "Les destinations de sauvegarde sont propres à chaque cluster. Ouvrez l’onglet Configuration du cluster pour les gérer."
@@ -12314,6 +13970,10 @@
   "web.components.modpack_version_picker.no_versions": {
     "defaultMessage": "Aucune version de ce pack ne correspond à {mcLabel}."
   },
+  "web.components.modpack_version_picker.no_versions_for_server": {
+    "defaultMessage": "Aucune version n’est disponible pour ce serveur.",
+    "description": "Modpack version picker: empty state with All loaders on when the server has no version of the pack to run"
+  },
   "condition.tunnelready.relayconnectionunknown": {
     "defaultMessage": "La connexion au relais ne peut pas être confirmée. Vérifiez l’état de connexion du fournisseur et la sonde de disponibilité du déploiement du tunnel."
   },
@@ -12321,7 +13981,19 @@
     "defaultMessage": "Aucun nœud ne remonte d’informations dans ce périmètre."
   },
   "web.routes.tabs.files.selected_count": {
-    "defaultMessage": "{count} sélectionnés"
+    "defaultMessage": "Sélection : {count}"
+  },
+  "web.routes.tabs.files.starting_timed_out_detail": {
+    "defaultMessage": "Le service de fichiers n’a pas démarré. Réessayez.",
+    "description": "Files tab: text under the heading when the file-only pod was not ready in time; the user can retry"
+  },
+  "web.routes.tabs.files.starting_timed_out_nothing": {
+    "defaultMessage": "Aucun démarrage n’a eu lieu. Le serveur reste à l’arrêt et aucun fichier n’a été modifié.",
+    "description": "Files tab: reassurance after the files pod did not start; the server stays stopped and files are unchanged"
+  },
+  "web.routes.tabs.files.starting_timed_out_title": {
+    "defaultMessage": "Le service de fichiers n’a pas démarré",
+    "description": "Files tab: heading shown when the file-only pod was not ready in time"
   },
   "server.mcp_tokens.invalid_name": {
     "defaultMessage": "le nom doit comporter de 1 à 64 caractères"
@@ -12469,6 +14141,18 @@
   },
   "web.routes.admin_settings.role_rule_override_subtitle_helm": {
     "defaultMessage": "Remplace toute la liste de règles Helm et le rôle par défaut. Tant que vous ne les remplacez pas, la connexion utilise les valeurs Helm affichées ici."
+  },
+  "web.routes.admin_settings.s3_access_key_id": {
+    "defaultMessage": "Identifiant de la clé d’accès",
+    "description": "Admin settings: label of the S3 access key ID field of a backup destination"
+  },
+  "web.routes.admin_settings.s3_credentials": {
+    "defaultMessage": "Identifiants S3",
+    "description": "Admin settings: heading of the S3 credential fields in the backup destination form"
+  },
+  "web.routes.admin_settings.s3_credentials_hint": {
+    "defaultMessage": "La clé d’accès utilisée par restic pour se connecter. Ne laissez les deux champs vides que si le cluster donne déjà aux pods accès au compartiment, par exemple via un rôle de nœud AWS.",
+    "description": "Admin settings: help under the S3 credentials heading of the backup destination form"
   },
   "web.components.modpack_active_card.version_unknown": {
     "defaultMessage": "Version inconnue · {mc}"
@@ -12644,8 +14328,80 @@
     "description": "API error from the GameServer save path (security_overrides.go) when a caller without servers:security changes spec.security."
   },
   "server.security.root_disabled": {
-    "defaultMessage": "les valeurs root (utilisateur 0, groupe 0, groupe de fichiers 0, ou l'image par défaut pour l'utilisateur ou le groupe) ne sont pas autorisées sur ce cluster tant qu'un administrateur n'autorise pas les dérogations root dans la configuration de ce cluster",
+    "defaultMessage": "les valeurs root (utilisateur 0, groupe 0, groupe du système de fichiers 0 ou valeur par défaut de l’image pour l’utilisateur ou le groupe) ne sont pas autorisées sur ce cluster tant qu’un administrateur n’autorise pas les dérogations root dans la configuration de ce cluster",
     "description": "API error from the GameServer save path when a new or changed root value is saved while the cluster's allow-root-overrides setting is off. Argument setting names the first offending setting."
+  },
+  "server.sftp.endpoint_invalid": {
+    "defaultMessage": "l’adresse doit être de la forme hôte ou hôte:port",
+    "description": "API error when the SFTP endpoint address of a remote cluster is not a host or host:port (sftp_cluster.go:putEndpoint)."
+  },
+  "server.sftp.endpoint_local": {
+    "defaultMessage": "le point de terminaison SFTP de ce cluster est défini dans les valeurs du chart Helm",
+    "description": "API error when an admin tries to set the SFTP endpoint of the panel's own cluster through the API (sftp_cluster.go:putEndpoint)."
+  },
+  "server.sftp.fingerprint_invalid": {
+    "defaultMessage": "l’empreinte de la clé d’hôte doit être une empreinte SHA256",
+    "description": "API error when the SFTP host key fingerprint of a remote cluster is not an OpenSSH SHA256 fingerprint (sftp_cluster.go:putEndpoint)."
+  },
+  "server.sftp.key_duplicate": {
+    "defaultMessage": "cette clé est déjà enregistrée",
+    "description": "API error when an SFTP public key is already registered. It never says to whom (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.key_invalid": {
+    "defaultMessage": "clé publique SSH invalide",
+    "description": "API error when an SFTP public key cannot be parsed as one authorized_keys line (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.key_limit_reached": {
+    "defaultMessage": "vous avez déjà 20 clés SFTP. Supprimez-en une avant d’en ajouter une autre",
+    "description": "API error when a user already holds the maximum of 20 SFTP keys (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.key_name_in_use": {
+    "defaultMessage": "une clé portant ce nom existe déjà",
+    "description": "API error when the user already has an SFTP key with the same name (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.key_name_invalid": {
+    "defaultMessage": "le nom doit comporter de 1 à 64 caractères",
+    "description": "API error when an SFTP key name is empty or longer than 64 characters (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.key_not_found": {
+    "defaultMessage": "clé SFTP introuvable",
+    "description": "API error when an SFTP key to delete does not exist or belongs to another user (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.key_type_unsupported": {
+    "defaultMessage": "type de clé non pris en charge. Utilisez ed25519, ecdsa ou RSA d’au moins 3 072 bits",
+    "description": "API error when an SFTP public key uses an unsupported algorithm (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.key_weak": {
+    "defaultMessage": "les clés RSA doivent comporter au moins 3 072 bits",
+    "description": "API error when an SFTP RSA public key is shorter than 3072 bits (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.login_failed": {
+    "defaultMessage": "échec de la connexion SFTP",
+    "description": "API error from the SFTP login (sftp_login.go:login) for every refusal cause; the body is identical whatever failed."
+  },
+  "server.sftp.login_name_invalid": {
+    "defaultMessage": "le nom d’utilisateur SFTP doit comporter de 1 à 64 caractères, sans espace ni caractère « / » ou « + »",
+    "description": "API error when a chosen SFTP username is empty, too long or has a space, control character, slash or plus sign (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.login_name_taken": {
+    "defaultMessage": "un autre compte utilise déjà ce nom d’utilisateur SFTP",
+    "description": "API error when a chosen SFTP username is another account's username, SFTP username or display name (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.password_length_invalid": {
+    "defaultMessage": "la longueur doit être comprise entre 20 et 40",
+    "description": "API error when a generated SFTP password length is outside 20 to 40 (sftp.go:writeSFTPErr)."
+  },
+  "server.sftp.password_not_found": {
+    "defaultMessage": "aucun mot de passe SFTP n’est défini",
+    "description": "API error when the user revokes an SFTP password that is not set (sftp.go:revokePassword)."
+  },
+  "server.sftp.token_limit_reached": {
+    "defaultMessage": "ce cluster dispose déjà de deux jetons SFTP actifs. Révoquez-en un avant d’en créer un autre",
+    "description": "API error when a cluster already holds the maximum of 2 active SFTP service tokens (sftp_cluster.go:createToken)."
+  },
+  "server.sftp.token_not_found": {
+    "defaultMessage": "jeton SFTP introuvable",
+    "description": "API error when an SFTP service token to revoke does not exist, is already revoked, or belongs to another cluster (sftp_cluster.go:revokeToken)."
   },
   "server.security.invalid": {
     "defaultMessage": "dérogation de sécurité invalide : {detail}",
@@ -13684,7 +15440,7 @@
     "description": "Explanation of a scope role definition"
   },
   "web.access.delete_explanation": {
-    "defaultMessage": "La suppression de ce rôle est définitive. Retirez-le d’abord des attributions sur les serveurs et des définitions de rôles de périmètre.",
+    "defaultMessage": "La suppression de ce rôle est définitive. Supprimez d’abord les attributions, les définitions de rôles de périmètre ou les blocages qui y font référence.",
     "description": "Prerequisites and effect of deleting a server role"
   },
   "web.access.empty_role": {
@@ -13730,6 +15486,10 @@
   "web.access.members.inherited_hint": {
     "defaultMessage": "Ces personnes reçoivent un accès par des rôles attribués au niveau du panneau, du cluster ou de l’espace de noms.",
     "description": "Explains the origin of inherited server access"
+  },
+  "web.access.members.inherited_separator": {
+    "defaultMessage": "·",
+    "description": "Visual separator between the source, scope and role on an inherited membership row"
   },
   "web.access.members.invite_hint": {
     "defaultMessage": "Choisissez un nom d’utilisateur et les permissions dont ce membre a besoin sur ce serveur.",
@@ -14130,6 +15890,14 @@
   "web.access.whole_cluster_hint": {
     "defaultMessage": "Une attribution au niveau du cluster s’applique à tous les espaces de noms gérés sur ce cluster.",
     "description": "Breadth of an assignment in the whole cluster"
+  },
+  "web.access.withdraw_declared": {
+    "defaultMessage": "Retirer l’ajout approuvé",
+    "description": "Preview withdrawing only this base role's declared template permissions"
+  },
+  "web.access.withdraw_recommendation": {
+    "defaultMessage": "Retirer la recommandation active",
+    "description": "Preview withdrawing the currently activated recommendation for this base role"
   },
   "web.access.picker.broad": {
     "defaultMessage": "Permissions étendues",

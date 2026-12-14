@@ -80,6 +80,9 @@ export function LoginPage() {
     setBusy(true);
     try {
       const { user } = await Auth.login({ username: u, password: p });
+      // Returning to /login via browser history keeps the same QueryClient.
+      // Discard prior users' projections, drafts and review receipts.
+      queryClient.clear();
       // Seed the identity cache so the app shell renders the real user on
       // first paint — no post-reload "guest" flash, no second /users/me fetch.
       queryClient.setQueryData(["me"], user);

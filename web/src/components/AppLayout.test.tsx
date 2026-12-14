@@ -65,6 +65,29 @@ async function sidebarRoot() {
 }
 
 describe("AppLayout", () => {
+  it("shows only a generic upgrade notice and dismisses it locally for the affected person", async () => {
+    const member = makeUser({id:802,role:"viewer",accessResetNotice:true});
+    const writes = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(member)),
+      http.put("/access/review/:id", () => {writes(); return new HttpResponse(null,{status:204});}),
+    );
+    const {client} = renderWithQuery(<AppLayout/>);
+    const message = "Your access changed during the upgrade. Contact a panel administrator if you need access restored.";
+    const notice = (await screen.findByText(message)).closest('[role="note"]')!;
+    expect(notice).toHaveTextContent(message);
+    expect(within(notice as HTMLElement).queryByRole("link")).toBeNull();
+    await userEvent.click(within(notice as HTMLElement).getByRole("button",{name:"Dismiss"}));
+    expect(screen.queryByText(message)).toBeNull();
+    await act(() => client.setQueryData(["me"], {...member,id:803,accessResetNotice:false}));
+    expect(screen.queryByText(message)).toBeNull();
+    await act(() => client.setQueryData(["me"], {...member,id:803}));
+    await screen.findByText(message);
+    await act(() => client.setQueryData(["me"], member));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("shares the saved instance name with desktop and mobile navigation and refreshes it", async () => {
     server.use(http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true, instanceName: "  Baylem's 世界  " })));
     const view = renderWithQuery(<AppLayout />);

@@ -6,6 +6,7 @@ import { ClusterSection } from "@/components/clusters/ClusterSection";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { AccessRow, SourceBadge } from "./AccessRow";
+import { AccessReview, type ReviewItem } from "./AccessReview";
 import { Link } from "@tanstack/react-router";
 import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -37,6 +38,7 @@ interface Person {
   bindings: Binding[];
   memberships: Member[];
   roleNames?: Record<string,string>;
+  review?: ReviewItem[];
 }
 export function PersonAccess({
   id,
@@ -98,6 +100,7 @@ export function PersonAccess({
       </header>
       {query.isError ? <div role="alert"><ErrorCard message={query.error.message} onRetry={() => void query.refetch()} /></div>
         : !person ? <LoadingCard message={intl.formatMessage(m.loading)} /> : <>
+          {!!person.review?.length && <AccessReview key={id} person={{id,items:person.review}} />}
           {person.profile && <PersonProfile profile={person.profile} />}
           <ClusterSection className="gap-1 space-y-0" headingAs="h3" title={intl.formatMessage(m.panel)} subtitle={intl.formatMessage({
             id:"web.access.person_panel_help",defaultMessage:"This account’s primary role determines what it can do on the panel.",description:"Help for primary role on the person access screen",

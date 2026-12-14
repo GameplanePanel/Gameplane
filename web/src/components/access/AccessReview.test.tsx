@@ -6,6 +6,84 @@ import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { AccessReview } from "./AccessReview";
 
+const reviewedScope = {cluster:"west",namespace:"games",registrationUid:"reg",namespaceUid:"ns"};
+const supplemental = {id:"former",source:"supplemental",subjectId:39,...reviewedScope,priorRole:"old",currentServers:1,futureServers:true,unknown:false};
+
+it.each([
+  [1,1,1,0,"1 person · 1 server assignment · 1 scope assignment · 0 unknown"],
+  [1250,0,3,2,"1,250 people · 0 server assignments · 3 scope assignments · 2 unknown"],
+] as const)("formats %i people and the independent server and scope counts",async (people,servers,scopes,unknown,summary) => {
+  server.use(http.get("/access/review",() => HttpResponse.json({items:[supplemental],people,servers,scopes,unknown,observations:0})));
+  renderWithQuery(<AccessReview/>);
+  expect(await screen.findByText(summary)).toBeVisible();
+});
+
+it.each([false,true])("binds a blank replacement to the pending account and original namespace (replaced %s)", async changed => {
+  const user = userEvent.setup();
+  const role = {name:"reader",permissions:["servers:inventory"],serverRoles:[]};
+  const grant = {kind:"workload",cluster:"west",namespace:"games",operation:"assign",roleName:role.name,reviewId:"former"};
+  let pending = true;
+  const preview = vi.fn(), save = vi.fn();
+  server.use(
+    http.get("/users/me", () => HttpResponse.json({id:1,role:"admin",permissionsByCluster:{"*":{"*":["*"]}}})),
+    http.get("/access/review", () => HttpResponse.json({items:pending ? [supplemental] : [],people:1,servers:0,scopes:1,unknown:0,observations:0})),
+    http.get("/scope-roles", () => HttpResponse.json([role])),
+    http.get("/scope-bindings", () => HttpResponse.json([])),
+    http.post("/users/39/bindings/preview", async ({request}) => {
+      preview(await request.json());
+      return HttpResponse.json({scope:changed ? {...reviewedScope,namespaceUid:"replacement"} : reviewedScope,add:role,preview:"reviewed"});
+    }),
+    http.post("/users/39/bindings", async ({request}) => {
+      save(await request.json());
+      pending = false;
+      return new HttpResponse(null,{status:204});
+    }),
+  );
+  renderWithQuery(<AccessReview/>);
+  await user.click(await screen.findByRole("button",{name:"Review assignments"}));
+  await user.click(screen.getByRole("button",{name:"Review target"}));
+  const review = await screen.findByRole("button",{name:"Preview impact"});
+  expect(review).toBeDisabled();
+  expect(screen.queryByRole("button",{name:/Access scope/})).toBeNull();
+  expect(screen.queryByLabelText("Exact username")).toBeNull();
+  await user.click(screen.getByRole("button",{name:/Role name/}));
+  await user.click(await screen.findByRole("option",{name:role.name}));
+  await user.click(review);
+  await waitFor(() => expect(preview).toHaveBeenCalledWith(grant));
+  if (changed) {
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    return;
+  }
+  await user.click(await screen.findByRole("button",{name:"Confirm change"}));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({...grant,preview:"reviewed"}));
+  await waitFor(() => expect(screen.queryByRole("button",{name:"Review assignments"})).toBeNull());
+  expect(screen.queryByRole("button",{name:"Preview impact"})).toBeNull();
+});
+
+it("offers no replacement for incomplete or unverified identities and refuses an inconsistent keep-removed receipt", async () => {
+  const user = userEvent.setup();
+  const items = [
+    {...supplemental,registrationUid:""},
+    {...supplemental,id:"missing-server",source:"collaborator",serverUid:"uid"},
+    {...supplemental,id:"bad-person",subjectId:-1},
+    {...supplemental,id:"old",unverified:"registration-changed"},
+    {...supplemental,id:"observation",source:"returning-observation"},
+  ];
+  server.use(
+    http.get("/access/review", () => HttpResponse.json({items,people:1,servers:1,scopes:3,unknown:0,observations:1})),
+    http.post("/access/review/former/preview", () => HttpResponse.json({preview:"wrong",grantsAdded:1})),
+  );
+  renderWithQuery(<AccessReview/>);
+  await user.click(await screen.findByRole("button",{name:"Review assignments"}));
+  expect(screen.queryByRole("button",{name:"Review target"})).toBeNull();
+  await user.click(screen.getAllByRole("button",{name:"Keep access removed"})[0]);
+  await screen.findByRole("alert");
+  expect(screen.queryByText("No grants will be added.")).toBeNull();
+  expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
+});
+
 it("shows a changed registration and requires confirmation before recording a returning observation", async () => {
   const observed = vi.fn(),
     outside = {

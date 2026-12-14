@@ -5,9 +5,10 @@ import { defineMessages } from "react-intl";
 import { ClusterField } from "@/components/clusters/ClusterSection";
 import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { AccessCheckbox } from "./AccessCheckbox";
 import { accessMessages as m } from "./accessMessages";
 
-export interface AccountDraft { username: string; id?: number; email: string }
+export interface AccountDraft { username: string; id?: number; create?: boolean; email: string }
 export interface Enrollment { userId: number; status: "existing" | "pending" | "manual" | "emailed" | "emailFailed" | "sending"; setupUrl?: string }
 type Account = {id: number; username: string};
 
@@ -75,9 +76,12 @@ export function MemberInviteAccount({value, onChange, list, invite, email, setup
   return <div className="space-y-2">
     <AccountUsernameField value={value.username} selected={!!value.id} list={list}
       onChange={(username, id) => onChange({username, id, email:""})} />
-    {invite && !value.id && <>
-      <p className="text-xs text-muted">{intl.formatMessage({id:"web.access.member_invite.new_account",defaultMessage:"If this username is new, confirming the invitation creates the account and grants server access.",description:"Explains when a new server member’s account is created"})}</p>
-      {email && value.username.trim() && <ClusterField label={intl.formatMessage({id:"web.access.member_invite.email",defaultMessage:"Invitation email (optional)",description:"Email address for delivering a new member’s password setup link"})}>
+    {invite && !value.id && <AccessCheckbox selected={!!value.create} disabled={!value.username.trim()}
+      onChange={create => onChange({...value, create, email:""})}>
+      {intl.formatMessage({id:"web.access.member_invite.create_account",defaultMessage:"Create account with Assigned servers only",description:"Choose to create a new account with no panel permissions for this server invitation"})}
+    </AccessCheckbox>}
+    {invite && !value.id && value.create && <>
+      {email && <ClusterField label={intl.formatMessage({id:"web.access.member_invite.email",defaultMessage:"Invitation email (optional)",description:"Email address for delivering a new member’s password setup link"})}>
         <Input fullWidth type="email" autoComplete="off" value={value.email} onChange={event => onChange({...value, email:event.target.value})} />
       </ClusterField>}
       {setup && <p className="text-xs text-muted">{intl.formatMessage({id:"web.access.member_invite.manual_hint",defaultMessage:"Without an email address, share the one-time setup link with the new member privately.",description:"How a new member can set their initial password without email"})}</p>}
@@ -111,7 +115,7 @@ export function MemberSetup({renew}: {renew: () => Promise<Enrollment>}) {
     <Button size="sm" variant="outline" isDisabled={request.isPending} onPress={() => request.mutate()}>
       {intl.formatMessage({id:"web.access.member_invite.manage_setup",defaultMessage:"Account setup",description:"Issue or check a pending member’s invitation to their original destination"})}
     </Button>
-    {request.data && <EnrollmentNotice account={request.data} onRetry={() => request.mutate()} />}
+    {request.data && <EnrollmentNotice account={request.data} onRetry={() => request.mutate()} busy={request.isPending} />}
     {request.error && <p role="alert" className="text-sm text-danger">{request.error.message}</p>}
   </div>;
 }
