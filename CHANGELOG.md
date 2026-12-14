@@ -31,11 +31,15 @@ something other than `true` or `false`.
   error for a missing `SYSLOG_ADDR` also no longer names a `-syslog-addr` flag
   that never existed. See
   [Audit log](https://github.com/GameplanePanel/Gameplane/blob/v0.6.2/docs/install.md#audit-log) (PR #1278).
-- **Pinned capture sidecar and DNS images:** `--reuse-values` keeps a
-  `repository` or `tag` you set for the capture sidecar, DNS hub or DNS
-  manager images. Update those pins to a release that includes the
-  GO-2026-7051 fix below, or remove them (see
-  [Upgrading](https://github.com/GameplanePanel/Gameplane/blob/v0.6.2/docs/install.md#upgrading))
+- **Pinned images and digests:** `--reuse-values` keeps a `repository` or
+  `tag` you set for the capture sidecar, DNS hub or DNS manager images, and
+  any `image.digests` map you passed from an earlier release's
+  `image-digests.yaml`. Either keeps those images on the old release, without
+  the GO-2026-7051 fix below. Update the image pins to this release or remove
+  them, and pass this release's `image-digests.yaml` with `-f` (or remove the
+  old `image.digests` entries); see
+  [Upgrading](https://github.com/GameplanePanel/Gameplane/blob/v0.6.2/docs/install.md#upgrading)
+  and [Released images](https://github.com/GameplanePanel/Gameplane/blob/v0.6.2/docs/security.md#released-images-digests-sbom-and-provenance)
   (PR #1275).
 
 ### Changed
