@@ -410,6 +410,7 @@ func main() {
 	// Prometheus metrics are served by the separate metrics listener below,
 	// never on this public router.
 
+	serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: moduleConfigMapNS, LocalOnly: !cfg.remoteClusters}
 	// Public auth routes
 	r.Route("/auth", func(r chi.Router) {
 		// Pre-auth: which login methods are enabled, resolved through the
@@ -424,7 +425,7 @@ func main() {
 		// single-core CPU per attempt, so an unlimited path invites a
 		// trivial DoS.
 		r.With(auth.LoginLimiter.Middleware).Post("/login", localAuth.HandleLogin(sessions, authRegistry))
-		r.With(auth.LoginLimiter.Middleware).Post("/accept-invitation", handlers.AcceptMemberInvitation(store, authRegistry))
+		r.With(auth.LoginLimiter.Middleware).Post("/accept-invitation", handlers.AcceptMemberInvitation(serverRuntime, authRegistry))
 		r.Post("/logout", sessions.HandleLogout())
 		// Dashboard-managed providers, resolved live per request. The
 		// callback triggers an IdP token exchange + DB write per hit; cap
@@ -482,7 +483,6 @@ func main() {
 		// pegging the DB or k8s API. Reads go through unlimited (the main
 		// bottleneck there is the dashboard's own polling).
 		p.Use(mutationRateLimit)
-		serverRuntime := &access.Runtime{Registry: reg, Store: store, OperatorNamespace: moduleConfigMapNS, LocalOnly: !cfg.remoteClusters}
 		fileAccess.Runtime = serverRuntime
 		p.Use(rbac.MiddlewareWithServerAccess(serverRuntime, fileAccess, auditor))
 		// Every long stream (WebSocket, SSE, file and log transfers) is re-checked on SQLite and

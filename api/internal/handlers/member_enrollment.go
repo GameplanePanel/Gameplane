@@ -271,7 +271,7 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 		accountDenied(w, r)
 		return
 	}
-	ctx = withAccountOwners(ctx)
+	ctx = withOwnershipInventory(ctx)
 	r = r.WithContext(ctx)
 	tx, err := h.store.BeginUserManagement(ctx)
 	if err != nil {
@@ -313,16 +313,8 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	if !authorizeManualAccount(w, r, tx, createUserReq{Username: username, Email: email, Role: assignedServersOnly}) {
 		return
 	}
-	if email == "" && !actor.PrimaryAdmin {
-		allowed, err := accountWithoutWorkloadAccess(ctx, tx, id, t)
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		if !allowed {
-			accountDenied(w, r)
-			return
-		}
+	if !invitationScopeAllowed(w, r, tx, id, t) {
+		return
 	}
 	e, ok := issueMemberSetup(w, r, tx, t, id, email, cfg)
 	if !ok {
@@ -343,9 +335,21 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, e)
 }
 
+// Only the membership tied to the invitation may be activated by its token.
+// The issuer can control the recipient address as well as a manual link.
+func invitationScopeAllowed(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id int64, t access.Target) bool {
+	allowed, err := accountWithoutWorkloadAccess(r.Context(), tx, id, t)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return false
+	}
+	return allowed || accountDenied(w, r)
+}
+
 // AcceptMemberInvitation initializes a credential only for the pending account
 // tied to the submitted token. It neither grants membership nor signs anyone in.
-func AcceptMemberInvitation(store *db.Store, registry *auth.Registry) http.HandlerFunc {
+func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.HandlerFunc {
+	store := rt.Store
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		w.Header().Set("Cache-Control", "no-store")
@@ -373,17 +377,29 @@ func AcceptMemberInvitation(store *db.Store, registry *auth.Registry) http.Handl
 			return
 		}
 		digest := inviteDigest(body.Token)
-		const valid = `SELECT u.id FROM member_account_invitations i JOIN users u ON u.id=i.user_id
-			JOIN users issuer ON issuer.id=i.issuer_id WHERE i.token_hash=? AND i.expires_at>?
+		const valid = `SELECT u.id,i.registration_uid,i.namespace_uid,i.server_uid
+			FROM member_account_invitations i JOIN users u ON u.id=i.user_id
+			JOIN users issuer ON issuer.id=i.issuer_id
+			JOIN server_access_memberships m ON m.user_id=i.user_id AND m.registration_uid=i.registration_uid
+				AND m.namespace_uid=i.namespace_uid AND m.server_uid=i.server_uid
+			WHERE i.token_hash=? AND i.expires_at>? AND issuer.suspended=0
 			AND u.email=i.email AND u.session_epoch=i.session_epoch AND u.role=? AND u.role_source='manual' AND u.suspended=0 AND (u.pw_hash IS NULL OR u.pw_hash='')
 			AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)`
 		var id int64
-		if err := store.DB.QueryRowContext(ctx, valid, digest, time.Now().Unix(), assignedServersOnly).Scan(&id); err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				httperr.Write(w, r, err)
-			} else {
-				accountDenied(w, r)
+		var target access.Target
+		pending := func(q db.Reader) bool {
+			err := q.QueryRowContext(ctx, valid, digest, time.Now().Unix(), assignedServersOnly).
+				Scan(&id, &target.RegistrationUID, &target.NamespaceUID, &target.UID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return accountDenied(w, r)
 			}
+			if err != nil {
+				httperr.Write(w, r, err)
+				return false
+			}
+			return true
+		}
+		if !pending(store.DB) {
 			return
 		}
 		hash, err := auth.HashPassword(ctx, body.Password)
@@ -393,18 +409,17 @@ func AcceptMemberInvitation(store *db.Store, registry *auth.Registry) http.Handl
 			}
 			return
 		}
+		// Check the secret before inventorying clusters. Hold the SQL writer
+		// lock only for the final token, ownership revision and grant checks.
+		ctx = withOwnershipInventory(access.WithRuntime(ctx, rt))
+		r = r.WithContext(ctx)
 		tx, err := store.BeginUserManagement(ctx)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
-		if err = tx.QueryRowContext(ctx, valid, digest, time.Now().Unix(), assignedServersOnly).Scan(&id); err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				httperr.Write(w, r, err)
-			} else {
-				accountDenied(w, r)
-			}
+		if !pending(tx) || !invitationScopeAllowed(w, r, tx, id, target) {
 			return
 		}
 		if _, err = tx.ExecContext(ctx, "UPDATE users SET pw_hash=?,session_epoch=session_epoch+1,updated_at=? WHERE id=?", hash, db.NowTimestamp(), id); err == nil {

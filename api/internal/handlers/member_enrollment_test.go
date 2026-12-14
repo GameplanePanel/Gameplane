@@ -12,8 +12,10 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -32,6 +34,7 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor := lead
+	rt := &access.Runtime{Store: store, Registry: bindingTestRegistry()}
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -39,13 +42,13 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reqCtx := auth.WithUser(req.Context(), &auth.User{ID: actor, Perms: perms})
+			reqCtx := auth.WithUser(access.WithRuntime(req.Context(), rt), &auth.User{ID: actor, Perms: perms})
 			reqCtx = access.WithBinding(reqCtx, access.Binding{Server: access.Server{Target: target, Object: &unstructured.Unstructured{}}})
 			next.ServeHTTP(w, req.WithContext(reqCtx))
 		})
 	})
 	MountServerMembers(r, store, audit.New(store))
-	public := AcceptMemberInvitation(store, auth.NewRegistry(store, nil, nil, "", nil))
+	public := AcceptMemberInvitation(rt, auth.NewRegistry(store, nil, nil, "", nil))
 	call := func(handler http.Handler, path, uid string, body any, want int) []byte {
 		t.Helper()
 		raw, err := json.Marshal(body)
@@ -243,6 +246,47 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	call(r, path+"/preview", target.UID, body, 409)
 	count("SELECT COUNT(*) FROM users WHERE id=? AND email='player@example.test' AND pw_hash IS NULL", emailID, 1)
 	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", emailID, 1)
+	// Model a still-valid emailed token, including an assignment made outside
+	// the panel that bypassed the normal link invalidation on grant changes.
+	emailToken := strings.Repeat("e", 43)
+	if _, err := store.DB.ExecContext(ctx, "UPDATE member_account_invitations SET token_hash=? WHERE user_id=?", inviteDigest(emailToken), emailID); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused := func() {
+		t.Helper()
+		call(r, renewPath, target.UID, nil, http.StatusForbidden)
+		accept(emailToken, http.StatusForbidden)
+		count("SELECT COUNT(*) FROM users WHERE id=? AND pw_hash IS NULL", emailID, 1)
+		count("SELECT COUNT(*) FROM member_account_invitations WHERE token_hash=?", inviteDigest(emailToken), 1)
+	}
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
+		VALUES (?,'reg','ns','second-uid','local',?,'second','[{"action":"server.view"}]')`, emailID, ns); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused()
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM server_access_memberships WHERE user_id=? AND server_uid='second-uid'", emailID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid) VALUES (?,'viewer','remote','*','workload','reg-2')", emailID); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused()
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM user_role_bindings WHERE user_id=? AND binding_kind='workload'", emailID); err != nil {
+		t.Fatal(err)
+	}
+	remote, _ := rt.Registry.Get("remote")
+	servers := remote.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	other := fleetObject("GameServer", ns, "other", "other-uid")
+	other.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(emailID, 10)})
+	if _, err := servers.Create(ctx, other, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused()
+	if err := servers.Delete(ctx, other.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	accept(emailToken, http.StatusNoContent)
+	accept(emailToken, http.StatusForbidden)
 	if _, err := store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='member-inviter' AND permission='users:lookup'"); err != nil {
 		t.Fatal(err)
 	}

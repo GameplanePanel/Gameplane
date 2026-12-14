@@ -379,8 +379,8 @@ func (c bindingChange) apply(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	if c.Add != nil {
-		if _, err := tx.ExecContext(ctx, "UPDATE member_account_invitations SET token_hash=NULL, expires_at=0 WHERE user_id=? AND email=''", c.Subject); err != nil {
-			return fmt.Errorf("invalidate prior manual setup link: %w", err)
+		if _, err := tx.ExecContext(ctx, "UPDATE member_account_invitations SET token_hash=NULL, expires_at=0 WHERE user_id=?", c.Subject); err != nil {
+			return fmt.Errorf("invalidate prior member setup link: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?,?,?,?,'workload',?,?)`, c.Subject, c.Add.Name, id.Cluster, id.Namespace, id.RegistrationUID, id.NamespaceUID); err != nil {
 			return fmt.Errorf("assign workload binding: %w", err)

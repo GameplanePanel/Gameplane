@@ -387,8 +387,8 @@ func saveMember(ctx context.Context, tx *sql.Tx, t access.Target, subject int64,
 	// Only the initial assignment belongs to the freshly issued link. A later
 	// assignment or edit must not be redeemable using a former issuer's link.
 	if _, err := tx.ExecContext(ctx, `UPDATE member_account_invitations SET token_hash=NULL, expires_at=0
-		WHERE user_id=? AND email='' AND EXISTS (SELECT 1 FROM server_access_memberships WHERE user_id=?)`, subject, subject); err != nil {
-		return fmt.Errorf("invalidate prior manual setup link: %w", err)
+		WHERE user_id=? AND EXISTS (SELECT 1 FROM server_access_memberships WHERE user_id=?)`, subject, subject); err != nil {
+		return fmt.Errorf("invalidate prior member setup link: %w", err)
 	}
 	args := []any{subject, t.RegistrationUID, t.NamespaceUID, t.UID}
 	for _, stmt := range []string{

@@ -28,8 +28,18 @@ type accountOwners struct {
 // registration discovery can use the very same SQLite connection. Never treat
 // a partial inventory as evidence that an account has no ownership.
 func withAccountOwners(ctx context.Context) context.Context {
-	rt, actor := access.RuntimeFrom(ctx), auth.UserFromContext(ctx)
-	if rt == nil || actor == nil || actor.IsPrimaryAdmin() {
+	actor := auth.UserFromContext(ctx)
+	if actor == nil || actor.IsPrimaryAdmin() {
+		return ctx
+	}
+	return withOwnershipInventory(ctx)
+}
+
+// A bearer setup link must be safe to redeem regardless of who issued it.
+// The public acceptance route has no signed-in actor.
+func withOwnershipInventory(ctx context.Context) context.Context {
+	rt := access.RuntimeFrom(ctx)
+	if rt == nil {
 		return ctx
 	}
 	owners := readAccountOwners(ctx, rt)
