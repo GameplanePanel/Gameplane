@@ -267,6 +267,8 @@ jobs:
           path: ${{ inputs.path }}
           commit: ${{ github.sha }}
       - uses: ./.github/actions/build-e2e-images
+        with:
+          source: .
 
   e2e:
     name: e2e ${{ matrix.bucket }} (kind)
