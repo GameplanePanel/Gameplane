@@ -12,6 +12,14 @@ inputs:
     description: Architecture label for the artifact name (amd64 or arm64).
     required: false
     default: amd64
+  source:
+    description: >-
+      Bake source. Empty (the default) builds from this run's git context;
+      `.` builds from the checked-out tree, for go-component.yaml's e2e, whose
+      run belongs to a component repository and whose tree is Gameplane with
+      that component moved.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -22,6 +30,7 @@ runs:
     - name: bake e2e images (operator/api/agent/sentinel/capture-sidecar/telemetry-receiver/fakeoidc/mcp-server/sftp/audit-syslog-bridge/tunnel-frp/dns-hub/dns-manager)
       uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
       with:
+        source: ${{ inputs.source }}
         files: containers/docker-bake.hcl
         targets: e2e
         load: true
@@ -55,6 +64,7 @@ runs:
     - name: bake gameprobe image
       uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
       with:
+        source: ${{ inputs.source }}
         files: containers/docker-bake.hcl
         targets: e2e-gameprobe
         load: true

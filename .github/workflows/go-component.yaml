@@ -12,6 +12,9 @@
 # Lint uses this repository's root .golangci.yml and .hadolint.yaml, fetched
 # from master, so every component is linted by the same ruleset as Gameplane
 # itself (the single-config rule R-010) and no component carries a copy.
+#
+# On pull requests it also runs the Gameplane kind e2e tests that the
+# component's pointer bump would select (jobs e2e-select onwards, see there).
 name: go component
 
 on:
@@ -32,6 +35,13 @@ on:
         description: Optional extra shell step run in the component root after the amd64 tests.
         type: string
         default: ""
+      gameplane-ref:
+        description: >-
+          Gameplane branch, tag or commit the e2e jobs check out and move this
+          component's submodule in. Leave it at master; another value is only
+          for trying a change to this workflow before it merges.
+        type: string
+        default: master
 
 permissions:
   contents: read
@@ -168,3 +178,227 @@ jobs:
             docker build -f "$DIR/$f" -t "component-ci:$(basename "$f" | tr '[:upper:].' '[:lower:]-')" .
             echo "::endgroup::"
           done
+
+  # Gameplane's kind e2e against this pull request, so a component change is
+  # tested end to end before it merges, not only on the later pointer-bump PR
+  # in Gameplane. The tree is Gameplane (gameplane-ref) with this component's
+  # submodule moved to the pull request's merge commit, exactly what that
+  # pointer bump will be. hack/ci_scope.py selects the e2e tests the bump
+  # selects; each selected bucket runs on amd64 with the e2e-go settings read
+  # from ci.yaml, plus the two-cluster suite when it is selected. The arm64
+  # legs and the non-blocking capture-overhead job still run only on the
+  # Gameplane pointer-bump PR. Pull requests only: master pushes and the weekly
+  # schedule skip it.
+  e2e-select:
+    name: e2e selection
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      base: ${{ steps.tree.outputs.base }}
+      run: ${{ steps.scope.outputs.e2e-run }}
+      matrix: ${{ steps.pick.outputs.matrix }}
+      buckets: ${{ steps.pick.outputs.any }}
+      multicluster: ${{ steps.scope.outputs.e2e-multicluster }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GameplanePanel/Gameplane
+          ref: ${{ inputs.gameplane-ref }}
+          persist-credentials: false
+      - name: this pull request in the Gameplane tree
+        id: tree
+        uses: ./.github/actions/component-tree
+        with:
+          path: ${{ inputs.path }}
+          commit: ${{ github.sha }}
+      - name: select the e2e tests the pointer bump affects
+        id: scope
+        env:
+          BASE_SHA: ${{ steps.tree.outputs.base }}
+        run: python3 hack/ci_scope.py e2e --base "$BASE_SHA" --head HEAD
+      - name: bucket matrix with ci.yaml's e2e-go settings
+        id: pick
+        env:
+          E2E_RUN: ${{ steps.scope.outputs.e2e-run }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          import yaml
+          run = json.loads(os.environ.get("E2E_RUN") or "{}")
+          with open(".github/workflows/ci.yaml", encoding="utf-8") as f:
+              include = yaml.safe_load(f)["jobs"]["e2e-go"]["strategy"]["matrix"]["include"]
+          settings = {i["bucket"]: i for i in include}
+          tails = {i["tail"] for i in include if i.get("tail")}
+          legs = []
+          for bucket, regex in sorted(run.items()):
+              if not regex or bucket in tails:
+                  continue
+              if bucket not in settings:
+                  raise SystemExit(f"bucket {bucket} is selected but has no e2e-go settings in ci.yaml")
+              s = settings[bucket]
+              legs.append({
+                  "bucket": bucket,
+                  "parallel": s["parallel"],
+                  "test_timeout": s["test_timeout"],
+                  "job_timeout": s["job_timeout"],
+                  "tail": s.get("tail", ""),
+              })
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("matrix=" + json.dumps({"include": legs}) + "\n")
+              out.write("any=" + ("true" if legs else "false") + "\n")
+          print("selected buckets:", ", ".join(l["bucket"] for l in legs) or "none")
+          PY
+
+  e2e-images:
+    name: e2e images
+    needs: [e2e-select]
+    if: needs.e2e-select.outputs.buckets == 'true' || needs.e2e-select.outputs.multicluster == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GameplanePanel/Gameplane
+          ref: ${{ needs.e2e-select.outputs.base }}
+          persist-credentials: false
+      - uses: ./.github/actions/component-tree
+        with:
+          path: ${{ inputs.path }}
+          commit: ${{ github.sha }}
+      - uses: ./.github/actions/build-e2e-images
+        with:
+          source: .
+
+  e2e:
+    name: e2e ${{ matrix.bucket }} (kind)
+    needs: [e2e-select, e2e-images]
+    if: needs.e2e-select.outputs.buckets == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.job_timeout }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.e2e-select.outputs.matrix) }}
+    env:
+      CLUSTER: gameplane-e2e
+      CTX: kind-gameplane-e2e
+      RUN_REGEX: ${{ fromJSON(needs.e2e-select.outputs.run)[matrix.bucket] }}
+      TAIL_REGEX: ${{ matrix.tail != '' && fromJSON(needs.e2e-select.outputs.run)[matrix.tail] || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GameplanePanel/Gameplane
+          ref: ${{ needs.e2e-select.outputs.base }}
+          persist-credentials: false
+      - uses: ./.github/actions/component-tree
+        with:
+          path: ${{ inputs.path }}
+          commit: ${{ github.sha }}
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: e2e
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - name: load images
+        uses: ./.github/actions/e2e-images
+      - name: bring up cluster + helm install
+        env:
+          GAMEPLANE_E2E_CNI: ${{ (matrix.bucket == 'network-isolation' || matrix.bucket == 'monitoring') && 'cilium' || 'kindnet' }}
+          GAMEPLANE_E2E_PROFILE: ${{ matrix.bucket == 'wake-hostport' && 'two-node' || (matrix.bucket == 'management-placement' || matrix.bucket == 'backup-preparation') && 'management' || 'default' }}
+        run: ./deploy/kind/e2e.sh up "$CLUSTER" e2e "$GAMEPLANE_E2E_PROFILE"
+      - name: install real monitoring fixture
+        if: matrix.bucket == 'monitoring' || matrix.bucket == 'network-isolation'
+        run: bash deploy/kind/monitoring.sh
+      - name: run go e2e (${{ matrix.bucket }})
+        env:
+          E2E_BUCKET: ${{ matrix.bucket }}
+          TEST_TIMEOUT: ${{ matrix.test_timeout }}
+          PARALLEL: ${{ matrix.parallel }}
+          # dns bucket: the Minecraft SRV join boots a real server. The cloud
+          # provider tests need Gameplane's secrets and skip here.
+          GAMEPLANE_E2E_GAME_BOT: ${{ matrix.bucket == 'dns' && '1' || '' }}
+          GAMEPLANE_E2E_GAMES: ${{ matrix.bucket == 'dns' && 'minecraft-java' || '' }}
+        run: |
+          prefix=()
+          if [[ "$E2E_BUCKET" == network-isolation ]]; then
+            prefix=(bash ../../deploy/kind/with-network-peers.sh)
+          fi
+          cd test/e2e && \
+            GAMEPLANE_E2E_REUSE_CLUSTER=1 \
+            GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
+            "${prefix[@]}" go test -tags=e2e -timeout "$TEST_TIMEOUT" -v \
+              -parallel "$PARALLEL" -run "$RUN_REGEX" ./...
+      - name: run go e2e (ratelimit tail)
+        # Last on purpose: it drains the shared login buckets.
+        if: env.TAIL_REGEX != ''
+        run: |
+          cd test/e2e && \
+            GAMEPLANE_E2E_REUSE_CLUSTER=1 \
+            GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
+            go test -tags=e2e -timeout 5m -v -run "$TAIL_REGEX" ./...
+      - name: dump cluster state on failure
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: ${{ env.CTX }}
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          include-previous-logs: "true"
+
+  e2e-multicluster:
+    name: e2e multicluster (kind x2)
+    needs: [e2e-select, e2e-images]
+    if: needs.e2e-select.outputs.multicluster == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CLUSTER: gameplane-e2e
+      CLUSTER_B: gameplane-e2e-b
+      CTX: kind-gameplane-e2e
+      CTX_B: kind-gameplane-e2e-b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GameplanePanel/Gameplane
+          ref: ${{ needs.e2e-select.outputs.base }}
+          persist-credentials: false
+      - uses: ./.github/actions/component-tree
+        with:
+          path: ${{ inputs.path }}
+          commit: ${{ github.sha }}
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: e2e
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - name: load images
+        uses: ./.github/actions/e2e-images
+      - name: bring up cluster A + helm install
+        run: ./deploy/kind/e2e.sh up "$CLUSTER" e2e
+      - name: bring up cluster B + helm install
+        run: ./deploy/kind/e2e.sh up "$CLUSTER_B" e2e
+      - name: run go e2e (multicluster)
+        run: |
+          RUN_REGEX="$(./test/e2e/buckets.sh regex multicluster)"
+          cd test/e2e && \
+            GAMEPLANE_E2E_REUSE_CLUSTER=1 \
+            GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
+            GAMEPLANE_E2E_CLUSTER_B="$CLUSTER_B" \
+            GAMEPLANE_E2E_REQUIRE_GATEWAY=1 \
+            go test -tags=e2e -timeout 45m -v -run "$RUN_REGEX" ./...
+      - name: dump cluster state on failure (cluster A)
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: ${{ env.CTX }}
+      - name: dump cluster state on failure (cluster B)
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: ${{ env.CTX_B }}
+          include-api-logs: "false"

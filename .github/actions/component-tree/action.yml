@@ -1,0 +1,51 @@
+name: component pull request in the Gameplane tree
+description: >
+  For the e2e jobs of go-component.yaml, which run in a component repository's
+  pull request: check the component submodule out at that pull request's
+  commit and commit the pointer bump locally. The e2e selection, image build
+  and e2e suites then see the same tree a Gameplane pointer-bump pull request
+  would. Run it right after checking out Gameplane at the workspace root.
+inputs:
+  path:
+    description: Folder the component has inside Gameplane. Empty means the repository name.
+    required: false
+    default: ""
+  commit:
+    description: Component commit to test (the caller's github.sha, the pull request merge commit).
+    required: true
+outputs:
+  base:
+    description: The Gameplane commit the pointer bump sits on.
+    value: ${{ steps.bump.outputs.base }}
+  path:
+    description: The component folder inside Gameplane.
+    value: ${{ steps.bump.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: bump
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        set -euo pipefail
+        path="${INPUT_PATH:-${GITHUB_REPOSITORY#*/}}"
+        # Read the list first: grep -q stops reading early, and under pipefail the writer's SIGPIPE fails the test.
+        components="$(hack/submodules.sh components)"
+        if ! grep -qxF -- "$path" <<<"$components"; then
+          echo "::error::$path is not a component submodule in Gameplane's .gitmodules"
+          exit 1
+        fi
+        base="$(git rev-parse HEAD)"
+        git submodule update --init -- "$path"
+        # GitHub serves any commit reachable from a ref by its id, pull request merge commits included.
+        git -C "$path" fetch --no-tags origin "$COMMIT"
+        git -C "$path" checkout -q --detach "$COMMIT"
+        git add -- "$path"
+        git -c user.name=gameplane-ci -c user.email=ci@gameplane.invalid \
+          commit -q -m "e2e: $path at $COMMIT"
+        {
+          echo "base=$base"
+          echo "path=$path"
+        } >> "$GITHUB_OUTPUT"
