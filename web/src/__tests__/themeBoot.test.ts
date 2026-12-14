@@ -225,6 +225,12 @@ describe("theme boot script", () => {
       );
     }
 
+    // jsdom 31.1+ implements matchMedia (prefers-color-scheme reports light);
+    // hide it to keep testing the boot script's no-matchMedia fallback.
+    function hideMatchMedia(window: Window) {
+      Object.defineProperty(window, "matchMedia", { value: undefined, configurable: true });
+    }
+
     function makeDom(url = "http://localhost") {
       return new JSDOM(
         `<!doctype html>
@@ -311,13 +317,13 @@ describe("theme boot script", () => {
       const dom = makeDom();
       const { window } = dom;
       window.localStorage.setItem("gameplane-theme-prefs", "{not valid json");
-      expect(() => runBootScript(dom)).not.toThrow();
+      expect(() => runBootScript(dom, hideMatchMedia)).not.toThrow();
 
       const root = window.document.documentElement;
       expect(root.dataset.themePreset).toBe("pink");
       expect(root.dataset.themeType).toBe("preset");
       expect(root.dataset.customCss).toBe("off");
-      // No matchMedia in jsdom and no legacy key: markup default dark is kept.
+      // No matchMedia and no legacy key: markup default dark is kept.
       expect(root.classList.contains("dark")).toBe(true);
       expect(root.dataset.theme).toBe("dark");
       expect(window.document.getElementById("gameplane-custom-css")).toBeNull();
@@ -326,7 +332,7 @@ describe("theme boot script", () => {
     it("falls back cleanly to pink/preset/system defaults when the cache is absent", () => {
       const dom = makeDom();
       const { window } = dom;
-      expect(() => runBootScript(dom)).not.toThrow();
+      expect(() => runBootScript(dom, hideMatchMedia)).not.toThrow();
 
       const root = window.document.documentElement;
       expect(root.dataset.themePreset).toBe("pink");
