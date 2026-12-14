@@ -100,7 +100,7 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"exec", "-i", service, "pg_restore"}, expected().restoreArgs()...)
+	args := append([]string{"exec", "-i", service}, expected().restoreCommand(ctx).Args...)
 	restore := exec.CommandContext(ctx, "docker", args...)
 	restore.Stdin = bytes.NewReader(archive)
 	data, err := restore.Output()

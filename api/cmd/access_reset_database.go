@@ -52,12 +52,16 @@ func verifyDatabaseDrained(ctx context.Context, writer *db.Store) error {
 	return nil
 }
 
-func (p postgresBackup) restoreArgs() []string {
-	args := []string{"--format=custom", "--file=-", "--data-only", "--table=schema_migrations", "--table=audit_events", "--strict-names"}
-	for name := range p.policy {
-		args = append(args, "--table="+name)
+func (p postgresBackup) restoreCommand(ctx context.Context) *exec.Cmd {
+	// Use only literal table selectors. The archive, live schema and
+	// connection settings must never supply command-line arguments.
+	cmd := exec.CommandContext(ctx, "pg_restore", "--format=custom", "--file=-", "--data-only",
+		"--table=schema_migrations", "--table=audit_events", "--strict-names")
+	if p.policy != nil {
+		cmd.Args = append(cmd.Args, "--table=users", "--table=oidc_links", "--table=roles",
+			"--table=role_permissions", "--table=user_role_bindings")
 	}
-	return args
+	return cmd
 }
 
 func verifyPostgresBackup(ctx context.Context, file *os.File, live *db.Store, fence reset.Fence, scopes []reset.Scope) error {
@@ -71,7 +75,7 @@ func verifyPostgresBackup(ctx context.Context, file *os.File, live *db.Store, fe
 	}
 	// Render COPY data to a pipe. Never connect pg_restore to a database or
 	// execute SQL supplied by the archive. Use the same open file we hashed.
-	cmd := exec.CommandContext(ctx, "pg_restore", want.restoreArgs()...)
+	cmd := want.restoreCommand(ctx)
 	cmd.Stdin = file
 	out, err := cmd.StdoutPipe()
 	if err != nil {

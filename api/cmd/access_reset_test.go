@@ -151,6 +151,15 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	if err := check(data, ""); err != nil {
 		t.Fatalf("interrupted upgrade added the reserved role: %v", err)
 	}
+	if _, err := store.DB.ExecContext(ctx, "UPDATE schema_migrations SET version='019_session_epoch.sql'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(data, ""); err != nil {
+		t.Fatalf("policy before role_source: %v", err)
+	}
+	if err := check(strings.Replace(data, "manual\t1\thash", "manual\t0\thash", 1), ""); err == nil {
+		t.Fatal("accepted a stale session epoch before the role_source migration")
+	}
 }
 
 func TestSQLiteAccessResetHoldsExclusiveLock(t *testing.T) {

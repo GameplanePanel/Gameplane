@@ -69,6 +69,10 @@ func postgresPolicy(ctx context.Context, q db.Reader) (map[string]postgresPolicy
 	users := "SELECT id,username,role,pw_hash FROM users"
 	if hasSource {
 		users = "SELECT id,username,role,pw_hash,session_epoch,role_source FROM users"
+	} else if hasEpoch, err := db.HasMigration(ctx, q, "019_session_epoch.sql"); err != nil {
+		return nil, fmt.Errorf("inspect session epoch migration: %w", err)
+	} else if hasEpoch {
+		users = "SELECT id,username,role,pw_hash,session_epoch FROM users"
 	}
 	tables := make(map[string]postgresPolicyTable)
 	for name, query := range map[string]string{
