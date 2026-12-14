@@ -227,7 +227,7 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - `/ws/servers/{name}/console-pty` — WebSocket: PTY command execution (write-capable)
 - `/ws/servers/{name}/logs` — WebSocket: game/agent log file stream (read-only)
 - `/ws/servers/{name}/logs/pod` — WebSocket: pod stdout stream (read-only)
-- **Log stream permissions.** Both WebSockets require `logs.live`. Without `logs.history`, the API sends only `from=live` to the agent and follows the pod's game container with zero lines of replay. With history access, only `from` and `tail` can reach the agent. Pod replay includes setup containers only for callers with full baseline read access. Open streams recheck the grants used for replay as well as live output.
+- **Log stream permissions.** Both WebSockets require `logs.live`. Without `logs.history`, the API uses the agent's `/logs/live` endpoint with no query parameters and follows the pod's game container with zero lines of replay. Older agents and gateways cannot serve this endpoint. There is no fallback to replay. With history access, only `from` and `tail` can reach the agent's `/logs/tail` endpoint. Pod replay includes setup containers only for callers with full baseline read access. Open streams recheck the grants used for replay as well as live output.
 
 All cluster-dispatch routes accept `?cluster={name}` (validates against registered Cluster CRDs; default is `local`).
 

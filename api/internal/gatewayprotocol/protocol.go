@@ -63,7 +63,7 @@ func Allowed(method, path string) (int64, bool) {
 	switch method {
 	case http.MethodGet:
 		switch path {
-		case "/console", "/logs/tail", "/logs/download", "/logs/history", "/files/list", "/files/stat", "/files/read", "/files/download", "/files/archive", "/players", "/players/banned", "/players/whitelist", "/players/operators", "/status", "/mods":
+		case "/console", "/logs/tail", "/logs/live", "/logs/download", "/logs/history", "/files/list", "/files/stat", "/files/read", "/files/download", "/files/archive", "/players", "/players/banned", "/players/whitelist", "/players/operators", "/status", "/mods":
 			return 0, true
 		}
 	case http.MethodPost:
@@ -92,7 +92,9 @@ func Allowed(method, path string) (int64, bool) {
 }
 
 // Streaming identifies routes whose response is a WebSocket stream.
-func Streaming(path string) bool { return path == "/console" || path == "/logs/tail" }
+func Streaming(path string) bool {
+	return path == "/console" || path == "/logs/tail" || path == "/logs/live"
+}
 
 func knownPath(path string) bool {
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {

@@ -279,12 +279,13 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 		// Filter query parameters: only allow "from" and "tail" keys for agent operations.
 		// This prevents callers from injecting unauthorized parameters (e.g., cluster, ns).
 		filteredQuery := filterAllowedQueryParams(req.URL.RawQuery, []string{"from", "tail"})
+		upstreamPath := agentPath
 		if agentPath == "/logs/tail" && !rbac.LogReplayAllowed(req.Context()) {
-			// Drop tail completely. Older agents treat live as end and
-			// let a positive tail override the starting position.
-			filteredQuery = "from=live"
+			// A distinct endpoint fails closed on older agents and
+			// gateways. Their tail route can replay a rotated file.
+			upstreamPath, filteredQuery = "/logs/live", ""
 		}
-		upConn, upResp, err := p.transport.Dial(req.Context(), target, agentPath, filteredQuery)
+		upConn, upResp, err := p.transport.Dial(req.Context(), target, upstreamPath, filteredQuery)
 		if upResp != nil && upResp.Body != nil {
 			_ = upResp.Body.Close()
 		}

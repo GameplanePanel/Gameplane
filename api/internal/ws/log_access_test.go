@@ -74,7 +74,7 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 			return
 		}
 		defer conn.Close(websocket.StatusNormalClosure, "")
-		if err := conn.Write(r.Context(), websocket.MessageText, []byte(r.URL.RawQuery)); err != nil {
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(r.URL.RequestURI())); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -114,7 +114,7 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 			t.Fatalf("logs%s: got %q (%v), want %q", path, frame, err, want)
 		}
 	}
-	check("?from=start&tail=20000&tail=2", "from=live")
+	check("?from=start&tail=20000&tail=2", "/v1/targets/gs-uid/logs/live")
 	check("/pod", "game:0\n")
 	check("/pod?from=end", "game:0\n")
 	check("/pod?from=start", "game:0\n")
@@ -131,7 +131,7 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	get("/servers/alpha/logs/pod/history?before="+cursor, http.StatusConflict)
 
 	exec(`UPDATE server_access_memberships SET grants='[{"action":"server.view"},{"action":"logs.live"},{"action":"logs.history"}]' WHERE user_id=42`)
-	check("?from=start&tail=12", "from=start&tail=12")
+	check("?from=start&tail=12", "/v1/targets/gs-uid/logs/tail?from=start&tail=12")
 	check("/pod", "game:all\n")
 	check("/pod?from=end", "game:200\n")
 	if err := store.SetClusterRoleBinding(ctx, nil, 42, "local", "viewer"); err != nil {
@@ -151,6 +151,6 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	if valid(stream, 42) {
 		t.Fatal("replay authorization survived a history Block")
 	}
-	check("?from=start&tail=100", "from=live")
+	check("?from=start&tail=100", "/v1/targets/gs-uid/logs/live")
 	check("/pod?from=start", "game:0\n")
 }

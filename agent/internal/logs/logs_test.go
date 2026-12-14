@@ -166,18 +166,19 @@ func TestTail_StreamsLinesAndRotates(t *testing.T) {
 }
 
 func TestTailLiveOnlyKeepsHistoryPrivateAcrossRotation(t *testing.T) {
-	for _, tc := range []struct{ query, afterRotation string }{
-		{"from=live&tail=20", "after\n"},
-		{"from=end", "stored replacement\n"},
+	for _, tc := range []struct{ endpoint, afterRotation string }{
+		{"/logs/live?from=start&tail=20", "after\n"},
+		{"/logs/tail?from=live&tail=20", "after\n"},
+		{"/logs/tail?from=end", "stored replacement\n"},
 	} {
-		t.Run(tc.query, func(t *testing.T) {
+		t.Run(tc.endpoint, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "game.log")
 			writeLogFixture(t, path, "stored original\n")
 			writeLogFixture(t, path+".next", "stored replacement\n")
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			endpoint := "ws" + strings.TrimPrefix(mountServer(t, dir, path), "http") + "/logs/tail?" + tc.query
+			endpoint := "ws" + strings.TrimPrefix(mountServer(t, dir, path), "http") + tc.endpoint
 			conn, resp, err := websocket.Dial(ctx, endpoint, nil)
 			if resp != nil && resp.Body != nil {
 				defer resp.Body.Close()

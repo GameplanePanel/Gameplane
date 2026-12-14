@@ -12,6 +12,8 @@ func TestLongRunningOperation(t *testing.T) {
 	}{
 		{http.MethodGet, "/console", true},
 		{http.MethodGet, "/logs/tail", true},
+		{http.MethodGet, "/logs/live", true},
+		{http.MethodPost, "/logs/live", false},
 		{http.MethodGet, "/files/download", true},
 		{http.MethodGet, "/logs/download", true},
 		{http.MethodPost, "/files/upload", true},

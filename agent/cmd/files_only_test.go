@@ -41,7 +41,7 @@ func serve(t *testing.T, h http.Handler, method, target string) int {
 func TestFilesOnlyRouterServesOnlyFiles(t *testing.T) {
 	h := newTestRoutes(t, true)
 
-	for _, target := range []string{"/console", "/players", "/mods", "/logs/tail", "/status", "/lifecycle", "/actions"} {
+	for _, target := range []string{"/console", "/players", "/mods", "/logs/tail", "/logs/live", "/status", "/lifecycle", "/actions"} {
 		if code := serve(t, h, http.MethodGet, target); code != http.StatusNotFound {
 			t.Errorf("files-only GET %s code=%d, want 404", target, code)
 		}

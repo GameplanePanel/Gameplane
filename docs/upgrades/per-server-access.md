@@ -10,6 +10,8 @@ Argo CD, `helm template` (with or without `--is-upgrade`) and client-side dry ru
 
 Stage the reset-aware API and operator with the UID-aware SFTP daemon. Record each image digest with the upgrade checkpoint. This branch pins the daemon at `c87ea43e0fed60187776f43d3afa64b3e48374ea`. That revision checks each file operation but predates the [listing cache improvements](../sftp.md#listing-cache) in [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11). Use the merged daemon revision for release.
 
+Update game agents and remote gateways before enabling live-only log access. Older versions cannot serve the dedicated `/logs/live` stream. The panel refuses that stream until both components support it, so an existing file cannot be replayed after rotation.
+
 The earlier `v0.7.0-beta.1` tag pins the daemon at `f16995e34` and the modules at `d33222bbe`, which contains CS2 1.1.0. Once the CS2 1.2.0 bundle is published, install it to review the proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
 
 1. Notify users when dashboard, REST, MCP, Files and SFTP access will stop. Running games can stay online. Notify automation owners that manual invites require an explicit primary role. Choose **Assigned servers only** for an account whose workload access comes entirely from assignments. Send its API role ID `@assigned-servers-only`.

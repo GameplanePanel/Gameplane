@@ -159,8 +159,13 @@ func TestGatewayTransfersWithoutTotalCap(t *testing.T) {
 }
 
 func TestGatewayUncappedWebSocketCancellation(t *testing.T) {
-	for _, stop := range []string{"disconnect", "shutdown", "certificate", "configured limit"} {
-		t.Run(stop, func(t *testing.T) {
+	for _, tc := range []struct{ stop, path string }{
+		{"disconnect", "/logs/tail"}, {"shutdown", "/logs/tail"},
+		{"certificate", "/logs/tail"}, {"configured limit", "/logs/tail"},
+		{"disconnect", "/logs/live"},
+	} {
+		t.Run(tc.stop+tc.path, func(t *testing.T) {
+			stop := tc.stop
 			h, cert := newFixture(t)
 			h.cfg.MaxRequestDuration = 0
 			if stop == "certificate" {
@@ -175,6 +180,9 @@ func TestGatewayUncappedWebSocketCancellation(t *testing.T) {
 			defer shutdown()
 			front := durationProxy(serverCtx, t, h, cert, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(upstreamDone)
+				if r.URL.Path != "/v1/targets/original-uid"+tc.path {
+					t.Errorf("gateway changed log stream target: %s", r.URL.Path)
+				}
 				conn, err := websocket.Accept(w, r, nil)
 				if err != nil {
 					return
@@ -192,7 +200,7 @@ func TestGatewayUncappedWebSocketCancellation(t *testing.T) {
 			}))
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
-			url := "ws" + strings.TrimPrefix(front.URL, "http") + "/v1/clusters/remote/namespaces/games/servers/same-name/uids/original-uid/logs/tail"
+			url := "ws" + strings.TrimPrefix(front.URL, "http") + "/v1/clusters/remote/namespaces/games/servers/same-name/uids/original-uid" + tc.path
 			conn, response, err := websocket.Dial(ctx, url, nil)
 			if response != nil && response.Body != nil {
 				defer response.Body.Close()
@@ -235,6 +243,7 @@ func TestGatewayDeadlinePolicy(t *testing.T) {
 	}{
 		{http.MethodGet, "/console", true},
 		{http.MethodGet, "/logs/tail", true},
+		{http.MethodGet, "/logs/live", true},
 		{http.MethodGet, "/logs/download", true},
 		{http.MethodGet, "/files/download", true},
 		{http.MethodPost, "/files/upload", true},

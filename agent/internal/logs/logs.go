@@ -32,6 +32,10 @@ type handler struct {
 func Mount(r chi.Router, root, path string) {
 	h := newHandler(root, path)
 	r.Get("/logs/tail", h.tail)
+	r.Get("/logs/live", func(w http.ResponseWriter, req *http.Request) {
+		// This endpoint never accepts a starting point from the client.
+		h.follow(w, req, "live")
+	})
 	r.Get("/logs/download", h.download)
 	r.Get("/logs/history", h.history)
 }
@@ -68,6 +72,10 @@ func (h *handler) download(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) tail(w http.ResponseWriter, req *http.Request) {
+	h.follow(w, req, req.URL.Query().Get("from"))
+}
+
+func (h *handler) follow(w http.ResponseWriter, req *http.Request, from string) {
 	if h.path == "" {
 		http.Error(w, "log tailing not configured (set --game-log-path)", http.StatusServiceUnavailable)
 		return
@@ -81,12 +89,9 @@ func (h *handler) tail(w http.ResponseWriter, req *http.Request) {
 	// Stop following even an idle file when the API revokes the stream.
 	ctx := conn.CloseRead(req.Context())
 
-	// The API requests from=live for streams with no history permission.
-	// Older agents treat any value other than start as from=end.
-	from := req.URL.Query().Get("from")
 	tailParam := req.URL.Query().Get("tail")
 	var tailLines int64
-	if tailParam != "" {
+	if from != "live" && tailParam != "" {
 		if n, err := strconv.ParseInt(tailParam, 10, 64); err == nil && n > 0 {
 			tailLines = min(n, maxTailLines)
 		}
