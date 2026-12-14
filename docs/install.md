@@ -23,7 +23,7 @@ versions are listed in [version compatibility](compatibility.md).
 
 The chart and its images are published to the GitHub Container Registry (GHCR)
 as OCI artifacts — no `helm repo add` needed. Install a tagged release straight
-from the registry (replace `<version>` with a release, e.g. `0.6.1`):
+from the registry (replace `<version>` with a release, e.g. `0.6.2`):
 
 ```sh
 helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
@@ -638,7 +638,8 @@ a slow or down sink never blocks or fails a request.
   [audit-syslog-bridge [optional]](https://github.com/GameplanePanel/audit-syslog-bridge/blob/master/README.md) and point the webhook
   at it automatically, so events are forwarded to a **syslog** collector. Set
   `syslogBridge.syslog.addr` to your collector `host:port` (required when
-  enabled), and optionally `network` (`tcp`/`udp`), `tls`, `facility`, and
+  enabled), and optionally `network` (`tcp`/`udp`), `tls` (`true` or
+  `false`; any other value stops the bridge at startup), `facility`, and
   `severity`. Setting `webhook.url` explicitly overrides the auto-wiring.
   The API and the bridge always share a token: the one in `authSecretRef`,
   or, when that is unset, one the chart generates in the Secret
@@ -1108,6 +1109,8 @@ To grant someone else workload access, open the cluster's **Access** tab.
 Choose the whole cluster for inventory, module and template permissions or a
 game namespace for narrower access. Select a role, preview the assignment and
 confirm it. The user's current session picks up the change on its next request.
+The API periodically rechecks open console and log streams and closes them
+if the user loses access.
 
 Remote roles cannot contain central administration permissions or the built-in
 admin wildcard. Keep the user's primary panel role when adding remote grants.

@@ -417,7 +417,9 @@ server roles apply to current and future matching servers. Remote roles cannot
 include central administration permissions or the built-in admin wildcard.
 Choose **Assign role**, select the person, review the affected scope and
 confirm the assignment. The current session picks up the change on its next
-request. See [User access](multicluster-ui.md#user-access) for identity checks.
+request. Reload any page that still shows the old permissions. Keep the
+bootstrap user's primary role when adding remote access.
+See [User access](multicluster-ui.md#user-access) for identity checks.
 
 On **Modules**, select the remote cluster before installing a module or opening
 **Manage sources**. Module managers can edit sources there without central

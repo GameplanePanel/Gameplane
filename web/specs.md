@@ -1,6 +1,6 @@
 # web — Specification
 
-**Status:** pre-v1 (v0.6.1)  
+**Status:** pre-v1 (v0.6.2)  
 **Module / package:** @gameplane/web  
 **Build:** Vite 8.4 + React 19.3 + TypeScript 7.0 (strict)
 
@@ -818,7 +818,7 @@ vitest.config.ts            # Coverage gates (lines 92 / functions 76 / branches
 playwright.config.ts        # Mock + live test modes, serial execution (login state is shared)
 eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 .oxlintrc.json              # React and TypeScript rules, including type-aware promise checks
-package.json                # @gameplane/web v0.6.1; dev: vite, npm scripts for build/test/lint
+package.json                # @gameplane/web v0.6.2; dev: vite, npm scripts for build/test/lint
 ```
 
 ## SSO Role Rules and Role Source (spec 034)
@@ -1334,7 +1334,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `@testing-library/user-event@14.6.13` — user interaction simulation
 - `msw@^3.0.8` — Mock Service Worker for request interception (e2e mock mode)
 - `vitest-websocket-mock@0.8.0` — WebSocket mock for unit tests
-- `@playwright/test@^1.65.2` — browser e2e testing (mock + live modes)
+- `@playwright/test@^1.66.0` — browser e2e testing (mock + live modes)
 - `jsdom@^31.0.1` — DOM implementation for unit tests
 - `eslint@10.15.0` and `@babel/eslint-parser` — lint JavaScript, TypeScript and TSX
 - `eslint-plugin-react-hooks@7.1.1` — React Hooks and compiler diagnostics
