@@ -63,15 +63,24 @@ function mount(returnedUID: string = target.uid, conflict = false) {
     });
   });
   vi.stubGlobal("fetch", fetcher);
-  const {client} = renderWithQuery(
+  const onDirtyChange = vi.fn();
+  const {client, unmount} = renderWithQuery(
     <ResourceTargetProvider target={target} access={access}>
-      <SettingsTab name={target.name} ns={target.namespace} />
+      <SettingsTab name={target.name} ns={target.namespace} onDirtyChange={onDirtyChange} />
     </ResourceTargetProvider>,
   );
-  return { writes, previews, reads, live, client };
+  return { writes, previews, reads, live, client, onDirtyChange, unmount };
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("resumes server refreshes after leaving a dirty settings tab", async () => {
+  const {onDirtyChange, unmount} = mount();
+  fireEvent.change(await screen.findByRole("textbox", {name:"Hostname"}), {target:{value:"unsaved.example"}});
+  await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+  unmount();
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+});
 
 it("edits only the permitted field using the proposed value, selected UID and original version", async () => {
   const { writes, previews } = mount();

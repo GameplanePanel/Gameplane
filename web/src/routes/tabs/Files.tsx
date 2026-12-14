@@ -148,7 +148,9 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   async function closeFile(path: string) {
     try {
       let closed = await drafts.close(path);
-      if (!closed && drafts.get(path)?.error && window.confirm(intl.formatMessage({
+      const remaining = drafts.get(path);
+      if (!closed && mounted.current && remaining && !remaining.pending && !remaining.deleting &&
+          remaining.text !== remaining.saved && window.confirm(intl.formatMessage({
         id: "web.routes.tabs.files.discard_unsaved_changes", defaultMessage: "You have unsaved changes. Discard them and continue?", description: "Files: confirm prompt shown before discarding unsaved file edits",
       }))) closed = drafts.discard(path);
       if (closed && currentLocation.current === path) navigateTo(parentOf(path));
@@ -233,6 +235,8 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   }
 
   const selectedRoots = checked.filter((item) => !checked.some((other) => other.dir && item.path.startsWith(other.path + "/")));
+  const canArchive = selectedRoots.length > 0 && folderAccess("create", canControl) &&
+    selectedRoots.every(entry => allowSelection("archiveCreate", entry, canControl));
   const deleteMutation = useMutation({
     mutationFn: async (items: FileEntry[]) => {
       const removed: string[] = [];
@@ -322,6 +326,9 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   // after every change to the queue: a new batch, a retry, a cancel, or an
   // upload that settles.
   function pumpUploads() {
+    // Aborting the active request on unmount also calls settle(). Its callback
+    // must not start a new request for the server the user just left.
+    if (!mounted.current) return;
     const current = uploadsRef.current;
     if (current.some((item) => item.status === "uploading")) return;
     const next = current.find((item) => item.status === "waiting");
@@ -498,7 +505,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         <div className="flex flex-wrap items-center gap-2">
           <span>{intl.formatMessage({ id: "web.routes.tabs.files.selected_count", defaultMessage: "{count} selected", description: "Number of checked file paths." }, { count: checked.length })}</span>
           <Button size="sm" isDisabled={!selectedRoots.every(e=>allowSelection("archiveDownload",e,true)) || archiveMutation.isPending} onPress={() => archiveMutation.mutate(undefined)}>{intl.formatMessage({ id: "web.routes.tabs.files.download_zip", defaultMessage: "Download ZIP", description: "Download the selected paths as one ZIP archive." })}</Button>
-          <Button size="sm" isDisabled={!folderAccess("create", canControl) || !selectedRoots.every(e=>allowSelection("archiveCreate",e,canControl)) || archiveMutation.isPending} onPress={() => setZipOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
+          <Button size="sm" isDisabled={!canArchive || archiveMutation.isPending} onPress={() => setZipOpen(true)}>{intl.formatMessage({ id: "web.routes.tabs.files.create_zip", defaultMessage: "Create ZIP", description: "Create a ZIP of the selected files on the server." })}</Button>
           <Button size="sm" variant="danger" isDisabled={!selectedRoots.every(e=>allowSelection("delete",e,canControl)) || deleteMutation.isPending} onPress={() => setConfirmDelete(selectedRoots)}>{intl.formatMessage({ id: "web.routes.tabs.files.delete_selected", defaultMessage: "Delete selected", description: "Delete all selected files and folders." })}</Button>
         </div>
       )}
@@ -666,7 +673,7 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
         label={intl.formatMessage({ id: "web.routes.tabs.files.zip_name", defaultMessage: "Archive filename (.zip)", description: "Label for the name of a ZIP to save on the server." })}
         confirmLabel={intl.formatMessage({ id: "web.routes.tabs.files.create", defaultMessage: "Create", description: "Files tab: confirm button of the new file and new folder prompts that creates the item; keep it short" })}
         target={resourceTarget} destination={cwd} operation="create" legacyWrite={canControl}
-        busy={archiveMutation.isPending} onSubmit={(value) => archiveMutation.mutate(value)} />
+        canSubmit={canArchive} busy={archiveMutation.isPending} onSubmit={(value) => archiveMutation.mutate(value)} />
       <NamePromptDialog
         open={mkdirOpen}
         onOpenChange={setMkdirOpen}
@@ -737,6 +744,7 @@ function BreadcrumbsNav({
 }
 
 interface NamePromptProps {
+  canSubmit?: boolean;
   target: ResourceTarget;
   destination:string;
   operation:"mkdir"|"create";
@@ -752,6 +760,7 @@ interface NamePromptProps {
 }
 
 function NamePromptDialog({
+  canSubmit = true,
   target, destination, operation, legacyWrite,
   open,
   onOpenChange,
@@ -780,7 +789,7 @@ function NamePromptDialog({
   // Explain a rejected name instead of only disabling Create (design oMuyw).
   const showError = trimmed.length > 0 && !valid;
   const grant = useServerActionDecisions(target, open && valid ? {destination:fileRequest(operation,joinPath(destination,trimmed),"new")} : {});
-  const mayCreate = valid && grant("destination",legacyWrite);
+  const mayCreate = canSubmit && valid && grant("destination",legacyWrite);
   return (
     <Modal isOpen={open} onOpenChange={onOpenChange}>
       <ModalBackdrop isDismissable={!busy}>

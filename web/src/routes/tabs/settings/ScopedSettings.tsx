@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Tabs } from "@heroui/react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { api, APIError } from "@/lib/api";
@@ -190,6 +190,9 @@ function FieldEditor({
   const path =
     "/servers/" + encodeURIComponent(target.name) + "/settings/" + encodeURIComponent(section) + "?" + params;
   const queryKey = resourceKey(target, "typed-settings", section);
+  // Reopening this section while its PUT is in flight must not offer a second
+  // edit that would then be cleared by the first request's success handler.
+  const saving = useIsMutating({mutationKey: queryKey}) > 0;
   const query = useQuery({
     queryKey,
     enabled: !!target.uid && !!target.namespace,
@@ -202,10 +205,15 @@ function FieldEditor({
   const values: Record<string, unknown> = {};
   const requests: Record<string, ActionRequest> = {};
   let valid = !!draft && !!data && !!baseline?.resourceVersion;
+  let stale = false;
   for (const [key, text] of Object.entries(draft?.edits ?? {})) {
     const ctrl = data?.controls?.[key];
-    if (!ctrl?.editable || !Object.hasOwn(data!.fields, key)) {
+    // Do not reinterpret an earlier password as ordinary text if the live
+    // template changes. That would put the secret in a preview and cache key.
+    if (!ctrl?.editable || !data || !Object.hasOwn(data.fields, key) ||
+        baseline?.controls?.[key]?.kind !== ctrl.kind) {
       valid = false;
+      stale = true;
       continue;
     }
     const parsed = parseInput(text, ctrl.kind);
@@ -230,6 +238,7 @@ function FieldEditor({
   const canSave =
     valid && Object.keys(values).length > 0 && Object.keys(requests).every((key) => permitted(key));
   const save = useMutation({
+    mutationKey: queryKey,
     mutationFn: async () => {
       if (!canSave || !baseline || baseline.uid !== target.uid)
         throw new Error(intl.formatMessage(messages.denied));
@@ -250,6 +259,7 @@ function FieldEditor({
   if (query.isPending) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
   if (!data || !baseline) return <p role="alert">{intl.formatMessage(messages.denied)}</p>;
   const change = (key: string, text: string, useDefault = false) => {
+    if (saving || !data.controls?.[key]?.editable || baseline.controls?.[key]?.kind !== data.controls[key].kind) return;
     save.reset();
     const edits = { ...draft?.edits };
     const original = baseline.fields[key];
@@ -283,8 +293,9 @@ function FieldEditor({
                 .replaceAll(".", " · ")
                 .replace(/([a-z])([A-Z])/g, "$1 $2")
                 .replace(/^./, (c) => c.toUpperCase()));
-        const text = draft?.edits[key] ?? displayInput(val, kind);
-        const disabled = !control?.editable || save.isPending;
+        const editable = control?.editable && baseline.controls?.[key]?.kind === kind;
+        const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind);
+        const disabled = !editable || saving;
         const options = kind === "boolean" ? ["true", "false"] : control?.choices;
         const status = data.securityStatus?.[key];
         return (
@@ -364,19 +375,19 @@ function FieldEditor({
           </div>
         );
       })}
-      {save.isError && (
+      {(save.isError || stale) && (
         <p role="alert" className="text-sm text-danger">
-          {save.error instanceof APIError && save.error.status === 409
+          {stale || (save.error instanceof APIError && save.error.status === 409)
             ? intl.formatMessage(messages.conflict)
             : intl.formatMessage(messages.denied)}
         </p>
       )}
-      {Object.values(data.controls ?? {}).some((control) => control.editable) && (
+      {(draft || Object.values(data.controls ?? {}).some((control) => control.editable)) && (
         <div className="flex gap-2">
           <Button
             size="sm"
             variant="ghost"
-            isDisabled={!draft || save.isPending}
+            isDisabled={!draft || saving}
             onPress={() => {
               changeDraft();
               save.reset();
@@ -385,7 +396,7 @@ function FieldEditor({
           >
             {intl.formatMessage(messages.discard)}
           </Button>
-          <Button size="sm" isDisabled={!canSave || save.isPending} onPress={() => save.mutate()}>
+          <Button size="sm" isDisabled={!canSave || saving} onPress={() => save.mutate()}>
             {intl.formatMessage(messages.save)}
           </Button>
         </div>

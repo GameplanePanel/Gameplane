@@ -107,6 +107,9 @@ export interface SettingsTabProps {
 
 export function SettingsTab(props: SettingsTabProps) {
   const access = useResourceAccess();
+  const {onDirtyChange} = props;
+  // Leaving Settings must release the pause on the server's status poll.
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const target = useResourceTarget({ name: props.name, namespace: props.ns });
   if (access?.availableActions !== undefined && access.fullSettings !== true) {
     const sectionActions: Partial<Record<SectionKey, string>> = { config: "game", env: "environment" };

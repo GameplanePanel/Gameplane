@@ -203,6 +203,25 @@ describe("FilesTab", () => {
     expect(writes).toEqual([]);
   });
 
+  it("preserves the active file and its unmount save through an unrelated permission change", async () => {
+    const writes: string[] = [];
+    const {client, rerender, unmount} = renderProjectedFiles(() => true, writes);
+    fireEvent.click(await screen.findByRole("button", {name:"server.properties"}));
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, {target: {value: "pending edit"}});
+    rerender(<QueryClientProvider client={client}>
+      <ResourceTargetProvider target={{ name: "alpha", uid: "alpha-uid", namespace: "games", cluster: "remote" }}
+        access={{ availableActions: ["files.list", "events.view"], canControl: false, canWrite: false,
+          canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+        <FilesTab name="alpha" />
+      </ResourceTargetProvider>
+    </QueryClientProvider>);
+    expect(screen.getByTestId("monaco")).toBe(editor);
+    expect(editor).toHaveValue("pending edit");
+    unmount();
+    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/write"]));
+  });
+
   it("rechecks a failed upload at its original path before offering a retry", async () => {
     let permitted = true;
     const writes: string[] = [];
@@ -230,6 +249,63 @@ describe("FilesTab", () => {
     fireEvent.click(retry);
     await waitFor(() => expect(FakeXHR.instances).toHaveLength(2));
     await act(async () => { FakeXHR.instances[1].finish(200); });
+  });
+
+  it("never starts the next upload after leaving this server", async () => {
+    FakeXHR.instances = [];
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    const {unmount} = renderProjectedFiles(() => true, []);
+    await waitFor(() => expect(screen.getByRole("button", {name:"Upload"})).toBeEnabled());
+    fireEvent.change(screen.getByTestId("files-upload-input"), {target:{files:[
+      new File(["one"], "one.txt"), new File(["two"], "two.txt"),
+    ]}});
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(1));
+    await act(async () => { unmount(); });
+    expect(FakeXHR.instances[0].aborted).toBe(true);
+    expect(FakeXHR.instances).toHaveLength(1);
+  });
+
+  it("requires permission on every source while the ZIP destination dialog is open", async () => {
+    let revoked = false;
+    const writes: string[] = [];
+    const {client} = renderProjectedFiles(({action}) => !revoked || action !== "files.archiveCreate", writes);
+    fireEvent.click(await screen.findByRole("checkbox", {name: "Select /server.properties"}));
+    const zip = screen.getByRole("button", {name: "Create ZIP"});
+    await waitFor(() => expect(zip).toBeEnabled());
+    fireEvent.click(zip);
+    const dialog = within(await screen.findByRole("dialog"));
+    const input = dialog.getByRole("textbox");
+    fireEvent.change(input, {target: {value: "saves.zip"}});
+    const submit = dialog.getByRole("button", {name: "Create"});
+    await waitFor(() => expect(submit).toBeEnabled());
+    revoked = true;
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(submit).toBeDisabled());
+    fireEvent.submit(input.closest("form")!);
+    expect(writes).toEqual([]);
+  });
+
+  it("lets a read-only user explicitly discard edits made before losing write access", async () => {
+    let revoked = false;
+    const writes: string[] = [];
+    const {client} = renderProjectedFiles(({action}) => !revoked || action !== "files.write", writes);
+    fireEvent.click(await screen.findByRole("button", {name:"server.properties"}));
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, {target: {value:"unsaved"}});
+    const save = screen.getByRole("button", {name:/Save/});
+    expect(save).toBeEnabled();
+    revoked = true;
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(save).toBeDisabled());
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("confirm", confirm);
+    const close = screen.getByRole("button", {name:"Close /server.properties"});
+    fireEvent.click(close);
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(editor).toHaveValue("unsaved");
+    fireEvent.click(close);
+    await waitFor(() => expect(close).not.toBeInTheDocument());
+    expect(writes).toEqual([]);
   });
 
   it("checks all selected files before offering bulk actions and uploads", async () => {

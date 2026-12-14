@@ -52,11 +52,17 @@ export class FileDrafts {
   }
 
   setEnabled(enabled: boolean, writablePaths?: Set<string>) {
+    const wasEnabled = this.enabled;
+    const previousPaths = this.writablePaths;
     if (enabled) this.writablePaths = writablePaths;
     this.enabled = enabled;
     for (const [path, draft] of this.files) {
+      // Opening or closing another file must not restart this draft's debounce.
+      const before = wasEnabled && (previousPaths === undefined || previousPaths.has(path));
+      const after = enabled && this.canWrite(path);
+      if (before && after) continue;
       clearTimeout(draft.timer);
-      if (enabled && this.canWrite(path) && !draft.error && draft.text !== draft.saved) this.schedule(path, draft);
+      if (after && !draft.deleting && !draft.error && draft.text !== draft.saved) this.schedule(path, draft);
     }
   }
 
@@ -157,7 +163,7 @@ export class FileDrafts {
       for (const [key, draft] of this.files) {
         if (!matches(key)) continue;
         draft.deleting = this.isRemoving(key);
-        if (!draft.deleting && this.enabled && !draft.error && draft.saved !== draft.text) this.schedule(key, draft);
+        if (!draft.deleting && this.enabled && this.canWrite(key) && !draft.error && draft.saved !== draft.text) this.schedule(key, draft);
       }
       this.changed();
     });

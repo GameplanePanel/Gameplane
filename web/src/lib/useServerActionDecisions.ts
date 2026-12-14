@@ -136,6 +136,15 @@ function useDecisionRefresh(client: QueryClient, {cluster, namespace, name, uid}
   }, [client, cluster, namespace, name, uid, enabled]);
 }
 
+// A file's exact write decision stays valid across unrelated navigation updates.
+// Changing that query key would temporarily clear the writable set and drop a
+// pending autosave on exit. File policy is still rechecked on every refresh.
+function navigationActions(group: Requests, available?: string[]) {
+  return Object.values(group).every(request => request.action.startsWith("files."))
+    ? available?.filter(id => id.startsWith("files."))
+    : available;
+}
+
 export function useServerActionDecisions(target: ResourceTarget, requests: Requests | Requests[], verifyExplicitTarget = false) {
   const access = useResourceAccess();
   const client = useQueryClient();
@@ -145,7 +154,8 @@ export function useServerActionDecisions(target: ResourceTarget, requests: Reque
     : [];
   useDecisionRefresh(client, target, groups.length > 0);
   const queries = useQueries({queries: groups.map(group => ({
-    queryKey: [...resourceKey(target, "decisions"), group, access?.availableActions],
+    queryKey: [...resourceKey(target, "decisions"), group, navigationActions(group, access?.availableActions)],
+    gcTime: 0,
     // Keep the current result during one bounded retry of the same scoped
     // request. Denials, identity conflicts, and exhausted retries fail closed.
     retry: (count: number, error: unknown) => count === 0 && (error instanceof TypeError ||

@@ -18,6 +18,7 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
   const previews: { action: string; value?: unknown }[] = [];
   let configured = !absent;
   let version = "41";
+  const responses: { delayWrite?: Promise<void>; credentialError?: boolean } = {};
   const denied = new Set<string>();
   vi.stubGlobal(
     "fetch",
@@ -45,6 +46,7 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
       }
       if (url.searchParams.get("expectedUid") !== target.uid) throw new Error("missing selected UID");
       if (path.endsWith(":tunnel-credentials")) {
+        if (responses.credentialError) return new Response(null, {status: 403});
         if (init.method === "GET") return Response.json({ configured });
         writes.push({ path, method: init.method!, body, version: url.searchParams.get("resourceVersion") });
         if (url.searchParams.get("resourceVersion") !== version) return new Response(null, { status: 409 });
@@ -53,7 +55,10 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
       }
       const section = path.split("/").at(-1)!;
       if (!views[section]) throw new Error("unexpected unfiltered request " + path);
-      if (init.method === "PUT") writes.push({ path, method: "PUT", body, version: null });
+      if (init.method === "PUT") {
+        writes.push({ path, method: "PUT", body, version: null });
+        await responses.delayWrite;
+      }
       return Response.json({ uid: target.uid, resourceVersion: version, ...views[section] });
     }),
   );
@@ -83,7 +88,7 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
       await render.client.invalidateQueries({ queryKey: resourceKey(target, "typed-settings", section) });
     });
   };
-  return { writes, previews, client: render.client, refetch };
+  return { writes, previews, client: render.client, refetch, responses };
 }
 afterEach(() => vi.unstubAllGlobals());
 const control = (kind: string, label: string, choices?: string[]): Control => ({
@@ -114,6 +119,82 @@ it("withdraws a pending field edit when the field disappears on refresh", async 
   expect(save).toBeDisabled();
   fireEvent.click(save);
   expect(writes).toHaveLength(0);
+});
+
+it("never exposes a pending password as text or in preview keys after a schema change", async () => {
+  const views: Record<string, View> = { game: {
+    fields: { TOKEN: "__gameplane_redacted__" },
+    controls: { TOKEN: control("password", "Token") },
+  } };
+  const {client, writes, previews, refetch} = mount(views);
+  const secret = "pending-private-replacement";
+  fireEvent.change(await screen.findByLabelText("Token"), {target: {value: secret}});
+  const save = screen.getByRole("button", {name: "Save changes"});
+  await waitFor(() => expect(save).toBeEnabled());
+  views.game = {fields: {TOKEN: "public"}, controls: {TOKEN: control("string", "Token")}};
+  await refetch("game", "42");
+  await waitFor(() => expect(screen.getByRole("textbox", {name: "Token"})).toHaveValue("public"));
+  expect(screen.queryByDisplayValue(secret)).toBeNull();
+  expect(save).toBeDisabled();
+  expect(JSON.stringify(previews)).not.toContain(secret);
+  expect(JSON.stringify(client.getQueryCache().getAll().map(q => q.queryKey))).not.toContain(secret);
+  expect(writes).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", {name: "Discard"}));
+  await waitFor(() => expect(screen.getByRole("textbox", {name: "Token"})).toBeEnabled());
+});
+
+it("allows discarding a draft even if the last editable field becomes read-only", async () => {
+  const views: Record<string, View> = { networking: {
+    fields: {hostname: "original.example"}, controls: {hostname: control("string", "Hostname")},
+  } };
+  const {writes, refetch} = mount(views);
+  const name = await screen.findByRole("textbox", {name:"Hostname"});
+  fireEvent.change(name, {target: {value: "unsaved.example"}});
+  await waitFor(() => expect(screen.getByRole("button", {name: "Save changes"})).toBeEnabled());
+  views.networking = {fields:{hostname:"saved.example"}, controls: {hostname:{kind:"string", editable:false}}};
+  await refetch("networking", "43");
+  await waitFor(() => expect(name).toBeDisabled());
+  expect(name).toHaveValue("saved.example");
+  fireEvent.click(screen.getByRole("button", {name:"Discard"}));
+  expect(screen.queryByRole("button", {name:"Save changes"})).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("locks a section reopened while its save is still in flight", async () => {
+  const {writes, responses} = mount({
+    networking: {fields: {hostname: "old.example"}, controls: {hostname: control("string", "Hostname")}},
+    general: {fields: {description: "first"}, controls: {description: control("string", "Description")}},
+  });
+  let finish!: () => void;
+  responses.delayWrite = new Promise<void>(resolve => { finish = resolve; });
+  fireEvent.change(await screen.findByLabelText("Hostname"), {target: {value:"submitted.example"}});
+  const save = screen.getByRole("button", {name:"Save changes"});
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await waitFor(() => expect(writes).toHaveLength(1));
+  await userEvent.click(screen.getByRole("tab", {name: "General"}));
+  expect(await screen.findByLabelText("Description")).toBeEnabled();
+  await userEvent.click(screen.getByRole("tab", {name: "Networking"}));
+  const hostname = await screen.findByLabelText("Hostname");
+  expect(hostname).toBeDisabled();
+  expect(screen.getByRole("button", {name: "Save changes"})).toBeDisabled();
+  await act(async () => { finish(); });
+  await waitFor(() => expect(hostname).toBeEnabled());
+  expect(writes).toHaveLength(1);
+});
+
+it("withdraws cached tunnel status and controls when the credential read is refused", async () => {
+  const {client, responses} = mount({
+    networking: {fields: {"tunnel.credentials": null}, controls: {"tunnel.credentials": {kind:"credentials", editable:false}}},
+  }, ["tunnelCredentials.remove"]);
+  expect(await screen.findByRole("button", {name:"Remove tunnel credentials"})).toBeEnabled();
+  expect(screen.getByText("Configured")).toBeVisible();
+  responses.credentialError = true;
+  await act(async () => {
+    await client.invalidateQueries({queryKey: resourceKey(target, "tunnel-credential-presence")});
+  });
+  await waitFor(() => expect(screen.queryByText("Configured")).toBeNull());
+  expect(screen.queryByRole("button", {name:"Remove tunnel credentials"})).toBeNull();
 });
 
 it("discards a conflicting tunnel replacement without sending it against a refreshed resource version", async () => {

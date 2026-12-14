@@ -93,6 +93,50 @@ it("coalesces mounted consumers on the same target on render and refresh", async
   }
 });
 
+it("refreshes same-named servers independently without borrowing a decision or timer", async () => {
+  const other = {...target, cluster: "east"};
+  const seen: string[] = [];
+  let blocked = false;
+  server.use(http.post("/servers/alpha/access/preview", ({request}) => {
+    const cluster = new URL(request.url).searchParams.get("cluster")!;
+    seen.push(cluster);
+    return HttpResponse.json([{status: !blocked || cluster === "east" ? "permitted" : "denied"}]);
+  }));
+  const intervals = vi.spyOn(window, "setInterval");
+  const cleanup = vi.spyOn(window, "clearInterval");
+  try {
+    const {unmount} = renderWithQuery(<>
+      {[target, other].map(t => <ResourceTargetProvider key={t.cluster} target={t} access={access}>
+        <Buttons serverTarget={t}/>
+      </ResourceTargetProvider>)}
+    </>);
+    const [west, east] = screen.getAllByRole("button");
+    await waitFor(() => {
+      expect(west).toBeEnabled();
+      expect(east).toBeEnabled();
+    });
+    const timers = intervals.mock.calls.flatMap(([, ms], index) =>
+      ms === 10_000 && !cleanup.mock.calls.some(([id]) => id === intervals.mock.results[index].value) ? [index] : []);
+    expect(timers).toHaveLength(2);
+    blocked = true;
+    for (const i of timers) {
+      const tick = intervals.mock.calls[i][0];
+      if (typeof tick !== "function") throw new Error("Missing refresh callback");
+      act(() => { tick(); });
+    }
+    await waitFor(() => {
+      expect([...seen].sort()).toEqual(["east", "east", "west", "west"]);
+      expect(west).toBeDisabled();
+    });
+    expect(east).toBeEnabled();
+    unmount();
+    for (const i of timers) expect(cleanup).toHaveBeenCalledWith(intervals.mock.results[i].value);
+  } finally {
+    intervals.mockRestore();
+    cleanup.mockRestore();
+  }
+});
+
 it("splits deep file previews at the encoded JSON byte limit", async () => {
   const sizes: number[] = [];
   server.use(http.post("/servers/alpha/access/preview", async ({request}) => {

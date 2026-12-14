@@ -84,7 +84,7 @@ export function ScopedTunnelCredentials({
   return (
     <fieldset className="space-y-2" disabled={save.isPending}>
       <legend className="text-sm font-medium">{label}</legend>
-      {credentials.data && (
+      {credentials.data && !credentials.isError && (
         <output>
           {intl.formatMessage(credentials.data.configured ? presence.configured : presence.unconfigured)}
         </output>

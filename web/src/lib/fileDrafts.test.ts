@@ -8,6 +8,24 @@ function deferred() {
 }
 
 describe("file drafts", () => {
+  it("keeps the original save deadline when other file decisions change", async () => {
+    vi.useFakeTimers();
+    try {
+      const write = vi.fn().mockResolvedValue(undefined);
+      const drafts = new FileDrafts(write);
+      drafts.setEnabled(true, new Set(["/one"]));
+      drafts.open("/one", "original");
+      drafts.edit("/one", "edited");
+      await vi.advanceTimersByTimeAsync(900);
+      drafts.setEnabled(true, new Set(["/one", "/two"]));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(write).toHaveBeenCalledWith("/one", "edited");
+      drafts.setEnabled(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never drains a second save on a revoked path while another path remains writable", async () => {
     const inFlight = deferred();
     const write = vi.fn().mockImplementationOnce(() => inFlight.promise).mockResolvedValue(undefined);
