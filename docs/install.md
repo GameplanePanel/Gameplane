@@ -5,6 +5,14 @@
 the new API. Back up the policy and workload metadata, enter maintenance,
 activate the reset and record the checkpoint before reopening the panel.
 
+When rendering the API offline with `helm template`, a client-side dry run
+or Argo CD, declare the database state explicitly. Use
+`--set-string api.accessResetCheckpoint=fresh` only for an empty database.
+For an activated database use the policy digest from `access-reset checkpoint`.
+During the cutover use `--set api.accessMaintenance=true` with no checkpoint.
+A live Helm install can inspect the cluster and needs no extra flag for a
+new installation.
+
 For a central dashboard/API on a host without Kubernetes, use the
 [standalone panel guide](standalone-panel.md), including Docker Compose and a
 panel-only Helm profile. The instructions below describe the default combined

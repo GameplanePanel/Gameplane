@@ -122,8 +122,9 @@
 {{- if and (or (eq $protocol "pending") (eq (int $previous.spec.replicas) 0)) (not $activated) }}
 {{- fail "The API is fenced. After access-reset activate, set api.accessResetCheckpoint to the policy digest from access-reset checkpoint. See docs/upgrades/per-server-access.md" }}
 {{- end }}
-{{- else if and (not $checkpoint) (or (.Values.argoCD | default dict).enabled (and .Release.IsUpgrade (not (include "gameplane.liveCluster" .)))) }}
-{{- fail "Offline API upgrades and Argo CD require api.accessMaintenance=true for the cutover, or api.accessResetCheckpoint set to the policy digest after activation or fresh for an empty database. See docs/upgrades/per-server-access.md" }}
+{{- else if and (not $checkpoint) (or (.Values.argoCD | default dict).enabled (not (include "gameplane.liveCluster" .))) }}
+{{- /* A plain helm template also reports IsInstall when applied to an old release. */}}
+{{- fail "Offline API renders and Argo CD require api.accessMaintenance=true for the cutover, or api.accessResetCheckpoint set to the policy digest after activation or fresh for an empty database. See docs/upgrades/per-server-access.md" }}
 {{- end }}
 {{- end }}
 {{- $ha := .Values.api.postgresHA | default dict }}

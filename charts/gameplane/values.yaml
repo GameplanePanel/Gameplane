@@ -273,7 +273,7 @@ api:
   # normal replica setting so reopening restores the configured topology.
   accessMaintenance: false
   # After activation, acknowledge the policy digest from access-reset
-  # checkpoint when reopening the API. Offline upgrades and Argo CD must
+  # checkpoint when reopening the API. Offline renders and Argo CD must
   # specify that digest or "fresh" for a new empty database. Clear this
   # value during maintenance. See docs/upgrades/per-server-access.md.
   accessResetCheckpoint: ""

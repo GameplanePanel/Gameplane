@@ -398,6 +398,7 @@ func TestHelmInstall_BringYourOwnMTLSCA(t *testing.T) {
 		filepath.Join(repoRoot, "charts", "gameplane"),
 		"-n", "gameplane-system",
 		"--set-string", "image.tag="+envInstance.Tag,
+		"--set-string", "api.accessResetCheckpoint=fresh",
 		"--set", "api.agentMTLS.caSecretRef.name=my-custom-ca",
 		"--set", "api.agentMTLS.clientCertRef.name=my-custom-client",
 	).CombinedOutput()

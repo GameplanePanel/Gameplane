@@ -6,7 +6,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 render() { # render <out> [helm --set args...]
   local out="$1"; shift
-  helm template gameplane charts/gameplane --set-string image.tag=dev --namespace gameplane-system "$@" > "$out"
+  helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh --namespace gameplane-system "$@" > "$out"
 }
 render "$scratch/off.yaml" --set sftp.enabled=false
 render "$scratch/local.yaml" --set sftp.enabled=true
