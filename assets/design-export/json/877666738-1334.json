@@ -434,7 +434,7 @@
               "x": 102,
               "y": 197,
               "width": 976,
-              "height": 230,
+              "height": 260,
               "fills": [{"type": "SOLID", "color": "#1C1A20"}],
               "strokes": [{"type": "SOLID", "color": "#2C2932"}],
               "strokeWeight": 1,
@@ -524,7 +524,7 @@
                   "name": "Before",
                   "type": "FRAME",
                   "x": 20,
-                  "y": 131,
+                  "y": 161,
                   "width": 463,
                   "height": 78,
                   "fills": [{"type": "SOLID", "color": "#1C1A20"}],
@@ -566,7 +566,7 @@
                   "name": "After",
                   "type": "FRAME",
                   "x": 492,
-                  "y": 131,
+                  "y": 161,
                   "width": 463,
                   "height": 78,
                   "fills": [{"type": "SOLID", "color": "#1C1A20"}],
@@ -603,6 +603,20 @@
                       "variables": {"fontFamily": "typography/font-sans"}
                     }
                   ]
+                },
+                {
+                  "name": "Assigned servers only",
+                  "type": "TEXT",
+                  "x": 20,
+                  "y": 117,
+                  "width": 765,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Assigned servers only",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
                 }
               ]
             },
@@ -610,7 +624,7 @@
               "name": "Cancel",
               "type": "FRAME",
               "x": 870,
-              "y": 442,
+              "y": 472,
               "width": 74,
               "height": 32,
               "cornerRadius": 7,
@@ -636,7 +650,7 @@
               "name": "Confirm change",
               "type": "FRAME",
               "x": 950,
-              "y": 442,
+              "y": 472,
               "width": 128,
               "height": 32,
               "fills": [{"type": "SOLID", "color": "#FF4FA3"}],

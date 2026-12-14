@@ -3077,7 +3077,7 @@
     "name": "Screen/Server Detail — Preview new member",
     "width": 1440,
     "height": 900,
-    "hash": "64af18b572224c619627330232388d5c380d8b56669d6d406dd36a6e2ca6634c"
+    "hash": "b0a5563877983378d24362d4405b0af34ec61c228eb9faf9f8d38ba92cb2351a"
   },
   {
     "file": "877666738-1604",
@@ -3132,8 +3132,8 @@
     "figId": "1413935346:127",
     "name": "Gameplane/Accounts — Profile, invitation and reactivation",
     "width": 960,
-    "height": 798,
-    "hash": "43224f379b1f1fe0d3a5eb3853485794a8825897d8ba381bfe255d8d077ea3fb"
+    "height": 855,
+    "hash": "e934e809b1fc0aeb5abbbecf4077c03f3bf16bbbcef9f0b6145cfa6a6197b9e9"
   },
   {
     "file": "1413935346-181",
@@ -3142,5 +3142,21 @@
     "width": 960,
     "height": 384,
     "hash": "67a6d98077560423c354dfe785c44172d1f4f8d65c0ab12fd82c9bc1193e5cc1"
+  },
+  {
+    "file": "1766684062-1",
+    "figId": "1766684062:1",
+    "name": "Screen/Users & RBAC — Person access with pending review",
+    "width": 1440,
+    "height": 1051,
+    "hash": "dff7961cf3b501a414d52530c726f6056f5b1f7b2292ff0baee8587e4e43e946"
+  },
+  {
+    "file": "1682648062-1",
+    "figId": "1682648062:1",
+    "name": "Gameplane/Account — Private access change notice",
+    "width": 1228,
+    "height": 296,
+    "hash": "a42d221c1b1f07306a2481a8e292d7973060a6f944c04dfba58d3839cd1eaa7e"
   }
 ]
