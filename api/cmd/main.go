@@ -1210,19 +1210,43 @@ func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 // five-second revocation deadline, including slow or failed reads.
 const streamRecheckInterval = 2500 * time.Millisecond
 
-// revalidateStreams re-checks every streaming request (isStreamingRequest) each
+// revalidateStreams re-checks every streaming request each
 // interval, on every database driver: the session or SFTP session it was opened
 // with, the user's role and permissions, and the server grant the RBAC middleware
 // bound. A failed check cancels the request context, which closes the stream.
 func revalidateStreams(sessions *auth.SessionStore, fetch rbac.ServerFetcher, interval time.Duration) func(http.Handler) http.Handler {
-	return sessions.RevalidateStreams(isStreamingRequest, interval, rbac.StreamGrantValidator(fetch))
+	return sessions.RevalidateStreams(requiresRevalidation, interval, rbac.StreamGrantValidator(fetch))
 }
 
-// isStreamingRequest includes all streams requiring active revalidation,
-// including bounded file writes.
-func isStreamingRequest(req *http.Request) bool {
-	if strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+// Credential checks are independent of the handshake parser and the timeout.
+// Even a bounded read can outlive revocation while a file pod starts up or a
+// log backend waits for data.
+func requiresRevalidation(req *http.Request) bool {
+	path := req.URL.Path
+	if strings.HasPrefix(path, "/ws/servers/") || isStreamingRequest(req) {
 		return true
+	}
+	if !strings.HasPrefix(path, "/servers/") {
+		return false
+	}
+	if _, _, file := rbac.FileActionForRoute(req.Method, path); file {
+		return true
+	}
+	return req.Method == http.MethodGet && (strings.HasSuffix(path, "/logs/history") ||
+		strings.HasSuffix(path, "/logs/pod/history") || strings.HasSuffix(path, "/logs/pod/tail"))
+}
+
+// isStreamingRequest selects requests with a separate timeout policy.
+func isStreamingRequest(req *http.Request) bool {
+	if req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/ws/servers/") {
+		// Match the repeated and comma-separated tokens accepted by websocket.Accept.
+		for _, line := range req.Header.Values("Upgrade") {
+			for token := range strings.SplitSeq(line, ",") {
+				if strings.EqualFold(strings.TrimSpace(token), "websocket") {
+					return true
+				}
+			}
+		}
 	}
 	if req.Method == http.MethodGet && req.URL.Path == "/events" {
 		return true
