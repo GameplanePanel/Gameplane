@@ -31,7 +31,9 @@ runs:
       run: |
         set -euo pipefail
         path="${INPUT_PATH:-${GITHUB_REPOSITORY#*/}}"
-        if ! hack/submodules.sh components | grep -qxF -- "$path"; then
+        # Read the list first: grep -q stops reading early, and under pipefail the writer's SIGPIPE fails the test.
+        components="$(hack/submodules.sh components)"
+        if ! grep -qxF -- "$path" <<<"$components"; then
           echo "::error::$path is not a component submodule in Gameplane's .gitmodules"
           exit 1
         fi
