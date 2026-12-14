@@ -183,6 +183,14 @@ func TestFleetCompatibilityDispatch(t *testing.T) {
 			for _, credential := range []string{"mcp", "sftp"} {
 				checkCompatRequest(t, h, row, member, credential, row.condition == credential)
 			}
+			if row.condition == "mcp" {
+				// A token's read allowlist never supplies the user's fleet
+				// permission, or turns a permitted GET into a write.
+				checkCompatRequest(t, h, row, others, "mcp", false)
+				write := row
+				write.method = http.MethodPost
+				checkCompatRequest(t, h, write, admin, "mcp", false)
+			}
 			if fleetCompatKeys[row.key].namespace {
 				adjacent := faUser(9, faLocal, "sibling", append(prerequisites, row.key)...)
 				checkCompatRequest(t, h, row, adjacent, "session", false)

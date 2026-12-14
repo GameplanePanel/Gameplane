@@ -1,18 +1,19 @@
-# Concrete route gates at aa3b64f9. Each path is a request example with fixture object names.
+# Fleet permission keys at aa3b64f9, with the MCP panel tool reads from
+# 45afcf74b and the modpack exclusion from 41356117f. Each path is a concrete request.
 # Columns: permission, HTTP method, path, credential or ownership condition (optional).
 # Authenticated browser sessions are the default. mcp/sftp also allow that credential here.
 # 'owner' is the additional owner-or-target-admin check in RBAC. Handler checks are tested separately.
 servers:read GET /servers mcp
 servers:read GET /servers/srv mcp
-servers:read GET /servers/srv/access
-servers:read GET /servers/srv/template
-servers:read GET /servers/srv/status
-servers:read GET /servers/srv/capabilities
+servers:read GET /servers/srv/access mcp
+servers:read GET /servers/srv/template mcp
+servers:read GET /servers/srv/status mcp
+servers:read GET /servers/srv/capabilities mcp
 servers:read GET /servers/srv/events mcp
 servers:read GET /servers/srv/pods mcp
 servers:read GET /servers/srv/logs/download
-servers:read GET /servers/srv/logs/history
-servers:read GET /servers/srv/logs/pod/history
+servers:read GET /servers/srv/logs/history mcp
+servers:read GET /servers/srv/logs/pod/history mcp
 servers:read GET /servers/srv/logs/pod/tail mcp
 servers:read GET /ws/servers/srv/logs
 servers:read GET /ws/servers/srv/logs/pod
@@ -21,13 +22,13 @@ servers:read GET /servers/srv/files/stat sftp
 servers:read GET /servers/srv/files/read
 servers:read GET /servers/srv/files/download sftp
 servers:read GET /servers/srv/files/archive
-servers:read GET /servers/srv/players
-servers:read GET /servers/srv/players/banned
-servers:read GET /servers/srv/players/operators
-servers:read GET /servers/srv/players/whitelist
-servers:read GET /servers/srv/mods
+servers:read GET /servers/srv/players mcp
+servers:read GET /servers/srv/players/banned mcp
+servers:read GET /servers/srv/players/operators mcp
+servers:read GET /servers/srv/players/whitelist mcp
+servers:read GET /servers/srv/mods mcp
 servers:read GET /servers/srv/mods/ids
-servers:read GET /servers/srv/mods/updates
+servers:read GET /servers/srv/mods/updates mcp
 servers:read GET /servers/srv/mods/registry/providers
 servers:read GET /servers/srv/mods/registry/search
 servers:read GET /servers/srv/mods/registry/projects/game/versions
@@ -118,13 +119,13 @@ modules:manage POST /modules/builder/scaffold
 modules:manage POST /modules/builder/validate
 modules:manage POST /modules/builder/preview
 modules:manage POST /modules/builder/export
-destinations:read GET /backup-destinations
-destinations:read GET /backup-destinations/repository
+destinations:read GET /backup-destinations mcp
+destinations:read GET /backup-destinations/repository mcp
 destinations:manage POST /backup-destinations
 destinations:manage DELETE /backup-destinations/repository
-cluster:read GET /cluster
-cluster:read GET /cluster/info
-cluster:read GET /cluster/stats
+cluster:read GET /cluster mcp
+cluster:read GET /cluster/info mcp
+cluster:read GET /cluster/stats mcp
 cluster:manage POST /cluster/nodes:join
 cluster:manage POST /cluster/kubeconfig
 cluster:manage POST /clusters
@@ -136,9 +137,9 @@ cluster:manage GET /clusters/remote/sftp
 cluster:manage PUT /clusters/remote/sftp
 cluster:manage POST /clusters/remote/sftp-token
 cluster:manage DELETE /clusters/remote/sftp-token/1
-users:read GET /users
+users:read GET /users mcp
 users:read GET /users/12/mcp-tokens
-users:read GET /users/12/bindings
+users:read GET /users/12/bindings mcp
 users:manage POST /users
 users:manage PATCH /users/12
 users:manage DELETE /users/12
@@ -149,13 +150,13 @@ users:manage DELETE /users/12/mcp-tokens/1
 users:manage GET /users/12/sftp
 users:manage DELETE /users/12/sftp/keys/7
 users:manage DELETE /users/12/sftp/password
-roles:read GET /roles
-roles:read GET /roles/permissions
+roles:read GET /roles mcp
+roles:read GET /roles/permissions mcp
 roles:manage POST /roles
 roles:manage PATCH /roles/staff
 roles:manage DELETE /roles/staff
-audit:read GET /admin/audit
-audit:read GET /admin/audit/verify
+audit:read GET /admin/audit mcp
+audit:read GET /admin/audit/verify mcp
 audit:read GET /admin/audit/export
 config:read GET /admin/config
 config:read GET /admin/telemetry
@@ -182,7 +183,7 @@ captures:manage POST /servers/srv:capture-node-enable
 captures:manage POST /servers/srv:capture-node-disable
 captures:manage POST /servers/srv:capture-start
 captures:manage POST /servers/srv:capture-stop
-captures:manage GET /servers/srv:captures
+captures:manage GET /servers/srv:captures mcp
 captures:manage GET /servers/srv:capture
 captures:manage GET /servers/srv:capture-file
 captures:manage DELETE /servers/srv:capture
