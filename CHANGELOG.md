@@ -10,6 +10,82 @@ Changes that are not released yet live in
 They are folded into this file when a version is released; see
 [`docs/contributing.md`](docs/contributing.md#changelog-entries).
 
+## [0.6.2] — 2026-12-14
+
+A pre-v1 patch release with the fixes and dependency updates merged since
+v0.6.1: role and access changes no longer sign users out, 21 more read-only
+tools in the MCP server, tunnel relay fixes, and Go and npm dependency updates
+for GO-2026-7051 and two DOMPurify advisories. One upgrade note is breaking,
+but only for installs that set the audit syslog bridge's TLS value to
+something other than `true` or `false`.
+
+### Upgrade Notes
+
+- **Breaking: audit syslog bridge refuses unknown `SYSLOG_TLS` values:** The
+  audit syslog bridge now refuses to start when `SYSLOG_TLS` is anything other
+  than `true`, `false` or empty. Before, a value such as `TRUE` or `yes`
+  silently sent audit events in plaintext. Chart installs are unaffected
+  unless `api.audit.webhook.syslogBridge.syslog.tls` is set to something
+  other than `true`, `false` or empty, such as `"yes"` or `1`: then the bridge
+  pod stops at startup until the value is changed to `true` or `false`. The
+  error for a missing `SYSLOG_ADDR` also no longer names a `-syslog-addr` flag
+  that never existed. See
+  [Audit log](https://github.com/GameplanePanel/Gameplane/blob/v0.6.2/docs/install.md#audit-log) (PR #1278).
+- **Pinned capture sidecar and DNS images:** `--reuse-values` keeps a
+  `repository` or `tag` you set for the capture sidecar, DNS hub or DNS
+  manager images. Update those pins to a release that includes the
+  GO-2026-7051 fix below, or remove them (see
+  [Upgrading](https://github.com/GameplanePanel/Gameplane/blob/v0.6.2/docs/install.md#upgrading))
+  (PR #1275).
+
+### Changed
+
+- **Role and access changes no longer sign the user out:** Changing a user's
+  role, or adding or removing one of their role assignments, no longer ends
+  that user's dashboard and SFTP sessions. The new permissions apply on their
+  next request, and open consoles, log streams and transfers that the new
+  permissions no longer allow close within a few seconds. Password resets,
+  disabled accounts and sign-off still end sessions as before (PR #1247).
+- **More read-only tools in the MCP server:** The MCP server gains 21
+  read-only tools for per-user mode: your own user, clusters and namespaces,
+  live server status, players, mods and available mod versions, game and pod
+  log history, capture metadata, cluster and fleet views, backup destinations,
+  DNS zones and records, the audit log and its chain check, roles, users and
+  the installation details. Personal MCP tokens may now call the matching
+  `GET` routes; the panel's own permissions still decide what each user sees,
+  and server files, downloads, streams and credentials stay out of reach
+  (PR #1273).
+
+### Fixed
+
+- **Tunnel relay fixes:** The frp tunnel now becomes ready when
+  `BACKING_SERVICE_PORT` has an empty entry, such as a trailing comma; before,
+  its health check stayed unknown forever. Unrecoverable relay errors are now
+  recognised by the real exit code (126 or 127) and real permission errors
+  instead of matching error text: a relay that fails to start with "operation
+  not permitted" now stops the pod instead of retrying forever, and unrelated
+  errors that mention those words no longer stop it (PR #1276).
+
+### Security
+
+- **Go dependency update for GO-2026-7051:** The agent, API, operator,
+  sentinel and module source fetcher, the capture sidecar, the DNS hub and
+  record manager, and the tunnel images now use `golang.org/x/net` v0.64.0 or
+  later, which fixes excessive CPU use when handling crafted internationalised
+  domain names (GO-2026-7051). The tunnel images are also built with Go
+  1.27.5 (PR #1274, PR #1275, PR #1276).
+- **Dashboard dependency update for DOMPurify advisories:** The dashboard's
+  npm dependencies now resolve the `dompurify` package to 3.5.1, which clears
+  two `SAFE_FOR_TEMPLATES` sanitizer advisories (GHSA-hrxw-jjj6-2g2j,
+  GHSA-qm7q-q8h9-jg8q) reported by dependency scanners. The code editor
+  (Monaco) still ships its own bundled DOMPurify 3.4.17, which never enables
+  `SAFE_FOR_TEMPLATES`, so no install was exposed (PR #1289).
+- **Component dependency updates:** The SFTP endpoint now uses
+  `golang.org/x/crypto` v0.61.0; the tunnel's Tailscale client moves to
+  1.106.4 and the playit image to Alpine 3.25; the MCP server and DNS manager
+  move to Kubernetes client 0.37.4; the capture sidecar is built with Go
+  1.27.5.
+
 ## [0.6.1] — 2026-12-08
 
 A pre-v1 patch release with the fixes merged since v0.6.0: modpack versions
@@ -2718,6 +2794,7 @@ testing. Not yet recommended for unattended production workloads — see
   runner (retry + longer readiness window), eliminating a cascade of flaky
   API e2e failures.
 
+[0.6.2]: https://github.com/GameplanePanel/gameplane/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/GameplanePanel/gameplane/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/GameplanePanel/gameplane/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/GameplanePanel/gameplane/compare/v0.4.3...v0.5.0
