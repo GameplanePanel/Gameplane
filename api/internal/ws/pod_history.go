@@ -112,7 +112,7 @@ func podPageRows(rows []string, end, limit int) ([]string, int, bool) {
 	return lines, start, limited
 }
 
-func historyContainers(pod *corev1.Pod) []corev1.ContainerStatus {
+func historyContainers(ctx context.Context, pod *corev1.Pod) []corev1.ContainerStatus {
 	states := make(map[string]corev1.ContainerStatus)
 	for _, s := range pod.Status.InitContainerStatuses {
 		states[s.Name] = s
@@ -127,8 +127,10 @@ func historyContainers(pod *corev1.Pod) []corev1.ContainerStatus {
 			ordered = append(ordered, s)
 		}
 	}
-	for _, c := range pod.Spec.InitContainers {
-		appendStarted(c.Name)
+	if canReadSetupLogs(ctx) {
+		for _, c := range pod.Spec.InitContainers {
+			appendStarted(c.Name)
+		}
 	}
 	appendStarted(gameContainer)
 	return ordered
@@ -193,7 +195,7 @@ func mountPodHistory(r chi.Router, reg *kube.Registry) {
 }
 
 func (h *podLogProxy) historyPage(ctx context.Context, ns string, pod *corev1.Pod, cursor podHistoryCursor) (podHistoryPage, error) {
-	steps := historyContainers(pod)
+	steps := historyContainers(ctx, pod)
 	index := len(steps) - 1
 	if cursor.Pod != "" {
 		for index >= 0 && !sameHistoryContainer(cursor, pod, steps[index]) {
@@ -298,7 +300,7 @@ func (h *podLogProxy) checkHistoryContainer(ctx context.Context, ns, name string
 	if err != nil {
 		return err
 	}
-	for _, state := range historyContainers(pod) {
+	for _, state := range historyContainers(ctx, pod) {
 		if sameHistoryContainer(identity, pod, state) {
 			return nil
 		}

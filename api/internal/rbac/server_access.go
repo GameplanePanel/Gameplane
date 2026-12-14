@@ -139,9 +139,21 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				}
 			}
 			ops, dispatch := serverRoute(r, name)
+			var setupLogs bool
+			if len(ops) == 1 && ops[0].Action == "logs.live" {
+				// Replay is optional, even when the client asks for it. Bind any
+				// history or setup access we use to the same rechecks as live output.
+				history := access.Request{Action: "logs.history", Operation: access.Projection("logs.history")}
+				if snap.Decide(history, gates).Status == access.Permitted {
+					setupLogs = strings.HasSuffix(ops[0].Operation.Name, "/logs/pod") &&
+						r.URL.Query().Get("from") != "end" && snap.FullBaselineRead()
+					ops = append(ops, history)
+					ctx = context.WithValue(ctx, logReplayKey{}, true)
+				}
+			}
 			permitted := func(s access.Snapshot, srv access.Server, check context.Context) bool {
 				g := srv.Gates(check)
-				if !visible(s, g) {
+				if !visible(s, g) || setupLogs && !s.FullBaselineRead() {
 					return false
 				}
 				switch dispatch {
@@ -220,6 +232,16 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+type logReplayKey struct{}
+
+// LogReplayAllowed reports whether a live stream also admitted log history.
+// Unbound legacy mounts retain their existing server-wide read behavior.
+func LogReplayAllowed(ctx context.Context) bool {
+	_, bound := access.ServerFrom(ctx)
+	replay, _ := ctx.Value(logReplayKey{}).(bool)
+	return replay || !bound && access.RuntimeFrom(ctx) == nil
 }
 
 // Body-dependent child mutations are checked after decoding. Limit this

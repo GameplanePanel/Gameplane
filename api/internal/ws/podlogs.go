@@ -16,9 +16,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -31,16 +33,12 @@ const gameContainer = "game"
 const podLogPollInterval = time.Second
 
 // mountPodLogs streams a server's startup-through-runtime output over a
-// WebSocket via the Kubernetes pod-log API. Unlike the agent's /logs/tail
-// — which tails the configured game log file — this surfaces everything
-// the pod prints. Like PTY attach it uses the selected cluster's
+// WebSocket via the Kubernetes pod-log API. It uses the selected cluster's
 // kubeconfig, so it works even when agent mTLS isn't configured.
 //
-// from=start (the default, used while a server provisions) stitches the
-// full timeline: each init/setup container's logs in order, then the game
-// container — so the install/setup step is visible (and a setup *failure*
-// shows its output) instead of a blank panel. from=end tails only the
-// running game container's recent lines.
+// Live-only access follows new game output. With history, from=start
+// (the default) stitches the permitted startup timeline in pod order,
+// and from=end tails the running game container's recent lines.
 //
 // Each log line is delivered as a text WS frame, matching the agent
 // /logs/tail protocol so the dashboard's Logs tab renders both sources
@@ -107,10 +105,14 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 	}
 	h.podUID = pod.UID
 
-	if fromEnd {
-		// Tail the running game container only — replaying setup logs makes
-		// no sense for "follow a running server".
-		tail := int64(200)
+	replay := rbac.LogReplayAllowed(ctx)
+	if fromEnd || !replay {
+		// A nil TailLines reads the entire log. Live-only streams must
+		// explicitly request zero lines before following the game.
+		var tail int64
+		if replay {
+			tail = 200
+		}
 		if serr := h.streamContainer(ctx, conn, ns, podName, gameContainer, &tail); serr != nil && ctx.Err() == nil {
 			_ = conn.Close(websocket.StatusTryAgainLater, "pod logs unavailable")
 		}
@@ -120,7 +122,16 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 	h.streamTimeline(ctx, conn, ns, podName)
 }
 
-// streamTimeline streams every init/setup container's logs in pod order,
+// Match the pod tail endpoint's container restriction for both live and paged logs.
+func canReadSetupLogs(ctx context.Context) bool {
+	b, bound := access.ServerFrom(ctx)
+	if !bound {
+		return access.RuntimeFrom(ctx) == nil
+	}
+	return b.Snapshot.FullBaselineRead()
+}
+
+// streamTimeline streams permitted init/setup containers' logs in pod order,
 // then the game container, over the one connection.
 func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, ns, podName string) {
 	pod, err := h.readPod(ctx, ns, podName)
@@ -136,8 +147,10 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 		isInit bool
 	}
 	steps := make([]step, 0, len(pod.Spec.InitContainers)+1)
-	for i := range pod.Spec.InitContainers {
-		steps = append(steps, step{name: pod.Spec.InitContainers[i].Name, isInit: true})
+	if canReadSetupLogs(ctx) {
+		for i := range pod.Spec.InitContainers {
+			steps = append(steps, step{name: pod.Spec.InitContainers[i].Name, isInit: true})
+		}
 	}
 	steps = append(steps, step{name: gameContainer})
 	// Phase markers only help when there's more than one phase to label.

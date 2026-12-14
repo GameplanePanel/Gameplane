@@ -165,6 +165,81 @@ func TestTail_StreamsLinesAndRotates(t *testing.T) {
 	t.Fatal("did not see post-rotate line")
 }
 
+func TestTailLiveOnlyKeepsHistoryPrivateAcrossRotation(t *testing.T) {
+	for _, tc := range []struct{ query, afterRotation string }{
+		{"from=live&tail=20", "after\n"},
+		{"from=end", "stored replacement\n"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "game.log")
+			writeLogFixture(t, path, "stored original\n")
+			writeLogFixture(t, path+".next", "stored replacement\n")
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			endpoint := "ws" + strings.TrimPrefix(mountServer(t, dir, path), "http") + "/logs/tail?" + tc.query
+			conn, resp, err := websocket.Dial(ctx, endpoint, nil)
+			if resp != nil && resp.Body != nil {
+				defer resp.Body.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.CloseNow()
+			frames := make(chan string)
+			go func() {
+				defer close(frames)
+				for {
+					_, frame, err := conn.Read(ctx)
+					if err != nil {
+						return
+					}
+					select {
+					case frames <- string(frame):
+					case <-ctx.Done():
+						return
+					}
+				}
+			}()
+			// Append until the stream catches up, without assuming the
+			// initial seek or the rotation probe has already completed.
+			follow := func(line, want string) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				tick := time.NewTicker(50 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					select {
+					case frame := <-frames:
+						if frame == "before\n" && line != frame {
+							continue // queued before the rename
+						}
+						if frame != want {
+							t.Fatalf("got %q, want %q", frame, want)
+						}
+						return
+					case <-tick.C:
+						if _, err := f.WriteString(line); err != nil {
+							t.Fatal(err)
+						}
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					}
+				}
+			}
+			follow("before\n", "before\n")
+			if err := os.Rename(path+".next", path); err != nil {
+				t.Fatal(err)
+			}
+			follow("after\n", tc.afterRotation)
+		})
+	}
+}
+
 func TestTail_FileMissingThenAppears(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "latest.log")
