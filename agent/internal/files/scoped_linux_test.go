@@ -33,6 +33,65 @@ func TestScopedMutationLimits(t *testing.T) {
 	}
 }
 
+func TestScopedUploadChecksEveryMissingParent(t *testing.T) {
+	root := t.TempDir()
+	r := chi.NewRouter()
+	r.Route("/v1/targets/{uid}", func(r chi.Router) { Mount(r, root) })
+	child := sa.Selector{Path: "a/b/c.txt", Mode: "exact"}
+	tree := sa.Selector{Path: "a", Mode: "subtree"}
+	parent := sa.Selector{Path: "a/b", Mode: "exact"}
+	policy := sa.FilePolicy{UID: "one", Allow: map[string][]sa.Selector{
+		"files.upload": {child}, "files.create": {child}, "files.list": {tree},
+	}}
+	upload := func(want int) {
+		t.Helper()
+		var data bytes.Buffer
+		writer := multipart.NewWriter(&data)
+		part, err := writer.CreateFormFile("files", "c.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(part, "contents"); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		header, err := policy.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/targets/one/scoped/files/upload?path=a/b", &data)
+		req.Header.Set(sa.FilePolicyHeader, header)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("upload returned %d %s, want %d", rec.Code, rec.Body, want)
+		}
+		if want == http.StatusForbidden {
+			if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+				t.Fatalf("denied upload left entries %v, err %v", entries, err)
+			}
+		} else if got, err := os.ReadFile(filepath.Join(root, "a", "b", "c.txt")); err != nil || string(got) != "contents" {
+			t.Fatalf("uploaded %q, err %v", got, err)
+		}
+	}
+	upload(http.StatusForbidden)
+	policy.Allow["files.mkdir"] = []sa.Selector{tree}
+	for _, action := range []string{"files.mkdir", "files.list"} {
+		policy.Block = map[string][]sa.Selector{action: {parent}}
+		upload(http.StatusForbidden)
+	}
+	policy.Block = nil
+	upload(http.StatusNoContent)
+	if err := os.Remove(filepath.Join(root, "a", "b", "c.txt")); err != nil {
+		t.Fatal(err)
+	}
+	delete(policy.Allow, "files.mkdir")
+	upload(http.StatusNoContent)
+}
+
 func TestScopedFileOperations(t *testing.T) {
 	root := t.TempDir()
 	for _, f := range []string{"private", "maps/event/round", "maps/event/blocked", "maps/sibling", "maps/event/[1.20.1] Sodium.jar"} {
