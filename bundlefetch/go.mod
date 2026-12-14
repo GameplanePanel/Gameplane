@@ -16,9 +16,9 @@ require (
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/sigstore/cosign/v3 v3.1.6
 	github.com/sigstore/sigstore-go v1.4.1
-	golang.org/x/crypto v0.60.0
-	golang.org/x/mod v0.43.0
-	oras.land/oras-go/v2 v2.7.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/mod v0.44.0
+	oras.land/oras-go/v2 v2.7.1
 )
 
 require (
@@ -138,9 +138,9 @@ require (
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b // indirect
