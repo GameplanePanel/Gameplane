@@ -52,7 +52,7 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 	r.Use(rbac.MiddlewareWithServerAccess(rt, rbac.NewFileAccess(reg, reg)))
 	MountServerSettings(r, reg, nil)
 	MountResources(r, reg, store)
-	assign := func(actions ...string) {
+	assignTo := func(name, uid string, actions ...string) {
 		t.Helper()
 		grants := []sa.Grant{{Action: "server.view"}}
 		for _, action := range actions {
@@ -63,10 +63,14 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,grants)
-			VALUES(?,'remote','remote-generation',?,?,'survival','server-uid',?) ON CONFLICT(user_id,registration_uid,namespace_uid,server_uid) DO UPDATE SET grants=excluded.grants`, user, ns, "uid-"+ns, string(raw))
+			VALUES(?,'remote','remote-generation',?,?,?,?,?) ON CONFLICT(user_id,registration_uid,namespace_uid,server_uid) DO UPDATE SET grants=excluded.grants`, user, ns, "uid-"+ns, name, uid, string(raw))
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	assign := func(actions ...string) {
+		t.Helper()
+		assignTo("survival", "server-uid", actions...)
 	}
 	query := "?cluster=remote&namespace=" + ns
 	path := "/servers/survival/access/"
@@ -115,9 +119,25 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 	}
 	assign("backups.view", "restores.view", "restores.applyExisting")
 	restore := map[string]any{"backupRef": map[string]any{"name": "archive"}, "serverRef": map[string]any{"name": "survival"}}
+	write("Restore", "current-restore", restore, "server-uid", "archive-uid", 403)
+	assign("backups.view", "backups.download", "restores.view", "restores.applyExisting")
 	write("Restore", "current-restore", restore, "server-uid", "previous-archive", 403)
 	write("Restore", "current-restore", restore, "previous-server", "archive-uid", 403)
 	write("Restore", "current-restore", restore, "server-uid", "archive-uid", 201)
+	// Download access on the destination cannot substitute for access to
+	// the stored bytes on the source. The reverse must work without granting
+	// downloads on the destination or restore authority on the source.
+	destination := fleetObject("GameServer", ns, "staging", "staging-uid")
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, destination, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	restore["serverRef"] = map[string]any{"name": "staging"}
+	assign("backups.view")
+	assignTo("staging", "staging-uid", "backups.view", "backups.download", "restores.view", "restores.applyExisting")
+	write("Restore", "copy-restore", restore, "staging-uid", "archive-uid", 403)
+	assign("backups.view", "backups.download")
+	assignTo("staging", "staging-uid", "restores.view", "restores.applyExisting")
+	write("Restore", "copy-restore", restore, "staging-uid", "archive-uid", 201)
 	assign("backups.view")
 	if denied := do(t, r, "GET", path+"recovery-options"+query+"&expectedUid=server-uid", nil); denied.Code != 200 || strings.TrimSpace(denied.Body.String()) != "[]" {
 		t.Fatal(denied.Code, denied.Body.String())

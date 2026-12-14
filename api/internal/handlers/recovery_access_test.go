@@ -228,7 +228,7 @@ func TestSnapshotSourceAndFailedHistoryRespectBlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, action := range []string{"server.view", "backups.view", "restores.view", "restores.createNew"} {
+	for _, action := range []string{"server.view", "backups.view", "backups.download", "restores.view", "restores.createNew"} {
 		block(action)
 		if err := validate(); err == nil {
 			t.Fatalf("snapshot creation bypassed %s Block", action)

@@ -78,11 +78,12 @@ func (m fleetDefinitions) baselineOperations() {
 	})
 	restoreTarget := view("destinationServer", "server.view")
 	restoreView := view("destinationServer", "restores.view")
+	sourceData := view("sourceServer", "backups.download")
 	historical(FleetNamespace, "backups:restore", []FleetOperation{
 		writeEffect("restores.upload", "destinationServer", "Stage an uploaded archive", "Bind staging to the existing server and restore UID", restoreTarget, restoreView),
 		writeEffect("confirmStagedArchive", "destinationServer", "Confirm a staged overwrite", "Verify restore UID, generation, status and destination UID", restoreTarget, restoreView),
-		writeEffect("restoreStoredBackup", "destinationServer", "Overwrite a server from a stored backup", "Verify both server identities and the source archive", restoreTarget, restoreView, view("sourceServer", "server.view"), view("sourceServer", "backups.view")),
-		writeEffect("restores.createNew", "placementTemplate", "Recover a backup into a new server", "Require destination provisioning and archive authority", placementView, view("sourceServer", "server.view"), view("sourceServer", "backups.view")),
+		writeEffect("restoreStoredBackup", "destinationServer", "Overwrite a server from a stored backup", "Verify both server identities and the source archive", restoreTarget, restoreView, view("sourceServer", "server.view"), view("sourceServer", "backups.view"), sourceData),
+		writeEffect("restores.createNew", "placementTemplate", "Recover a backup into a new server", "Require destination provisioning and archive authority", placementView, view("sourceServer", "server.view"), view("sourceServer", "backups.view"), sourceData),
 	})
 	historical(FleetNamespace, "schedules:read", []FleetOperation{
 		readEffect("schedules.view", "server", "Backup schedule metadata", "Verify server and schedule identity"),

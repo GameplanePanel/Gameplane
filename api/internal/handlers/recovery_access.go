@@ -254,6 +254,14 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 	return true
 }
 
+// A restore exposes the stored bytes even when CSI never exports an archive.
+// Check download (including backups.view) on the verified source, independently
+// of the caller's rights on the destination or a client-uploaded archive.
+func storedRestoreSource(ctx context.Context, rt *access.Runtime, actor int64, cl, ns string, backup *unstructured.Unstructured) (access.Binding, bool) {
+	src, err := rt.ChildBinding(ctx, actor, cl, ns, "backups", backup)
+	return src, err == nil && recoveryAllowed(ctx, src, "backups.download", access.Projection("backups.download"), nil)
+}
+
 func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, actor int64, ns, cl, target string, obj, live *unstructured.Unstructured) bool {
 	ctx := r.Context()
 	if live != nil {
@@ -293,8 +301,8 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 	if err != nil || backup.GetUID() == "" || backup.GetDeletionTimestamp() != nil || strAt(backup, "status", "phase") != "Succeeded" || !recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", string(backup.GetUID())) {
 		return false
 	}
-	src, err := rt.ChildBinding(ctx, actor, cl, ns, "backups", backup)
-	if err != nil || !recoveryAllowed(ctx, src, "backups.view", access.Projection("backups.view"), nil) {
+	src, ok := storedRestoreSource(ctx, rt, actor, cl, ns, backup)
+	if !ok {
 		return false
 	}
 	stampRecovery(obj, access.RecoveryBackupUID, string(backup.GetUID()))

@@ -46,6 +46,12 @@ func checkScopedCSIRecovery(t *testing.T, store *db.Store, k *kube.Client, user 
 		}
 	}
 	recovery := propose(source.GetName()+"-recover", source.GetName()+"-new")
+	preview(recovery, "restores.createNew", access.Unavailable)
+	post("/restores", recovery, http.StatusForbidden)
+	if _, err := store.DB.ExecContext(ctx, `UPDATE server_access_memberships SET grants=?
+		WHERE user_id=? AND server_uid=?`, `[{"action":"server.view"},{"action":"backups.view"},{"action":"backups.download"},{"action":"restores.view"},{"action":"restores.createNew"}]`, user, string(source.GetUID())); err != nil {
+		t.Fatal(err)
+	}
 	want := http.StatusCreated
 	status := access.Permitted
 	if protected {

@@ -103,9 +103,8 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 	// Supplying a snapshot directly on a server must honor the same source
 	// UID, views and Blocks as recovering a new server through /restores.
 	if rt := access.RuntimeFrom(ctx); rt != nil {
-		source, err := rt.ChildBinding(ctx, user.ID, cluster, namespace, "backups", backup)
-		if err != nil || strAt(backup, "spec", "strategy") != "volume-snapshot" ||
-			!recoveryAllowed(ctx, source, "backups.view", access.Projection("backups.view"), nil) ||
+		source, allowed := storedRestoreSource(ctx, rt, user.ID, cluster, namespace, backup)
+		if !allowed || strAt(backup, "spec", "strategy") != "volume-snapshot" ||
 			!recoveryAllowed(ctx, source, "restores.createNew", recoveryOp("POST", "/restores"), nil) {
 			return errors.New("snapshot recovery is not permitted on the source server")
 		}
