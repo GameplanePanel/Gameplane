@@ -72,14 +72,84 @@ func TestPostgresBackupRequiresFencedAuditHead(t *testing.T) {
 		{"ambiguous backup", data + data, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkPostgresCopy(strings.NewReader(tc.copy), "panel", "028.sql", fence)
+			err := checkPostgresCopy(strings.NewReader(tc.copy), postgresBackup{schema: "panel", version: "028.sql"}, fence)
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%v, error=%v", tc.valid, err)
 			}
 		})
 	}
-	if err := checkPostgresCopy(strings.NewReader(data), "panel", "", fence); err != nil {
+	if err := checkPostgresCopy(strings.NewReader(data), postgresBackup{schema: "panel"}, fence); err != nil {
 		t.Fatalf("idempotent activation with newer live migrations: %v", err)
+	}
+}
+
+func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
+	ctx := t.Context()
+	store, err := db.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "policy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.DB.ExecContext(ctx, `CREATE TABLE schema_migrations(version TEXT);
+		INSERT INTO schema_migrations VALUES ('022_user_role_source.sql');
+		CREATE TABLE users(id INTEGER,username TEXT,role TEXT,pw_hash TEXT,session_epoch INTEGER,role_source TEXT);
+		INSERT INTO users VALUES (1,'admin','admin','hash',1,'manual'),(2,'alex','custom',NULL,0,'sso');
+		CREATE TABLE oidc_links(user_id INTEGER,issuer TEXT,subject TEXT);
+		CREATE TABLE roles(name TEXT,builtin INTEGER);
+		INSERT INTO roles VALUES ('admin',1),('custom',0);
+		CREATE TABLE role_permissions(role_name TEXT,permission TEXT);
+		INSERT INTO role_permissions VALUES ('admin','*'),('custom','servers:read');
+		CREATE TABLE user_role_bindings(user_id INTEGER,role_name TEXT,cluster TEXT,namespace TEXT);
+		INSERT INTO user_role_bindings VALUES (1,'admin','local','*'),(2,'custom','remote','games')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO oidc_links VALUES (2,'issuer',?)", "sub\t\\\n"); err != nil {
+		t.Fatal(err)
+	}
+	const links = "COPY panel.oidc_links (user_id, issuer, subject) FROM stdin;\n2\tissuer\tsub\\t\\\\\\n\n\\.\n"
+	const data = "COPY panel.schema_migrations (version) FROM stdin;\n028.sql\n\\.\n" +
+		"COPY panel.audit_events (id, hash) FROM stdin;\n42\tlatest\n\\.\n" + links +
+		"COPY panel.users (username, id, \"role\", role_source, session_epoch, pw_hash, extra) FROM stdin;\n" +
+		"alex\t2\tcustom\tsso\t0\t\\N\tignored\nadmin\t1\tadmin\tmanual\t1\thash\tignored\n\\.\n" +
+		"COPY panel.roles (name, builtin) FROM stdin;\ncustom\t0\nadmin\t1\n\\.\n" +
+		"COPY panel.role_permissions (role_name, permission) FROM stdin;\nadmin\t*\ncustom\tservers:read\n\\.\n" +
+		"COPY panel.user_role_bindings (user_id, role_name, cluster, namespace) FROM stdin;\n" +
+		"1\tadmin\tlocal\t*\n2\tcustom\tremote\tgames\n\\.\n"
+	check := func(copyData, version string) error {
+		t.Helper()
+		policy, err := postgresPolicy(ctx, store.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := postgresBackup{schema: "panel", version: version, policy: policy}
+		return checkPostgresCopy(strings.NewReader(copyData), want, reset.Fence{AuditID: 42, AuditHash: "latest"})
+	}
+	if err := check(data, "028.sql"); err != nil {
+		t.Fatalf("matching policy with reordered columns and rows: %v", err)
+	}
+	for name, changed := range map[string]string{
+		"stale password":          strings.Replace(data, "\thash\t", "\told\t", 1),
+		"literal null marker":     strings.Replace(data, "\t\\N\t", "\t\\\\N\t", 1),
+		"missing OIDC links":      strings.Replace(data, links, "", 1),
+		"changed source":          strings.Replace(data, "\tsso\t", "\tmanual\t", 1),
+		"different role":          strings.Replace(data, "custom\t0\n", "custom\t1\n", 1),
+		"changed permission":      strings.Replace(data, "servers:read", "servers:write", 1),
+		"missing binding":         strings.Replace(data, "2\tcustom\tremote\tgames\n", "", 1),
+		"duplicate binding":       strings.Replace(data, "2\tcustom\tremote\tgames", "1\tadmin\tlocal\t*", 1),
+		"missing policy column":   strings.Replace(data, "pw_hash", "old_password", 1),
+		"duplicate policy column": strings.Replace(data, "extra", "username", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := check(changed, "028.sql"); err == nil {
+				t.Fatal("accepted different policy with an unchanged audit head")
+			}
+		})
+	}
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO roles VALUES ('@assigned-servers-only',1)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(data, ""); err != nil {
+		t.Fatalf("interrupted upgrade added the reserved role: %v", err)
 	}
 }
 

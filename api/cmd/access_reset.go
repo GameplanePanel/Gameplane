@@ -215,7 +215,7 @@ func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fe
 		if _, err := copyFile.Seek(0, io.SeekStart); err != nil {
 			return "", fmt.Errorf("rewind PostgreSQL backup: %w", err)
 		}
-		if err := verifyPostgresBackup(ctx, copyFile, live, fence); err != nil {
+		if err := verifyPostgresBackup(ctx, copyFile, live, fence, scopes); err != nil {
 			return "", fmt.Errorf("inspect PostgreSQL backup: %w", err)
 		}
 	default:

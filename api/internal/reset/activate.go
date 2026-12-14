@@ -109,23 +109,13 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 	if err != nil {
 		return false, fmt.Errorf("verify administrator during activation: %w", err)
 	}
-	var active int
-	var point string
-	if err := tx.QueryRowContext(ctx, "SELECT active,recovery_point FROM access_reset_state WHERE id=1").Scan(&active, &point); err != nil {
-		return false, fmt.Errorf("read access reset recovery point: %w", err)
-	}
-	if active != 0 {
-		var prior Fence
-		if err := json.Unmarshal([]byte(point), &prior); err != nil || prior.Window != f.Window || prior.Digest != f.Digest || prior.BackupSHA256 != backupHash {
-			return false, errors.New("installation already active at a different recovery point")
-		}
+	if done, err := f.AlreadyActivated(ctx, tx); err != nil {
+		return false, fmt.Errorf("check access reset recovery point: %w", err)
+	} else if done {
 		return false, nil
 	}
-	report, err := build(ctx, tx, true, scopes)
+	report, err := f.VerifySnapshot(ctx, tx, true, scopes)
 	if err != nil {
-		return false, fmt.Errorf("inspect migrated access policy: %w", err)
-	}
-	if err := checkReport(report, f); err != nil {
 		return false, fmt.Errorf("check activation fence: %w", err)
 	}
 	for _, p := range report.People {
@@ -168,6 +158,37 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 		return false, fmt.Errorf("commit access reset audit event: %w", err)
 	}
 	return true, nil
+}
+
+// AlreadyActivated permits an idempotent retry only with the original fenced
+// inputs. Later grants legitimately differ from the verified pre-reset backup.
+func (f Fence) AlreadyActivated(ctx context.Context, q db.Reader) (bool, error) {
+	var active int
+	var point string
+	if err := q.QueryRowContext(ctx, "SELECT active,recovery_point FROM access_reset_state WHERE id=1").Scan(&active, &point); err != nil {
+		return false, fmt.Errorf("read access reset recovery point: %w", err)
+	}
+	if active == 0 {
+		return false, nil
+	}
+	var prior Fence
+	if err := json.Unmarshal([]byte(point), &prior); err != nil || prior.Window != f.Window || prior.Digest != f.Digest || prior.BackupSHA256 != f.BackupSHA256 {
+		return false, errors.New("installation already active at a different recovery point")
+	}
+	return true, nil
+}
+
+// VerifySnapshot checks an already authenticated SQL snapshot against the dry
+// run. The caller must read the policy rows it acts on in the same transaction.
+func (f Fence) VerifySnapshot(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Report, error) {
+	r, err := build(ctx, q, migrated, scopes)
+	if err != nil {
+		return Report{}, fmt.Errorf("inspect fenced access policy: %w", err)
+	}
+	if err := checkReport(r, f); err != nil {
+		return Report{}, fmt.Errorf("verify access policy: %w", err)
+	}
+	return r, nil
 }
 
 func checkReport(r Report, f Fence) error {

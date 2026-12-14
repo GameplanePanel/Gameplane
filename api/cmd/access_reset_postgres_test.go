@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
 )
 
@@ -62,24 +63,67 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 		VALUES (123,'now','admin','GET','/test',200,'retained')`); err != nil {
 		t.Fatal(err)
 	}
+	for _, statement := range []string{
+		"UPDATE access_reset_state SET active=0 WHERE id=1",
+		"INSERT INTO users(id,username,role) VALUES (1,'admin','admin')",
+		"INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind) VALUES (1,'admin','local','*','primary')",
+	} {
+		if _, err := live.DB.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session, _, err := auth.NewSessionStore(live).Create(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := []reset.Scope{{Cluster: "local", Namespace: "games"}}
+	dryRun := func() reset.Fence {
+		t.Helper()
+		report, err := reset.Inspect(ctx, live, reset.BrowserSession(session), scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reset.Fence{AuditID: 123, AuditHash: "retained", Digest: report.Digest}
+	}
+	fence := dryRun()
+	expected := func() postgresBackup {
+		t.Helper()
+		want, err := expectedPostgresBackup(ctx, live, fence, scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.version = version
+		return want
+	}
 	dump := exec.CommandContext(ctx, "docker", "exec", service, "pg_dump", "-U", "postgres", "-d", "gameplane_test", "-Fc", "-n", schema)
 	archive, err := dump.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	restore := exec.CommandContext(ctx, "docker", "exec", "-i", service, "pg_restore", "--format=custom", "--file=-", "--data-only",
-		"--table=schema_migrations", "--table=audit_events", "--strict-names")
+	args := append([]string{"exec", "-i", service, "pg_restore"}, expected().restoreArgs()...)
+	restore := exec.CommandContext(ctx, "docker", args...)
 	restore.Stdin = bytes.NewReader(archive)
 	data, err := restore.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	fence := reset.Fence{AuditID: 123, AuditHash: "retained"}
-	if err := checkPostgresCopy(bytes.NewReader(data), schema, version, fence); err != nil {
+	if err := checkPostgresCopy(bytes.NewReader(data), expected(), fence); err != nil {
 		t.Fatalf("valid pg_dump rejected: %v", err)
 	}
-	fence.AuditHash = "a different installation"
-	if err := checkPostgresCopy(bytes.NewReader(data), schema, version, fence); err == nil {
+	wrong := fence
+	wrong.AuditHash = "a different installation"
+	if err := checkPostgresCopy(bytes.NewReader(data), expected(), wrong); err == nil {
 		t.Fatal("a dump with the wrong audit head passed")
+	}
+	if _, err := live.DB.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind)
+		VALUES (1,'viewer','remote','games','legacy')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := expectedPostgresBackup(ctx, live, fence, scopes); err == nil {
+		t.Fatal("accepted a stale policy digest after an unaudited grant")
+	}
+	fence = dryRun()
+	if err := checkPostgresCopy(bytes.NewReader(data), expected(), fence); err == nil {
+		t.Fatal("accepted the previous dump with a new policy digest and identical audit head")
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -53,27 +52,26 @@ func verifyDatabaseDrained(ctx context.Context, writer *db.Store) error {
 	return nil
 }
 
-func verifyPostgresBackup(ctx context.Context, file *os.File, live *db.Store, fence reset.Fence) error {
+func (p postgresBackup) restoreArgs() []string {
+	args := []string{"--format=custom", "--file=-", "--data-only", "--table=schema_migrations", "--table=audit_events", "--strict-names"}
+	for name := range p.policy {
+		args = append(args, "--table="+name)
+	}
+	return args
+}
+
+func verifyPostgresBackup(ctx context.Context, file *os.File, live *db.Store, fence reset.Fence, scopes []reset.Scope) error {
 	var header [11]byte
 	if _, err := file.ReadAt(header[:], 0); err != nil || string(header[:5]) != "PGDMP" || header[5] != 1 || header[10] != 1 {
 		return errors.New("expected a custom-format pg_dump archive")
 	}
-	var schema, version string
-	if err := live.DB.QueryRowContext(ctx, "SELECT quote_ident(current_schema()),MAX(version) FROM schema_migrations").Scan(&schema, &version); err != nil {
-		return fmt.Errorf("inspect live PostgreSQL schema: %w", err)
-	}
-	_, migrated, err := live.ResetSchema(ctx, live.DB)
+	want, err := expectedPostgresBackup(ctx, live, fence, scopes)
 	if err != nil {
-		return fmt.Errorf("inspect live PostgreSQL cutover state: %w", err)
-	}
-	if migrated {
-		// An interrupted or repeated activation can have a newer live schema.
-		version = ""
+		return fmt.Errorf("inspect fenced PostgreSQL database: %w", err)
 	}
 	// Render COPY data to a pipe. Never connect pg_restore to a database or
 	// execute SQL supplied by the archive. Use the same open file we hashed.
-	cmd := exec.CommandContext(ctx, "pg_restore", "--format=custom", "--file=-", "--data-only",
-		"--table=schema_migrations", "--table=audit_events", "--strict-names")
+	cmd := exec.CommandContext(ctx, "pg_restore", want.restoreArgs()...)
 	cmd.Stdin = file
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -82,7 +80,7 @@ func verifyPostgresBackup(ctx context.Context, file *os.File, live *db.Store, fe
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start pg_restore in the maintenance job: %w", err)
 	}
-	readErr := checkPostgresCopy(out, schema, version, fence)
+	readErr := checkPostgresCopy(out, want, fence)
 	_ = out.Close()
 	waitErr := cmd.Wait()
 	if readErr != nil {
@@ -94,10 +92,32 @@ func verifyPostgresBackup(ctx context.Context, file *os.File, live *db.Store, fe
 	return nil
 }
 
-// checkPostgresCopy streams the default text COPY output of pg_dump -Fc.
-// COPY escapes literal tabs and newlines in fields. Only IDs, hashes and
-// migration filenames are interpreted, never SQL or arbitrary field text.
-func checkPostgresCopy(r io.Reader, schema, expectedVersion string, fence reset.Fence) error {
+// Map pg_dump's named columns to the projection used by the live query.
+func postgresCopyColumns(raw string, required []string) ([]int, int, error) {
+	columns := map[string]int{}
+	for name := range strings.SplitSeq(raw, ", ") {
+		if len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"' {
+			name = name[1 : len(name)-1]
+		}
+		if _, ok := columns[name]; ok {
+			return nil, 0, errors.New("duplicate PostgreSQL backup column")
+		}
+		columns[name] = len(columns)
+	}
+	indexes := make([]int, len(required))
+	for i, name := range required {
+		index, ok := columns[name]
+		if !ok {
+			return nil, 0, fmt.Errorf("missing PostgreSQL backup column %s", name)
+		}
+		indexes[i] = index
+	}
+	return indexes, len(columns), nil
+}
+
+// checkPostgresCopy consumes the expected policy rows as a set, so neither
+// physical row order nor COPY column order can change the result.
+func checkPostgresCopy(r io.Reader, want postgresBackup, fence reset.Fence) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64<<10), 16<<20)
 	var head int64
@@ -112,36 +132,56 @@ func checkPostgresCopy(r io.Reader, schema, expectedVersion string, fence reset.
 		if !ok || !strings.HasSuffix(raw, ") FROM stdin;") {
 			return errors.New("unsupported PostgreSQL COPY format")
 		}
-		table, ok := strings.CutPrefix(relation, schema+".")
-		if !ok || (table != "schema_migrations" && table != "audit_events") || seen[table] {
+		table, ok := strings.CutPrefix(relation, want.schema+".")
+		policy, compare := want.policy[table]
+		if !ok || (table != "schema_migrations" && table != "audit_events" && !compare) || seen[table] {
 			return errors.New("ambiguous or unexpected PostgreSQL backup schema")
 		}
 		seen[table] = true
-		columns := strings.Split(strings.TrimSuffix(raw, ") FROM stdin;"), ", ")
-		idColumn, hashColumn, versionColumn := slices.Index(columns, "id"), slices.Index(columns, "hash"), slices.Index(columns, "version")
-		if table == "audit_events" && (idColumn < 0 || hashColumn < 0) || table == "schema_migrations" && versionColumn < 0 {
-			return errors.New("missing migration or audit columns in PostgreSQL backup")
+		required := policy.columns
+		switch table {
+		case "schema_migrations":
+			required = []string{"version"}
+		case "audit_events":
+			required = []string{"id", "hash"}
 		}
+		indexes, count, err := postgresCopyColumns(strings.TrimSuffix(raw, ") FROM stdin;"), required)
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", table, err)
+		}
+		projected := make([]string, len(indexes))
 		complete := false
 		for scanner.Scan() {
-			if scanner.Text() == `\.` {
+			row := scanner.Text()
+			if row == `\.` {
 				complete = true
 				break
 			}
-			fields := strings.Split(scanner.Text(), "\t")
-			if len(fields) != len(columns) {
+			fields := strings.SplitN(row, "\t", count+1)
+			if len(fields) != count {
 				return errors.New("malformed PostgreSQL backup row")
 			}
-			if table == "schema_migrations" {
-				version = max(version, fields[versionColumn])
+			for i, index := range indexes {
+				projected[i] = fields[index]
+			}
+			if compare {
+				key := copyRowDigest(projected...)
+				if !policy.rows[key] {
+					return fmt.Errorf("backup table %s differs from the fenced access policy", table)
+				}
+				delete(policy.rows, key)
 				continue
 			}
-			id, err := strconv.ParseInt(fields[idColumn], 10, 64)
+			if table == "schema_migrations" {
+				version = max(version, projected[0])
+				continue
+			}
+			id, err := strconv.ParseInt(projected[0], 10, 64)
 			if err != nil || id <= 0 {
 				return errors.New("invalid audit event ID in PostgreSQL backup")
 			}
 			if id > head {
-				head, hash = id, fields[hashColumn]
+				head, hash = id, projected[1]
 			}
 		}
 		if !complete {
@@ -151,8 +191,17 @@ func checkPostgresCopy(r io.Reader, schema, expectedVersion string, fence reset.
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read PostgreSQL backup rows: %w", err)
 	}
-	if version == "" || (expectedVersion != "" && version != expectedVersion) {
+	if version == "" || (want.version != "" && version != want.version) {
 		return errors.New("backup migration differs from the live database")
+	}
+	for name, policy := range want.policy {
+		if name == "roles" && want.version == "" && version < "029" {
+			// Migration 029 adds only this reserved role to the legacy catalog.
+			delete(policy.rows, copyRowDigest("@assigned-servers-only", "1"))
+		}
+		if !seen[name] || len(policy.rows) != 0 {
+			return fmt.Errorf("backup lacks fenced policy data for %s", name)
+		}
 	}
 	if !seen["audit_events"] || head == 0 || hash == "" || hash == `\N` || head != fence.AuditID || hash != fence.AuditHash {
 		return errors.New("backup does not contain the fenced audit head")
