@@ -15,6 +15,7 @@ func TestStoredSignInRequiresAnUnambiguousProvider(t *testing.T) {
 		`{"providers":[{"name":"corp","kind":"oidc","issuer":"https://id","enabled":true}]}`,
 		`{"providers":[{"name":"corp","kind":"oidc","issuer":" ","clientID":"client"}]}`,
 		`{"providers":[{"kind":"local","enabled":false,"Enabled":true}]}`,
+		`{"providers":[{"kind":"oidc","\u212Aind":"local","enabled":true}]}`,
 		`{"providers":[` + local + `],"providers":[` + external + `]}`,
 	} {
 		for _, helm := range []bool{false, true} {

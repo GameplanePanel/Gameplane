@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // RoleMappings lists, per dashboard role, the IdP group values that grant
@@ -79,7 +81,7 @@ func Parse(raw string, helmPresent bool) (Config, error) {
 	var cfg Config
 	if json.Unmarshal([]byte(raw), &cfg) != nil ||
 		(len(cfg.Providers) == 0 && (!helmPresent || cfg.HelmOverride == nil && cfg.Providers == nil)) ||
-		!uniqueFields(json.NewDecoder(strings.NewReader(raw))) {
+		!strictjson.UniqueFields(json.NewDecoder(strings.NewReader(raw))) {
 		return Config{}, errInvalid
 	}
 	local := false
@@ -107,37 +109,4 @@ func Parse(raw string, helmPresent bool) (Config, error) {
 		return Config{}, errInvalid
 	}
 	return cfg, nil
-}
-
-// encoding/json treats object field names case-insensitively and accepts
-// repeated names. Do not let a second spelling override a sign-in decision.
-// Parse has already verified JSON syntax, including array and object ends.
-func uniqueFields(d *json.Decoder) bool {
-	tok, err := d.Token()
-	if err != nil {
-		return false
-	}
-	switch tok {
-	case json.Delim('{'):
-		seen := map[string]bool{}
-		for d.More() {
-			key, err := d.Token()
-			name, ok := key.(string)
-			name = strings.ToUpper(name)
-			if err != nil || !ok || seen[name] || !uniqueFields(d) {
-				return false
-			}
-			seen[name] = true
-		}
-	case json.Delim('['):
-		for d.More() {
-			if !uniqueFields(d) {
-				return false
-			}
-		}
-	default:
-		return true
-	}
-	_, err = d.Token()
-	return err == nil
 }

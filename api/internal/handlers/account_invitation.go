@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 type invitationTarget struct {
@@ -49,41 +49,11 @@ func decodeInvitationRequest(w http.ResponseWriter, r *http.Request, dst any) bo
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if !uniqueInvitationFields(json.NewDecoder(bytes.NewReader(raw))) || dec.Decode(dst) != nil {
+	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) || dec.Decode(dst) != nil {
 		writeAccessError(w, r, db.ErrAccessChange)
 		return false
 	}
 	return true
-}
-
-func uniqueInvitationFields(dec *json.Decoder) bool {
-	token, err := dec.Token()
-	if err != nil {
-		return false
-	}
-	switch token {
-	case json.Delim('{'):
-		seen := make(map[string]bool)
-		for dec.More() {
-			key, err := dec.Token()
-			name, ok := key.(string)
-			name = strings.ToUpper(name)
-			if err != nil || !ok || seen[name] || !uniqueInvitationFields(dec) {
-				return false
-			}
-			seen[name] = true
-		}
-	case json.Delim('['):
-		for dec.More() {
-			if !uniqueInvitationFields(dec) {
-				return false
-			}
-		}
-	default:
-		return true
-	}
-	_, err = dec.Token()
-	return err == nil
 }
 
 func mountInvitations(r chi.Router, h membershipHandler) {

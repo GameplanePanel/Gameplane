@@ -31,6 +31,7 @@ func TestInvitationRejectsConflictingSelections(t *testing.T) {
 		{`{"targets":[{"roleIds":["administrator"],"roleIds":["viewer"]}]}`, &invitationRequest{}},
 		{`{"newAccount":{"role":"admin"},"newAccount":{"role":"@assigned-servers-only"}}`, &memberChange{}},
 		{`{"userId":1,"USERID":2}`, &memberChange{}},
+		{`{"key":1,"\u212aey":2}`, &struct{ Key int }{}},
 		{`{"grants":[{"action":"members.edit","action":"server.view"}]}`, &memberChange{}},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/users/invitations", bytes.NewBufferString(payload.body))
