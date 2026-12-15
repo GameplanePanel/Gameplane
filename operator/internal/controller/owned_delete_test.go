@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,9 +24,11 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 
 	t.Run("deletes controlled Secret", func(t *testing.T) {
 		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "secret-1", Namespace: "default"},
+			ObjectMeta: metav1.ObjectMeta{Name: configSecretName(gs), Namespace: gs.Namespace, UID: "config-uid"},
 		}
-		controllerutil.SetControllerReference(gs, secret, scheme)
+		if err := controllerutil.SetControllerReference(gs, secret, scheme); err != nil {
+			t.Fatal(err)
+		}
 
 		r := &GameServerReconciler{
 			Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(gs, secret).Build(),
@@ -39,19 +42,20 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 
 		// Verify the Secret is deleted
 		result := &corev1.Secret{}
-		err = r.Get(context.Background(), types.NamespacedName{Name: "secret-1", Namespace: "default"}, result)
-		if err == nil {
-			t.Error("Secret should be deleted but still exists")
+		err = r.Get(t.Context(), client.ObjectKeyFromObject(secret), result)
+		if !apierrors.IsNotFound(err) {
+			t.Fatalf("expected removal of the controlled config Secret, got %v", err)
 		}
 	})
 
 	t.Run("leaves unowned Secret", func(t *testing.T) {
 		secret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "secret-2",
+				Name:      configSecretName(gs),
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{
 					{
+						APIVersion: gameplanev1alpha1.GroupVersion.String(),
 						Kind:       "GameServer",
 						Name:       "other-server",
 						UID:        "uid-2",
@@ -73,7 +77,7 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 
 		// Verify the Secret still exists
 		result := &corev1.Secret{}
-		err = r.Get(context.Background(), types.NamespacedName{Name: "secret-2", Namespace: "default"}, result)
+		err = r.Get(t.Context(), client.ObjectKeyFromObject(secret), result)
 		if err != nil {
 			t.Error("Secret should still exist")
 		}
@@ -86,10 +90,11 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 		// collision) must not be treated as owned.
 		secret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      "secret-3",
+				Name:      configSecretName(gs),
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{
 					{
+						APIVersion: gameplanev1alpha1.GroupVersion.String(),
 						Kind:       "GameServer",
 						Name:       gs.Name,
 						UID:        "uid-stale",
@@ -110,7 +115,7 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 		}
 
 		result := &corev1.Secret{}
-		err = r.Get(context.Background(), types.NamespacedName{Name: "secret-3", Namespace: "default"}, result)
+		err = r.Get(t.Context(), client.ObjectKeyFromObject(secret), result)
 		if err != nil {
 			t.Error("Secret owned by a different UID should still exist")
 		}
@@ -134,10 +139,10 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 
 	t.Run("ignores shared and invalid controller references with the same UID", func(t *testing.T) {
 		ref := *metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))
-		for _, reason := range []string{"mixed", "group", "kind", "name", "non-controller", "namespace"} {
+		for _, reason := range []string{"mixed", "group", "kind", "name", "non-controller", "namespace", "unrelated-secret"} {
 			t.Run(reason, func(t *testing.T) {
 				refs := []metav1.OwnerReference{ref}
-				ns := gs.Namespace
+				ns, name := gs.Namespace, configSecretName(gs)
 				switch reason {
 				case "mixed":
 					refs = append(refs, metav1.OwnerReference{Name: "other", UID: "another", Kind: "GameServer", APIVersion: ref.APIVersion})
@@ -151,8 +156,10 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 					refs[0].Controller = nil
 				case "namespace":
 					ns = "foreign"
+				case "unrelated-secret":
+					name = "secret-1"
 				}
-				sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "input", Namespace: ns, UID: "service", OwnerReferences: refs}}
+				sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: "service", OwnerReferences: refs}}
 				r := &GameServerReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(sec).Build(), Scheme: scheme}
 				if err := r.deleteIfControlledBy(t.Context(), gs, sec.DeepCopy()); err != nil {
 					t.Fatal(err)
@@ -216,9 +223,11 @@ func TestDeleteIfControlledBy_DeleteIsUIDPreconditioned(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "test-server", Namespace: "default", UID: "uid-1"},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "secret-1", Namespace: "default", UID: "uid-secret-1"},
+		ObjectMeta: metav1.ObjectMeta{Name: configSecretName(gs), Namespace: gs.Namespace, UID: "uid-secret-1"},
 	}
-	controllerutil.SetControllerReference(gs, secret, scheme)
+	if err := controllerutil.SetControllerReference(gs, secret, scheme); err != nil {
+		t.Fatal(err)
+	}
 
 	var gotUID *types.UID
 	var gotVersion *string

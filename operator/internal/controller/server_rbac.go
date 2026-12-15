@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -41,7 +42,7 @@ func (r *GameServerReconciler) reconcileServerRBAC(ctx context.Context, gs *gp.G
 		return fmt.Errorf("cannot grant permissions without a live GameServer identity")
 	}
 	objects := []client.Object{account, role, binding}
-	original := make([]client.Object, len(objects))
+	original := make([]runtime.Object, len(objects))
 	for i, obj := range objects {
 		key := client.ObjectKeyFromObject(obj)
 		err := r.Get(ctx, key, obj)
@@ -49,7 +50,7 @@ func (r *GameServerReconciler) reconcileServerRBAC(ctx context.Context, gs *gp.G
 			if !ownedServerInput(obj, gs) || !metav1.IsControlledBy(obj, gs) || obj.GetResourceVersion() == "" {
 				return fmt.Errorf("%T %s is not exclusively controlled by the current GameServer", obj, key)
 			}
-			original[i] = obj.DeepCopyObject().(client.Object)
+			original[i] = obj.DeepCopyObject()
 		} else if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("read %T %s: %w", obj, key, err)
 		}
