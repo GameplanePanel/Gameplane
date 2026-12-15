@@ -166,6 +166,7 @@ export function makeRestore(over: Partial<Restore> = {}): Restore {
 export function makeDestination(over: Partial<BackupDestination> = {}): BackupDestination {
   return {
     name: "default",
+    uid: (over.name ?? "default") + "-uid",
     version: '"destination-v1"',
     url: "s3:s3.amazonaws.com/gameplane-backups",
     hasPassword: true,

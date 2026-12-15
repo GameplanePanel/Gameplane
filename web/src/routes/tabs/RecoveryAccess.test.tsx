@@ -31,7 +31,8 @@ function mountRecovery() {
     http.get("/restores",()=>HttpResponse.json({items:[]})),
     http.get("/servers/alpha/access/recovery-options",({request})=>{
       expect(new URL(request.url).searchParams.get("expectedUid")).toBe(target.uid);
-      return HttpResponse.json(["approved"]);
+      expect(new URL(request.url).searchParams.get("projection")).toBe("references");
+      return HttpResponse.json([{name:"approved",uid:"approved-uid",approved:true}]);
     }),
     http.post("/servers/alpha/access/preview",async({request})=>{
       const body=await request.json() as {expectedUid:string;requests:ActionRequest[]};
@@ -102,7 +103,7 @@ it("creates a backup in the selected authorized destination from the server tab"
   const user=userEvent.setup(), posted=vi.fn();
   server.use(
     ...["backups","schedules","restores"].map(path=>http.get("/"+path,()=>HttpResponse.json({items:[]}))),
-    http.get("/servers/alpha/access/recovery-options",()=>HttpResponse.json(["daily","archive"])),
+    http.get("/servers/alpha/access/recovery-options",()=>HttpResponse.json([{name:"daily",uid:"daily-uid"},{name:"archive",uid:"archive-uid"}])),
     http.post("/servers/alpha/access/preview",async({request})=>{
       const {requests}=await request.json() as {requests:ActionRequest[]};
       return HttpResponse.json(requests.map(r=>({status:r.action==="backups.create" && (r.value as {spec:{repoRef:{name:string}}})?.spec.repoRef.name==="archive" ? "permitted":"denied"})));

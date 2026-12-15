@@ -639,6 +639,8 @@ export interface NetworkCaptureList {
 export interface InlineBackupPolicy {
   schedule: string;
   repoRef: { name: string; key: string };
+  powerPolicy?: "preserve" | "stop-copy-restart";
+  volumePolicy?: "primary-only" | "all-data";
   retention?: {
     keepLast?: number;
     keepHourly?: number;
@@ -859,6 +861,10 @@ export interface BackupSchedule {
     schedule: string;
     repoRef?: { name: string; key: string };
     strategy?: "restic-snapshot" | "volume-snapshot";
+    volumeSnapshotClassName?: string;
+    startingDeadlineSeconds?: number;
+    concurrencyPolicy?: "Allow" | "Forbid" | "Replace";
+    quiesce?: boolean;
     powerPolicy?: "preserve" | "stop-copy-restart";
     volumePolicy?: "primary-only" | "all-data";
     suspend?: boolean;
@@ -968,6 +974,7 @@ export interface Restore {
 // is stored. Posting just the name and password preserves the connection settings.
 export interface BackupDestination {
   name: string;
+  uid?: string;
   url: string;
   /** A query, fragment or part of the recipient was withheld. Never send the displayed value back. */
   urlRedacted?: boolean;

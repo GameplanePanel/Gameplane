@@ -25,6 +25,8 @@ import { DangerSection } from "./settings/Danger";
 import { ScopedSettings, FieldEditor } from "./settings/ScopedSettings";
 import { useSettingsDrafts } from "./settings/useTypedSettings";
 import { useFullSettingsControls } from "./settings/useFullSettingsControls";
+import { useInlineBackupPolicy } from "./settings/useInlineBackupPolicy";
+import { samePolicy } from "@/lib/scheduleChanges";
 import { applyCapture, PartialCaptureSave, splitCaptureChange, useCaptureSettings, withCapture } from "./settings/captureSettings";
 import { visibleSections, sectionActions, type SectionKey } from "./settings/sections";
 import { BackupsTab } from "./Backups";
@@ -166,12 +168,13 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     current && raw ? controlledTemplate(current, false) : current, [current, raw, schemaChanged]);
   const controls = useFullSettingsControls(resourceTarget, selected, baseline, draft, raw ? template : undefined);
   const capture = useCaptureSettings(resourceTarget, selected === "capture", baseline, draft);
+  const policy = useInlineBackupPolicy(resourceTarget, selected === "backups", baseline, draft);
   const moduleText = useModuleText(draft?.spec.templateRef.name, resourceTarget.cluster);
 
   // Validate config from the shared draft even when its section is unmounted.
   // Other sections retain their reported validity across navigation, including
   // invalid editor text that has not yet been committed into the draft.
-  const draftValid = controls.valid && capture.valid && !!template && !!draft &&
+  const draftValid = controls.valid && capture.valid && policy.valid && !!template && !!draft &&
     settingsConfigErrors(template, draft, intl, baseline?.spec.config).length === 0 &&
     Object.values(sectionValidity).every(Boolean);
 
@@ -193,11 +196,12 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
         throw new SettingsConflictError(intl);
       }
       const original = baselineRef.current!;
+      if (policy.changed && !samePolicy(original.spec.backupPolicy, latest.spec.backupPolicy)) throw new SettingsConflictError(intl);
       const {general, toggle} = splitCaptureChange(original, next);
       const merged = mergeDraftOntoLatest(general, original, latest, intl);
       if (settingsConfigErrors(template, merged, intl, latest.spec.config).length > 0) throw new SettingsConflictError(intl);
       const changed = isDirty(general, original);
-      const saved = changed ? await Servers.update(name, merged, ns) : latest;
+      const saved = changed ? await Servers.update(name, merged, ns, policy.destinationUid) : latest;
       if (toggle === undefined) return saved;
       try {
         return await applyCapture(resourceClient, resourceTarget, saved, toggle);
@@ -241,7 +245,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
         void qc.invalidateQueries({ queryKey: ["fleet"] });
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "typed-settings") });
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server") });
-      } else if (err instanceof SettingsConflictError || (err instanceof APIError && err.status === 409)) {
+      } else if (err instanceof SettingsConflictError || (err instanceof APIError && [409,412].includes(err.status))) {
         setConflict(true);
         setError(null);
       } else {
@@ -348,7 +352,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
             credentials={controls.credentials} reserved={controls.reserved} stored={baseline?.spec.env}
             restricted={controls.restrictedEnv} draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "lifecycle"  && <LifecycleSection  draft={draft} onChange={onChangeDraft} template={template} />}
-          {section === "backups"    && <BackupsSection    draft={draft} onChange={onChangeDraft} template={template} />}
+          {section === "backups"    && <BackupsSection    draft={draft} onChange={onChangeDraft} review={policy} />}
           {section === "capture" && access.capture?.enabled !== undefined &&
             <NetworkCaptureSection draft={draft} controls={capture.controls} onChange={onChangeDraft} onValidityChange={validityCallbacks.capture} />}
           {section === "capture" && capture.history &&
@@ -384,10 +388,10 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
                 </span>
               )}
               {!conflict && !error && (schemaChanged || source.isError || dirty &&
-                (!controls.valid && !controls.checking || !capture.valid && !capture.checking)) && (
+                (!controls.valid && !controls.checking || !capture.valid && !capture.checking || !policy.valid && !policy.checking)) && (
                 <span role="alert" className="text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.scoped.denied", defaultMessage: "This change is unavailable for the selected server.", description: "A server field or the operation required by the proposed value is unavailable." })}</span>
               )}
-              {!conflict && !error && dirty && controls.valid && capture.valid && (
+              {!conflict && !error && dirty && controls.valid && capture.valid && policy.valid && (
                 <span className="text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.unsaved_changes", defaultMessage: "Unsaved changes", description: "Settings tab: footer status text shown when the settings form has edits that are not saved yet" })}</span>
               )}
               {!conflict && !error && !dirty && savedAt && (

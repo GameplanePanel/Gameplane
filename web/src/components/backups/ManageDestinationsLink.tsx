@@ -6,7 +6,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 export function ManageDestinationsLink({ cluster, namespace = DESTINATION_NAMESPACE }: { cluster: string; namespace?: string }) {
   const identity = useMe();
   const intl = useOptionalIntl();
-  const access = destinationPermissions(identity.data, cluster, namespace);
+  const access = destinationPermissions(identity.isSuccess ? identity.data : undefined, cluster, namespace);
   if (!access.create && !access.edit && !access.replaceCredential && !access.remove) return null;
 
   return (

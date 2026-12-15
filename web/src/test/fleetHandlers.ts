@@ -46,7 +46,11 @@ export const fleetHandlers = [
     const resource = await response.json() as GameServer;
     return fixture(request, "/templates/" + encodeURIComponent(resource.spec.templateRef.name));
   }),
-  http.get("/servers/:name/access/recovery-options", () => HttpResponse.json([makeDestination().name])),
+  http.get("/servers/:name/access/recovery-options", ({request}) => {
+    const { name, uid } = makeDestination();
+    return HttpResponse.json(new URL(request.url).searchParams.get("projection") === "references"
+      ? [{name,uid,approved:true}] : [name]);
+  }),
   http.post("/servers/:name/access/preview", async ({ params, request }) => {
     const { expectedUid, requests } = await request.json() as { expectedUid: string; requests: { action: string }[] };
     const response = await fixture(request, `/servers/${encodeURIComponent(String(params.name))}/access${new URL(request.url).search}`);

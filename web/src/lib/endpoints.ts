@@ -164,10 +164,11 @@ function envelope<K extends string, S>(
   };
 }
 
-function recoveryHeaders(serverUid?: string, backupUid?: string) {
+function recoveryHeaders(serverUid?: string, backupUid?: string, destinationUid?: string) {
   const headers: Record<string,string> = {};
   if (serverUid) headers["X-Gameplane-Server-UID"] = serverUid;
   if (backupUid) headers["X-Gameplane-Backup-UID"] = backupUid;
+  if (destinationUid) headers["X-Gameplane-Destination-UID"] = destinationUid;
   return headers;
 }
 
@@ -829,8 +830,8 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     get: (name: string, ns?: string, cluster?: string, signal?: AbortSignal) => api<GameServer>(withNS(`/servers/${name}`, ns), { cluster, signal }),
     create: (body: ServerCreate, cluster?: string) =>
       api<GameServer>("/servers", { method: "POST", body: gameServerEnvelope(body), cluster }),
-    update: (name: string, body: GameServer, ns?: string) =>
-      api<GameServer>(withNS(`/servers/${name}`, ns), { method: "PUT", body }),
+    update: (name: string, body: GameServer, ns?: string, destinationUid?: string) =>
+      api<GameServer>(withNS(`/servers/${name}`, ns), { method: "PUT", body, headers: recoveryHeaders(serverUID(name), undefined, destinationUid) }),
     remove: (name: string, ns?: string) =>
       api<void>(withNS(`/servers/${name}`, ns), { method: "DELETE" }),
     lifecycle: (name: string, verb: LifecycleVerb, ns?: string, cluster?: string) =>
