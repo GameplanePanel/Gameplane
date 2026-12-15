@@ -177,7 +177,17 @@ func validSFTPAddress(addr string) bool {
 	// Validate international hostnames without rewriting the display
 	// spelling. Permit an absolute name's single trailing root dot.
 	ascii, err := idna.Lookup.ToASCII(host)
-	return err == nil && dnsName(strings.TrimSuffix(ascii, "."))
+	name := strings.TrimSuffix(ascii, ".")
+	if err != nil || !dnsName(name) {
+		return false
+	}
+	if strings.Trim(name, "0123456789.") == "" {
+		// Numeric literals must not be interpreted as shortened, octal
+		// or out-of-range addresses by different SSH clients.
+		ip, err := netip.ParseAddr(strings.TrimSuffix(host, "."))
+		return err == nil && ip.Is4()
+	}
+	return true
 }
 
 // splitSFTPAddress splits a validated host, host:port or [v6]:port address. Without a port, defaultPort applies.

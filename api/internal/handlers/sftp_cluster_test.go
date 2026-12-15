@@ -365,9 +365,11 @@ func TestSFTPClusterUnit_ValidSFTPAddress(t *testing.T) {
 	ok := []string{"files.example.com", "files.example.com:2222", "203.0.113.7:30222", "[2001:db8::1]:2222", "[2001:db8::1]"}
 	maxHost := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 61)
 	ok = append(ok, maxHost+":1", "LOCALHOST:65535", "Bücher.example.:022", "example.", "[::1]:1")
+	ok = append(ok, "123.example", "192.0.2.123:22", "192.0.2.123.", "255.255.255.255")
 	bad := []string{"", " ", "a b", "http://x", "x/y", "user@x", "x?y", ":2222", "x:0", "x:65536", "x:port", "2001:db8::1", "[::1]:x"}
 	bad = append(bad, "files.example:", "files.example:+22", "files.\nexample", "files\rhost", "files\u00a0host", "host\x00name", "[host]:22", "[host]", "[127.0.0.1]", "[::1]:", "[broken", "host]")
 	bad = append(bad, maxHost+":11", "-flag", "host-.test", "bad..domain", ".", "host..", "bad_name:2222", "host;other", "$(command)", "files|other:22", "files%20host", strings.Repeat("a", 64)+".test", "files\u200bhost", "[fe80::1%eth0]", "[fe80::1%eth0]:22")
+	bad = append(bad, "999.99.99.99", "1.2.3.256:22", "1.2.3", "127.0.0.01", "2130706433", "１９２.0.2.123")
 	for _, a := range ok {
 		if !validSFTPAddress(a) {
 			t.Errorf("address %q should be valid", a)
