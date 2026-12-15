@@ -107,7 +107,8 @@ type modpackView struct {
 	BackupAvailable     bool                 `json:"backupAvailable"`
 	// BackupDestination is the name of the backup destination the pre-change
 	// backup goes to (policy or first complete default). Empty when none.
-	BackupDestination string `json:"backupDestination,omitempty"`
+	BackupDestination    string `json:"backupDestination,omitempty"`
+	BackupDestinationUID string `json:"backupDestinationUid,omitempty"`
 }
 
 // getModpack serves GET /servers/{name}/modpack. A legacy server (pack env in
@@ -124,7 +125,8 @@ func (h *registryHandler) getModpack(w http.ResponseWriter, req *http.Request) {
 	view := h.modpackViewFor(req, target, gs, true)
 	if initial, bound := access.ServerFrom(req.Context()); bound {
 		live, ok := target.currentBinding(req.Context())
-		if !ok || detailedPackView(initial) && !detailedPackView(live) {
+		if !ok || detailedPackView(initial) && !detailedPackView(live) ||
+			view.BackupDestinationUID != "" && !canUsePackDestination(req.Context(), live, view.BackupDestination) {
 			http.Error(w, "content access changed", http.StatusForbidden)
 			return
 		}
@@ -150,7 +152,15 @@ func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, g
 	view.Message, _, _ = unstructured.NestedString(st, "message")
 	view.BackupName, _, _ = unstructured.NestedString(st, "backupName")
 	view.KeyShared, _, _ = unstructured.NestedBool(st, "keyShared")
-	view.BackupDestination = h.backupDestinationName(req, target)
+	if b, scoped := access.ServerFrom(req.Context()); scoped {
+		name, uid := recoveryPointDestination(req.Context(), target.k, b)
+		view.BackupDestination = name
+		if uid != "" && canUsePackDestination(req.Context(), b, name) {
+			view.BackupDestinationUID = uid
+		}
+	} else {
+		view.BackupDestination = h.backupDestinationName(req, target)
+	}
 	view.BackupAvailable = view.BackupDestination != ""
 	if withMissing {
 		h.fillMissingFiles(req, target, gs, &view)
@@ -348,7 +358,7 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 	backupFirst := false
 	if raw := req.URL.Query().Get("backupFirst"); req.URL.Query().Has("backupFirst") {
 		v, err := strconv.ParseBool(raw)
-		if err != nil {
+		if err != nil || len(req.URL.Query()["backupFirst"]) != 1 {
 			httperr.WriteCode(w, req, http.StatusBadRequest, errModpackBackupFirst)
 			return
 		}
@@ -357,7 +367,7 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 	_, scoped := access.ServerFrom(req.Context())
 	op := sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}/modpack"}
 	destination, admitted := h.admitPack(req, target, "content.packRemove", backupFirst, op)
-	if !admitted {
+	if !admitted || !destinationIdentityMatches(req, destination.uid) {
 		http.Error(w, "modpack removal forbidden", http.StatusForbidden)
 		return
 	}

@@ -60,7 +60,7 @@ func TestDestinationConditionalMutationBindsWorkloadAndVersion(t *testing.T) {
 		if err := json.Unmarshal([]byte(call("GET", path, "", nil, 200)), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Name != "repo" || got.URL != "rest:https://host/repo" || !got.URLRedacted || len(got.Version) < 3 || !strings.HasPrefix(got.Version, "\"") || !strings.HasSuffix(got.Version, "\"") {
+		if got.Name != "repo" || got.UID != "same-uid" || got.URL != "rest:https://host/repo" || !got.URLRedacted || len(got.Version) < 3 || !strings.HasPrefix(got.Version, "\"") || !strings.HasSuffix(got.Version, "\"") {
 			t.Fatalf("destination projection %+v", got)
 		}
 		return got

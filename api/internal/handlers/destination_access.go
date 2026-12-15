@@ -120,6 +120,7 @@ func (d destinationTarget) version(s *corev1.Secret) string {
 
 func (d destinationTarget) view(s *corev1.Secret) destinationView {
 	out := project(s)
+	out.UID = string(s.UID)
 	out.Version = d.version(s)
 	return out
 }

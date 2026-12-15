@@ -54,9 +54,9 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 	if b.Server.Target.Name == strAt(obj, "spec", "serverRef", "name") {
 		copyProjection(out, obj, []string{"spec", "serverRef", "name"})
 	}
+	out.Object["accessTarget"] = map[string]any{"name": b.Server.Target.Name, "uid": b.Server.Target.UID}
 	switch kind {
 	case "backups":
-		out.Object["accessTarget"] = map[string]any{"name": b.Server.Target.Name, "uid": b.Server.Target.UID}
 		if op == recoveryOp("GET", "/fleet/backups") {
 			k, ok := rt.Registry.Get(cl)
 			out.Object["canDownload"] = ok && recoveryAllowed(ctx, b, "backups.download", recoveryOp("GET", "/backups/{name}:download"), nil) && downloadableBackup(ctx, k, obj)
@@ -67,6 +67,9 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 			copyProjection(out, obj, []string{"status", key})
 		}
 	case "schedules":
+		if serverOwnedSchedule(obj) {
+			out.Object["serverManaged"] = true
+		}
 		if owner := metav1.GetControllerOf(obj); owner != nil && owner.Kind == "GameServer" && string(owner.UID) == b.Server.Target.UID {
 			out.SetOwnerReferences([]metav1.OwnerReference{*owner})
 		}
@@ -77,7 +80,6 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 			copyProjection(out, obj, []string{"spec", key})
 		}
 	case "restores":
-		out.Object["accessTarget"] = map[string]any{"name": b.Server.Target.Name, "uid": b.Server.Target.UID}
 		for _, p := range [][]string{{"status", "upload", "kind"}, {"status", "upload", "topFolder"}, {"spec", "upload", "confirmed"}, {"spec", "upload", "format"}} {
 			copyProjection(out, obj, p)
 		}
@@ -213,6 +215,9 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		obj.SetLabels(nil)
 	}
 	unstructured.RemoveNestedField(obj.Object, "status")
+	for _, key := range []string{"accessTarget", "serverManaged", "canDownload"} {
+		delete(obj.Object, key)
+	}
 	target := strAt(obj, "spec", "serverRef", "name")
 	if !validServerName(target) {
 		return false
@@ -267,6 +272,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 			return false
 		}
 	}
+	var selectedUID string
 	if !pauseOnly(ids) {
 		var previous string
 		if live != nil {
@@ -280,9 +286,10 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		delete(a, access.RecoveryDestinationUID)
 		obj.SetAnnotations(a)
 		stampRecovery(obj, access.RecoveryDestinationUID, uid)
+		selectedUID = uid
 	}
 	stampRecovery(obj, access.RecoveryServerUID, next.Server.Target.UID)
-	return true
+	return destinationIdentityMatches(r, selectedUID)
 }
 
 // A restore exposes the stored bytes even when CSI never exports an archive.
@@ -398,7 +405,8 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		}
 		// The controller clones the source spec. A create-time sanitizer must not
 		// authorize a value that the worker would subsequently copy unsanitized.
-		if !reflect.DeepEqual(copiedSpec, clone.Object["spec"]) || !content.admitInitialContent(r, k, clone, &src, true) || !stampInitialContent(clone, obj) {
+		if !reflect.DeepEqual(copiedSpec, clone.Object["spec"]) || !content.admitInitialContent(r, k, clone, &src, true) ||
+			!serverDestinationsCurrent(r, k, clone, nil) || !stampInitialContent(clone, obj) {
 			return false
 		}
 		stampRecovery(obj, access.RecoveryDestinationUID, clone.GetAnnotations()[access.RecoveryDestinationUID])
@@ -418,7 +426,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 	}
 	stampRecovery(obj, access.RecoveryServerUID, dst.Server.Target.UID)
 	stampRecoveryPoint(ctx, k, dst, obj)
-	return true
+	return destinationIdentityMatches(r, obj.GetAnnotations()["gameplane.local/access-recovery-point-uid"])
 }
 
 func childDelete(r *http.Request, k *kube.Client, kind, ns, name string) (*unstructured.Unstructured, bool) {

@@ -56,6 +56,7 @@ type destinationHandler struct {
 // hasPassword is the read-side existence check.
 type destinationView struct {
 	Name        string `json:"name"`
+	UID         string `json:"uid,omitempty"`
 	URL         string `json:"url"`
 	URLRedacted bool   `json:"urlRedacted,omitempty"`
 	Version     string `json:"version,omitempty"`
@@ -97,7 +98,7 @@ func (h destinationHandler) list(w http.ResponseWriter, req *http.Request) {
 		writeDestinationError(w, req, err)
 		return
 	}
-	if secrets == nil || secrets.Continue != "" {
+	if secrets == nil || secrets.Continue != "" || secrets.RemainingItemCount != nil && *secrets.RemainingItemCount != 0 {
 		workloadError(w, req, errScopeChanged)
 		return
 	}

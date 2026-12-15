@@ -163,6 +163,12 @@ func recoveryPointDestination(ctx context.Context, k *kube.Client, dst access.Bi
 	return first, options[first]
 }
 
+type destinationReference struct {
+	Name     string `json:"name"`
+	UID      string `json:"uid"`
+	Approved bool   `json:"approved,omitempty"`
+}
+
 // recoveryOptions lists destination names that this server can use. Repository
 // locations and credentials belong to the separately authorized fleet editor.
 func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +177,11 @@ func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) 
 	expected := r.URL.Query()["expectedUid"]
 	if !ok || len(expected) != 1 || expected[0] == "" || expected[0] != b.Server.Target.UID {
 		http.NotFound(w, r)
+		return
+	}
+	projection, references := r.URL.Query()["projection"]
+	if references && (len(projection) != 1 || projection[0] != "references") {
+		http.Error(w, "invalid recovery projection", http.StatusBadRequest)
 		return
 	}
 	t := b.Server.Target
@@ -194,6 +205,13 @@ func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) 
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	live, current := refreshedServerBinding(ctx, k, b)
+	if !current || repositoryPolicy(b.Server.Object) != repositoryPolicy(live.Server.Object) ||
+		managesRepositories(b.Snapshot) && !managesRepositories(live.Snapshot) ||
+		!recoveryAllowed(ctx, live, "backups.create", access.Projection("backups.create"), job) {
+		http.NotFound(w, r)
+		return
+	}
 	if !managesRepositories(b.Snapshot) {
 		selected, err := selectedUIDs(ctx, access.RuntimeFrom(ctx), auth.UserFromContext(ctx), t.Cluster, t.Namespace, "destinations:use")
 		if err != nil {
@@ -202,11 +220,12 @@ func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) 
 		}
 		names = slices.DeleteFunc(names, func(name string) bool { return name != approved && !selected[options[name]] })
 	}
-	live, current := refreshedServerBinding(ctx, k, b)
-	if !current || repositoryPolicy(b.Server.Object) != repositoryPolicy(live.Server.Object) ||
-		managesRepositories(b.Snapshot) && !managesRepositories(live.Snapshot) ||
-		!recoveryAllowed(ctx, live, "backups.create", access.Projection("backups.create"), job) {
-		http.NotFound(w, r)
+	if references {
+		out := make([]destinationReference, 0, len(names))
+		for _, name := range names {
+			out = append(out, destinationReference{Name: name, UID: options[name], Approved: name == approved})
+		}
+		writeJSON(w, out)
 		return
 	}
 	writeJSON(w, names)

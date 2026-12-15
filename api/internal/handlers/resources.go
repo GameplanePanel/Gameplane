@@ -395,6 +395,10 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 					http.Error(w, "content unavailable at the requested placement", http.StatusForbidden)
 					return
 				}
+				if !serverDestinationsCurrent(req, k, obj, nil) {
+					http.Error(w, "backup destination unavailable", http.StatusForbidden)
+					return
+				}
 				changeReason = securityChangeReason(req.Context(), k, obj, nil)
 			}
 			if !writeSecurityChange(w, req, auditor, obj.GetName(), changeReason, http.StatusCreated) {
@@ -500,7 +504,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			changeReason = securityChangeReason(req.Context(), k, obj, live)
-			if b, bound := access.ServerFrom(req.Context()); bound && !settingsWriteCurrent(req.Context(), k, b, obj, live) {
+			if b, bound := access.ServerFrom(req.Context()); bound && (!serverDestinationsCurrent(req, k, obj, live) || !settingsWriteCurrent(req.Context(), k, b, obj, live)) {
 				http.Error(w, "server update is unavailable", http.StatusForbidden)
 				return
 			}

@@ -50,11 +50,15 @@ func (h *registryHandler) admitPack(req *http.Request, t *modTarget, id string, 
 	if name == "" || uid == "" {
 		return destination, false
 	}
-	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"strategy": "restic-snapshot", "repoRef": map[string]any{"name": name}}}}
-	if !recoveryAllowed(req.Context(), b, "backups.create", access.Projection("backups.create"), job) {
+	if !canUsePackDestination(req.Context(), b, name) {
 		return destination, false
 	}
 	return packDestination{name, uid}, true
+}
+
+func canUsePackDestination(ctx context.Context, b access.Binding, name string) bool {
+	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"strategy": "restic-snapshot", "repoRef": map[string]any{"name": name}}}}
+	return recoveryAllowed(ctx, b, "backups.create", access.Projection("backups.create"), job)
 }
 
 // Registry calls and Kubernetes conflict retries can outlive the permissions

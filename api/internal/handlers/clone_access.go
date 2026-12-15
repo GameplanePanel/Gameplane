@@ -95,7 +95,7 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	if err := validateSecurityRootRule(ctx, reg, cl, clone, nil); err != nil {
 		return nil, &cloneRefusal{"security", err}
 	}
-	if scoped && !content.admitInitialContent(r, k, clone, &b, false) {
+	if scoped && (!content.admitInitialContent(r, k, clone, &b, false) || !serverDestinationsCurrent(r, k, clone, nil)) {
 		return nil, &cloneRefusal{"placement", errScopeDenied}
 	}
 	return clone, nil
@@ -225,7 +225,14 @@ func previewClone(reg *kube.Registry, content *registryHandler) http.HandlerFunc
 		if !ok {
 			return
 		}
-		_, rejection := prepareClone(r, reg, k, b.Server.Object, name, newConfigRuleCache(k), content)
-		writeJSON(w, map[string]any{"permitted": rejection == nil, "sourceGeneration": b.Server.Object.GetGeneration()})
+		clone, rejection := prepareClone(r, reg, k, b.Server.Object, name, newConfigRuleCache(k), content)
+		allowed := rejection == nil && settingsAuthorityCurrent(r.Context(), k, b)
+		out := map[string]any{"permitted": allowed, "sourceGeneration": b.Server.Object.GetGeneration()}
+		if allowed {
+			if uid := clone.GetAnnotations()[access.RecoveryDestinationUID]; uid != "" {
+				out["destinationUid"] = uid
+			}
+		}
+		writeJSON(w, out)
 	}
 }

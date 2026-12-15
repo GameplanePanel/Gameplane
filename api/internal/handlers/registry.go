@@ -312,7 +312,7 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 	}
 	op := sa.Operation{Transport: "HTTP", Name: "POST /servers/{name}/modpack"}
 	destination, admitted := h.admitPack(req, target, id, body.BackupFirst, op)
-	if !admitted {
+	if !admitted || !destinationIdentityMatches(req, destination.uid) {
 		http.Error(w, "modpack change forbidden", http.StatusForbidden)
 		return
 	}
