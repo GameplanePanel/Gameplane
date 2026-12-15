@@ -193,6 +193,11 @@ func TestProvisionContentBindingUsesLiveDestinationPolicy(t *testing.T) {
 	if b.Server.image != "fresh-image" || b.Server.dataRoot != "/data" || b.Server.templateUID != "fresh" {
 		t.Fatal("missing destination template, image or path")
 	}
+	source := b.Server
+	source.Target.Template = "verified/source"
+	if !source.SameContentRuntime(b.Server) || source.SameContentPolicy(b.Server) {
+		t.Fatal("runtime comparison transferred source authority")
+	}
 	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
 		VALUES('install-block',?,'local','registration-a',?,'namespace-a','content.browse','[]')`, alex, ns)
 	check(Denied)
@@ -233,7 +238,7 @@ func TestProvisionContentBindingUsesLiveDestinationPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(spec, "image")
-	if b.Server.SameContentPolicy(load().Server) {
+	if b.Server.SameContentRuntime(load().Server) {
 		t.Fatal("replacement template matched prior placement")
 	}
 	f.exec("UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", alex)

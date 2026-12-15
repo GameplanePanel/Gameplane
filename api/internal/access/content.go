@@ -80,8 +80,14 @@ func (rt Runtime) ProvisionContentBinding(ctx context.Context, actor int64, cl, 
 // SameContentPolicy checks that a resolved download still has the same
 // effective template, loader version and runtime paths.
 func (s Server) SameContentPolicy(live Server) bool {
+	return s.Target.Template == live.Target.Template && s.SameContentRuntime(live)
+}
+
+// SameContentRuntime compares the installation and execution inputs for a
+// clone or restore. The destination must independently authorize the action.
+func (s Server) SameContentRuntime(live Server) bool {
 	if s.Object == nil || live.Object == nil || s.templateSpec == nil ||
-		s.Target.Template != live.Target.Template || s.templateUID != live.templateUID || s.image != live.image || s.dataRoot != live.dataRoot {
+		s.templateUID != live.templateUID || s.image != live.image || s.dataRoot != live.dataRoot {
 		return false
 	}
 	version, found, err := unstructured.NestedString(s.Object.Object, "spec", "version")
