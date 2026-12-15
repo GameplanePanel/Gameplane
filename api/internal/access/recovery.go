@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -17,7 +18,7 @@ import (
 // The API stamps pins only after checking live UIDs. Controllers verify them
 // again before use, including each execution of a long-lived schedule.
 const (
-	RecoveryServerUID      = "gameplane.local/access-server-uid"
+	RecoveryServerUID      = kube.RecoveryServerUID
 	RecoveryBackupUID      = "gameplane.local/access-backup-uid"
 	RecoverySourceUID      = "gameplane.local/access-source-server-uid"
 	RecoveryDestinationUID = "gameplane.local/access-destination-uid"
@@ -37,47 +38,23 @@ func RecoveryKind(resource string) string {
 // ChildServerUID accepts the API admission record or previously established
 // immutable controller evidence. Names and caller-set labels cannot confer access.
 func ChildServerUID(kind string, obj *unstructured.Unstructured) string {
-	if obj == nil {
-		return ""
-	}
-	pin := obj.GetAnnotations()[RecoveryServerUID]
-	var paths [][]string
-	switch kind {
-	case "backups":
-		paths = [][]string{{"status", "captureManifest", "serverUID"}, {"spec", "origin", "serverUID"}}
-	case "schedules":
-		// The owner reference also identifies schedules created before the
-		// operator started stamping the admission pin. Both must agree.
-		if owner := metav1.GetControllerOf(obj); owner != nil && owner.Kind == "GameServer" {
-			name, _, _ := unstructured.NestedString(obj.Object, "spec", "serverRef", "name")
-			if owner.APIVersion != "gameplane.local/v1alpha1" || owner.Name != name || owner.UID == "" || pin != "" && pin != string(owner.UID) {
-				return ""
-			}
-			pin = string(owner.UID)
-		}
-	case "restores":
-		paths = [][]string{{"status", "recoveryPlan", "targetUID"}}
-	}
-	for _, path := range paths {
-		uid, _, _ := unstructured.NestedString(obj.Object, path...)
-		if uid != "" {
-			if pin != "" && pin != uid {
-				return ""
-			}
-			pin = uid
-		}
-	}
-	return pin
+	return kube.ChildServerUID(kind, obj)
 }
 
 // RecoveryBinding resolves the live UID and loads the caller's current grants.
 func (rt Runtime) RecoveryBinding(ctx context.Context, actor int64, cl, ns, name, uid string) (Binding, error) {
 	s, err := rt.Resolve(ctx, cl, ns, name)
-	if err != nil || uid != "" && s.Target.UID != uid {
+	if err != nil {
+		return Binding{}, fmt.Errorf("resolve recovery server: %w", err)
+	}
+	if uid != "" && s.Target.UID != uid {
 		return Binding{}, errors.New("unavailable server identity")
 	}
 	snap, err := Load(ctx, rt.Store, actor, s.Target)
-	return Binding{Server: s, Snapshot: snap}, err
+	if err != nil {
+		return Binding{}, fmt.Errorf("load recovery grants: %w", err)
+	}
+	return Binding{Server: s, Snapshot: snap}, nil
 }
 
 // ChildBinding verifies the source/destination of an existing child record.
@@ -86,16 +63,30 @@ func (rt Runtime) ChildBinding(ctx context.Context, actor int64, cl, ns, kind st
 		return Binding{}, errors.New("invalid child identity")
 	}
 	name, _, _ := unstructured.NestedString(obj.Object, "spec", "serverRef", "name")
+	if name == "" {
+		return Binding{}, errors.New("missing recovery server")
+	}
 	uid := ChildServerUID(kind, obj)
 	if uid == "" && kind == "restores" && obj.GetAnnotations()[RecoverySourceUID] != "" && obj.GetAnnotations()[RecoveryBackupUID] != "" {
-		// CSI recovers into a new name. Its Restore is attached to its verified source.
+		// CSI recovers into a new name. Only an absent destination can
+		// fall back to the source. Conflicting or malformed pins fail closed.
+		_, pin, pinErr := unstructured.NestedString(obj.Object, "metadata", "annotations", RecoveryServerUID)
+		_, plan, planErr := unstructured.NestedString(obj.Object, "status", "recoveryPlan", "targetUID")
 		backupName, _, _ := unstructured.NestedString(obj.Object, "spec", "backupRef", "name")
+		if pin || pinErr != nil || plan || planErr != nil || backupName == "" {
+			return Binding{}, errors.New("unverified recovery destination")
+		}
 		client, ok := rt.Registry.Get(cl)
-		if !ok {
+		if !ok || client == nil || client.Dynamic == nil {
 			return Binding{}, errors.New("unknown registration")
 		}
 		backup, err := client.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Get(ctx, backupName, metav1.GetOptions{})
-		if err != nil || string(backup.GetUID()) != obj.GetAnnotations()[RecoveryBackupUID] || ChildServerUID("backups", backup) != obj.GetAnnotations()[RecoverySourceUID] {
+		if err != nil {
+			return Binding{}, fmt.Errorf("resolve CSI recovery backup: %w", err)
+		}
+		strategy, _, _ := unstructured.NestedString(backup.Object, "spec", "strategy")
+		if strategy != "volume-snapshot" || backup.GetName() != backupName || backup.GetDeletionTimestamp() != nil ||
+			string(backup.GetUID()) != obj.GetAnnotations()[RecoveryBackupUID] || ChildServerUID("backups", backup) != obj.GetAnnotations()[RecoverySourceUID] {
 			return Binding{}, errors.New("unverified recovery source")
 		}
 		return rt.ChildBinding(ctx, actor, cl, ns, "backups", backup)

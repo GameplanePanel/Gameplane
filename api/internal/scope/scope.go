@@ -34,19 +34,19 @@ func SetControlPlaneNamespace(ns string) {
 	ControlPlaneNamespace = strings.TrimSpace(ns)
 }
 
-// AllowedNamespaces returns the list of namespaces the API will act in.
-// Computed once from env; small enough that a linear scan is fine.
-var AllowedNamespaces = func() []string {
-	extra := strings.Split(os.Getenv("GAMEPLANE_EXTRA_NAMESPACES"), ",")
+// AllowedNamespaces lists each configured namespace once, default first.
+var AllowedNamespaces = configuredNamespaces(os.Getenv("GAMEPLANE_EXTRA_NAMESPACES"))
+
+func configuredNamespaces(extra string) []string {
 	out := []string{DefaultNamespace}
-	for _, n := range extra {
+	for _, n := range strings.Split(extra, ",") {
 		n = strings.TrimSpace(n)
-		if n != "" && n != DefaultNamespace {
+		if n != "" && !contains(out, n) {
 			out = append(out, n)
 		}
 	}
 	return out
-}()
+}
 
 // ErrForbiddenNamespace is returned when the requested namespace is
 // not on the allow-list.

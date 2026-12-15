@@ -5,8 +5,16 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
 func TestScheduleCombinedChangesAndJobEffects(t *testing.T) {
@@ -48,4 +56,66 @@ func TestChildAdmissionEvidenceMustAgree(t *testing.T) {
 	if ChildServerUID("backups", o) != "" {
 		t.Fatal("conflicting UIDs accepted")
 	}
+}
+
+func runtimeObject(kind, name, uid string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"kind": kind, "apiVersion": "gameplane.local/v1alpha1",
+		"metadata": map[string]any{"namespace": scope.DefaultNamespace, "name": name, "uid": uid},
+	}}
+}
+
+func (f fixture) runtime(objects ...runtime.Object) Runtime {
+	client := &kube.Client{
+		Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{kube.GVRs["servers"]: "GameServerList"}, objects...),
+		Typed: kubefake.NewClientset(
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "registration-a"}},
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: scope.DefaultNamespace, UID: "namespace-a"}},
+		),
+	}
+	reg := kube.NewRegistry(scope.DefaultCluster)
+	reg.Set(scope.DefaultCluster, client)
+	return Runtime{Registry: reg, Store: f.replica}
+}
+
+func TestRestoreChildUsesVerifiedCSISourceOnlyBeforeDestinationEstablished(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	ctx := t.Context()
+	f := newPolicy(t)
+	source := runtimeObject("GameServer", "source", "source-uid")
+	backup := runtimeObject("Backup", "backup", "backup-uid")
+	backup.SetAnnotations(map[string]string{RecoveryServerUID: "source-uid"})
+	backup.Object["spec"] = map[string]any{"strategy": "volume-snapshot", "serverRef": map[string]any{"name": "source"}}
+	restore := runtimeObject("Restore", "restore", "restore-uid")
+	restore.SetAnnotations(map[string]string{RecoverySourceUID: "source-uid", RecoveryBackupUID: "backup-uid"})
+	restore.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "target"}, "backupRef": map[string]any{"name": "backup"}}
+	rt := f.runtime(source, backup)
+	if b, err := rt.ChildBinding(ctx, alex, "local", ns, "restores", restore); err != nil || b.Server.Target.UID != "source-uid" {
+		t.Fatalf("verified CSI source: %v, %v", b.Server.Target, err)
+	}
+	denied := func(obj *unstructured.Unstructured) {
+		t.Helper()
+		if b, err := rt.ChildBinding(ctx, alex, "local", ns, "restores", obj); err == nil {
+			t.Fatalf("unverified child bound to %v for %v", b.Server.Target, obj)
+		}
+	}
+	for _, plan := range []any{"target-uid", int64(123)} {
+		conflict := restore.DeepCopy()
+		conflict.SetAnnotations(map[string]string{RecoverySourceUID: "source-uid", RecoveryBackupUID: "backup-uid", RecoveryServerUID: "other-server"})
+		conflict.Object["status"] = map[string]any{"recoveryPlan": map[string]any{"targetUID": plan}}
+		denied(conflict)
+	}
+	wrong := restore.DeepCopy()
+	wrong.SetAnnotations(map[string]string{RecoverySourceUID: "source-uid", RecoveryBackupUID: "replaced-uid"})
+	denied(wrong)
+	wrong.SetAnnotations(map[string]string{RecoverySourceUID: "another-source", RecoveryBackupUID: "backup-uid"})
+	denied(wrong)
+	// Only volume snapshots restore to a new target. A missing destination
+	// pin on an in-place restore cannot silently transfer its visibility.
+	if err := unstructured.SetNestedField(backup.Object, "restic-snapshot", "spec", "strategy"); err != nil {
+		t.Fatal(err)
+	}
+	rt = f.runtime(source, backup)
+	denied(restore)
 }

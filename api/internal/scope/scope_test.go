@@ -3,8 +3,24 @@ package scope
 import (
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
+
+func TestConfiguredNamespacesPreserveFirstOccurrence(t *testing.T) {
+	for _, tc := range []struct {
+		extra string
+		want  []string
+	}{
+		{"", []string{DefaultNamespace}},
+		{",gameplane-games,, , gameplane-games ", []string{DefaultNamespace}},
+		{" blue,blue , gameplane-games, green,blue, green ,red,red,,,", []string{DefaultNamespace, "blue", "green", "red"}},
+	} {
+		if got := configuredNamespaces(tc.extra); !slices.Equal(got, tc.want) {
+			t.Errorf("extra namespaces %q yielded %q, want %q", tc.extra, got, tc.want)
+		}
+	}
+}
 
 func TestResolve(t *testing.T) {
 	saved := AllowedNamespaces
