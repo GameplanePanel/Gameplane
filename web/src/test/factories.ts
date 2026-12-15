@@ -321,6 +321,7 @@ export function makeConfig(over: Partial<AllConfig> = {}): AllConfig {
 export function makeCapture(over: Partial<NetworkCapture> = {}): NetworkCapture {
   return {
     captureId: "cap-12345",
+    controls: { download: true, stop: true, delete: true },
     phase: "Completed",
     serverName: "alpha",
     filter: "tcp port 25565",

@@ -77,14 +77,20 @@ export const fleetHandlers = [
     if (cluster !== "local") serverURL.searchParams.set("cluster", cluster);
     const resourceResponse = await fixture(request, serverURL.pathname + serverURL.search);
     if (!resourceResponse.ok) return new HttpResponse(null, { status: resourceResponse.status });
-    const resource = await resourceResponse.json() as Resource;
+    const resource = await resourceResponse.json() as GameServer;
     const namespace = resource.metadata.namespace || requestedNamespace;
     const user = await (await fixture(request, "/users/me")).json() as User;
     const permissions = [...(user.permissions?.["*"] ?? []), ...(user.permissions?.[namespace] ?? [])];
     const has = (perm: string) => permissions.includes("*") || permissions.includes(perm);
     const isOwner = resource.metadata.annotations?.["gameplane.local/owner-id"] === String(user.id);
     const availableActions = fixtureActions(has, isOwner);
+    const captureEnabled = !!resource.spec.capture?.enabled;
+    const manage = has("captures:manage");
+    const read = manage || has("captures:server:read");
+    const action = (verb:string) => read && (manage || has("captures:server:"+verb));
     return HttpResponse.json({ target: { cluster, namespace, name: String(params.name), uid: resource.metadata.uid }, permissions,
+      capture: { read, enabled:read ? captureEnabled : undefined, enable:action("enable") && !captureEnabled,
+        disable:action("disable") && captureEnabled, start:action("start") && captureEnabled, editRetention:manage && has("servers:write") },
       availableActions, fullSettings: has("servers:read") && has("servers:write"), canViewMembers: availableActions.includes("members.view"),
       canWrite: has("servers:write"), canControl: availableActions.some(id => id.startsWith("power.")),
       canConsole: availableActions.includes("console.send"), canDelete: isOwner || has("*"), isOwner, isCollaborator: false });

@@ -40,6 +40,11 @@ import {
   screenshotModrinthProjects,
 } from "./screenshotData";
 
+function mockCaptureToggle({request}: {request:Request}) {
+  const name = new URL(request.url).pathname.split("/").at(-1)!.split(":")[0];
+  return HttpResponse.json({name, status:{capture:{ready:false, activeCapture:null, lastCaptureTime:null, sidecarRestarts:0}}});
+}
+
 async function mockCreateAccount({request}: {request: Request}) {
   const body = await request.json() as {username: string; password?: string; email?: string; role: string};
   const user = makeUser({id: 99, username: body.username, role: body.role, provider: body.password ? "local" : "pending"});
@@ -251,18 +256,8 @@ export const handlers = [
   http.delete(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
 
   // Capture: enable/disable, start/stop, list, get, delete, and file download
-  http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, () =>
-    HttpResponse.json({
-      name: "server-name",
-      status: { capture: { enabled: true } },
-    }),
-  ),
-  http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, () =>
-    HttpResponse.json({
-      name: "server-name",
-      status: { capture: { enabled: false } },
-    }),
-  ),
+  http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, mockCaptureToggle),
+  http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, mockCaptureToggle),
   http.get(/\/servers\/[^/]+:captures(\?.*)?$/, () =>
     HttpResponse.json({ captures: [], total: 0, limit: 100, offset: 0 }),
   ),
@@ -856,6 +851,19 @@ export function buildSsoOnlyHandlers() {
 const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(/^http/, "ws") : "ws://localhost:5173";
 
 export function buildScreenshotHandlers(data = getScreenshotData()) {
+  const activeCapture = {
+    controls: {stop:true, download:false, delete:false},
+    captureId: "cap-running",
+    serverName: "mc-survival",
+    phase: "Running",
+    startedAt: "2026-09-13T12:30:00Z",
+    completedAt: null,
+    createdAt: "2026-09-13T12:30:00Z",
+    expiresAt: "2026-09-20T12:30:00Z",
+    bytesWritten: 512,
+    packetsWritten: 45,
+    filter: "tcp port 25565",
+  };
   const survivalUID = data.servers.find(server => server.metadata.name === "mc-survival")?.metadata.uid;
   const survivalRoles = [
     {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
@@ -1203,24 +1211,18 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     http.delete(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
 
     // Capture
-    http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, () =>
-      HttpResponse.json({
-        name: "server-name",
-        status: { capture: { enabled: true } },
-      }),
-    ),
-    http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, () =>
-      HttpResponse.json({
-        name: "server-name",
-        status: { capture: { enabled: false } },
-      }),
-    ),
+    http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, mockCaptureToggle),
+    http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, mockCaptureToggle),
     http.get(/\/servers\/[^/]+:captures(\?.*)?$/, ({ cookies }) => {
+      if (cookies.e2e_capture_variant === "running") {
+        return HttpResponse.json({captures:[activeCapture], total:1, limit:100, offset:0});
+      }
       if (cookies.e2e_capture_variant === "list") {
         return HttpResponse.json({
           captures: [
             {
               captureId: "cap-001",
+              controls: {download:true, delete:true, stop:false},
               serverName: "mc-survival",
               phase: "Completed",
               startedAt: "2026-09-12T14:00:00Z",
@@ -1233,6 +1235,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
             },
             {
               captureId: "cap-002",
+              controls: {download:true, delete:true, stop:false},
               serverName: "mc-survival",
               phase: "Completed",
               startedAt: "2026-09-11T10:30:00Z",
@@ -1253,18 +1256,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     }),
     http.get(/\/servers\/[^/]+:capture$/, ({ cookies }) => {
       if (cookies.e2e_capture_variant === "running") {
-        return HttpResponse.json({
-          captureId: "cap-running",
-          serverName: "mc-survival",
-          phase: "Running",
-          startedAt: "2026-09-13T12:30:00Z",
-          completedAt: null,
-          createdAt: "2026-09-13T12:30:00Z",
-          expiresAt: "2026-09-20T12:30:00Z",
-          bytesWritten: 512,
-          packetsWritten: 45,
-          filter: "tcp port 25565",
-        });
+        return HttpResponse.json(activeCapture);
       }
       return HttpResponse.json({
         captureId: "cap-12345",

@@ -5464,7 +5464,7 @@
     "description": "Capture widget: button that closes the delete confirmation or the Start Capture dialog without making changes; keep it short"
   },
   "web.components.capture_widget.capture_access_unavailable": {
-    "defaultMessage": "Capture access is temporarily unavailable at this cluster.",
+    "defaultMessage": "Capture access is temporarily unavailable at this location.",
     "description": "Capture widget: status line when capture access is unavailable at this cluster"
   },
   "web.components.capture_widget.capture_is_not_enabled_on_this_server": {
@@ -5484,7 +5484,7 @@
     "description": "Capture widget: section heading above the table of completed and failed captures for this server"
   },
   "web.components.capture_widget.captures_disabled_at_location": {
-    "defaultMessage": "New captures are disabled at this cluster. Existing capture files remain available.",
+    "defaultMessage": "New captures are disabled at this location. Existing capture files remain available.",
     "description": "Capture widget: status line when new captures are disabled at this cluster"
   },
   "web.components.capture_widget.capturing": {
@@ -5498,6 +5498,10 @@
   "web.components.capture_widget.checking_capture_support": {
     "defaultMessage": "Checking capture support…",
     "description": "Capture widget: status line while capture support loads"
+  },
+  "web.components.capture_widget.cleanup_unconfirmed": {
+    "defaultMessage": "Capture metadata deleted. The server could not confirm deletion of the capture file.",
+    "description": "Warning when the server deleted capture metadata without a successful sidecar cleanup acknowledgement"
   },
   "web.components.capture_widget.completed_and_failed_packet_captures": {
     "defaultMessage": "Completed and failed packet captures for this server",
@@ -5532,8 +5536,8 @@
     "description": "Capture widget: delete button label in the delete confirmation"
   },
   "web.components.capture_widget.delete_warning": {
-    "defaultMessage": "This permanently deletes capture <b>{captureId}</b> and its recorded packets. This cannot be undone.",
-    "description": "Capture widget: warning in the delete confirmation dialog that the capture and its recorded packets are permanently removed and the action cannot be undone; {captureId} is the capture ID, shown in monospace inside the <b> tag, which must be kept around it"
+    "defaultMessage": "This permanently deletes capture <b>{captureId}</b> and requests deletion of its recorded packets. This cannot be undone.",
+    "description": "Capture widget: warning in the delete confirmation dialog that the metadata is removed and deletion of its recorded packets is requested; {captureId} is the capture ID, shown in monospace inside the <b> tag, which must be kept around it"
   },
   "web.components.capture_widget.disable_capture": {
     "defaultMessage": "Disable Capture",
@@ -5568,7 +5572,7 @@
     "description": "Capture widget: column heading for the packet filter used by each capture in the captures table; keep it short"
   },
   "web.components.capture_widget.gateway_update_needed": {
-    "defaultMessage": "This cluster needs a gateway update before captures can be managed here.",
+    "defaultMessage": "This location needs a gateway update before captures can be managed here.",
     "description": "Capture widget: status line when the cluster's gateway is too old for captures"
   },
   "web.components.capture_widget.gb": {
@@ -9412,7 +9416,7 @@
     "description": "Breadcrumb: label for the users and roles crumb"
   },
   "web.components.ui.capture_warning_banner.captures_are_not_redacted_or_sanitized": {
-    "defaultMessage": "Captures are not redacted or sanitized. Access is restricted to administrators only. Captures are automatically deleted after the configured retention window (currently {retentionHours} {retentionHours, plural, one {hour} other {hours}}).",
+    "defaultMessage": "Captures are not redacted or sanitized. Access requires permission for the capture backend. Captures are automatically deleted after the configured retention window (currently {retentionHours} {retentionHours, plural, one {hour} other {hours}}).",
     "description": "Capture warning banner: paragraph in Alert.Description; {retentionHours} is the capture retention window in hours"
   },
   "web.components.ui.capture_warning_banner.caution_network_packet_captures_contain": {
@@ -15339,6 +15343,10 @@
     "defaultMessage": "When to run backups. Example: '0 */6 * * *' for every 6 hours.",
     "description": "Backups: hint under the cron schedule field saying when backups run, with the example 0 */6 * * * for every 6 hours"
   },
+  "web.routes.tabs.settings.capture_partial": {
+    "defaultMessage": "Your other settings were saved. The capture change could not be confirmed. Try again. {reason}",
+    "description": "A server settings save succeeded but a subsequent capture enable or disable request failed"
+  },
   "web.routes.tabs.settings.correct_invalid_before_saving": {
     "defaultMessage": "Correct invalid settings before saving.",
     "description": "Settings: error shown when saving is attempted while some settings are invalid"
@@ -15442,6 +15450,10 @@
   "web.routes.tabs.settings.env_vars.secret_name_2": {
     "defaultMessage": "secret-name",
     "description": "Env vars: example placeholder in the Secret name box showing the expected format; an example value, not a default"
+  },
+  "web.routes.tabs.settings.env_vars.secret_owner": {
+    "defaultMessage": "Use a Secret owned only by this server. Tunnel, backup, agent, registry and other service credentials are reserved.",
+    "description": "Environment: restrictions for Secret references entered in the raw environment table"
   },
   "web.routes.tabs.settings.env_vars.type": {
     "defaultMessage": "Type",
@@ -15779,9 +15791,17 @@
     "defaultMessage": "Exceeds the cluster maximum of 7 days ({seconds} seconds).",
     "description": "Network capture: validation error when the retention window is longer than the cluster maximum; {seconds} is the maximum in seconds, formatted with thousands separators"
   },
+  "web.routes.tabs.settings.network_capture.exceeds_site_maximum": {
+    "defaultMessage": "Exceeds the cluster maximum of {seconds} seconds.",
+    "description": "Network capture: server exceeds a lower site-specific retention ceiling"
+  },
   "web.routes.tabs.settings.network_capture.learn_more": {
     "defaultMessage": "Learn more",
     "description": "Network capture: link at the bottom of the capture section that opens the capture documentation"
+  },
+  "web.routes.tabs.settings.network_capture.minimum": {
+    "defaultMessage": "Enter at least 60 seconds.",
+    "description": "Network capture: minimum server retention for the selected capture backend"
   },
   "web.routes.tabs.settings.network_capture.network_packet_capture_requires_admin": {
     "defaultMessage": "Downloading a capture exposes raw player traffic, including IP addresses, chat and credentials. It requires download permission for the capture backend.",
@@ -15803,8 +15823,12 @@
     "defaultMessage": "Retention window value",
     "description": "Network capture: accessible label of the box for the retention window amount; not shown as text; its placeholder is the default amount"
   },
+  "web.routes.tabs.settings.network_capture.site_maximum": {
+    "defaultMessage": "Cluster maximum: {seconds} seconds",
+    "description": "Network capture: lower retention ceiling at this site"
+  },
   "web.routes.tabs.settings.network_capture.turning_this_off_stops_any_running": {
-    "defaultMessage": "Turning this off stops any running capture and blocks new ones immediately. The capture container itself stays in the pod, idle, until the pod is next recreated — Kubernetes has no API to remove an ephemeral container.",
+    "defaultMessage": "Turning this off stops any running capture and blocks new ones immediately. The capture container itself stays in the pod, idle, until the pod is next recreated.",
     "description": "Network capture: hint under the enabled status saying that turning capture off stops running captures and blocks new ones, though the idle capture container stays until the pod is recreated"
   },
   "web.routes.tabs.settings.network_capture.unit_days": {

@@ -24,7 +24,7 @@ import { capitalize, formatUptime, ignoreRejection } from "@/lib/utils";
 import { ServerActionsMenu } from "@/components/server/ServerActionsMenu";
 import { CaptureWidget } from "@/components/CaptureWidget";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { ResourceTargetProvider, useResourceClient, useResourceTarget, useResourceAccess, hasServerAction, resourceCan, resourceKey, serverLink, type ResourceTarget, type ServerAccessResponse } from "@/lib/resourceTarget";
+import { ResourceTargetProvider, useResourceClient, useResourceTarget, useResourceAccess, hasServerAction, resourceKey, serverLink, type ResourceTarget, type ServerAccessResponse } from "@/lib/resourceTarget";
 import { createRequestClient } from "@/lib/api";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import {ServerMembers} from "@/components/access/ServerMembers";
@@ -235,8 +235,8 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
   // version's loader can run one — hidden for vanilla and plugin loaders
   // (e.g. Paper), which can't load a Modrinth/Forge modpack.
   const modpacksAvailable = serverHasModpacks(tmpl, gs);
-  const canReadCapture = access?.capture?.read ?? resourceCan(access?.permissions ?? [], "captures:manage");
-  const serverCaptureEnabled = access?.capture ? access.capture.enabled === true : gs?.spec.capture?.enabled === true;
+  const canReadCapture = access?.capture?.read === true;
+  const serverCaptureEnabled = access?.capture?.enabled === true;
   const captureCapabilities = useServerCapabilities(target, canReadCapture && serverCaptureEnabled);
   const captureTabVisible = canReadCapture && serverCaptureEnabled && captureCapabilities.isSuccess &&
     captureCapabilities.data.state === "ready" && captureCapabilities.data.enabled;
@@ -260,7 +260,7 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
     if (t.key === "capture") return captureTabVisible;
     if (t.key === "access") return can("members.view");
     if (t.key === "settings" && access?.availableActions) {
-      return access.fullSettings || access.canDelete || access.isOwner || canReadCapture || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
+      return (access.fullSettings && access.canWrite) || access.canDelete || access.isOwner || canReadCapture || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
     }
     return true;
   });

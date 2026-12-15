@@ -38,10 +38,12 @@ function makeServer(overrides: Parameters<typeof serverFixture>[0] = {}) {
 }
 
 let targetCanWrite = true;
+let targetCapture = false;
 let showLogs = true;
 beforeEach(() => {
   searchParams = {};
   targetCanWrite = true;
+  targetCapture = false;
   showLogs = true;
   navigate.mockClear();
   server.use(http.get("/servers/:name/template", () => HttpResponse.json(makeTemplate())), http.get("/servers/:name/access", ({ request, params }) => {
@@ -52,6 +54,7 @@ beforeEach(() => {
         ...(showLogs ? ["logs.history", "logs.live"] : []),
         ...(targetCanWrite ? ["power.start", "power.stop", "power.restart", "power.wake", "console.send"] : [])],
       fullSettings: targetCanWrite,
+      capture: {read:targetCanWrite, enabled:targetCapture, enable:targetCanWrite, disable:targetCanWrite, start:targetCanWrite},
       canWrite: targetCanWrite, canControl: targetCanWrite, canConsole: targetCanWrite,
       canDelete: targetCanWrite, isOwner: false, isCollaborator: false,
       permissions: targetCanWrite ? ["servers:read", "servers:write", "servers:console", "captures:manage"] : ["servers:read"],
@@ -857,6 +860,7 @@ describe("ServerDetailPage failure states", () => {
 });
 
 describe("ServerDetailPage capture tab", () => {
+  beforeEach(() => { targetCapture = true; });
   it("lands a legacy Events link on the Overview event section, including during startup", async () => {
     searchParams = {ns: "gameplane-games", tab: "events"};
     server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer({status: {phase: "Starting", startedAt: undefined}}))));
@@ -882,6 +886,20 @@ describe("ServerDetailPage capture tab", () => {
     expect(settingsIdx).toBe(captureIdx + 1);
   });
 
+  it("does not derive capture access from old broad permissions if the server projection is absent", async () => {
+    server.use(
+      http.get("/servers/alpha", () => HttpResponse.json(makeServer({spec:{capture:{enabled:true}}}))),
+      http.get("/servers/alpha/access", () => HttpResponse.json({
+        target:{cluster:"local",namespace:"gameplane-games",name:"alpha",uid:"alpha-uid"},
+        permissions:["*"],canWrite:true,canControl:true,canDelete:false,isOwner:false,canConsole:false,
+      })),
+    );
+    renderWithQuery(<ServerDetailPage/>);
+    expect(await screen.findByRole("tab", {name:"Overview"})).toBeVisible();
+    expect(screen.queryByRole("tab", {name:"Capture"})).toBeNull();
+    expect(screen.queryByRole("tab", {name:"Settings"})).toBeNull();
+  });
+
   it("keeps the Capture tab reachable with a retry, not a denial, when /users/me fails", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer({spec: {capture: {enabled: true}}}))),
@@ -905,6 +923,7 @@ describe("ServerDetailPage capture tab", () => {
   });
 
   it("hides the Capture tab when the workload is not enabled and keeps Settings reachable", async () => {
+    targetCapture = false;
     server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
     renderWithQuery(<ServerDetailPage />);
     await userEvent.click(await screen.findByRole("tab", {name: "Settings"}));
@@ -973,6 +992,7 @@ describe("ServerDetailPage capture tab", () => {
     await user.click(captureTab);
 
     const openBtn = await screen.findByRole("button", { name: "Start Capture" });
+    await waitFor(() => expect(openBtn).toBeEnabled());
     await user.click(openBtn);
 
     const dialog = await screen.findByRole("dialog");

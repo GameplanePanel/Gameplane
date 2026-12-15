@@ -49,6 +49,11 @@ function jsonRes(body: unknown, status = 200): Response {
 // The Servers.effectiveTemplate query fires whenever templateRef is set; default it.
 function stubTemplate() {
   fetchMock.mockImplementation(async (url: string) => {
+    if (url.startsWith("/servers/mc-survival/capabilities")) return jsonRes({
+      target: {cluster:"local", name:"mc-survival", namespace:"gameplane-games", uid:"mc-uid"},
+      capture:{enabled:true, state:"ready", files:true, defaultRetentionSeconds:86400, maxRetentionSeconds:604800,
+        defaultMaxDurationSeconds:300, defaultMaxSizeBytes:1024},
+    });
     if (url.startsWith("/servers/mc-survival/template")) {
       return jsonRes({
         metadata: { name: "minecraft-java" },
@@ -359,9 +364,17 @@ describe("SettingsTab", () => {
 
   it("retains an editor validation failure on navigation and resets editor text on discard", async () => {
     stubTemplate();
-    renderWithQuery(<SettingsTab gs={gs()} name="mc-survival" />);
+    const snapshot = gs({metadata:{name:"mc-survival", namespace:"gameplane-games", uid:"mc-uid"},
+      spec:{templateRef:{name:"minecraft-java"},capture:{enabled:true}}});
+    baseRenderWithQuery(<ResourceTargetProvider target={{cluster:"local",name:"mc-survival",namespace:"gameplane-games",uid:"mc-uid"}}
+      access={{fullSettings:true,availableActions:[],canWrite:true,canControl:false,canConsole:false,
+        isOwner:false,isCollaborator:false,canDelete:false,
+        capture:{read:true,enabled:true,disable:true,enable:false,start:true,editRetention:true}}}>
+      <SettingsTab gs={snapshot} name="mc-survival" ns="gameplane-games" />
+    </ResourceTargetProvider>);
     fireEvent.change(screen.getByPlaceholderText(/Long-standing/), { target: { value: "edited" } });
     fireEvent.click(screen.getByRole("tab", { name: /Network capture/i }));
+    await waitFor(() => expect(screen.getByLabelText("Retention window value")).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Retention window value"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("tab", { name: /^General$/i }));
     expect(screen.getByRole("button", { name: /Save changes/i })).toBeDisabled();

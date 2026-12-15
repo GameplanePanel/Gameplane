@@ -1,4 +1,4 @@
-import { useResourceAccess, useResourcePermissions, resourceCan } from "@/lib/resourceTarget";
+import { MAX_RETENTION, MIN_RETENTION, type CaptureControls } from "./captureSettings";
 import { useFormat } from "@/lib/i18n/format";
 import { useEffect, useState } from "react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
@@ -16,14 +16,6 @@ import {
 import type { CaptureConfiguration } from "@/types";
 import type { SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
-
-// Cluster ceiling on the per-server retention override (operator/api/v1alpha1
-// CaptureConfiguration.RetentionSeconds: kubebuilder Minimum=1/Maximum=604800,
-// default 86400). 7 days is a storage-limitation-informed engineering default
-// (GDPR Art. 5(1)(e) informed the choice) — NOT a legal requirement, and the
-// UI must not claim otherwise.
-const CLUSTER_MAX_RETENTION_SECONDS = 604800;
-const DEFAULT_RETENTION_SECONDS = 86400;
 
 type RetentionUnit = "seconds" | "minutes" | "hours" | "days";
 
@@ -57,21 +49,19 @@ function bestUnit(seconds: number): RetentionUnit {
   return "seconds";
 }
 
-export function NetworkCaptureSection({ draft, onChange, onValidityChange }: SectionProps) {
+export function NetworkCaptureSection({ draft, onChange, onValidityChange, controls }: SectionProps & {
+  controls: CaptureControls;
+}) {
   const intl = useOptionalIntl();
   const fmt = useFormat();
-  const access = useResourceAccess();
-  const permissionsReady = access?.permissions !== undefined;
-  const permissions = useResourcePermissions();
-  const canManage = permissionsReady && resourceCan(permissions, "captures:manage");
+  const {canToggle, canRetention, defaultRetention, maxRetention, message} = controls;
 
   const capture = draft.spec.capture;
   const enabled = capture?.enabled ?? false;
   const storedSeconds = capture?.retentionSeconds;
 
-  const [unit, setUnit] = useState<RetentionUnit>(() =>
-    bestUnit(storedSeconds ?? DEFAULT_RETENTION_SECONDS),
-  );
+  const [chosenUnit, setUnit] = useState<RetentionUnit>();
+  const unit = chosenUnit ?? bestUnit(storedSeconds ?? defaultRetention);
   const [rawValue, setRawValue] = useState<string>(() =>
     storedSeconds === undefined ? "" : String(storedSeconds / UNIT_SECONDS[unit]),
   );
@@ -101,11 +91,19 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange }: Sec
       return;
     }
     const seconds = Math.round(n * UNIT_SECONDS[u]);
-    if (seconds > CLUSTER_MAX_RETENTION_SECONDS) {
+    if (seconds < MIN_RETENTION) {
+      setRetentionError(intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.minimum", defaultMessage: "Enter at least 60 seconds.", description: "Network capture: minimum server retention for the selected capture backend" }));
+      return;
+    }
+    if (seconds > maxRetention && maxRetention < MAX_RETENTION) {
+      setRetentionError(intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.exceeds_site_maximum", defaultMessage: "Exceeds the cluster maximum of {seconds} seconds.", description: "Network capture: server exceeds a lower site-specific retention ceiling" }, { seconds: fmt.number(maxRetention) }));
+      return;
+    }
+    if (seconds > MAX_RETENTION) {
       setRetentionError(
         intl.formatMessage(
           { id: "web.routes.tabs.settings.network_capture.exceeds_cluster_maximum", defaultMessage: "Exceeds the cluster maximum of 7 days ({seconds} seconds).", description: "Network capture: validation error when the retention window is longer than the cluster maximum; {seconds} is the maximum in seconds, formatted with thousands separators" },
-          { seconds: fmt.number(CLUSTER_MAX_RETENTION_SECONDS) },
+          { seconds: fmt.number(MAX_RETENTION) },
         ),
       );
       return;
@@ -113,11 +111,6 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange }: Sec
     setRetentionError(null);
     setCaptureField("retentionSeconds", seconds);
   };
-
-  // ServerDetail handles selected-target access loading and errors. Fail closed
-  // if this section has no resolved permissions, without showing a denial
-  // warning before the selected target's permission result is available.
-  const disabled = !canManage;
 
   return (
     <div className="space-y-8">
@@ -131,7 +124,7 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange }: Sec
           <div className="flex items-center gap-3">
             <Switch
               isSelected={enabled}
-              isDisabled={disabled}
+              isDisabled={!canToggle}
               onChange={(v) => setCaptureField("enabled", v)}
               aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.enable_capture", defaultMessage: "Enable Capture", description: "Label for the switch that turns network capture on or off" })}
             >
@@ -146,9 +139,10 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange }: Sec
               : intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.disabled", defaultMessage: "Disabled", description: "Network capture: status label next to the enable switch when capture is off" })}</span>
           </div>
 
-          <p className="text-xs leading-relaxed text-default-500">{intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.turning_this_off_stops_any_running", defaultMessage: "Turning this off stops any running capture and blocks new ones immediately. The capture container itself stays in the pod, idle, until the pod is next recreated — Kubernetes has no API to remove an ephemeral container.", description: "Network capture: hint under the enabled status saying that turning capture off stops running captures and blocks new ones, though the idle capture container stays until the pod is recreated" })}</p>
+          {message && <p role="status" className="text-xs leading-relaxed text-default-500">{message}</p>}
+          {(!message || enabled) && <p className="text-xs leading-relaxed text-default-500">{intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.turning_this_off_stops_any_running", defaultMessage: "Turning this off stops any running capture and blocks new ones immediately. The capture container itself stays in the pod, idle, until the pod is next recreated.", description: "Network capture: hint under the enabled status saying that turning capture off stops running captures and blocks new ones, though the idle capture container stays until the pod is recreated" })}</p>}
           <p className="text-xs leading-relaxed text-default-500">{intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.network_packet_capture_requires_admin", defaultMessage: "Downloading a capture exposes raw player traffic, including IP addresses, chat and credentials. It requires download permission for the capture backend.", description: "Network capture: explains the sensitivity of raw player traffic and the independent download permission" })}</p>
-          {permissionsReady && !canManage && (
+          {!message && !canToggle && !canRetention && (
             <p className="text-xs leading-relaxed text-warning">{intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.you_don_t_have_permission_to_change", defaultMessage: "You don't have permission to change capture settings for this server.", description: "Network capture: warning shown to users who cannot change the capture settings for this server" })}</p>
           )}
 
@@ -169,10 +163,11 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange }: Sec
             <Input
               type="text"
               inputMode="numeric"
-              disabled={disabled}
+              disabled={!canRetention}
               value={rawValue}
-              placeholder={String(DEFAULT_RETENTION_SECONDS / UNIT_SECONDS[unit])}
+              placeholder={String(defaultRetention / UNIT_SECONDS[unit])}
               onChange={(e) => {
+                setUnit(unit);
                 setRawValue(e.target.value);
                 applyRetention(e.target.value, unit);
               }}
@@ -181,7 +176,7 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange }: Sec
             />
             <Select
               selectedKey={unit}
-              isDisabled={disabled}
+              isDisabled={!canRetention}
               onSelectionChange={(key) => {
                 const nextUnit = String(key) as RetentionUnit;
                 setUnit(nextUnit);
@@ -211,10 +206,12 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange }: Sec
 
           {retentionError ? (
             <FieldError className="text-xs">{retentionError}</FieldError>
+          ) : maxRetention < MAX_RETENTION ? (
+            <p className="text-xs text-default-500">{intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.site_maximum", defaultMessage: "Cluster maximum: {seconds} seconds", description: "Network capture: lower retention ceiling at this site" }, { seconds: fmt.number(maxRetention) })}</p>
           ) : (
             <p className="text-xs text-default-500">{intl.formatMessage(
               { id: "web.routes.tabs.settings.network_capture.cluster_maximum_7_days", defaultMessage: "Cluster maximum: 7 days ({seconds} seconds) — a storage-limitation-informed default, not a legal requirement.", description: "Network capture: hint under the retention window input stating the cluster maximum; {seconds} is the maximum in seconds, formatted with thousands separators" },
-              { seconds: fmt.number(CLUSTER_MAX_RETENTION_SECONDS) },
+              { seconds: fmt.number(MAX_RETENTION) },
             )}</p>
           )}
         </TextField>

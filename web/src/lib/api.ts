@@ -213,6 +213,7 @@ export interface CaptureStartBody {
 export interface CaptureDeleteResponse {
   deleted: boolean;
   captureId: string;
+  fileCleanupUnconfirmed?: boolean;
 }
 
 function makeCaptures(request: typeof api, scopedURL: (path: string) => string, raw: (path: string, init?: RequestInit) => Promise<Response> = (path, init) => fetch(path, init)) {

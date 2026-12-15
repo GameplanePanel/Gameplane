@@ -5,18 +5,29 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { renderWithQuery as renderQuery } from "@/test/render";
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
-import { NetworkCaptureSection } from "./NetworkCapture";
+import { ResourceTargetProvider, useResourceAccess } from "@/lib/resourceTarget";
+import { NetworkCaptureSection as CaptureForm } from "./NetworkCapture";
+import type { SectionProps } from "./types";
 import { SettingsTab } from "../Settings";
 import { makeServer, makeUser } from "@/test/factories";
 
-const baseDraft = makeServer();
+const baseDraft = makeServer({metadata: {uid: "alpha-uid"}});
+
+function NetworkCaptureSection(props: SectionProps) {
+  const access = useResourceAccess()?.capture;
+  return <CaptureForm {...props} controls={{
+    canToggle: !!(props.draft.spec.capture?.enabled ? access?.disable : access?.enable),
+    canRetention: !!access?.editRetention,
+    defaultRetention: 86400, maxRetention: 604800, message: null,
+  }} />;
+}
 
 function renderWithQuery(ui: ReactElement, permissions = ["captures:manage", "servers:write"]) {
   return renderQuery(
     <ResourceTargetProvider target={{ cluster: "remote", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" }}
       access={{ fullSettings: true, availableActions: ["schedules.view"],
-        capture: {read: true, editRetention: permissions.includes("captures:manage"), enable: true, disable: true, start: true},
+        capture: {read: true, editRetention: permissions.includes("captures:manage"), enabled:false,
+          enable: permissions.includes("captures:manage"), disable: permissions.includes("captures:manage"), start: false},
         canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false, permissions }}>
       {ui}
     </ResourceTargetProvider>,
@@ -129,6 +140,20 @@ describe("NetworkCaptureSection", () => {
 
     const lastCall = onChange.mock.calls.at(-1)![0];
     expect(lastCall.spec.capture.retentionSeconds).toBe(172800);
+  });
+
+  it("retains the prior value until an edit reaches the 60 second minimum", async () => {
+    const draft = makeServer({spec:{capture:{retentionSeconds:61}}});
+    const onChange = vi.fn();
+    renderWithQuery(<NetworkCaptureSection draft={draft} onChange={onChange} />);
+    const value = screen.getByLabelText("Retention window value");
+    await userEvent.clear(value);
+    await userEvent.type(value, "59");
+    expect(screen.getByText("Enter at least 60 seconds.")).toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledOnce(); // clearing the prior override
+    await userEvent.clear(value);
+    await userEvent.type(value, "60");
+    expect(onChange.mock.calls.at(-1)![0].spec.capture.retentionSeconds).toBe(60);
   });
 
   it("rejects a retention value above the cluster maximum of 604800 seconds", async () => {

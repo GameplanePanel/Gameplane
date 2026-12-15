@@ -576,7 +576,7 @@ export interface IdleSpec {
 // -injected ephemeral capture container — see CaptureStatus.ready below.
 export interface CaptureConfiguration {
   enabled?: boolean;
-  // Seconds; 1..604800 (cluster max). Omit to use the cluster default (86400).
+  // Dashboard retention overrides accept 60..604800 seconds, subject to the site ceiling.
   retentionSeconds?: number;
 }
 

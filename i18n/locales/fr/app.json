@@ -4135,6 +4135,10 @@
     "defaultMessage": "Vérification de la prise en charge de la capture…",
     "description": "Capture widget: status line while capture support loads"
   },
+  "web.components.capture_widget.cleanup_unconfirmed": {
+    "defaultMessage": "Les métadonnées de la capture ont été supprimées. Le serveur n’a pas pu confirmer la suppression du fichier de capture.",
+    "description": "Warning when the server deleted capture metadata without a successful sidecar cleanup acknowledgement"
+  },
   "web.components.capture_widget.completed_and_failed_packet_captures": {
     "defaultMessage": "Captures de paquets terminées et échouées pour ce serveur",
     "description": "Capture widget: accessible table name read by screen readers for the list of this server's completed and failed packet captures; not visible on screen"
@@ -4168,8 +4172,8 @@
     "description": "Capture widget: delete button label in the delete confirmation"
   },
   "web.components.capture_widget.delete_warning": {
-    "defaultMessage": "Cette action supprime définitivement la capture <b>{captureId}</b> et ses paquets enregistrés. Elle est irréversible.",
-    "description": "Capture widget: warning in the delete confirmation dialog that the capture and its recorded packets are permanently removed and the action cannot be undone; {captureId} is the capture ID, shown in monospace inside the <b> tag, which must be kept around it"
+    "defaultMessage": "Cette action supprime définitivement la capture <b>{captureId}</b> et demande la suppression des paquets enregistrés. Elle est irréversible.",
+    "description": "Capture widget: warning in the delete confirmation dialog that the metadata is removed and deletion of its recorded packets is requested; {captureId} is the capture ID, shown in monospace inside the <b> tag, which must be kept around it"
   },
   "web.components.capture_widget.disable_capture": {
     "defaultMessage": "Désactiver la capture",
@@ -6628,7 +6632,7 @@
     "description": "Breadcrumb: label for the users and roles crumb"
   },
   "web.components.ui.capture_warning_banner.captures_are_not_redacted_or_sanitized": {
-    "defaultMessage": "Les captures ne sont ni expurgées ni assainies. L’accès est réservé aux administrateurs. Les captures sont supprimées automatiquement après la durée de conservation configurée (actuellement {retentionHours} {retentionHours, plural, one {heure} other {heures}}).",
+    "defaultMessage": "Les captures ne sont ni expurgées ni assainies. L’accès nécessite une autorisation pour le service de capture utilisé. Les captures sont supprimées automatiquement après la durée de conservation configurée (actuellement {retentionHours} {retentionHours, plural, one {heure} other {heures}}).",
     "description": "Capture warning banner: paragraph in Alert.Description; {retentionHours} is the capture retention window in hours"
   },
   "web.components.ui.capture_warning_banner.caution_network_packet_captures_contain": {
@@ -11923,6 +11927,10 @@
     "defaultMessage": "Moment d’exécution des sauvegardes. Exemple : '0 */6 * * *' pour toutes les 6 heures.",
     "description": "Backups: hint under the cron schedule field saying when backups run, with the example 0 */6 * * * for every 6 hours"
   },
+  "web.routes.tabs.settings.capture_partial": {
+    "defaultMessage": "Vos autres paramètres ont été enregistrés. Impossible de confirmer la modification de la capture. Réessayez. {reason}",
+    "description": "A server settings save succeeded but a subsequent capture enable or disable request failed"
+  },
   "web.routes.tabs.settings.correct_invalid_before_saving": {
     "defaultMessage": "Corrigez les paramètres invalides avant d’enregistrer.",
     "description": "Settings: error shown when saving is attempted while some settings are invalid"
@@ -12026,6 +12034,10 @@
   "web.routes.tabs.settings.env_vars.secret_name_2": {
     "defaultMessage": "nom-du-secret",
     "description": "Env vars: example placeholder in the Secret name box showing the expected format; an example value, not a default"
+  },
+  "web.routes.tabs.settings.env_vars.secret_owner": {
+    "defaultMessage": "Utilisez un Secret appartenant uniquement à ce serveur. Les identifiants de tunnel, de sauvegarde, d’agent, de registre et d’autres services sont réservés.",
+    "description": "Environment: restrictions for Secret references entered in the raw environment table"
   },
   "web.routes.tabs.settings.env_vars.type": {
     "defaultMessage": "Type",
@@ -12363,9 +12375,17 @@
     "defaultMessage": "Dépasse le maximum du cluster de 7 jours ({seconds} secondes).",
     "description": "Network capture: validation error when the retention window is longer than the cluster maximum; {seconds} is the maximum in seconds, formatted with thousands separators"
   },
+  "web.routes.tabs.settings.network_capture.exceeds_site_maximum": {
+    "defaultMessage": "Dépasse le maximum de {seconds} secondes du cluster.",
+    "description": "Network capture: server exceeds a lower site-specific retention ceiling"
+  },
   "web.routes.tabs.settings.network_capture.learn_more": {
     "defaultMessage": "En savoir plus",
     "description": "Network capture: link at the bottom of the capture section that opens the capture documentation"
+  },
+  "web.routes.tabs.settings.network_capture.minimum": {
+    "defaultMessage": "Saisissez au moins 60 secondes.",
+    "description": "Network capture: minimum server retention for the selected capture backend"
   },
   "web.routes.tabs.settings.network_capture.network_packet_capture_requires_admin": {
     "defaultMessage": "Le téléchargement d’une capture expose le trafic brut des joueurs, y compris leurs adresses IP, leurs messages et leurs identifiants. Il nécessite une autorisation de téléchargement pour le type de capture concerné.",
@@ -12387,8 +12407,12 @@
     "defaultMessage": "Valeur de la durée de conservation",
     "description": "Network capture: accessible label of the box for the retention window amount; not shown as text; its placeholder is the default amount"
   },
+  "web.routes.tabs.settings.network_capture.site_maximum": {
+    "defaultMessage": "Maximum du cluster : {seconds} secondes",
+    "description": "Network capture: lower retention ceiling at this site"
+  },
   "web.routes.tabs.settings.network_capture.turning_this_off_stops_any_running": {
-    "defaultMessage": "La désactivation arrête toute capture en cours et bloque immédiatement les nouvelles. Le conteneur de capture reste dans le pod, inactif, jusqu’à la prochaine recréation du pod — Kubernetes n’a pas d’API pour supprimer un conteneur éphémère.",
+    "defaultMessage": "La désactivation arrête toute capture en cours et bloque immédiatement les nouvelles. Le conteneur de capture reste dans le pod, inactif, jusqu’à la prochaine recréation du pod.",
     "description": "Network capture: hint under the enabled status saying that turning capture off stops running captures and blocks new ones, though the idle capture container stays until the pod is recreated"
   },
   "web.routes.tabs.settings.network_capture.unit_days": {
@@ -14372,7 +14396,8 @@
     "description": "Note under the language options explaining untranslated text falls back to English"
   },
   "web.components.capture_widget.capture_access_unavailable": {
-    "defaultMessage": "L’accès aux captures est temporairement indisponible sur ce cluster."
+    "defaultMessage": "L’accès aux captures est temporairement indisponible sur ce site.",
+    "description": "Capture widget: status line when capture access is unavailable at this cluster"
   },
   "web.routes.dashboard.no_issues_partial": {
     "defaultMessage": "Aucun problème parmi les serveurs renvoyés. Certains clusters sont indisponibles."
@@ -14402,7 +14427,8 @@
     "defaultMessage": "Impossible de charger les clusters de serveurs autorisés."
   },
   "web.components.capture_widget.gateway_update_needed": {
-    "defaultMessage": "Ce cluster nécessite une mise à jour de la passerelle pour y gérer les captures."
+    "defaultMessage": "Mettez à jour la passerelle de ce site pour pouvoir y gérer les captures.",
+    "description": "Capture widget: status line when the cluster's gateway is too old for captures"
   },
   "web.routes.create_server.finding_available_locations": {
     "defaultMessage": "Recherche des clusters disponibles…"
@@ -14426,7 +14452,8 @@
     "defaultMessage": "Vos serveurs de jeu et vos ressources dans les clusters autorisés."
   },
   "web.components.capture_widget.captures_disabled_at_location": {
-    "defaultMessage": "Les nouvelles captures sont désactivées sur ce cluster. Les fichiers de capture existants restent disponibles."
+    "defaultMessage": "Les nouvelles captures sont désactivées sur ce site. Les fichiers de capture existants restent disponibles.",
+    "description": "Capture widget: status line when new captures are disabled at this cluster"
   },
   "web.routes.create_server.locations_unavailable": {
     "defaultMessage": "Clusters indisponibles"

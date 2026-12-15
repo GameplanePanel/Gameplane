@@ -40,6 +40,7 @@ describe("EnvVarsSection", () => {
   it("'Add from secret' appends a secretKeyRef env var", async () => {
     const onChange = vi.fn();
     render(<EnvVarsSection draft={makeServer()} onChange={onChange} />);
+    expect(screen.getByText(/Use a Secret owned only by this server/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /Add from secret/i }));
     const lastCall = onChange.mock.calls.at(-1)![0];
     expect(lastCall.spec.env[0].valueFrom?.secretKeyRef).toEqual({ name: "", key: "" });

@@ -197,6 +197,7 @@ export function EnvVarsSection({ draft, onChange, locked, aliases }: SectionProp
         >
           <Lock className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.add_from_secret", defaultMessage: "Add from secret", description: "Button that adds an environment variable whose value is read from a Secret" })}</Button>
       </div>
+      <p className="text-xs text-default-500">{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_owner", defaultMessage: "Use a Secret owned only by this server. Tunnel, backup, agent, registry and other service credentials are reserved.", description: "Environment: restrictions for Secret references entered in the raw environment table" })}</p>
     </div>
   );
 }
