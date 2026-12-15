@@ -79,7 +79,8 @@ func buildCatalog() map[string]Action {
 	add("content.view content.browse", NoSelector, "", "module-content-policy", "")
 	add("content.install content.update", NoSelector, "content.view content.browse", "approved-provider-project-version", "")
 	add("content.installUrl content.upload content.remove", NoSelector, "content.view", "module-content-policy", "")
-	add("content.packInstall content.packReplace content.packRemove", NoSelector, "content.view", "pack-diff-and-resulting-effects", "")
+	add("content.packInstall content.packReplace", NoSelector, "content.view content.browse", "pack-diff-and-resulting-effects", "")
+	add("content.packRemove", NoSelector, "content.view", "pack-diff-and-resulting-effects", "")
 	for _, section := range settingsSections {
 		view := "settings." + section + ".view"
 		add(view, FieldSelector, "", "redacted-field", "")

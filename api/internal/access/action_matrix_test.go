@@ -43,7 +43,8 @@ func TestOrdinaryActionMatrix(t *testing.T) {
 		{"content.view content.browse", "", "content.install"},
 		{"content.install content.update", "content.view content.browse", "content.installUrl"},
 		{"content.installUrl content.upload content.remove", "content.view", "content.packInstall"},
-		{"content.packInstall content.packReplace content.packRemove", "content.view power.restart", "content.install"},
+		{"content.packInstall content.packReplace", "content.view content.browse power.restart", "content.install"},
+		{"content.packRemove", "content.view power.restart", "content.browse"},
 		{"tunnelCredentials.replace", "settings.networking.view", "tunnelCredentials.remove"},
 		{"tunnelCredentials.remove", "settings.networking.view", "tunnelCredentials.replace"},
 		{"network.mappings.add network.mappings.remove", "settings.networking.view", "network.mappings.edit"},
@@ -186,10 +187,19 @@ func TestOrdinaryActionMatrix(t *testing.T) {
 					save(sibling, deps)
 					save(game, []sa.Grant{chosen})
 					check(f.snap(game), req, Denied)
-					for _, dep := range deps {
+					for i, dep := range deps {
+						// Isolate this prerequisite. A grant on a sibling cannot
+						// complete the action here, even when all other views match.
+						remaining := slices.Delete(slices.Clone(deps), i, i+1)
+						save(game, append(remaining, chosen))
+						missing := f.snap(game)
 						blocked := after
 						blocked.blocks = []block{{id: "view-block", action: dep.Action, selectors: dep.Selectors}}
-						check(blocked, req, Denied)
+						for _, op := range append(slices.Clone(action.Operations), Projection(id)) {
+							operation := request(chosen, op)
+							check(missing, operation, Denied)
+							check(blocked, operation, Denied)
+						}
 					}
 				}
 			})
