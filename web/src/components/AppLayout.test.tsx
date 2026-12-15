@@ -74,6 +74,9 @@ describe("AppLayout", () => {
     // React Query pauses retries when the test document is unfocused.
     focusManager.setFocused(true);
     client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
+    // Once sign-in succeeds GlobalSearch mounts. The default fleet fixture
+    // makes its own /users/me read that can reach the next case's handler.
+    client.setQueryDefaults(["fleet", "servers"], { enabled: false });
     const calls = vi.fn();
     let retrying = false;
     let release!: () => void;
@@ -101,6 +104,7 @@ describe("AppLayout", () => {
       expect(screen.queryByText("Can't reach the control plane")).toBeNull();
       release();
       await screen.findByTestId("outlet");
+      expect(calls).toHaveBeenCalledTimes(attempts + 1);
     } finally {
       release();
       view.unmount();
