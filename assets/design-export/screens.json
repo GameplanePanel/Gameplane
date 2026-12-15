@@ -781,7 +781,7 @@
     "name": "Screen/Server Detail — Settings · Environment",
     "width": 1440,
     "height": 900,
-    "hash": "0f272ad1a7e825b51f6000abdc4da6d7d35ed61eed2b6452c8b79f5bda041c04"
+    "hash": "02e344fb77d7192c82b4387556379c0cbe4cd3877814c929aaec14220616dfdb"
   },
   {
     "file": "QpEvu",
@@ -3189,6 +3189,6 @@
     "name": "Screen/Server Detail — Settings · Capture history while disabled",
     "width": 1440,
     "height": 900,
-    "hash": "228e835c4221c376d601eecfac34001966d43d0e00fd17a2a9f27f0aa7fa3f02"
+    "hash": "c484d58e66afea829a7994db95a1a195db8a7eeab598b691bf5d72229d69e43b"
   }
 ]
