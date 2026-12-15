@@ -32,12 +32,7 @@ func (s Server) DisplayTemplate(ctx context.Context, snapshot Snapshot) map[stri
 		action := displayFields(row, "id", "displayName", "description", "icon", "transport", "group", "danger", "confirm")
 		// Classify only the permitted command. Never expose command text or
 		// trust a button ID or display metadata to assert a moderation effect.
-		if effect, ok := s.NamedCommand(id); ok {
-			switch effect {
-			case "players.kick", "players.ban", "players.unban":
-				action["moderation"] = strings.TrimPrefix(effect, "players.")
-			}
-		}
+		s.addModerationHint(action, id)
 		params, _, _ := unstructured.NestedSlice(row, "params")
 		fields := []any{}
 		for _, p := range params {
@@ -76,6 +71,50 @@ func (s Server) DisplayTemplate(ctx context.Context, snapshot Snapshot) map[stri
 	}
 	spec["capabilities"] = caps
 	return map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "GameTemplate", "metadata": map[string]any{"name": name}, "spec": spec}
+}
+
+func (s Server) addModerationHint(row map[string]any, id string) {
+	if effect, ok := s.NamedCommand(id); ok && isModeration(effect) {
+		row["moderation"] = strings.TrimPrefix(effect, "players.")
+	}
+}
+
+// WithControlHints decorates only a full effective-template response for an
+// already authorized catalog reader. Keep the cached object and digest inputs
+// unchanged. A marker in the original document is never authoritative.
+func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstructured) *unstructured.Unstructured {
+	if tmpl == nil {
+		return nil
+	}
+	out := tmpl.DeepCopy()
+	actions, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "actions")
+	rows, _ := actions.([]any)
+	gates := b.Server.Gates(ctx)
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		delete(row, "moderation")
+		id, _ := row["id"].(string)
+		if id == "" || !b.Server.SameCommand(tmpl, id) {
+			continue
+		}
+		req := b.Server.Request("actions.run", sa.Selector{ActionID: id}, Projection("actions.run"))
+		if b.Snapshot.Decide(req, gates).Status == Permitted {
+			b.Server.addModerationHint(row, id)
+		}
+	}
+	providers, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "mods", "registry", "providers")
+	rows, _ = providers.([]any)
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		packs, _ := row["modpacks"].(map[string]any)
+		delete(packs, "mode")
+	}
+	for _, row := range contentProviders(rows) {
+		if packs, ok := row["modpacks"].(map[string]any); ok && packs != nil {
+			packs["mode"] = providerPackMode(row)
+		}
+	}
+	return out
 }
 
 func displayFields(row map[string]any, keys ...string) map[string]any {

@@ -3,6 +3,7 @@ package access
 import (
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -55,4 +56,65 @@ func TestModuleSettingsAndActiveModLoader(t *testing.T) {
 	if !srv.contentAvailable("content.upload") {
 		t.Fatal("selected loader missing")
 	}
+}
+
+func TestRawEffectiveTemplateUsesApprovedControlHintsWithoutMutation(t *testing.T) {
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
+	cmd := map[string]any{"id": "button", "command": "kick {{.Params.player}}", "moderation": "ban"}
+	env := map[string]any{"refEnv": "PACK", "mode": "deps"}
+	deps := map[string]any{"mode": "env"}
+	providers := []any{
+		map[string]any{"provider": "ftb", "modpacks": env},
+		map[string]any{"provider": "thunderstore", "modpacks": deps},
+	}
+	spec := map[string]any{"rcon": map[string]any{"protocol": "source"}, "capabilities": map[string]any{
+		"actions": []any{cmd, map[string]any{"id": "unknown", "command": "unknown", "moderation": "kick"}},
+		"mods":    map[string]any{"registry": map[string]any{"providers": providers}},
+	}}
+	srv := Server{Target: target("arena"), image: "image", dataRoot: "/data", templateSpec: spec}
+	srv.Target.Template = "origin"
+	sel := srv.Request("actions.run", sa.Selector{ActionID: "button"}, Projection("actions.run")).Selector
+	b := Binding{Server: srv, Snapshot: Snapshot{enabled: true, PrimaryAdmin: true, UserID: 1, Target: srv.Target, approved: map[string]approved{
+		"permission": {grant: sa.Grant{Action: "actions.run", Selectors: []sa.Selector{sel}}},
+	}}}
+	tmpl := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
+	hint := func(source *unstructured.Unstructured, want string) {
+		t.Helper()
+		got := b.WithControlHints(ctx, source)
+		actions, _, err := unstructured.NestedSlice(got.Object, "spec", "capabilities", "actions")
+		if err != nil || len(actions) != 2 {
+			t.Fatal(actions, err)
+		}
+		for i, raw := range actions {
+			row := raw.(map[string]any)
+			effect, ok := row["moderation"].(string)
+			if i == 0 && (effect != want || ok != (want != "")) || i != 0 && ok || row["command"] == nil {
+				t.Fatalf("unexpected command projection: %v", row)
+			}
+		}
+		rows, _, err := unstructured.NestedSlice(got.Object, "spec", "capabilities", "mods", "registry", "providers")
+		if err != nil || len(rows) != 2 {
+			t.Fatal(rows, err)
+		}
+		for i, mode := range []string{"env", "deps"} {
+			pack := rows[i].(map[string]any)["modpacks"].(map[string]any)
+			if pack["mode"] != mode || i == 0 && pack["refEnv"] != "PACK" {
+				t.Fatal(pack)
+			}
+		}
+		if env["mode"] != "deps" || deps["mode"] != "env" || cmd["moderation"] != "ban" {
+			t.Fatal("display hints changed the effective template")
+		}
+	}
+	hint(tmpl, "kick")
+	changed := tmpl.DeepCopy()
+	if err := unstructured.SetNestedField(changed.Object, "cli", "spec", "rcon", "protocol"); err != nil {
+		t.Fatal(err)
+	}
+	hint(changed, "")
+	b.Snapshot.blocks = []block{{action: "players.kick"}}
+	hint(tmpl, "")
+	b.Snapshot.blocks = nil
+	b.Snapshot.approved = nil
+	hint(tmpl, "")
 }
