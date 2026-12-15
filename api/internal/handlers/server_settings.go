@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"reflect"
@@ -17,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kubejson "sigs.k8s.io/json"
 )
 
 // MountServerSettings registers typed field reads and writes. The middleware
@@ -56,7 +56,7 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	section := chi.URLParam(r, "section")
-	if expected := r.URL.Query().Get("expectedUid"); expected != "" && expected != b.Server.Target.UID {
+	if expected := r.URL.Query()["expectedUid"]; len(expected) != 0 && (len(expected) != 1 || expected[0] != b.Server.Target.UID) {
 		http.NotFound(w, r)
 		return
 	}
@@ -101,7 +101,7 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 			resp.SecurityStatus[field] = securityFieldStatus(b.Server.Object, field)
 		}
 	}
-	if len(resp.Fields) == 0 {
+	if len(resp.Fields) == 0 || !h.settingsCurrent(r, b) {
 		http.NotFound(w, r)
 		return
 	}
@@ -130,17 +130,21 @@ func securityFieldStatus(obj *unstructured.Unstructured, id string) map[string]a
 }
 
 func readTyped(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	if err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return false
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		http.Error(w, "invalid trailing content", http.StatusBadRequest)
+	if problems, err := kubejson.UnmarshalStrict(data, dst); err != nil || len(problems) > 0 {
+		http.Error(w, "invalid request", http.StatusBadRequest)
 		return false
 	}
 	return true
+}
+
+func (h settingsAccess) settingsCurrent(r *http.Request, b access.Binding) bool {
+	k, ok := h.reg.Get(b.Server.Target.Cluster)
+	return ok && settingsAuthorityCurrent(r.Context(), k, b)
 }
 
 func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +195,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if section == "resources" && !withinResourceLimits(updated) {
+	if section == "resources" && !withinResourceLimits(updated, b.Server.ContentTemplate()) {
 		http.Error(w, "resource requests must not exceed limits", http.StatusBadRequest)
 		return
 	}
@@ -218,6 +222,10 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reason := securityChangeReason(r.Context(), k, updated, live)
+	if !settingsWriteCurrent(r.Context(), k, b, updated, live) {
+		http.Error(w, "field is unavailable", http.StatusForbidden)
+		return
+	}
 	if !writeSecurityChange(w, r, h.auditor, name, reason, http.StatusOK) {
 		return
 	}
@@ -256,6 +264,9 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 			return base(check, a)
 		}
 		switch rq.Action {
+		case "settings.general.edit":
+			description, text := value.(string)
+			return nil, rq.Selector.Field == "description" && (value == nil || text && len(description) <= 256<<10)
 		case "settings.game.edit", "settings.environment.edit":
 			section := strings.TrimSuffix(strings.TrimPrefix(rq.Action, "settings."), ".edit")
 			return nil, value != configRedactedMarker && b.Server.ValidSettingValue(section, rq.Selector.Field, value) &&
@@ -267,8 +278,11 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		case "settings.resources.edit":
 			return nil, validResourceSetting(rq.Selector.Field, value)
 		case "settings.placement.edit":
-			return nil, validPlacementSetting(rq.Selector.Field, value)
+			return nil, placementMatchesTemplate(b.Server.ContentTemplate(), rq.Selector.Field, value)
 		case "settings.networking.edit":
+			if !validNetworkingSetting(rq.Selector.Field, value) {
+				return nil, false
+			}
 			switch rq.Selector.Field {
 			case "hostname", "expose", "sourceRanges", "addressPool", "address", "dns.publish", "dns.publicMappings", "portOverrides", "tunnel.enabled", "tunnel.tailscale.hostname", "tunnel.tailscale.tags", "tunnel.playit.tunnelName":
 				return nil, true
@@ -281,6 +295,9 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 				return nil, err == nil && (ref == "" || reflect.DeepEqual(current, value))
 			}
 		case "settings.lifecycle.edit":
+			if !validLifecycleSetting(rq.Selector.Field, value) {
+				return nil, false
+			}
 			if rq.Selector.Field == "suspend" {
 				stop, _ := value.(bool)
 				id := "power.start"
@@ -345,6 +362,18 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".edit") {
 			d = settingDecision(r, b, rq, item.Value)
+			if rq.Action == "settings.resources.edit" && d.Status == access.Permitted {
+				next := b.Server.Object.DeepCopy()
+				path := fieldPath("resources", rq.Selector.Field)
+				if item.Value == nil {
+					unstructured.RemoveNestedField(next.Object, path...)
+				} else if err := unstructured.SetNestedField(next.Object, item.Value, path...); err != nil {
+					d.Status = access.Unavailable
+				}
+				if !withinResourceLimits(next, b.Server.ContentTemplate()) {
+					d.Status = access.Unavailable
+				}
+			}
 			if rq.Action == "settings.security.edit" && d.Status == access.Permitted {
 				live := b.Server.Object
 				next := live.DeepCopy()
@@ -368,6 +397,10 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 			d.Needed = nil
 		}
 		out = append(out, d)
+	}
+	if !h.settingsCurrent(r, b) {
+		http.NotFound(w, r)
+		return
 	}
 	writeJSON(w, out)
 }

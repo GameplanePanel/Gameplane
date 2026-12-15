@@ -85,6 +85,44 @@ func mappingChanges(before, after any) ([]string, bool) {
 	return out, true
 }
 
+func advertisedMappings(tmpl *unstructured.Unstructured, value any) bool {
+	requested, ok := remotePorts(value)
+	if !ok || len(requested) == 0 || tmpl == nil {
+		return false
+	}
+	ports, found, err := unstructured.NestedSlice(tmpl.Object, "spec", "ports")
+	if err != nil || !found {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, raw := range ports {
+		port, _ := raw.(map[string]any)
+		name, _ := port["name"].(string)
+		if name == "" || seen[name] {
+			return false
+		}
+		seen[name] = true
+		switch port["protocol"] {
+		case nil, "", "UDP", "TCP":
+			if port["advertise"] == true {
+				delete(requested, name)
+			}
+		}
+	}
+	return len(requested) == 0
+}
+
+// A retained FRP configuration requires at least one mapping. Clearing the
+// last one is only meaningful in a parent save that removes the FRP block.
+func parentRemovesFRP(obj *unstructured.Unstructured) bool {
+	tunnel, _, err := unstructured.NestedMap(obj.Object, "spec", "networking", "tunnel")
+	return err == nil && tunnel["frp"] == nil && (tunnel["enabled"] != true || tunnel["provider"] != "frp")
+}
+
+func mappingFieldBlocked(b access.Binding, rq access.Request, gates access.Gates) bool {
+	return len(b.Snapshot.Decide(rq, gates).Blocks) != 0
+}
+
 func mappingDecision(r *http.Request, b access.Binding, rq access.Request, value any) access.Decision {
 	out := access.Decision{Request: rq, Status: access.Unavailable}
 	if rq.Operation.Transport != "HTTP" || (rq.Operation.Name != "PUT /servers/{name}/settings/networking" && rq.Operation.Name != "PUT /servers/{name}") {
@@ -92,10 +130,26 @@ func mappingDecision(r *http.Request, b access.Binding, rq access.Request, value
 	}
 	old, _, err := unstructured.NestedFieldCopy(b.Server.Object.Object, fieldPath("networking", "tunnel.frp.remotePorts")...)
 	ids, ok := mappingChanges(old, value)
-	if err != nil || !ok {
+	if err != nil || !ok || rq.Selector != (sa.Selector{Field: "tunnel.frp.remotePorts"}) {
 		return out
 	}
+	if value == nil {
+		if rq.Operation.Name != "PUT /servers/{name}" || len(ids) == 0 {
+			return out
+		}
+	} else if !advertisedMappings(b.Server.ContentTemplate(), value) {
+		return out
+	}
+	if len(ids) == 0 {
+		// A pure reorder is an edit. Reposting the same list also cannot
+		// turn a redacted view grant into update authority.
+		ids = []string{"network.mappings.edit"}
+	}
 	gates := b.Server.Gates(r.Context())
+	if mappingFieldBlocked(b, rq, gates) {
+		out.Status = access.Denied
+		return out
+	}
 	base := gates.Resolve
 	gates.Resolve = func(check access.Request, a sa.Action) ([]access.Request, bool) {
 		if a.Check == "each-mapping-change" {

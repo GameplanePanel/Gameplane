@@ -59,6 +59,9 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 						return false
 					}
 				} else {
+					if field == "tunnel.frp.remotePorts" && value == nil && !parentRemovesFRP(desired) {
+						return false
+					}
 					resourceChange = resourceChange || section == "resources"
 					op := b.Server.Request(id, sel, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}"})
 					if settingDecision(r, b, op, value).Status != access.Permitted {
@@ -70,7 +73,7 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 			unstructured.RemoveNestedField(after.Object, path...)
 		}
 	}
-	if resourceChange && !withinResourceLimits(desired) {
+	if resourceChange && !withinResourceLimits(desired, b.Server.ContentTemplate()) {
 		return false
 	}
 	// Container shape can differ after removing the last selected field.

@@ -27,10 +27,10 @@ func TestResourceSettingsValidation(t *testing.T) {
 	object := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"resources": map[string]any{
 		"requests": map[string]any{"memory": "3Gi"}, "limits": map[string]any{"memory": "2Gi"},
 	}}}}
-	if withinResourceLimits(object) {
+	if withinResourceLimits(object, nil) {
 		t.Fatal("memory request above the limit was accepted")
 	}
-	if err := unstructured.SetNestedField(object.Object, "4Gi", "spec", "resources", "limits", "memory"); err != nil || !withinResourceLimits(object) {
+	if err := unstructured.SetNestedField(object.Object, "4Gi", "spec", "resources", "limits", "memory"); err != nil || !withinResourceLimits(object, nil) {
 		t.Fatalf("valid combined edit rejected: %v", err)
 	}
 }
@@ -48,6 +48,7 @@ func TestPlacementSettingsValidation(t *testing.T) {
 		{"tolerations", []any{map[string]any{"operator": "Exists", "effect": "NoSchedule"}}, true},
 		{"tolerations", []any{map[string]any{"operator": "Exists", "value": "gpu"}}, false},
 		{"tolerations", []any{map[string]any{"operator": "Unrecognized"}}, false},
+		{"tolerations", []any{map[string]any{"Operator": "Exists"}}, false},
 		{"tolerations", true, false},
 		{"affinity", map[string]any{"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": []any{map[string]any{
 			"matchExpressions": []any{map[string]any{"key": "example.org/rack", "operator": "In", "values": []string{"north"}}},
@@ -55,6 +56,10 @@ func TestPlacementSettingsValidation(t *testing.T) {
 		{"affinity", map[string]any{"podAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": []any{map[string]any{"topologyKey": "invalid topology"}}}}, false},
 		{"affinity", map[string]any{"nodeAffinity": map[string]any{"preferredDuringSchedulingIgnoredDuringExecution": []any{map[string]any{"weight": 101}}}}, false},
 		{"affinity", map[string]any{"bogus": 1}, false},
+		{"affinity", map[string]any{"NodeAffinity": map[string]any{}}, false},
+		{"affinity", map[string]any{"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": []any{nil}}}}, false},
+		{"affinity", map[string]any{"podAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": []any{map[string]any{"topologyKey": "valid", "matchLabelKeys": []any{"bad key"}}}}}, false},
+		{"affinity", map[string]any{"podAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": []any{map[string]any{"topologyKey": "valid", "labelSelector": map[string]any{}, "matchLabelKeys": []any{"shared"}, "mismatchLabelKeys": []any{"shared"}}}}}, false},
 		{"affinity", nil, true},
 	} {
 		if got := validPlacementSetting(tc.field, tc.value); got != tc.want {

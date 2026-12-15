@@ -121,22 +121,53 @@ func TestReferencePalworldSettingsAndPortMappingsThroughHTTP(t *testing.T) {
 	call("PUT", "version", map[string]any{"version": "foreign-image"}, 403)
 	call("PUT", "version", map[string]any{"version": "v2"}, 200)
 	call("PUT", "game", map[string]any{"PLAYERS": "16"}, 403)
+	// The real Palworld template has one advertised port. Add a second
+	// advertised test port so removing a row retains a valid FRP block.
+	public, _, err := unstructured.NestedSlice(tmpl.Object, "spec", "ports")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public = append(public, map[string]any{"name": "extra", "advertise": true, "containerPort": int64(8020), "protocol": "TCP"})
+	_ = unstructured.SetNestedSlice(tmpl.Object, public, "spec", "ports")
+	if _, err := client.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), &tmpl, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	live, err = resource.Get(t.Context(), "world", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]any{"name": "extra", "remotePort": int64(8020)}
+	_ = unstructured.SetNestedMap(live.Object, map[string]any{"provider": "frp", "frp": map[string]any{"serverAddr": "relay.test", "remotePorts": []any{base}}}, "spec", "networking", "tunnel")
+	if _, err := resource.Update(t.Context(), live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	const field = "tunnel.frp.remotePorts"
 	ports := func(port int) map[string]any {
-		return map[string]any{field: []any{map[string]any{"name": "game", "remotePort": port}}}
+		return map[string]any{field: []any{base, map[string]any{"name": "game", "remotePort": port}}}
 	}
+	single := map[string]any{field: []any{base}}
 	emptyMappings := map[string]any{field: []any{}}
 	view := grant("settings.networking.view", field)
 	assign(view)
 	call("GET", "networking", nil, 200)
+	call("PUT", "networking", single, 403)
 	call("PUT", "networking", ports(8200), 403)
 	assign(view, grant("network.mappings.add", ""))
+	for _, name := range []string{"query", "rest-api", "unknown"} {
+		call("PUT", "networking", map[string]any{field: []any{base, map[string]any{"name": name, "remotePort": 8200}}}, 403)
+	}
 	call("PUT", "networking", ports(8200), 200)
 	call("PUT", "networking", ports(8201), 403)
+	reordered := map[string]any{field: []any{map[string]any{"name": "game", "remotePort": 8200}, base}}
+	call("PUT", "networking", reordered, 403)
 	assign(view, grant("network.mappings.edit", ""))
+	call("PUT", "networking", reordered, 200)
 	call("PUT", "networking", ports(8201), 200)
 	call("PUT", "networking", emptyMappings, 403)
+	call("PUT", "networking", single, 403)
 	assign(view, grant("network.mappings.remove", ""))
-	call("PUT", "networking", emptyMappings, 200)
+	call("PUT", "networking", single, 200)
+	call("PUT", "networking", map[string]any{field: nil}, 403)
+	call("PUT", "networking", emptyMappings, 403)
 	call("PUT", "networking", ports(8202), 403)
 }

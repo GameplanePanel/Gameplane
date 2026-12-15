@@ -85,12 +85,15 @@ func describeSetting(r *http.Request, b access.Binding, section, field string, s
 		if check == rq {
 			return nil, true
 		}
-		if field == "tunnel.frp.remotePorts" && a.Check == "each-mapping-change" {
+		if section == "networking" && field == "tunnel.frp.remotePorts" && a.Check == "each-mapping-change" {
 			return nil, true
 		}
 		return resolve(check, a)
 	}
-	if field == "tunnel.frp.remotePorts" {
+	if section == "networking" && field == "tunnel.frp.remotePorts" {
+		if mappingFieldBlocked(b, rq, gates) {
+			return c
+		}
 		for _, action := range []string{"network.mappings.add", "network.mappings.edit", "network.mappings.remove"} {
 			d := b.Snapshot.Decide(access.Request{Action: action, Operation: rq.Operation}, gates)
 			if d.Status == access.Permitted {

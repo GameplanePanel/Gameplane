@@ -500,6 +500,10 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			changeReason = securityChangeReason(req.Context(), k, obj, live)
+			if b, bound := access.ServerFrom(req.Context()); bound && !settingsWriteCurrent(req.Context(), k, b, obj, live) {
+				http.Error(w, "server update is unavailable", http.StatusForbidden)
+				return
+			}
 		}
 		if gvr.Resource != "gameservers" {
 			// Other kinds: keep the stored ownerReferences and finalizers too.
@@ -753,6 +757,14 @@ func decode(r io.ReadCloser) (*unstructured.Unstructured, error) {
 	}
 	if raw == nil {
 		return nil, errors.New("a resource object is required")
+	}
+	// GetAnnotations and GetLabels silently return nil for a malformed
+	// entry. Reject it before normalizing protected keys or comparing
+	// visible changes so a bad value cannot erase a whole field group.
+	for _, field := range []string{"annotations", "labels"} {
+		if _, _, err := unstructured.NestedStringMap(raw, "metadata", field); err != nil {
+			return nil, apierrors.NewBadRequest("invalid resource metadata")
+		}
 	}
 	return &unstructured.Unstructured{Object: raw}, nil
 }
