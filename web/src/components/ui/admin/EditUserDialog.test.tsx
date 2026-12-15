@@ -259,6 +259,31 @@ describe("EditUserDialog", () => {
     expect(save).toHaveBeenCalledWith("", "", "@assigned-servers-only");
   });
 
+  it("withdraws a revoked role choice without discarding the contact draft", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    const edit = (roles: string[]) => (
+      <EditUserDialog open onOpenChange={() => {}} onSave={onSave} contactFieldsOptional
+        displayName="Alice" role="operator" roles={roles} />
+    );
+    const {rerender} = render(edit(["operator", "viewer"]));
+    await user.type(screen.getByLabelText("Display name"), " Example");
+    await user.click(screen.getByRole("button", {name: /operator/}));
+    await user.click(screen.getByRole("option", {name: "viewer"}));
+    rerender(edit(["operator"]));
+    expect(screen.getByLabelText("Display name")).toHaveValue("Alice Example");
+    const save = screen.getByRole("button", {name: "Save changes"});
+    expect(save).toBeDisabled();
+    await user.click(save);
+    expect(onSave).not.toHaveBeenCalled();
+    rerender(edit(["operator", "viewer"]));
+    expect(save).toBeDisabled();
+    await user.click(screen.getByLabelText("Primary role"));
+    await user.click(screen.getByRole("option", {name: "operator"}));
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledWith("Alice Example", "", "operator");
+  });
+
   it("warns and blocks save on a self-demotion from a user-management role", async () => {
     const user = userEvent.setup();
     render(

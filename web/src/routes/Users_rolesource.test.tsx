@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import type { ExtendedUser } from "@/types";
@@ -26,10 +26,10 @@ vi.mock("@/lib/endpoints", () => ({
   Roles: {
     list: () =>
       Promise.resolve([
-        { name: "admin", description: "Full access.", builtin: true, permissions: ["*"] },
-        { name: "operator", description: "Manage servers.", builtin: true, permissions: ["servers:read", "servers:write"] },
-        { name: "viewer", description: "Read-only.", builtin: true, permissions: ["servers:read"] },
-        { name: "login-only", description: "Sign in only.", builtin: false, permissions: [] },
+        { name: "admin", description: "Full access.", builtin: true, permissions: ["*"], transferable: true },
+        { name: "operator", description: "Manage servers.", builtin: true, permissions: ["servers:read", "servers:write"], transferable: true },
+        { name: "viewer", description: "Read-only.", builtin: true, permissions: ["servers:read"], transferable: true },
+        { name: "login-only", description: "Sign in only.", builtin: false, permissions: [], transferable: true },
       ]),
     catalog: () => Promise.resolve({ groups: [] }),
     create: vi.fn(),
@@ -130,6 +130,29 @@ describe("UsersPage role source", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     // The users query was refreshed: bob's row now shows the pending badge.
     expect(await within(rowOf("bob")).findByText("From SSO (applies at next sign-in)")).toBeInTheDocument();
+  });
+
+  it.each([{provider:"local"}, {role:"viewer"}])("withdraws a stale SSO confirmation after %o", async change => {
+    const u = userEvent.setup();
+    const {client} = renderWithQuery(<UsersPage />);
+    await u.click(await screen.findByLabelText("Actions for bob"));
+    await u.click(await screen.findByRole("menuitem", { name: /Return to SSO control/ }));
+    await screen.findByRole("alertdialog");
+    list.mockResolvedValue([ROOT, ALICE, {...BOB, ...change}, CAROL]);
+    await act(async () => { await client.invalidateQueries({queryKey:["users"]}); });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("requires a positive transfer decision for the current role", async () => {
+    const u = userEvent.setup();
+    const {client} = renderWithQuery(<UsersPage />);
+    await u.click(await screen.findByLabelText("Actions for bob"));
+    await u.click(await screen.findByRole("menuitem", { name: /Return to SSO control/ }));
+    await screen.findByRole("alertdialog");
+    act(() => { client.setQueriesData({queryKey:["roles"]}, [{name:"operator", permissions:[]}]); });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("sends nothing when the confirm is cancelled", async () => {

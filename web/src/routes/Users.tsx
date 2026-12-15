@@ -66,7 +66,7 @@ import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
 import { APIError, listUserMcpTokens, revokeUserMcpToken, type McpToken } from "@/lib/api";
-import { useMe, can, canManageAccounts, canOpenUsers, canTransferPanelRole } from "@/lib/auth";
+import { useMe, can, accountAuthority, canManageAccounts, canOpenUsers, canTransferPanelRole, readableAccessScopes } from "@/lib/auth";
 import {
   Users as UsersAPI,
   Roles as RolesAPI,
@@ -97,10 +97,6 @@ function apiErrorText(error: unknown, intl: IntlShape = englishIntl): string | u
 function roleGrantsUserManagement(roles: Role[], name: string): boolean {
   const r = roles.find((x) => x.name === name);
   return !!r && (r.permissions.includes("*") || r.permissions.includes("users:manage"));
-}
-
-function useRolesQuery(enabled = true) {
-  return useQuery({ queryKey: ["roles"], queryFn: () => RolesAPI.list(), enabled, refetchInterval: 10_000, retry: false });
 }
 
 // Spec 034: where a user's role comes from is shown only for users who do not
@@ -142,8 +138,7 @@ export function UsersPage(props: UsersPageProps = {}) {
   const {data: me, error} = useMe();
   if (!me || error) return null;
   // Drop open drafts and private receipts if the operator or their grants change.
-  const authority = JSON.stringify([me.id, me.role, me.permissionsByCluster ?? me.permissions]);
-  return <UsersContent {...props} key={authority} me={me} />;
+  return <UsersContent {...props} key={accountAuthority(me)} me={me} />;
 }
 
 function UsersContent({location, onNavigate, me}: UsersPageProps & {me: ExtendedUser}) {
@@ -183,22 +178,30 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
 
   const readDirectory = fullDirectory || can(me,"users:list");
   const { data: directory, error } = useQuery({
-    queryKey: ["users",fullDirectory ? "full":"directory"],
+    queryKey: ["users",fullDirectory ? "full":"directory",accountAuthority(me)],
     queryFn: () => UsersAPI.list(),
     enabled: readDirectory,
     refetchInterval: 10_000,
     retry: false,
   });
   const users = readDirectory && !error ? directory ?? [] : [];
-  const roleQuery = useRolesQuery(readRoles);
+  const roleQuery = useQuery({
+    queryKey: ["roles", accountAuthority(me)], queryFn: () => RolesAPI.list(),
+    enabled: readRoles, refetchInterval: 10_000, retry: false,
+  });
   const roles = readRoles && !roleQuery.isError ? roleQuery.data ?? [] : [];
+  const assignable = roles.filter(r => canAssignRole && canTransferPanelRole(me, r)).map(r => r.name);
+  const hasBindings = Object.keys(me.permissionsByCluster ?? {local:{}}).some(cluster =>
+    readableAccessScopes(me, cluster).some(ns => can(me, "bindings:read", ns, cluster)));
   const selected = resetting ?? deleting;
   const {data: profile} = useAccountProfile(!fullDirectory ? selected?.id : undefined);
   const currentUser = (person: AccountIdentity) => users.find(u => u.id === person.id && u.username === person.username);
   const liveSetup = renewing && renewalTarget(me, currentUser(renewing));
   if (renewing && liveSetup?.mode !== renewing.mode) setRenewing(undefined);
-  if (editing && (!currentUser(editing)?.editable || currentUser(editing)?.role !== editing.role)) setEditing(null);
-  if (returning && (!currentUser(returning)?.editable || currentUser(returning)?.roleSource !== "manual")) setReturning(null);
+  const editedRow = editing && currentUser(editing);
+  if (editing && (!editedRow?.editable || editedRow.role !== editing.role || editedRow.provider !== editing.provider)) setEditing(null);
+  const ssoRow = returning && currentUser(returning);
+  if (returning && (!ssoRow?.editable || !canReturnToSso(ssoRow) || ssoRow.role !== returning.role || !assignable.includes(returning.role))) setReturning(null);
   if (resetting && (fullDirectory
     ? !currentUser(resetting)?.editable || currentUser(resetting)?.provider !== "local"
     : !profile?.editable || !profile.localCredential)) setResetting(null);
@@ -259,7 +262,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
         title={intl.formatMessage({ id: "web.routes.users.users_rbac", defaultMessage: "Users & RBAC", description: "Users: page title, Users & RBAC, at the top of the users screen; keep it short" })}
         description={intl.formatMessage({ id: "web.routes.users.manage_access_to_the_gameplane_control", defaultMessage: "Manage access to the Gameplane control plane.", description: "Users: description under the title saying the page manages access to the Gameplane control plane" })}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {canAudit && (
               <Link
                 to="/admin/audit"
@@ -280,8 +283,8 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
         onSelectionChange={(key) => {if (key !== tab) choose({tab:key as TabKey});}}
         variant="secondary"
       >
-        <div className="flex flex-wrap items-center gap-3">
-          <Tabs.List className="users-rbac-tabs min-w-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <Tabs.List className="users-rbac-tabs">
             {!roleEditorOnly && <TabComponent id="users">
               <div className="flex items-center gap-2">
                 <span>{intl.formatMessage({ id: "web.routes.users.users", defaultMessage: "Users", description: "Users: name of the Users tab, followed by a count in brackets; keep it short" })}</span>
@@ -388,7 +391,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
                         </DropdownTrigger>
                         <DropdownPopover>
                           <DropdownMenu aria-label={intl.formatMessage({ id: "web.routes.users.actions_for_user", defaultMessage: "Actions for {name}", description: "Users: aria-label of the row actions menu; {name} is the username" }, { name: u.username })}>
-                            {u.editable && (canEditProfile || canAssignRole) && <DropdownItem
+                            {u.editable && (canEditProfile || assignable.includes(u.role)) && <DropdownItem
                               key="edit"
                               onPress={() => setEditing(u)}
                             >
@@ -402,7 +405,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
                               <div className="flex items-center gap-2">
                                 <LinkIcon className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.mcp_tokens", defaultMessage: "MCP tokens", description: "Users: row menu item that opens the dialog listing a user's MCP tokens; keep it short" })}</div>
                             </DropdownItem>
-                            {u.editable && canAssignRole && canReturnToSso(u) && (
+                            {u.editable && assignable.includes(u.role) && canReturnToSso(u) && (
                               <DropdownItem
                                 key="return-sso"
                                 onPress={() => setReturning(u)}
@@ -476,7 +479,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
       {inviting && (canInvite || canCreate) && <AccountInvitation
         open
         onOpenChange={setInviting}
-        roles={[ASSIGNED_SERVERS_ONLY, ...roles.filter(r => r.name !== ASSIGNED_SERVERS_ONLY && canAssignRole && canTransferPanelRole(me,r)).map(r=>r.name)]}
+        roles={[ASSIGNED_SERVERS_ONLY, ...assignable.filter(name => name !== ASSIGNED_SERVERS_ONLY)]}
         roleDefinitions={roles}
         canInvitePending={canInvite}
         canSetInitialPassword={canCreate}
@@ -485,7 +488,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
         <EditUserDialog
           key={editing.id}
           canEditProfile={canEditProfile}
-          canEditRole={canAssignRole}
+          canEditRole={assignable.includes(editing.role)}
           open
           onOpenChange={(open) => {
             if (!open) {
@@ -497,7 +500,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
           displayName={editing.displayName ?? ""}
           email={editing.email ?? ""}
           role={editing.role}
-          roles={roles.filter(r => r.name === editing.role || canTransferPanelRole(me,r)).map(r => r.name)}
+          roles={assignable.includes(editing.role) ? assignable : [editing.role]}
           isMe={!!me && me.id === editing.id}
           roleGrantsUserManagement={(r) => roleGrantsUserManagement(roles, r)}
           isLoading={save.isPending}
@@ -510,7 +513,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
                 <RoleSourceBadge user={editing} />
               </div>
               <p className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.users.role_source_helper", defaultMessage: "Changing the role here marks it as set by hand. Sign-in will no longer change it.", description: "Users: helper under the role dropdown of an SSO user in the edit-user dialog" })}</p>
-              {canAssignRole && canReturnToSso(editing) && (
+              {assignable.includes(editing.role) && canReturnToSso(editing) && editedRow && canReturnToSso(editedRow) && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -521,12 +524,15 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
               )}
             </div>
           ) : undefined}
-          extraContent={can(me,"bindings:read","*","local") && <PersonScopes userId={editing.id} />}
+          extraContent={hasBindings && <PersonScopes userId={editing.id} me={me} />}
           onSave={(displayName, email, role) => {
             const dirty: UserUpdate = {};
             if (displayName !== (editing.displayName ?? "")) dirty.displayName = displayName;
             if (email !== (editing.email ?? "")) dirty.email = email;
-            if (role !== editing.role) dirty.role = role;
+            if (role !== editing.role) {
+              if (!assignable.includes(editing.role) || !assignable.includes(role)) return;
+              dirty.role = role;
+            }
             if (Object.keys(dirty).length === 0) return;
             save.mutate({ id: editing.id, body: dirty });
           }}
@@ -785,25 +791,33 @@ function LibraryTools({current, choose}: {current: UsersLocation; choose: (next:
   );
 }
 
-function PersonScopes({userId}:{userId:number}) {
+function PersonScopes({userId, me}:{userId:number; me:ExtendedUser}) {
   const intl=useOptionalIntl();
   const installation=useInstallation();
   const [cluster,setCluster]=useState("");
-  const clusters=useQuery({queryKey:["clusters"],queryFn:()=>Clusters.list()});
+  const clusters=useQuery({queryKey:["clusters"],queryFn:()=>Clusters.list(),refetchInterval:10_000,retry:false});
+  const readable = (clusters.isError ? [] : clusters.data?.items ?? [])
+    .filter(c => c.name !== "local" || (installation.isSuccess && installation.data.localCluster))
+    .map(c => ({...c, accessScopes: readableAccessScopes(me,c.name,c.accessScopes)
+      .filter(ns => can(me,"bindings:read",ns,c.name))}))
+    .filter(c => c.accessScopes.length > 0);
+  const selected = readable.find(c => c.name === cluster);
+  if (cluster && !selected) setCluster("");
+  if (!readable.length) return null;
   return <section className="space-y-2">
     <KnownResourceField label={intl.formatMessage({id:"web.routes.users.grant_cluster",defaultMessage:"Grant cluster",description:"Users: accessible name of the cluster dropdown for adding a grant"})}
       value={cluster} onChange={setCluster} placeholder={intl.formatMessage({id:"web.routes.users.select_a_workload_cluster",defaultMessage:"Select a workload cluster",description:"Users: grey placeholder of the cluster dropdown in the grants form, asking the user to pick a workload cluster"})}
-      options={(clusters.data?.items ?? []).filter(c => c.name !== "local" || installation.data?.localCluster === true).map(c => ({
+      options={readable.map(c => ({
         id:c.name, name:c.displayName && c.displayName !== c.name ? [c.displayName,c.name].join(" / ") : c.name,
       }))} />
-    {cluster&&<ScopeAccess key={cluster} cluster={cluster} initialUser={userId} accessScopes={clusters.data?.items.find(c=>c.name===cluster)?.accessScopes}/>}
+    {selected && <ScopeAccess key={cluster} cluster={cluster} initialUser={userId} accessScopes={selected.accessScopes}/>}
   </section>;
 }
 
 function IdpTab() {
   const intl = useOptionalIntl();
   return (
-    <Card className="p-6 text-sm text-foreground/60">{intl.formatMessage({ id: "web.routes.users.oidc_identity_providers_configured_in", defaultMessage: "OIDC identity providers configured in Helm values appear here. UI configuration is tracked for v1.1.", description: "Users: note on the identity providers tab: OIDC providers from Helm values appear here and UI setup is planned for v1.1 (OIDC: technical term, usually left untranslated)" })}</Card>
+    <Card className="p-6 text-sm text-foreground/60">{intl.formatMessage({ id: "web.routes.users.oidc_identity_providers_configured_in", defaultMessage: "Identity providers are configured in Admin Settings → Authentication.", description: "Users: direct operators to the authentication settings for identity providers" })}</Card>
   );
 }
 

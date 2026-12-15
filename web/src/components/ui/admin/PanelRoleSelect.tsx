@@ -19,8 +19,10 @@ export function PanelRoleSelect({
   return (
     <Select
       className="flex flex-col gap-1.5"
-      value={value || null}
-      onChange={key => onChange(String(key ?? ""))}
+      value={roles.includes(value) ? value : null}
+      onChange={key => {
+        if (typeof key === "string" && roles.includes(key)) onChange(key);
+      }}
       isDisabled={disabled}
       placeholder={placeholder}
     >

@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
+import { expectNarrowUsersTabs } from "../pages/usersTabs";
+import { pseudoLiteral } from "../../scripts/i18n-pseudo-lib.mjs";
 
 // Users / RBAC / Audit-log flows. Covers:
 //   - The Users page list rendering from /users.
@@ -41,6 +43,29 @@ test.describe("users page", () => {
     await expect(page.getByText("admin").first()).toBeVisible();
     await expect(page.getByText("operator-bob")).toBeVisible();
     await expect(page.getByText("viewer-carol")).toBeVisible();
+  });
+
+  test("wraps whole tabs at 390px and confines an overlong translation to the tab list", async ({page}) => {
+    await page.setViewportSize({width:390, height:844});
+    await page.goto("/users");
+    await expectNarrowUsersTabs(page, "en");
+
+    // A single translation may exceed the entire viewport. Exercise that
+    // case separately from the ordinary en-XA run in the screenshot suite.
+    const track = page.locator(".users-rbac-tabs");
+    const label = "[" + pseudoLiteral("Server Role Library ".repeat(5)) + "]";
+    await track.getByRole("tab").last().evaluate((tab, text) => {
+      const node = document.createTreeWalker(tab, NodeFilter.SHOW_TEXT).nextNode();
+      if (!node) throw new Error("Missing tab label");
+      node.textContent = text;
+    }, label);
+    const widths = await track.evaluate(list => {
+      const main = list.closest("main")!;
+      list.scrollLeft = list.scrollWidth;
+      return {moved: list.scrollLeft, overflow: main.scrollWidth - main.clientWidth};
+    });
+    expect(widths.moved).toBeGreaterThan(0);
+    expect(widths.overflow).toBeLessThanOrEqual(1);
   });
 
   test("invite dialog submits POST /users", async ({ page }) => {

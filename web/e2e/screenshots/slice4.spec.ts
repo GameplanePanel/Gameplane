@@ -1,5 +1,6 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
-import { capture, captureLocator } from "./capture";
+import { capture, captureLocator, switchLanguage } from "./capture";
+import { expectNarrowUsersTabs } from "../pages/usersTabs";
 
 // T159 (specs/done_014-heroui-web-rebuild/tasks.md): Slice 4 — Admin Settings,
 // Users & RBAC, Audit Log, System Logs, and Cluster Configuration. Screenshot
@@ -350,7 +351,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
   test("Dpb9f: Users & RBAC — Identity providers", async ({ page }) => {
     await page.goto("/users");
     await page.getByRole("tab", { name: /^identity providers$/i }).click();
-    await expect(page.getByText(/oidc identity providers/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Identity providers are configured in Admin Settings → Authentication.")).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "Dpb9f");
   });
@@ -513,6 +514,17 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
     await expect(page.getByRole("button", { name: "Add node", exact: true })).toBeEnabled();
     await page.waitForTimeout(200);
     await capture(page, "BdmAW");
+  });
+});
+
+test.describe("Slice 4: Users (Mobile — 390px) @screenshots", () => {
+  test.use({viewport:{width:390,height:844}});
+  test("621384123-135: Users tabs in the expanded locale", async ({page}) => {
+    test.skip(process.env.VITE_I18N_PSEUDO !== "1", "The en-XA project provides the expanded language");
+    await page.goto("/users");
+    await expect(page.locator(".users-rbac-tabs")).toBeVisible();
+    await switchLanguage(page, "en-XA");
+    await expectNarrowUsersTabs(page, "en-XA");
   });
 });
 

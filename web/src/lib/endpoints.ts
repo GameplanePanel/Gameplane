@@ -845,14 +845,10 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     // `confirm` must equal the server name.
     wipeData: (name: string, confirm: string, ns?: string) =>
       api<void>(withNS(`/servers/${name}:wipe-data`, ns), { method: "POST", body: { confirm } }),
-    // Reassigns the server's (informational) owner to another user.
+    // Transfers ownership to an active account. Other access sources are independent.
     transfer: (name: string, userId: number, ns?: string) =>
       api<void>(withNS(`/servers/${name}:transfer`, ns), { method: "POST", body: { userId } }),
-    // Updates the collaborators list for a server. userIds and usernames are
-    // merged; either or both can be provided. Empty list clears collaborators.
-    setCollaborators: (name: string, ns: string, body: { userIds?: number[]; usernames?: string[] }) =>
-      api<void>(withNS(`/servers/${name}:collaborators`, ns), { method: "PUT", body }),
-    // Lists all servers where the caller is owner or collaborator (cluster-wide).
+    // Lists servers visible to this account on the selected cluster.
     getMyServers: (cluster?: string, signal?: AbortSignal) => api<List<GameServer>>("/users/me/servers", { cluster, signal }),
     // Live module-declared metrics for the Overview tab. The agent returns
     // [] when the game has no RCON, so the UI hides the panel.

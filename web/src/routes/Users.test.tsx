@@ -55,7 +55,7 @@ vi.mock("@/lib/auth", async (orig) => ({
 }));
 
 const ROLE_DEFS = [
-  { name: "admin", description: "Full access.", builtin: true, permissions: ["*"] },
+  { name: "admin", description: "Full access.", builtin: true, permissions: ["*"], transferable: true },
   { name: "operator", description: "Manage servers.", builtin: true, permissions: ["servers:read", "servers:write"], editable:true, transferable:true },
   { name: "viewer", description: "Read-only.", builtin: true, permissions: ["servers:read"], editable:true, transferable:true },
 ];
@@ -541,7 +541,7 @@ describe("UsersPage tabs", () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(screen.getByRole("tab", { name: /Identity providers/i }));
-    expect(await screen.findByText(/configured in Helm values/i)).toBeInTheDocument();
+    expect(await screen.findByText(/configured in Admin Settings → Authentication/)).toBeInTheDocument();
   });
 });
 
@@ -936,6 +936,22 @@ describe("delegated workload assignments",()=>{
     await user.click(await screen.findByRole("option",{name:/remote-1/i}));
     return user;
   }
+  it("offers only a readable remote namespace and drops the editor if the registry removes it",async()=>{
+    mockScope();
+    useMeMock.mockReturnValue({data:{...ME,role:"desk",permissionsByCluster:{
+      local:{"*":["users:read","users:edit"]},
+      "remote-1":{games:["bindings:read","scopeRoles:read","bindings:assign"]},
+    }}});
+    const {client}=renderPage();
+    await userEvent.click(await screen.findByLabelText("Actions for alice"));
+    await userEvent.click(await screen.findByText("Edit user"));
+    await userEvent.click(await screen.findByRole("button",{name:/Grant cluster/}));
+    await userEvent.click(await screen.findByRole("option",{name:/remote-1/}));
+    expect(await screen.findByRole("button",{name:/Access scope/})).toHaveTextContent("games");
+    clustersList.mockResolvedValue({items:[{name:"remote-1",accessScopes:[]}]});
+    await act(async()=>{await client.invalidateQueries({queryKey:["clusters"]});});
+    await waitFor(()=>expect(screen.queryByRole("button",{name:/Access scope|Grant cluster/})).toBeNull());
+  });
   it("requires an explicit cluster, namespace and role before preview or confirmation",async()=>{
     const {scope,role}=mockScope();
     const preview=vi.fn(),save=vi.fn();

@@ -261,10 +261,8 @@ describe("Servers mods endpoints (uncovered branches)", () => {
     await expectCall(Servers.getMyServers(), "/users/me/servers");
   });
 
-  it("setCollaborators PUTs to the collaborators endpoint with ns", async () => {
-    await Servers.setCollaborators("s1", "games", { userIds: [1, 2] });
-    expect(last().url).toBe("/servers/s1:collaborators?namespace=games");
-    expect(last().init.method).toBe("PUT");
+  it("does not offer the retired collaborator collection replacement", () => {
+    expect(Servers).not.toHaveProperty("setCollaborators");
   });
 
   it("events GETs the server events", async () => {

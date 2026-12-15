@@ -207,7 +207,7 @@ export const handlers = [
       ...(cookies.e2e_multicluster === "1" ? { uid: `${cluster}-servers-uid` } : {}),
     } }));
   }),
-  // Ownership fixtures are explicit in the tests that exercise owner/collaborator access.
+  // Tests that exercise ownership and explicit assignments supply their own rows.
   http.get("/users/me/servers", ({ cookies }) => HttpResponse.json({ items: cookies.e2e_shared_server === "1"
     ? [makeServer({ metadata: { name: "team-a-shared", namespace: "team-a" } })]
     : [] })),
@@ -689,7 +689,7 @@ export const handlers = [
   http.get("/roles", () =>
     HttpResponse.json([
       {
-        name: "admin",
+        name: "admin", transferable: true, editable: false, deletable: false,
         description: "Full access to all resources, including users, roles, and global config.",
         builtin: true,
         permissions: ["*"],
@@ -806,6 +806,8 @@ export const handlers = [
   // First-login telemetry notice (spec 022): not pending by default, so
   // tests that render the app shell as an admin see no banner.
   http.get("/admin/telemetry/notice", () => HttpResponse.json({ pending: false })),
+  http.get("/users/me/themes", () => HttpResponse.json([])),
+  http.get("/admin/registries/curseforge/share", () => HttpResponse.json({share:false, managedKey:false, keySource:""})),
   http.post("/admin/telemetry/notice", () => new HttpResponse(null, { status: 204 })),
   // Admin Settings -> Telemetry (spec 022): matches the default config
   // (basic off, extended off), so the section renders the default destination.
@@ -902,6 +904,8 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
 
     ...fleetHandlers,
     http.get("/admin/telemetry/notice", () => HttpResponse.json({pending:false})),
+    http.get("/users/me/themes", () => HttpResponse.json([])),
+    http.get("/admin/registries/curseforge/share", () => HttpResponse.json({share:false, managedKey:false, keySource:""})),
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
     http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
       uid: survivalUID,
@@ -1659,7 +1663,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     http.get("/roles", () =>
       HttpResponse.json([
         {
-          name: "admin",
+          name: "admin", transferable: true, editable: false, deletable: false,
           description: "Full access to all resources, including users, roles, and global config.",
           builtin: true,
           permissions: ["*"],

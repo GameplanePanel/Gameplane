@@ -19,7 +19,7 @@ type I18nTestHook = { gameplaneI18nTest?: { setOverride: (tag: string | null) =>
 
 // switchLanguage sets (tag) or clears (null) the app's test language override
 // and waits until the page shows that language with its catalog loaded.
-async function switchLanguage(page: Page, tag: string | null): Promise<void> {
+export async function switchLanguage(page: Page, tag: string | null): Promise<void> {
   const installed = await page.evaluate((t) => {
     const hook = (window as unknown as I18nTestHook).gameplaneI18nTest;
     hook?.setOverride(t);

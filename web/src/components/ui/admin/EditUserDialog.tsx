@@ -75,11 +75,18 @@ export function EditUserDialog({
   const [role, setRole] = useState(initialRole);
   const [error, setError] = useState<string>("");
 
-  const wouldDemoteSelf = isMe && role !== initialRole && !roleGrantsUserManagement(role);
+  // A refreshed role list can revoke a selection while the contact draft
+  // stays valid. Require a new choice even if that role later reappears.
+  if (role && role !== initialRole && (!canEditRole || !roles.includes(role))) setRole("");
+  const wouldDemoteSelf = isMe && !!role && role !== initialRole && !roleGrantsUserManagement(role);
   const noChanges =
     displayName === initialDisplayName && email === initialEmail && role === initialRole;
+  const locked = isLoading || noChanges || wouldDemoteSelf || !role ||
+    (role !== initialRole && (!canEditRole || !roles.includes(role))) ||
+    (!canEditProfile && (displayName !== initialDisplayName || email !== initialEmail));
 
   const handleSave = () => {
+    if (locked) return;
     setError("");
     if (!contactFieldsOptional) {
       if (!displayName.trim()) {
@@ -90,10 +97,6 @@ export function EditUserDialog({
         setError(intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.email_is_required", defaultMessage: "Email is required", description: "Edit user dialog: validation error when the email is empty" }));
         return;
       }
-    }
-    if (!role) {
-      setError(intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.role_is_required", defaultMessage: "Role is required", description: "Edit user dialog: validation error when no role is selected" }));
-      return;
     }
     onSave?.(displayName, email, role);
   };
@@ -106,7 +109,7 @@ export function EditUserDialog({
     onOpenChange(false);
   };
 
-  const displayError = error || apiError;
+  const displayError = !role ? intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.role_is_required", defaultMessage: "Role is required", description: "Edit user dialog: validation error when no role is selected" }) : error || apiError;
 
   return (
     <Modal isOpen={open} onOpenChange={handleClose}>
@@ -174,7 +177,7 @@ export function EditUserDialog({
               size="sm"
               variant="primary"
               className="text-xs"
-              isDisabled={isLoading || noChanges || wouldDemoteSelf}
+              isDisabled={locked}
               onPress={handleSave}
             >
               {isLoading

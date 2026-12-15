@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
 import { api } from "@/lib/api";
-import { can, useMe, canTransferPanelRole } from "@/lib/auth";
+import { can, useMe, accountAuthority, canTransferPanelRole } from "@/lib/auth";
 import type { Role, User } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
@@ -21,8 +21,9 @@ interface Profile extends AccountIdentity {
 }
 
 export function useAccountProfile(id: number | undefined) {
+  const {data: me} = useMe();
   const query = useQuery({
-    queryKey: ["users", "profile", id],
+    queryKey: ["users", "profile", id, accountAuthority(me)],
     queryFn: ({signal}) => api<Profile>("/users/" + id + "/profile", { cluster: "local", signal }),
     enabled: !!id,
     retry: false,
@@ -54,6 +55,8 @@ export function AccountSupport({
     [account, setAccount] = useState<AccountIdentity>();
   const lookup = can(me, "users:lookup") || can(me, "users:read");
   const profile = can(me, "users:profile:read") || can(me, "users:read");
+  const canInspect = profile || can(me,"userTokens:read") || can(me,"users:manage") || can(me,"userSftp:read");
+  const valid = lookup ? !!value.trim() : /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
   const find = useMutation({
     mutationFn: async () => {
       if (lookup)
@@ -69,6 +72,7 @@ export function AccountSupport({
   const currentProfile = details.data;
   const setup = renewalTarget(me, currentProfile);
   const visible = currentProfile ?? account;
+  if (!lookup && !canInspect && !directory.length) return null;
   return (
     <Card className="space-y-3 p-4">
       {directory.length > 0 && (
@@ -78,22 +82,24 @@ export function AccountSupport({
               key={person.id}
               className="flex items-center justify-between py-2"
             >
-              <button
+              {canInspect ? <button
                 type="button"
                 className="text-accent hover:underline"
+                disabled={find.isPending}
                 onClick={() => setAccount(person)}
               >
                 {person.username}
-              </button>
+              </button> : <span>{person.username}</span>}
               <span className="font-mono text-xs">{intl.formatMessage(m.accountNumber, {id:person.id})}</span>
             </li>
           ))}
         </ul>
       )}
-      <form
+      {(lookup || canInspect) && <form
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
+          if (find.isPending || !valid) return;
           setAccount(undefined);
           find.mutate();
         }}
@@ -114,12 +120,7 @@ export function AccountSupport({
         <Button
           type="submit"
           size="sm"
-          isDisabled={
-            find.isPending ||
-            !value.trim() ||
-            (!lookup &&
-              (!Number.isSafeInteger(Number(value)) || Number(value) <= 0))
-          }
+          isDisabled={find.isPending || !valid}
         >
           {intl.formatMessage({
             id: "web.access.find_account",
@@ -128,7 +129,7 @@ export function AccountSupport({
               "Look up one exact account for authorized help-desk operations",
           })}
         </Button>
-      </form>
+      </form>}
       {(find.error || details.error) && (
         <p role="alert">{(find.error ?? details.error)?.message}</p>
       )}
@@ -206,16 +207,18 @@ function ProfileControls({
   const { data: me } = useMe(),
     intl = useOptionalIntl(),
     qc = useQueryClient();
-  const [displayName, setDisplayName] = useState(profile.displayName),
-    [email, setEmail] = useState(profile.email),
-    [role, setRole] = useState(profile.primaryRole ?? "");
+  const [nameDraft, setDisplayName] = useState<string>(),
+    [emailDraft, setEmail] = useState<string>(),
+    [change, setChange] = useState<{previous?: string; next: string}>();
+  const displayName = nameDraft ?? profile.displayName;
+  const email = emailDraft ?? profile.email;
   const edits = can(me, "users:edit") || can(me, "users:manage");
   const assigns =
     profile.primaryRole !== undefined &&
     (can(me, "users:assignRole") || can(me, "users:manage")) &&
     can(me, "roles:read");
   const roles = useQuery({
-    queryKey: ["roles"],
+    queryKey: ["roles", accountAuthority(me)],
     queryFn: () => api<Role[]>("/roles", { cluster: "local" }),
     enabled: assigns,
     refetchInterval: 10_000,
@@ -234,8 +237,12 @@ function ProfileControls({
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
   const roleChoices = (roles.isError ? [] : roles.data ?? [])
-    .filter(r => r.name === profile.primaryRole || canTransferPanelRole(me, r))
+    .filter(r => canTransferPanelRole(me, r) && (me?.id !== profile.id || r.name === profile.primaryRole ||
+      r.permissions.includes("*") || r.permissions.includes("users:manage")))
     .map(r => r.name);
+  const canAssign = assigns && roleChoices.includes(profile.primaryRole ?? "");
+  if (change && (!canAssign || change.previous !== profile.primaryRole || !roleChoices.includes(change.next))) setChange(undefined);
+  const role = change?.next ?? profile.primaryRole ?? "";
   return (
     <div className="space-y-2">
       {edits && (
@@ -243,7 +250,11 @@ function ProfileControls({
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate({ fields: { displayName, email } });
+            const fields: Record<string, string> = {};
+            if (displayName !== profile.displayName) fields.displayName = displayName;
+            if (email !== profile.email) fields.email = email;
+            if (mutation.isPending || !Object.keys(fields).length) return;
+            mutation.mutate({ fields }, {onSuccess: () => {setDisplayName(undefined); setEmail(undefined);}});
           }}
         >
           <label>
@@ -254,6 +265,7 @@ function ProfileControls({
             })}
             <Input
               value={displayName}
+              disabled={mutation.isPending}
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </label>
@@ -266,6 +278,7 @@ function ProfileControls({
             <Input
               type="email"
               value={email}
+              disabled={mutation.isPending}
               onChange={(e) => setEmail(e.target.value)}
             />
           </label>
@@ -290,14 +303,14 @@ function ProfileControls({
           <PanelRoleSelect
             id={`account-support-role-${profile.id}`}
             label={intl.formatMessage(m.panel)}
-            roles={roleChoices}
+            roles={canAssign ? roleChoices : [profile.primaryRole ?? ""]}
             value={role}
-            onChange={setRole}
-            disabled={roles.isPending || roles.isError || mutation.isPending}
+            onChange={next => setChange({previous:profile.primaryRole, next})}
+            disabled={!canAssign || mutation.isPending}
           />
           <Button
             size="sm"
-            isDisabled={mutation.isPending || roles.isError || role === profile.primaryRole || !roleChoices.includes(role)}
+            isDisabled={mutation.isPending || !canAssign || role === profile.primaryRole || !roleChoices.includes(role)}
             onPress={() => mutation.mutate({ fields: { role } })}
           >
             {intl.formatMessage(m.confirm)}

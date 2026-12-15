@@ -14256,8 +14256,8 @@
     "description": "Users: empty-state text shown when the table has no rows"
   },
   "web.routes.users.oidc_identity_providers_configured_in": {
-    "defaultMessage": "Les fournisseurs d'identité OIDC configurés dans les valeurs Helm apparaissent ici. La configuration depuis l'interface est prévue pour la v1.1.",
-    "description": "Users: note on the identity providers tab: OIDC providers from Helm values appear here and UI setup is planned for v1.1 (OIDC: technical term, usually left untranslated)"
+    "defaultMessage": "Les fournisseurs d’identité se configurent dans Paramètres d’administration → Authentification.",
+    "description": "Users: direct operators to the authentication settings for identity providers"
   },
   "web.routes.users.permission_count": {
     "defaultMessage": "{count, plural, one {{count} autorisation} other {{count} autorisations}}",

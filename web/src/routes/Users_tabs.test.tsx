@@ -99,12 +99,12 @@ describe("UsersPage tabs", () => {
     ).toBeInTheDocument();
   });
 
-  it("Identity providers tab renders the placeholder", async () => {
+  it("points to the current authentication controls", async () => {
     renderPage();
     await screen.findByText("root");
     await userEvent.click(screen.getByRole("tab", { name: /Identity providers/i }));
     expect(
-      await screen.findByText(/OIDC identity providers/i),
+      await screen.findByText("Identity providers are configured in Admin Settings → Authentication."),
     ).toBeInTheDocument();
   });
 });

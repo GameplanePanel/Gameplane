@@ -35,6 +35,17 @@ it("can inspect a single credential by account number without reading a profile 
   expect(profile).not.toHaveBeenCalled();
 });
 
+it("shows directory-only results without an inactive account picker or a lookup", async () => {
+  identity(["users:list"]);
+  const lookup = vi.fn();
+  server.use(http.get("/users/lookup", () => {lookup(); return HttpResponse.json(alex);}));
+  support([alex]);
+  expect(await screen.findByText("alex")).toBeVisible();
+  expect(screen.queryByRole("button", {name:"alex"})).toBeNull();
+  expect(screen.queryByRole("button", {name:"Find account"})).toBeNull();
+  expect(lookup).not.toHaveBeenCalled();
+});
+
 it("edits contact fields, assigns only transferable roles, and rechecks both sign-in directions", async () => {
   const user=userEvent.setup();
   identity(["users:lookup","users:profile:read","users:edit","users:assignRole","roles:read","users:enable","users:disable","users:delete","users:resetPassword","userTokens:read","userSftp:read"]);
@@ -43,7 +54,7 @@ it("edits contact fields, assigns only transferable roles, and rechecks both sig
   server.use(
     http.get("/users/lookup",({request})=>{lookup(new URL(request.url).searchParams.get("username"));return HttpResponse.json(alex);}),
     http.get("/users/7/profile",()=>HttpResponse.json(current)),
-    http.get("/roles",()=>HttpResponse.json([{name:"@assigned-servers-only",transferable:false},{name:"ops",transferable:true},{name:"admin",transferable:false}])),
+    http.get("/roles",()=>HttpResponse.json([{name:"@assigned-servers-only",transferable:true},{name:"ops",transferable:true},{name:"admin",transferable:false},{name:"legacy",permissions:[]}])),
     http.patch("/users/7",async({request})=>{
       const fields=await request.json() as {role?:string;displayName?:string;email?:string};
       patch(fields);
@@ -58,15 +69,19 @@ it("edits contact fields, assigns only transferable roles, and rechecks both sig
   const name=await screen.findByRole("textbox",{name:"Display name"});
   await user.clear(name); await user.type(name,"Alex M");
   await user.click(screen.getByRole("button",{name:"Save profile"}));
-  await waitFor(()=>expect(patch).toHaveBeenCalledWith({displayName:"Alex M",email:"alex@example.test"}));
+  await waitFor(()=>expect(patch).toHaveBeenCalledWith({displayName:"Alex M"}));
   const rolePicker = document.getElementById("account-support-role-7")!;
   await waitFor(() => expect(rolePicker).toHaveTextContent("Assigned servers only"));
+  await waitFor(() => expect(rolePicker).toBeEnabled());
   await user.click(rolePicker);
   expect(screen.queryByRole("option",{name:"admin"})).toBeNull();
+  expect(screen.queryByRole("option",{name:"legacy"})).toBeNull();
   await user.click(await screen.findByRole("option",{name:"ops"}));
   await user.click(screen.getByRole("button",{name:"Confirm change"}));
   await waitFor(()=>expect(patch).toHaveBeenCalledWith({role:"ops"}));
+  await waitFor(() => expect(screen.getByRole("button",{name:"Suspend account"})).toBeEnabled());
   await user.click(screen.getByRole("button",{name:"Suspend account"}));
+  await waitFor(() => expect(screen.getByRole("button",{name:"Reactivate account"})).toBeEnabled());
   await user.click(await screen.findByRole("button",{name:"Reactivate account"}));
   await screen.findByRole("button",{name:"Suspend account"});
   for(const [label,handler] of [["Reset password",controls.onPassword],["MCP tokens",controls.onTokens],["SFTP access",controls.onSftp],["Delete account",controls.onDelete]] as const) {

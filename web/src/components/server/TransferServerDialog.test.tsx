@@ -67,14 +67,20 @@ describe("TransferServerDialog", () => {
     mockListUsers.mockResolvedValue(mockUsers);
   });
 
-  it("uses a reduced directory for users:list without requesting exact lookup or selecting a pending account",async()=>{
-    mockListUsers.mockResolvedValue([...mockUsers,{id:10,username:"pending",provider:"pending"}]);
+  it("uses only IDs and names for users:list without requesting exact lookup",async()=>{
     renderWithQuery(openDialog(),["users:list"]);
     await userEvent.click(await screen.findByRole("button",{name:"Select a user…"}));
     await screen.findByRole("option",{name:"bob (#2)"});
-    expect(screen.queryByRole("option",{name:/pending/})).toBeNull();
     expect(screen.queryByRole("option",{name:/alice/})).toBeNull();
     expect(screen.queryByRole("button",{name:"Look up"})).toBeNull();
+  });
+
+  it("excludes a pending account identified by the full users:read projection",async()=>{
+    mockListUsers.mockResolvedValue([...mockUsers,{id:10,username:"pending",provider:"pending"}]);
+    renderWithQuery(openDialog(),["users:read"]);
+    await userEvent.click(await screen.findByRole("button",{name:"Select a user…"}));
+    await screen.findByRole("option",{name:"bob (#2)"});
+    expect(screen.queryByRole("option",{name:/pending/})).toBeNull();
   });
 
   it("looks up only the requested username, withdraws on edits, and confirms the same ID",async()=>{
