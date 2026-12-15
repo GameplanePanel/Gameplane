@@ -16,6 +16,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // modpackAdoptedAnnotation mirrors v1alpha1.ModpackAdoptedAnnotation.
@@ -41,9 +42,14 @@ func legacyModpackPlan(gs, tmpl *unstructured.Unstructured) (adoptPlan, bool) {
 	if _, has, _ := unstructured.NestedMap(gs.Object, "status", "modpack"); has {
 		return adoptPlan{}, false
 	}
+	spec, available := tmpl.Object["spec"].(map[string]any)
+	credentials, _, valid := sa.TemplatePasswords(spec)
+	if !available || !valid {
+		return adoptPlan{}, false
+	}
 	env, _, _ := unstructured.NestedSlice(gs.Object, "spec", "env")
 	for _, p := range registryProviders(tmpl) {
-		if p.modpacks == nil || p.modpacks.refEnv == "" {
+		if p.modpacks == nil || p.modpacks.refEnv == "" || credentials[p.modpacks.refEnv] {
 			continue
 		}
 		for _, item := range env {

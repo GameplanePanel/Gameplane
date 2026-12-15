@@ -83,6 +83,43 @@ func TestLegacyModpackAdoptionBindsExactSourceAndTemplate(t *testing.T) {
 	}
 }
 
+func TestLegacyModpackAdoptionNeverReadsCredentialAliases(t *testing.T) {
+	const ref = "MODRINTH_MODPACK"
+	for _, mode := range []string{"rcon", "schema", "provider", "malformed"} {
+		t.Run(mode, func(t *testing.T) {
+			gs := serverWithVersion(scope.DefaultNamespace, "alpha", "game", "1.21.1-neoforge")
+			gs.SetUID("alpha-uid")
+			setEnvVars(gs, []envKV{{Name: ref, Value: "sensitive-project-shaped-credential"}})
+			tmpl := modpackTestTemplate("game")
+			if _, ok := legacyModpackPlan(gs, tmpl); !ok {
+				t.Fatal("ordinary legacy reference not recognized")
+			}
+			spec := tmpl.Object["spec"].(map[string]any)
+			switch mode {
+			case "rcon":
+				spec["rcon"] = map[string]any{"passwordEnv": ref}
+			case "schema":
+				spec["configSchema"] = []any{map[string]any{"name": "PASSWORD", "type": "password", "envName": ref}}
+			case "provider":
+				path := []string{"spec", "capabilities", "mods", "registry", "providers"}
+				providers, found, err := unstructured.NestedSlice(tmpl.Object, path...)
+				if err != nil || !found {
+					t.Fatalf("providers: %v", err)
+				}
+				providers = append(providers, map[string]any{"provider": "other", "modpacks": map[string]any{"apiKeyEnv": ref}})
+				if err := unstructured.SetNestedSlice(tmpl.Object, providers, path...); err != nil {
+					t.Fatal(err)
+				}
+			case "malformed":
+				spec["configSchema"] = "invalid"
+			}
+			if plan, ok := legacyModpackPlan(gs, tmpl); ok || plan.project != "" || plan.versionFile != nil {
+				t.Fatal("credential used as a public project or manifest reference")
+			}
+		})
+	}
+}
+
 func (fn modpackReadFunc) ReadFileForUID(ctx context.Context, cl, server, ns, uid, path string, limit int64) ([]byte, error) {
 	if uid == "" {
 		return nil, context.Canceled

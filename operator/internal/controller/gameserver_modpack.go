@@ -172,6 +172,7 @@ func modpackAdoptedRemovalRef(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev
 	if _, removing := modpackRemovalRequest(gs); !removing {
 		return nil
 	}
+	credentials, _, valid := credentialAliases(tmpl)
 	for _, p := range modpackProviders(tmpl) {
 		if p.Modpacks.RefEnv == "" {
 			continue
@@ -179,7 +180,7 @@ func modpackAdoptedRemovalRef(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev
 		for _, e := range gs.Spec.Env {
 			if e.Name == p.Modpacks.RefEnv && e.Value != "" {
 				project := e.Value
-				if !modpackProjectRe.MatchString(project) {
+				if !valid || credentials[e.Name] || !modpackProjectRe.MatchString(project) {
 					project = "unknown" // refEnv may hold a URL; the CRD pattern forbids it
 				}
 				return &gameplanev1alpha1.ModpackRef{Provider: p.Provider, Project: project}
