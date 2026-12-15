@@ -36,6 +36,7 @@ func admissionBackup(t *testing.T, k *kube.Client, gs *unstructured.Unstructured
 
 func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 	rt, user, k, gs := inlineTestPlacement(t, "servers:read", "servers:write", "templates:read", "backups:read", "backups:restore", "backups:write", "schedules:read", "schedules:write", "destinations:read", "destinations:manage")
+	user.Username = "inline-actor"
 	ns := gs.GetNamespace()
 	ctx := t.Context()
 	r := chi.NewRouter()
@@ -83,7 +84,7 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 				t.Fatal(err)
 			}
 			job := fleetObject("Restore", ns, "recover-"+tc.label, "")
-			job.SetAnnotations(map[string]string{"gameplane.local/access-creator-id": "777", ownerIDAnnotation: "777"})
+			job.SetAnnotations(map[string]string{"gameplane.local/access-creator-id": "777", "gameplane.local/access-creator-name": "forged", ownerIDAnnotation: "777"})
 			job.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "copy-" + tc.label}, "backupRef": map[string]any{"name": backup.GetName()}}
 			preview := previewRequest{Action: "restores.createNew", Operation: recoveryOp("POST", "/restores"), Resource: &previewResource{Name: backup.GetName(), UID: string(backup.GetUID())}, Value: job.Object}
 			rec := doWithUser(t, r, http.MethodPost, "/servers/arena/access/preview", map[string]any{"requests": []previewRequest{preview}}, user)
@@ -106,7 +107,7 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 				t.Fatal(err)
 			}
 			ann := saved.GetAnnotations()
-			if ann[access.RecoveryDestinationUID] != "uid-approved" || ann["gameplane.local/access-creator-id"] != strconv.FormatInt(user.ID, 10) || ann[ownerIDAnnotation] != "" {
+			if ann[access.RecoveryDestinationUID] != "uid-approved" || ann["gameplane.local/access-creator-id"] != strconv.FormatInt(user.ID, 10) || ann["gameplane.local/access-creator-name"] != user.Username || ann[ownerIDAnnotation] != "" {
 				t.Fatalf("unexpected restore pins %v", ann)
 			}
 			saved.SetUID("restore-id")
@@ -135,9 +136,9 @@ func TestResticRecoveryPointUsesOnlyCurrentTargetDestination(t *testing.T) {
 	check := func(name, expected string) {
 		t.Helper()
 		job := fleetObject("Restore", ns, name, "")
-		job.SetAnnotations(map[string]string{"gameplane.local/access-creator-id": "777", "gameplane.local/access-recovery-point-name": "forged", "gameplane.local/access-recovery-point-uid": "forged"})
+		job.SetAnnotations(map[string]string{"gameplane.local/access-creator-id": "777", "gameplane.local/access-creator-name": "forged", "gameplane.local/access-recovery-point-name": "forged", "gameplane.local/access-recovery-point-uid": "forged"})
 		job.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": target.GetName()}, "backupRef": map[string]any{"name": backup.GetName()}}
-		rec := doWithUser(t, r, http.MethodPost, "/restores", job, user)
+		rec := doWithUserContext(ctx, t, r, http.MethodPost, "/restores", job, user)
 		if rec.Code != http.StatusCreated || bytes.Contains(rec.Body.Bytes(), []byte("access-")) {
 			t.Fatalf("restore response %d %s", rec.Code, rec.Body)
 		}
@@ -152,7 +153,7 @@ func TestResticRecoveryPointUsesOnlyCurrentTargetDestination(t *testing.T) {
 		if expected != "" {
 			wantUID = "uid-" + expected
 		}
-		if !hasName || !hasUID || got != expected || uid != wantUID || ann["gameplane.local/access-creator-id"] != "" || ann[access.RecoveryServerUID] != "target-uid" || ann[access.RecoverySourceUID] != string(source.GetUID()) {
+		if !hasName || !hasUID || got != expected || uid != wantUID || ann["gameplane.local/access-creator-id"] != "" || ann["gameplane.local/access-creator-name"] != "" || ann[access.RecoveryServerUID] != "target-uid" || ann[access.RecoverySourceUID] != string(source.GetUID()) {
 			t.Fatalf("pins %v, want target repository %q", ann, expected)
 		}
 	}

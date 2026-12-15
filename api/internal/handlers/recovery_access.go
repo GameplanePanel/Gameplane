@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 func recoveryOp(method, path string) sa.Operation {
@@ -57,7 +58,8 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 	case "backups":
 		out.Object["accessTarget"] = map[string]any{"name": b.Server.Target.Name, "uid": b.Server.Target.UID}
 		if op == recoveryOp("GET", "/fleet/backups") {
-			out.Object["canDownload"] = recoveryAllowed(ctx, b, "backups.download", recoveryOp("GET", "/backups/{name}:download"), nil)
+			k, ok := rt.Registry.Get(cl)
+			out.Object["canDownload"] = ok && recoveryAllowed(ctx, b, "backups.download", recoveryOp("GET", "/backups/{name}:download"), nil) && downloadableBackup(ctx, k, obj)
 		}
 		// Expose readiness without disclosing the repository snapshot identifier.
 		_ = unstructured.SetNestedField(out.Object, strAt(obj, "status", "snapshotID") != "", "status", "snapshotReady")
@@ -184,7 +186,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		return false
 	}
 	cl := scope.RequestedCluster(r)
-	if r.Method == "PUT" && (live == nil || live.GetUID() == "" || obj.GetResourceVersion() == "" || live.GetResourceVersion() != obj.GetResourceVersion()) {
+	if r.Method == "PUT" && (live == nil || live.GetDeletionTimestamp() != nil || live.GetUID() == "" || obj.GetResourceVersion() == "" || live.GetResourceVersion() != obj.GetResourceVersion()) {
 		return false
 	}
 	if live != nil {
@@ -219,7 +221,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 	var old access.Binding
 	if live != nil {
 		old, err = rt.ChildBinding(ctx, u.ID, cl, ns, kind, live)
-		if err != nil {
+		if err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", old.Server.Target.UID) {
 			return false
 		}
 		request = recoveryOp("PUT", "/"+kind+"/{name}")
@@ -290,13 +292,15 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 	ctx := r.Context()
 	if live != nil {
 		b, err := rt.ChildBinding(ctx, actor, cl, ns, "restores", live)
-		if err != nil {
+		var restore kube.Restore
+		if err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) ||
+			runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, &restore) != nil || !restore.AwaitingConfirmation(obj.GetGeneration()) {
 			return false
 		}
 		after, _, _ := unstructured.NestedMap(obj.Object, "spec")
 		before, _, _ := unstructured.NestedMap(live.Object, "spec")
 		up, ok := before["upload"].(map[string]any)
-		if !ok || up["confirmed"] == true || strAt(live, "status", "phase") != "AwaitingConfirmation" {
+		if !ok {
 			return false
 		}
 		update, ok := after["upload"].(map[string]any)
@@ -311,10 +315,10 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 			}
 			up["dropTopFolder"] = choice
 		}
-		return reflect.DeepEqual(before, after) && obj.GetGeneration() == live.GetGeneration() && recoveryAllowed(ctx, b, "restores.applyExisting", recoveryOp("PUT", "/restores/{name}"), nil)
+		return reflect.DeepEqual(before, after) && recoveryAllowed(ctx, b, "restores.applyExisting", recoveryOp("PUT", "/restores/{name}"), nil)
 	}
 	// Uploaded restores enter only through the staging endpoint.
-	if _, ok, _ := unstructured.NestedMap(obj.Object, "spec", "upload"); ok {
+	if _, ok, err := unstructured.NestedFieldNoCopy(obj.Object, "spec", "upload"); ok || err != nil {
 		return false
 	}
 	backupName := strAt(obj, "spec", "backupRef", "name")
@@ -322,17 +326,18 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		return false
 	}
 	backup, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Get(ctx, backupName, metav1.GetOptions{})
-	if err != nil || backup.GetUID() == "" || backup.GetDeletionTimestamp() != nil || strAt(backup, "status", "phase") != "Succeeded" || !recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", string(backup.GetUID())) {
+	if err != nil || backup.GetName() != backupName || backup.GetUID() == "" || strAt(backup, "status", "phase") != backupPhaseSucceeded || !recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", string(backup.GetUID())) {
 		return false
 	}
 	src, ok := storedRestoreSource(ctx, rt, actor, cl, ns, backup)
-	if !ok {
+	if !ok || !currentBackupInputs(ctx, k, backup) {
 		return false
 	}
 	stampRecovery(obj, access.RecoveryBackupUID, string(backup.GetUID()))
 	stampRecovery(obj, access.RecoverySourceUID, src.Server.Target.UID)
 	if strAt(backup, "spec", "strategy") == "volume-snapshot" {
-		if !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", src.Server.Target.UID) || !copySettingsVisible(ctx, src, src.Server.Object, true) {
+		user := auth.UserFromContext(ctx)
+		if user == nil || user.ID != actor || !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", src.Server.Target.UID) || !copySettingsVisible(ctx, src, src.Server.Object, true) {
 			return false
 		}
 		_, err := k.GetServer(ctx, ns, target)
@@ -384,6 +389,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		}
 		stampRecovery(obj, access.RecoveryDestinationUID, clone.GetAnnotations()[access.RecoveryDestinationUID])
 		stampRecovery(obj, "gameplane.local/access-creator-id", strconv.FormatInt(actor, 10))
+		stampRecovery(obj, "gameplane.local/access-creator-name", user.Username)
 		stampRecovery(obj, "gameplane.local/access-source-generation", strconv.FormatInt(src.Server.Object.GetGeneration(), 10))
 		stampRecovery(obj, "gameplane.local/access-template-uid", string(tmpl.GetUID()))
 		stampRecovery(obj, "gameplane.local/access-template-generation", strconv.FormatInt(tmpl.GetGeneration(), 10))
@@ -391,9 +397,6 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		annotations["gameplane.local/access-template-revision"] = src.Server.Object.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation]
 		obj.SetAnnotations(annotations)
 		return recoveryAllowed(ctx, src, "restores.createNew", recoveryOp("POST", "/restores"), nil)
-	}
-	if strategy := strAt(backup, "spec", "strategy"); strategy != "" && strategy != "restic-snapshot" {
-		return false
 	}
 	dst, err := rt.RecoveryBinding(ctx, actor, cl, ns, target, "")
 	if err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", dst.Server.Target.UID) || !recoveryAllowed(ctx, dst, "restores.applyExisting", recoveryOp("POST", "/restores"), nil) {
@@ -415,7 +418,9 @@ func childDelete(r *http.Request, k *kube.Client, kind, ns, name string) (*unstr
 		return nil, false
 	}
 	b, err := rt.ChildBinding(r.Context(), u.ID, scope.RequestedCluster(r), ns, kind, obj)
-	return obj, err == nil && recoveryAllowed(r.Context(), b, kind+".delete", recoveryOp("DELETE", "/"+kind+"/{name}"), nil)
+	return obj, err == nil && recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) &&
+		(kind != "backups" || recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", string(obj.GetUID()))) &&
+		recoveryAllowed(r.Context(), b, kind+".delete", recoveryOp("DELETE", "/"+kind+"/{name}"), nil)
 }
 
 func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action string) bool {
@@ -435,12 +440,15 @@ func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action strin
 		b, err = rt.RecoveryBinding(ctx, u.ID, cl, ns, name, uid)
 	} else {
 		obj, getErr := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
-		if getErr != nil || uid == "" || string(obj.GetUID()) != uid {
+		if getErr != nil || uid == "" || obj.GetName() != name || string(obj.GetUID()) != uid {
 			return false
 		}
 		b, err = rt.ChildBinding(ctx, u.ID, cl, ns, kind, obj)
+		if kind == "backups" && (err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", uid) || !currentBackupInputs(ctx, k, obj)) {
+			return false
+		}
 	}
-	return err == nil && recoveryAllowed(ctx, b, action, access.Projection(action), nil)
+	return err == nil && recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) && recoveryAllowed(ctx, b, action, access.Projection(action), nil)
 }
 
 func childProjection(r *http.Request, kind string, obj *unstructured.Unstructured, collection bool) (*unstructured.Unstructured, bool) {

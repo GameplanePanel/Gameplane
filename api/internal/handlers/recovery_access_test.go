@@ -262,6 +262,11 @@ func TestSnapshotSourceAndFailedHistoryRespectBlocks(t *testing.T) {
 	if err := validate(); err != nil {
 		t.Fatalf("eligible snapshot refused: %v", err)
 	}
+	existing := snapshotSourceServer(gs.GetName())
+	validateExisting := func() error { return validateSnapshotDataSource(ctx, k, "local", ns, existing, gs) }
+	if err := validateExisting(); err != nil {
+		t.Fatalf("eligible snapshot on current server refused: %v", err)
+	}
 	block := func(action string) {
 		t.Helper()
 		if _, err := store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
@@ -279,6 +284,16 @@ func TestSnapshotSourceAndFailedHistoryRespectBlocks(t *testing.T) {
 		block(action)
 		if err := validate(); err == nil {
 			t.Fatalf("snapshot creation bypassed %s Block", action)
+		}
+		unblock()
+	}
+	for _, action := range []string{"restores.view", "restores.applyExisting"} {
+		block(action)
+		if err := validateExisting(); err == nil {
+			t.Fatalf("snapshot selection bypassed target %s Block", action)
+		}
+		if err := validateSnapshotDataSource(ctx, k, "local", ns, existing.DeepCopy(), existing); err != nil {
+			t.Fatalf("unchanged snapshot rechecked: %v", err)
 		}
 		unblock()
 	}

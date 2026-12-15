@@ -480,6 +480,25 @@ func TestRestoreConfirmBadJSONIs400(t *testing.T) {
 	}
 }
 
+func TestRestoreConfirmationRejectsAmbiguousBodies(t *testing.T) {
+	for _, body := range []string{
+		`{"generation":2,"Generation":3}`,
+		`{"generation":3}{}`,
+		`{"generation":3,"dropTopFolder":false,"dropTopFolder":true}`,
+		`{"generation":3}` + strings.Repeat(" ", 1024),
+		`{"generation":3,"unexpected":true}`,
+	} {
+		store := backupMoreStore(t)
+		k := newConfirmFixtureClient("AwaitingConfirmation", 3)
+		h := newUploadTestHandler(t, store, k)
+		rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", body)
+		expectBackupRefusal(t, rr, http.StatusBadRequest, "server.restore.confirm.bad_request")
+		if rows := readBackupAuditRows(t, store); len(rows) != 1 || rows[0].Status != http.StatusBadRequest {
+			t.Errorf("missing audit: %+v", rows)
+		}
+	}
+}
+
 func TestRestoreConfirmMissingRestoreIs404(t *testing.T) {
 	t.Parallel()
 	store := backupMoreStore(t)

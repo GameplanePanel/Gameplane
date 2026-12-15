@@ -2,15 +2,16 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -21,6 +22,8 @@ import (
 var volumeSnapshotGVR = schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}
 
 var errSnapshotSourceUnavailable = errors.New("snapshot data source verification unavailable")
+
+const snapshotUIDAnnotation = "gameplane.local/access-snapshot-uid"
 
 func writeServerValidationError(w http.ResponseWriter, req *http.Request, err error) {
 	// A localizable message carries its own status (for example 403 for
@@ -41,6 +44,21 @@ func writeServerValidationError(w http.ResponseWriter, req *http.Request, err er
 	httperr.WriteCode(w, req, code, err)
 }
 
+func snapshotSelection(source any) (string, bool) {
+	if source == nil {
+		return "", true
+	}
+	fields, ok := source.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	name, _ := fields["name"].(string)
+	// Omission and the CRD default denote the same immutable selection.
+	kind, explicit := fields["kind"]
+	valid := (!explicit && len(fields) == 1) || (kind == "VolumeSnapshot" && len(fields) == 2)
+	return name, valid && len(validation.IsDNS1123Subdomain(name)) == 0
+}
+
 func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, namespace string, desired, live *unstructured.Unstructured) error {
 	source, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "storage", "dataSource")
 	if err != nil {
@@ -53,28 +71,28 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 			return fmt.Errorf("read existing spec.storage.dataSource: %w", err)
 		}
 	}
-	if reflect.DeepEqual(source, previous) {
+	name, ok := snapshotSelection(source)
+	if !ok {
+		return errors.New("spec.storage.dataSource must name a VolumeSnapshot")
+	}
+	if prev, valid := snapshotSelection(previous); valid && name == prev {
 		return nil
 	}
 	user := auth.UserFromContext(ctx)
 	if !user.Can("servers:write", true, cluster, namespace) || !user.Can("backups:restore", true, cluster, namespace) {
 		return errors.New("changing spec.storage.dataSource requires servers:write and backups:restore permissions")
 	}
+	rt := access.RuntimeFrom(ctx)
+	if rt != nil && live != nil {
+		dst, err := rt.RecoveryBinding(ctx, user.ID, cluster, namespace, live.GetName(), string(live.GetUID()))
+		if err != nil || live.GetUID() == "" || !recoveryAllowed(ctx, dst, "restores.applyExisting", recoveryOp("POST", "/restores"), nil) {
+			return errors.New("snapshot recovery is not permitted on the destination server")
+		}
+	}
 	if source == nil {
+		unstructured.RemoveNestedField(desired.Object, "metadata", "annotations", access.RecoveryBackupUID)
+		unstructured.RemoveNestedField(desired.Object, "metadata", "annotations", snapshotUIDAnnotation)
 		return nil
-	}
-	fields, ok := source.(map[string]any)
-	if !ok {
-		return errors.New("spec.storage.dataSource must reference a Backup-owned VolumeSnapshot")
-	}
-	kind, _ := fields["kind"].(string)
-	name, _ := fields["name"].(string)
-	// Match the CRD default when clients omit kind on a new source.
-	if kind == "" && fields["kind"] == nil {
-		kind = "VolumeSnapshot"
-	}
-	if kind != "VolumeSnapshot" || name == "" {
-		return errors.New("spec.storage.dataSource must name a VolumeSnapshot")
 	}
 	snapshot, err := k.Dynamic.Resource(volumeSnapshotGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -83,11 +101,11 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 		}
 		return fmt.Errorf("%w: read VolumeSnapshot: %w", errSnapshotSourceUnavailable, err)
 	}
-	if snapshot.GetDeletionTimestamp() != nil {
-		return errors.New("data source VolumeSnapshot is being deleted")
+	if snapshot.GetDeletionTimestamp() != nil || snapshot.GetNamespace() != namespace || snapshot.GetName() != name || snapshot.GetUID() == "" {
+		return errors.New("data source VolumeSnapshot is unavailable")
 	}
 	owner := metav1.GetControllerOf(snapshot)
-	if owner == nil || owner.APIVersion != "gameplane.local/v1alpha1" || owner.Kind != "Backup" || owner.Name == "" || owner.UID == "" {
+	if owner == nil || len(snapshot.GetOwnerReferences()) != 1 || owner.APIVersion != "gameplane.local/v1alpha1" || owner.Kind != "Backup" || owner.Name == "" || owner.UID == "" {
 		return errors.New("data source VolumeSnapshot must be controlled by a Backup in the same namespace")
 	}
 	backup, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(namespace).Get(ctx, owner.Name, metav1.GetOptions{})
@@ -97,12 +115,20 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 		}
 		return fmt.Errorf("%w: read Backup: %w", errSnapshotSourceUnavailable, err)
 	}
-	if backup.GetUID() != owner.UID || backup.GetDeletionTimestamp() != nil {
+	if backup.GetUID() != owner.UID || backup.GetNamespace() != namespace || backup.GetName() != owner.Name || !currentBackupInputs(ctx, k, backup) {
 		return errors.New("data source VolumeSnapshot does not belong to the current Backup UID")
+	}
+	if raw, present := backup.GetAnnotations()["backup.gameplane.local/snapshot-identity"]; present {
+		var identity struct {
+			UID string `json:"uid"`
+		}
+		if json.Unmarshal([]byte(raw), &identity) != nil || identity.UID != string(snapshot.GetUID()) {
+			return errors.New("data source VolumeSnapshot identity changed")
+		}
 	}
 	// Supplying a snapshot directly on a server must honor the same source
 	// UID, views and Blocks as recovering a new server through /restores.
-	if rt := access.RuntimeFrom(ctx); rt != nil {
+	if rt != nil {
 		source, allowed := storedRestoreSource(ctx, rt, user.ID, cluster, namespace, backup)
 		if !allowed || strAt(backup, "spec", "strategy") != "volume-snapshot" ||
 			!recoveryAllowed(ctx, source, "restores.createNew", recoveryOp("POST", "/restores"), nil) {
@@ -113,7 +139,7 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 	// reclaims it. Late readyToUse must not turn that capture into a restore
 	// source after the original game has resumed saving.
 	const aborted = "backup.gameplane.local/snapshot-aborted"
-	if snapshot.GetAnnotations()[aborted] == "true" || backup.GetAnnotations()[aborted] == "true" {
+	if snapshot.GetAnnotations()[aborted] == "true" {
 		return errors.New("data source VolumeSnapshot capture was aborted")
 	}
 	phase, _, _ := unstructured.NestedString(backup.Object, "status", "phase")
@@ -122,5 +148,7 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 	if phase != "Succeeded" || snapshotID != snapshot.GetName() || !ready {
 		return errors.New("data source VolumeSnapshot must be a completed, ready Backup capture")
 	}
+	stampRecovery(desired, snapshotUIDAnnotation, string(snapshot.GetUID()))
+	stampRecovery(desired, access.RecoveryBackupUID, string(backup.GetUID()))
 	return nil
 }

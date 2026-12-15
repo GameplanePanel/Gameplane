@@ -73,6 +73,15 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	if err := validateAndProtectGameServer(ctx, k, cl, ns, name, clone, nil); err != nil {
 		return nil, &cloneRefusal{"security", err}
 	}
+	// A copied dataSource must resolve to the objects originally approved
+	// for the source. The clone's pins come only from its fresh admission.
+	if strAt(clone, "spec", "storage", "dataSource", "name") != "" {
+		for _, key := range []string{snapshotUIDAnnotation, access.RecoveryBackupUID} {
+			if pin, present := src.GetAnnotations()[key]; present && pin != clone.GetAnnotations()[key] {
+				return nil, &cloneRefusal{"placement", errScopeDenied}
+			}
+		}
+	}
 	if err := validateSecurityRootRule(ctx, reg, cl, clone, nil); err != nil {
 		return nil, &cloneRefusal{"security", err}
 	}

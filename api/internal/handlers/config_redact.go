@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -125,6 +126,12 @@ func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructu
 	// kubectl apply stores a complete older manifest here, including passwords
 	// that may no longer exist in the current config or template schema.
 	unstructured.RemoveNestedField(gs.Object, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
+	for key := range gs.GetAnnotations() {
+		if strings.HasPrefix(key, "gameplane.local/access-") {
+			unstructured.RemoveNestedField(gs.Object, "metadata", "annotations", key)
+		}
+	}
+	gs.SetManagedFields(nil)
 	raw, found, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "config")
 	if !found || raw == nil {
 		return

@@ -107,7 +107,7 @@ func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item 
 	case "schedules.delete":
 		verified = !serverOwnedSchedule(obj)
 	case "backups.download":
-		verified = strAt(obj, "status", "phase") == backupPhaseSucceeded && strAt(obj, "spec", "strategy") != "volume-snapshot"
+		verified = downloadableBackup(ctx, k, obj)
 	case "restores.applyExisting":
 		var restore kube.Restore
 		if runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &restore) != nil {
@@ -194,6 +194,11 @@ func previewRecoveryChange(r *http.Request, b access.Binding, rq access.Request,
 	}
 	proposal := r.Clone(ctx)
 	proposal.Method = verb
+	if kind == "schedules" && live != nil && rq.Action == "schedules.retarget" {
+		// Either server may host this preview. Its URL identity was checked
+		// separately. The simulated PUT refers to the old child.
+		proposal.Header.Set("X-Gameplane-Server-UID", access.ChildServerUID(kind, live))
+	}
 	if !admitRecovery(proposal, k, kind, &job, live) {
 		return decide(false)
 	}

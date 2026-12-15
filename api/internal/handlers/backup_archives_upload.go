@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
@@ -483,7 +485,12 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 	auditPath := fmt.Sprintf("/restores/%s:confirm", name)
 
 	var body confirmRestoreRequest
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<10)).Decode(&body); err != nil || body.Generation < 1 {
+	const limit = 1 << 10
+	raw, err := io.ReadAll(io.LimitReader(req.Body, limit+1))
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err != nil || len(raw) > limit || !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) ||
+		dec.Decode(&body) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || body.Generation < 1 {
 		h.refuseMessage(w, req, auditPath, name, "bad_request", messages.New("server.restore.confirm.bad_request", nil))
 		return
 	}

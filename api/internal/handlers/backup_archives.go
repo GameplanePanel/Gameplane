@@ -252,7 +252,7 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if !ws.StreamAuthorized(req.Context()) {
+	if !ws.StreamAuthorized(req.Context()) || !grantArchive(req, k, "backups", name, string(src.backup.UID), "backups.download") {
 		h.archiveRevoked(w, req, auditPath, target)
 		return
 	}

@@ -56,6 +56,7 @@ func archiveDuties(t *testing.T, router http.Handler, store *db.Store, k *kube.C
 			sep = "&"
 		}
 		req := httptest.NewRequestWithContext(ctx, method, path+sep+"cluster="+cluster, body)
+		req.Header.Set("Accept", "application/problem+json")
 		creds := accounts[account]
 		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: creds.token})
 		req.Header.Set("X-Gameplane-CSRF", creds.csrf)
@@ -132,7 +133,34 @@ func archiveDuties(t *testing.T, router http.Handler, store *db.Store, k *kube.C
 		call(account, "POST", "/restores/"+ref.Name+":confirm", bytes.NewReader(raw), want)
 	}
 	preview("stager", "restores.applyExisting", access.Denied, ref)
-	confirm("stager", 3, http.StatusNotFound)
+	for _, hidden := range []string{"/backups/b1", "/restores/" + ref.Name} {
+		account := "stager"
+		if strings.HasPrefix(hidden, "/restores/") {
+			account = "history"
+		}
+		found := call(account, "GET", hidden, nil, http.StatusNotFound)
+		absent := call(account, "GET", hidden+"-missing", nil, http.StatusNotFound)
+		if found.Body.String() != absent.Body.String() || !strings.Contains(found.Body.String(), "server.not_found") {
+			t.Fatalf("distinguishable %s: %s vs %s", hidden, found.Body, absent.Body)
+		}
+	}
+	var refusal string
+	for _, name := range []string{ref.Name, ref.Name + "-missing"} {
+		raw, err := json.Marshal(confirmRestoreRequest{UID: ref.UID, Generation: 3, DropTopFolder: ref.DropTopFolder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "/restores/" + name + ":confirm"
+		rec := call("stager", "POST", path, bytes.NewReader(raw), http.StatusNotFound)
+		if refusal != "" && rec.Body.String() != refusal {
+			t.Fatalf("distinguishable confirmation refusals: %s vs %s", rec.Body, refusal)
+		}
+		refusal = rec.Body.String()
+		var count int
+		if err := store.DB.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE path=? AND status=404", path).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("refused confirmation audit rows for %s = %d, %v", path, count, err)
+		}
+	}
 	stale := *ref
 	stale.Generation = 2
 	preview("confirmer", "restores.applyExisting", access.Unavailable, &stale)

@@ -95,6 +95,16 @@ func TestResources_SnapshotSourceRejectsUntrustedProvenance(t *testing.T) {
 		change func(*unstructured.Unstructured, *unstructured.Unstructured)
 	}{
 		{"orphan", func(s, _ *unstructured.Unstructured) { s.SetOwnerReferences(nil) }},
+		{"missing snapshot UID", func(s, _ *unstructured.Unstructured) { s.SetUID("") }},
+		{"conflicting owner", func(s, _ *unstructured.Unstructured) {
+			s.SetOwnerReferences(append(s.GetOwnerReferences(), metav1.OwnerReference{Kind: "Backup", UID: "wrong"}))
+		}},
+		{"snapshot replaced", func(_, b *unstructured.Unstructured) {
+			b.SetAnnotations(map[string]string{"backup.gameplane.local/snapshot-identity": `{"uid":"different"}`})
+		}},
+		{"malformed snapshot identity", func(_, b *unstructured.Unstructured) {
+			b.SetAnnotations(map[string]string{"backup.gameplane.local/snapshot-identity": `{"uid":""}`})
+		}},
 		{"replaced backup", func(_, b *unstructured.Unstructured) { b.SetUID(types.UID("replacement")) }},
 		{"empty owner UID", func(s, _ *unstructured.Unstructured) {
 			refs := s.GetOwnerReferences()
@@ -136,6 +146,11 @@ func TestResources_SnapshotSourceUnchangedDoesNotRequireRestore(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("got %d %s, want 200", rr.Code, rr.Body)
 	}
+	unstructured.RemoveNestedField(desired.Object, "spec", "storage", "dataSource", "kind")
+	rr = doWithUser(t, mountResourcesRouter(fakeKubeClient(live)), http.MethodPut, "/servers/alpha", desired, testOperatorUser())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("same selection with default kind rechecked: %d %s", rr.Code, rr.Body)
+	}
 }
 
 func TestResources_SnapshotSourceRejectsUnfinishedOrAbortedCapture(t *testing.T) {
@@ -160,6 +175,9 @@ func TestResources_SnapshotSourceRejectsUnfinishedOrAbortedCapture(t *testing.T)
 		}},
 		{"snapshot aborted", func(s, _ *unstructured.Unstructured) {
 			s.SetAnnotations(map[string]string{"backup.gameplane.local/snapshot-aborted": "true"})
+		}},
+		{"copy aborted", func(_, b *unstructured.Unstructured) {
+			b.SetAnnotations(map[string]string{"backup.gameplane.local/copy-aborted": "cancelled"})
 		}},
 	} {
 		for _, method := range []string{http.MethodPost, http.MethodPut, "clone"} {
