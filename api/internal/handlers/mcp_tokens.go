@@ -100,7 +100,7 @@ func (h *mcpTokenHandler) listSelf(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	h.list(w, req, id)
+	h.list(w, req, id, false)
 }
 
 func (h *mcpTokenHandler) listUser(w http.ResponseWriter, req *http.Request) {
@@ -115,21 +115,34 @@ func (h *mcpTokenHandler) listUser(w http.ResponseWriter, req *http.Request) {
 		accountDenied(w, req)
 		return
 	}
-	h.list(w, req, userID)
+	h.list(w, req, userID, true)
 }
 
-func (h *mcpTokenHandler) list(w http.ResponseWriter, req *http.Request, userID int64) {
+func (h *mcpTokenHandler) list(w http.ResponseWriter, req *http.Request, userID int64, administrative bool) {
 	items, err := h.sessions.ListMCPTokens(req.Context(), userID)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
 	out := map[string]any{"items": items}
-	if u := auth.UserFromContext(req.Context()); u != nil && u.ID != userID {
-		if err := credentialEditability(req, h.store.DB, userID, out, "users:manage", "userTokens:revoke"); err != nil {
-			httperr.Write(w, req, err)
+	if administrative {
+		actor, ok := primaryActor(w, req, h.store.DB)
+		if !ok {
 			return
 		}
+		if !panelCan(actor, "userTokens:read", "users:read") {
+			accountDenied(w, req)
+			return
+		}
+		if actor.ID != userID {
+			req = req.WithContext(auth.WithUser(req.Context(), actor))
+			if err := credentialEditability(req, h.store.DB, userID, out, "users:manage", "userTokens:revoke"); err != nil {
+				httperr.Write(w, req, err)
+				return
+			}
+		}
+	} else if !panelBrowser(w, req, h.store.DB) {
+		return
 	}
 	writeJSON(w, out)
 }
@@ -143,7 +156,7 @@ func (h *mcpTokenHandler) createSelf(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var body createMCPTokenReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictJSONBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}

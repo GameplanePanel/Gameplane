@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -43,16 +44,17 @@ func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var username, displayName, email, role string
-	var suspended, local int
+	var suspended int
+	var local bool
 	err = h.db.DB.QueryRowContext(req.Context(), `
-		SELECT username, COALESCE(display_name, ''), COALESCE(email, ''), suspended, CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END, role FROM users WHERE id = ?`, id).
+		SELECT username, COALESCE(display_name, ''), COALESCE(email, ''), suspended, `+localPasswordSQL+`, role FROM users u WHERE u.id = ?`, id).
 		Scan(&username, &displayName, &email, &suspended, &local, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
 	}
 	if err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("read account profile: %w", err))
 		return
 	}
 	out := map[string]any{"id": id, "username": username, "displayName": displayName, "email": email, "suspended": suspended != 0}
@@ -69,9 +71,9 @@ func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 		out["primaryRole"] = role
 	}
 	if panelCan(actor, "users:manage", "users:resetPassword") {
-		out["localCredential"] = local != 0
+		out["localCredential"] = local
 	}
-	if suspended == 0 && local == 0 {
+	if suspended == 0 && !local {
 		options, err := accountEnrollmentHints(req.Context(), h.db, h.db.DB, actor, id)
 		if err != nil {
 			httperr.Write(w, req, err)

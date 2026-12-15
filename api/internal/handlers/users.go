@@ -108,6 +108,16 @@ type userDTO struct {
 	Preferences *userPreferencesDTO `json:"preferences,omitempty"`
 }
 
+// Pending setup takes precedence even if an old credential survived import.
+// The directory, profile and reset handler must agree on that boundary.
+const pendingSetupSQL = `EXISTS (SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)`
+const localPasswordSQL = `COALESCE(u.pw_hash,'')<>'' AND NOT ` + pendingSetupSQL
+const accountProviderSQL = `CASE
+	WHEN ` + pendingSetupSQL + ` THEN 'pending'
+	WHEN EXISTS (SELECT 1 FROM oidc_links l WHERE l.user_id=u.id) THEN 'oidc'
+	WHEN COALESCE(u.pw_hash,'')<>'' THEN 'local'
+	ELSE 'pending' END`
+
 func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	actor := auth.UserFromContext(req.Context())
 	if !panelCan(actor, "users:read") || req.URL.Query().Has("usernamePrefix") {
@@ -120,11 +130,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	rows, err := h.db.DB.QueryContext(req.Context(), `
 		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.created_at,
-		       CASE
-		         WHEN EXISTS (SELECT 1 FROM oidc_links l WHERE l.user_id = u.id) THEN 'oidc'
-		         WHEN u.pw_hash IS NOT NULL AND u.pw_hash <> ''               THEN 'local'
-		         ELSE 'pending'
-		       END AS provider
+		       `+accountProviderSQL+` AS provider
 		FROM users u
 		ORDER BY u.id`)
 	if err != nil {
@@ -1031,8 +1037,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var body resetPasswordReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+	if !decodeAccessRequest(w, req, &body) {
 		return
 	}
 	if len(body.Password) < auth.MinPasswordLen {
@@ -1073,8 +1078,8 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 	if !allowTargetChangeAs(w, req, tx, id, actor) {
 		return
 	}
-	var local int
-	err = tx.QueryRowContext(ctx, "SELECT CASE WHEN pw_hash IS NOT NULL AND pw_hash<>'' THEN 1 ELSE 0 END FROM users WHERE id=?", id).Scan(&local)
+	var local bool
+	err = tx.QueryRowContext(ctx, "SELECT "+localPasswordSQL+" FROM users u WHERE u.id=?", id).Scan(&local)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
@@ -1083,7 +1088,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, fmt.Errorf("read password reset eligibility: %w", err))
 		return
 	}
-	if local == 0 {
+	if !local {
 		accountDenied(w, req)
 		return
 	}
@@ -1140,11 +1145,7 @@ func (h *userHandler) fetchByID(ctx context.Context, id int64) (userDTO, error) 
 	var u userDTO
 	err := h.db.DB.QueryRowContext(ctx, `
 		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.created_at,
-		       CASE
-		         WHEN EXISTS (SELECT 1 FROM oidc_links l WHERE l.user_id = u.id) THEN 'oidc'
-		         WHEN u.pw_hash IS NOT NULL AND u.pw_hash <> ''               THEN 'local'
-		         ELSE 'pending'
-		       END
+		       `+accountProviderSQL+`
 		FROM users u WHERE u.id = ?`, id,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider)
 	if err != nil {

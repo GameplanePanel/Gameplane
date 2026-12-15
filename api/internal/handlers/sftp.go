@@ -1,9 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -155,6 +155,9 @@ func (h *sftpSelfHandler) getSelf(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
+	if !panelBrowser(w, req, h.store.DB) {
+		return
+	}
 	writeJSON(w, map[string]any{
 		"username":        user.Username,
 		"loginName":       loginName,
@@ -175,7 +178,7 @@ func (h *sftpSelfHandler) addKey(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var body sftpKeyReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictJSONBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
@@ -198,14 +201,14 @@ func (h *sftpSelfHandler) setLoginName(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	var body struct {
-		LoginName string `json:"loginName"`
+		LoginName *string `json:"loginName"`
 	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictJSONBody(w, req, &body, 1<<20) || body.LoginName == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
 	ctx := req.Context()
-	if err := h.sessions.SetSFTPLoginName(ctx, uid, strings.TrimSpace(body.LoginName)); err != nil {
+	if err := h.sessions.SetSFTPLoginName(ctx, uid, strings.TrimSpace(*body.LoginName)); err != nil {
 		writeSFTPErr(w, req, err)
 		return
 	}
@@ -247,7 +250,9 @@ func (h *sftpSelfHandler) generatePassword(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	var body sftpPasswordReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+	// An absent body retains the existing invalid-length response.
+	raw, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<20))
+	if err != nil || len(bytes.Trim(raw, " \t\r\n")) != 0 && !strictJSONValue(raw, &body) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
@@ -277,7 +282,7 @@ func (h *sftpSelfHandler) revokePassword(w http.ResponseWriter, req *http.Reques
 			httperr.WriteMessage(w, req, messages.New("server.sftp.password_not_found", nil))
 			return
 		}
-		httperr.Write(w, req, err)
+		writeSFTPErr(w, req, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -388,6 +393,15 @@ func (h *sftpAdminHandler) get(w http.ResponseWriter, req *http.Request) {
 		password = info
 	}
 	view := map[string]any{"userId": userID, "username": username, "keys": out, "password": password}
+	actor, ok := primaryActor(w, req, h.store.DB)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, "users:manage", "userSftp:read") {
+		accountDenied(w, req)
+		return
+	}
+	req = req.WithContext(auth.WithUser(ctx, actor))
 	if err := credentialEditability(req, h.store.DB, userID, view, "users:manage", "userSftp:revokeKey", "userSftp:revokePassword"); err != nil {
 		httperr.Write(w, req, err)
 		return

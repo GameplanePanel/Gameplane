@@ -289,6 +289,7 @@ var rules = []rule{
 	{method: "DELETE", segment: "users", prefix: "/users/me/mcp-tokens/", perm: ""},
 	// Personal SFTP credentials (spec 040): the same self-service split as MCP tokens.
 	{method: "GET", segment: "users", suffix: "/users/me/sftp", perm: ""},
+	{method: "PUT", segment: "users", suffix: "/users/me/sftp/login-name", perm: ""},
 	{method: "POST", segment: "users", suffix: "/users/me/sftp/keys", perm: ""},
 	{method: "DELETE", segment: "users", prefix: "/users/me/sftp/keys/", perm: ""},
 	{method: "POST", segment: "users", suffix: "/users/me/sftp/password", perm: ""},

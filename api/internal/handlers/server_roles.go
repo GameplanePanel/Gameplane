@@ -99,14 +99,16 @@ func decodeAccessRequest(w http.ResponseWriter, r *http.Request, v any) bool {
 // The caller retains the endpoint's existing localized failure response.
 func strictJSONBody(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if err == nil && strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(v); err == nil && errors.Is(dec.Decode(new(any)), io.EOF) {
-			return true
-		}
+	return err == nil && strictJSONValue(raw, v)
+}
+
+func strictJSONValue(raw []byte, v any) bool {
+	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) {
+		return false
 	}
-	return false
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v) == nil && errors.Is(dec.Decode(new(any)), io.EOF)
 }
 
 func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {

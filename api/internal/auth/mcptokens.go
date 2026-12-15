@@ -279,7 +279,21 @@ func parseOptionalTime(v sql.NullString) (*time.Time, error) {
 
 // RevokeMCPToken revokes an active token owned by userID.
 func (s *SessionStore) RevokeMCPToken(ctx context.Context, userID, tokenID int64) error {
-	return RevokeMCPTokenWith(ctx, s.db.DB, userID, tokenID)
+	tx, err := s.db.BeginUserManagement(ctx)
+	if err != nil {
+		return fmt.Errorf("begin personal MCP token revocation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := credentialEpoch(ctx, tx, userID); err != nil {
+		return fmt.Errorf("authorize personal MCP token revocation: %w", err)
+	}
+	if err := RevokeMCPTokenWith(ctx, tx, userID, tokenID); err != nil {
+		return fmt.Errorf("revoke personal MCP token: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit personal MCP token revocation: %w", err)
+	}
+	return nil
 }
 
 // RevokeMCPTokenWith changes a credential inside the delegated target check transaction.

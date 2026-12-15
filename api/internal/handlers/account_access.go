@@ -90,18 +90,19 @@ func panelBrowser(w http.ResponseWriter, req *http.Request, q db.Reader) bool {
 	return true
 }
 
-// Reload privileges after acquiring the same writer lock used to change primary
-// roles. A role reassignment racing an invitation must not lend a stale grant.
-func primaryActor(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*auth.User, bool) {
+// Reload privileges before disclosing credential metadata or changing access.
+// Writers pass their locked transaction so reassignment racing an invitation
+// cannot lend a stale grant.
+func primaryActor(w http.ResponseWriter, req *http.Request, q db.Reader) (*auth.User, bool) {
 	user := auth.UserFromContext(req.Context())
 	if user == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 		return nil, false
 	}
-	if !panelBrowser(w, req, tx) {
+	if !panelBrowser(w, req, q) {
 		return nil, false
 	}
-	perms, err := auth.LoadPrimaryPerms(req.Context(), tx, user.ID)
+	perms, err := auth.LoadPrimaryPerms(req.Context(), q, user.ID)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return nil, false
