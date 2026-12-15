@@ -413,7 +413,7 @@
     "name": "Screen/Admin Settings — Module sources",
     "width": 1440,
     "height": 900,
-    "hash": "b81eb067470ec47f7373ed8273aadeadb544365217f18bfe22275729035373f7"
+    "hash": "3e3359b1cd07d073d8dd90a20253215b560f75cf5c61d0ef7aec543918119a0f"
   },
   {
     "file": "n6Xlo",
@@ -3165,6 +3165,14 @@
     "name": "Gameplane/Users & RBAC — Account invitation and renewal",
     "width": 1128,
     "height": 818,
-    "hash": "6132bff87140410c48fdf164766f6ebcab003c1a3ad813174c675f24896c34ef"
+    "hash": "1fcf2475c34f20e136384010f9ec60824d57cf076ed2195158e77fb4e55fa3fc"
+  },
+  {
+    "file": "788605323-1",
+    "figId": "788605323:1",
+    "name": "Gameplane/Module sources — Credential access",
+    "width": 1128,
+    "height": 400,
+    "hash": "083b34a97346272a5f20b89f2f36f13e2f1234309867531322a0b70567801a13"
   }
 ]

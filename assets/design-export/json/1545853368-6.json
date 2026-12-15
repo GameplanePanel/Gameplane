@@ -324,7 +324,7 @@
           "cornerRadius": 8,
           "children": [
             {
-              "name": "https://panel.example.test/#invite=…",
+              "name": "https://panel.example.test/login#invite=…",
               "type": "TEXT",
               "x": 12,
               "y": 9,
@@ -332,7 +332,7 @@
               "height": 20,
               "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
               "layoutAlignSelf": "STRETCH",
-              "text": "https://panel.example.test/#invite=…",
+              "text": "https://panel.example.test/login#invite=…",
               "font": ["Geist", 400, 14],
               "lineHeight": {"value": 20, "unit": "PIXELS"},
               "variables": {"fontFamily": "typography/font-sans"}
@@ -397,7 +397,7 @@
           "variables": {"fontFamily": "typography/font-sans"}
         },
         {
-          "name": "Casey hasn’t set a password yet. You can send a new setup link to the original email address.",
+          "name": "Review Casey’s current access before sending a new setup link to the original email address.",
           "type": "TEXT",
           "x": 20,
           "y": 49,
@@ -405,13 +405,13 @@
           "height": 50,
           "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
           "layoutAlignSelf": "STRETCH",
-          "text": "Casey hasn’t set a password yet. You can send a new setup link to the original email address.",
+          "text": "Review Casey’s current access before sending a new setup link to the original email address.",
           "font": ["Geist", 400, 14],
           "lineHeight": {"value": 20, "unit": "PIXELS"},
           "variables": {"fontFamily": "typography/font-sans"}
         },
         {
-          "name": "A new link expires in one hour. The previous link will stop working.",
+          "name": "The new link expires in one hour. The previous link will stop working.",
           "type": "TEXT",
           "x": 20,
           "y": 108,
@@ -419,7 +419,7 @@
           "height": 58,
           "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
           "layoutAlignSelf": "STRETCH",
-          "text": "A new link expires in one hour. The previous link will stop working.",
+          "text": "The new link expires in one hour. The previous link will stop working.",
           "font": ["Geist", 400, 14],
           "lineHeight": {"value": 20, "unit": "PIXELS"},
           "variables": {"fontFamily": "typography/font-sans"}
@@ -724,7 +724,7 @@
           "variables": {"fontFamily": "typography/font-sans"}
         },
         {
-          "name": "Create a new one-time link to share privately. The previous link will stop working.",
+          "name": "Review Casey’s current access before sharing a new one-time link privately. The previous link will stop working.",
           "type": "TEXT",
           "x": 20,
           "y": 45,
@@ -732,7 +732,7 @@
           "height": 40,
           "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
           "layoutAlignSelf": "STRETCH",
-          "text": "Create a new one-time link to share privately. The previous link will stop working.",
+          "text": "Review Casey’s current access before sharing a new one-time link privately. The previous link will stop working.",
           "font": ["Geist", 400, 14],
           "lineHeight": {"value": 20, "unit": "PIXELS"},
           "variables": {"fontFamily": "typography/font-sans"}
