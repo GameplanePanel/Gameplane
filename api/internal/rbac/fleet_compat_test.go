@@ -2,6 +2,7 @@ package rbac
 
 import (
 	_ "embed"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -56,6 +57,7 @@ func loadCompatRoutes(t *testing.T) []compatRoute {
 	t.Helper()
 	var routes []compatRoute
 	seen := map[string]bool{}
+	conditions := map[string]int{}
 	covered := map[string]bool{"servers:security": true}
 	for _, line := range strings.Split(fleetCompatRoutes, "\n") {
 		line = strings.TrimSpace(line)
@@ -83,11 +85,15 @@ func loadCompatRoutes(t *testing.T) []compatRoute {
 			t.Fatalf("duplicate route %s", routeID)
 		}
 		seen[routeID] = true
+		conditions[row.condition]++
 		covered[row.key] = true
 		routes = append(routes, row)
 	}
 	if len(fleetCompatKeys) != 25 {
 		t.Fatalf("baseline keys = %d, want 25", len(fleetCompatKeys))
+	}
+	if len(routes) != 184 || !maps.Equal(conditions, map[string]int{"": 130, "mcp": 43, "sftp": 7, "owner": 4}) {
+		t.Fatalf("historical route count or credential conditions changed: %d routes, %v", len(routes), conditions)
 	}
 	for key, want := range fleetCompatKeys {
 		if !covered[key] || !ValidPermission(key) || Namespaced(key) != want.namespace {
@@ -118,10 +124,9 @@ func checkCompatRequest(t *testing.T, h http.Handler, row compatRoute, u *auth.U
 	}
 }
 
-// Each request passes the real auth credential guards, cluster/namespace
-// resolution, owner check and shared Files middleware in production order. The
-// final 204 marks dispatch. Native handler policy and projections are tested in
-// handlers, separately from these route-level decisions.
+// Exercise the historical route adapter in isolation. TestFleetCompatibilityLiveServers
+// checks the additional live policy and credential loading on named targets.
+// A 204 marks handoff. Handlers check object-dependent effects separately.
 func TestFleetCompatibilityDispatch(t *testing.T) {
 	store := migratedStore(t)
 	sessions := auth.NewSessionStore(store)

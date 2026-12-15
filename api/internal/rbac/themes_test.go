@@ -6,8 +6,8 @@ import (
 )
 
 // TestThemeRules_Match pins the permission each theme route resolves to.
-// Theme sources are admin-only; the catalog and own installed themes are open
-// to any signed-in user; another user's installed themes stay on the users rules.
+// Theme sources require panel authority. Any signed-in user can see the catalog
+// and their own themes. Another user's installed themes stay on the users rules.
 func TestThemeRules_Match(t *testing.T) {
 	cases := []struct {
 		method, path, perm string
@@ -40,7 +40,7 @@ func TestThemeRules_Match(t *testing.T) {
 // change theme sources, while a themes:manage holder and the admin wildcard can.
 func TestThemeRules_SourcesNeedThemesManage(t *testing.T) {
 	viewer := clusterWide(RoleViewer)
-	manager := clusterWide(RoleAdmin, "themes:manage")
+	manager := clusterWide("theme-manager", "themes:manage")
 	admin := clusterWide(RoleAdmin, "*")
 	admin.Perms["*"] = admin.Perms["local"]
 
@@ -56,6 +56,12 @@ func TestThemeRules_SourcesNeedThemesManage(t *testing.T) {
 		}
 		if code := mcpRulesServe(t, manager, target.method, target.path); code != http.StatusNoContent {
 			t.Errorf("themes:manage %s %s: code=%d, want passthrough", target.method, target.path, code)
+		}
+		for _, grant := range [][2]string{{"west", "*"}, {"local", "games"}} {
+			scoped := infrastructureUser(grant[0], grant[1], "themes:manage")
+			if code := mcpRulesServe(t, scoped, target.method, target.path); code != http.StatusForbidden {
+				t.Errorf("workload %v %s %s: code=%d, want 403", grant, target.method, target.path, code)
+			}
 		}
 		if code := mcpRulesServe(t, admin, target.method, target.path); code != http.StatusNoContent {
 			t.Errorf("admin %s %s: code=%d, want passthrough", target.method, target.path, code)

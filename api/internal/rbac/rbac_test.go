@@ -1,7 +1,6 @@
 package rbac
 
 import (
-	"context"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -42,17 +41,20 @@ func loadRolePerms(t *testing.T, store *db.Store, role string) map[string]struct
 		}
 		set[p] = struct{}{}
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate perms for %q: %v", role, err)
+	}
 	return set
 }
 
 func migratedStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", ":memory:")
+	store, err := db.Open(t.Context(), "sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
+	if err := store.Migrate(t.Context()); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return store
@@ -214,7 +216,7 @@ func TestAllow(t *testing.T) {
 		{RoleOperator, "POST", "/roles", scope.DefaultCluster, false},
 		{RoleAdmin, "POST", "/roles", scope.DefaultCluster, true},
 		// Network captures: admin-only via captures:manage. Operator must be
-		// denied on all 8 routes to prevent silent privilege escalation via the
+		// denied on all 10 routes to prevent silent privilege escalation via the
 		// servers:write catch-all if these rules are reordered.
 		{RoleViewer, "POST", "/servers/foo:capture-enable", scope.DefaultCluster, false},
 		{RoleOperator, "POST", "/servers/foo:capture-enable", scope.DefaultCluster, false},
@@ -222,6 +224,12 @@ func TestAllow(t *testing.T) {
 		{RoleViewer, "POST", "/servers/foo:capture-disable", scope.DefaultCluster, false},
 		{RoleOperator, "POST", "/servers/foo:capture-disable", scope.DefaultCluster, false},
 		{RoleAdmin, "POST", "/servers/foo:capture-disable", scope.DefaultCluster, true},
+		{RoleViewer, "POST", "/servers/foo:capture-node-enable", scope.DefaultCluster, false},
+		{RoleOperator, "POST", "/servers/foo:capture-node-enable", scope.DefaultCluster, false},
+		{RoleAdmin, "POST", "/servers/foo:capture-node-enable", scope.DefaultCluster, true},
+		{RoleViewer, "POST", "/servers/foo:capture-node-disable", scope.DefaultCluster, false},
+		{RoleOperator, "POST", "/servers/foo:capture-node-disable", scope.DefaultCluster, false},
+		{RoleAdmin, "POST", "/servers/foo:capture-node-disable", scope.DefaultCluster, true},
 		{RoleViewer, "POST", "/servers/foo:capture-start", scope.DefaultCluster, false},
 		{RoleOperator, "POST", "/servers/foo:capture-start", scope.DefaultCluster, false},
 		{RoleAdmin, "POST", "/servers/foo:capture-start", scope.DefaultCluster, true},
@@ -315,6 +323,8 @@ func TestCaptures_RuleOrdering(t *testing.T) {
 	}{
 		{"POST", "/servers/foo:capture-enable"},
 		{"POST", "/servers/foo:capture-disable"},
+		{"POST", "/servers/foo:capture-node-enable"},
+		{"POST", "/servers/foo:capture-node-disable"},
 		{"POST", "/servers/foo:capture-start"},
 		{"POST", "/servers/foo:capture-stop"},
 		{"GET", "/servers/foo:captures"},

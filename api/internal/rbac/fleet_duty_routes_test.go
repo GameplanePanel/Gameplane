@@ -14,16 +14,21 @@ func TestFleetInfrastructureDutyPairs(t *testing.T) {
 	cases := []struct{ key, method, path, views string }{
 		{"templates:create", "POST", "/templates", "templates:read"}, {"templates:edit", "PUT", "/templates/match", "templates:read"}, {"templates:delete", "DELETE", "/templates/match", "templates:read"},
 		{"modules:catalog:read", "GET", "/modules/catalog", ""}, {"modules:installed:read", "GET", "/modules/match", ""},
+		{"modules:installed:read", "GET", "/modules", ""}, {"modules:installed:read", "GET", "/modules/match/locales/en", ""},
 		{"modules:install", "POST", "/modules", "modules:catalog:read modules:installed:read"},
 		{"modules:upgrade", "PATCH", "/modules/match", "modules:catalog:read modules:installed:read"},
 		{"modules:uninstall", "DELETE", "/modules/match", "modules:installed:read"},
 		{"modules:author", "POST", "/modules/builder/scaffold", "modules:catalog:read"},
+		{"modules:author", "GET", "/modules/builder/archetypes", "modules:catalog:read"},
+		{"modules:author", "POST", "/modules/builder/validate", "modules:catalog:read"},
+		{"modules:author", "POST", "/modules/builder/preview", "modules:catalog:read"},
+		{"modules:author", "POST", "/modules/builder/export", "modules:catalog:read"},
 		{"moduleSources:read", "GET", "/modules/sources", ""}, {"moduleSources:create", "POST", "/modules/sources", "moduleSources:read"},
 		{"moduleSources:edit", "PUT", "/modules/sources/reviewed", "moduleSources:read"}, {"moduleSources:delete", "DELETE", "/modules/sources/reviewed", "moduleSources:read"},
 		{"moduleSources:upload", "POST", "/modules/sources/reviewed/upload", "moduleSources:read"}, {"moduleSources:removeUpload", "DELETE", "/modules/sources/reviewed/upload/bundle", "moduleSources:read"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.key, func(t *testing.T) {
+		t.Run(tc.key+"/"+tc.method+tc.path, func(t *testing.T) {
 			views := strings.Fields(tc.views)
 			keys := append([]string{tc.key}, views...)
 			route := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path+"?cluster=west", nil)
@@ -38,10 +43,17 @@ func TestFleetInfrastructureDutyPairs(t *testing.T) {
 			verify(infrastructureUser("east", "*", keys...), false)
 			verify(infrastructureUser("west", scope.DefaultNamespace, keys...), false)
 			verify(infrastructureUser("west", "*", append([]string{"cluster:health:read"}, views...)...), false)
+			if strings.HasPrefix(tc.path, "/modules") {
+				verify(infrastructureUser("west", "*", tc.key, "modules:read"), true)
+			}
 			for i := range views {
 				without := append([]string{tc.key}, views[:i]...)
 				without = append(without, views[i+1:]...)
-				verify(infrastructureUser("west", "*", without...), false)
+				missing := infrastructureUser("west", "*", without...)
+				verify(missing, false)
+				missing.Perms["east"] = infrastructureUser("east", "*", views[i]).Perms["east"]
+				missing.Perms["west"][scope.DefaultNamespace] = map[string]struct{}{views[i]: {}}
+				verify(missing, false)
 			}
 		})
 	}
@@ -71,6 +83,11 @@ func TestFleetCaptureDutyPairs(t *testing.T) {
 				view := "captures:" + backend + ":read"
 				positive := CaptureDuty{Server: backend == "server", Node: backend == "node"}
 				check(infrastructureUser("west", grantNS, key, view), positive)
+				if backend == "node" && (op.duty == "enable" || op.duty == "disable") {
+					req.URL.Path = "/servers/match:capture-node-" + op.duty
+					check(infrastructureUser("west", "*", "captures:manage"), positive)
+					check(infrastructureUser("west", "*", "captures:server:read", "captures:server:"+op.duty), CaptureDuty{})
+				}
 				check(infrastructureUser("east", grantNS, key, view), CaptureDuty{})
 				wrongScope := "sibling"
 				if backend == "node" {
@@ -121,6 +138,19 @@ func TestFleetSFTPDutyPairs(t *testing.T) {
 }
 
 func TestFleetSettingsDutyPairs(t *testing.T) {
+	for _, action := range []string{"enable", "disable"} {
+		duty := "security:rootOverrides:" + action
+		t.Run(duty, func(t *testing.T) {
+			const view = "security:rootOverrides:read"
+			enable := action == "enable"
+			actor := infrastructureUser("west", "*", view, duty)
+			if !CanChangeRootPolicy(actor, "west", enable) || CanChangeRootPolicy(actor, "west", !enable) ||
+				CanChangeRootPolicy(actor, "east", enable) || CanChangeRootPolicy(infrastructureUser("west", "*", duty), "west", enable) ||
+				CanChangeRootPolicy(infrastructureUser("west", scope.DefaultNamespace, view, duty), "west", enable) {
+				t.Fatal("root policy change did not require the view and the exact direction on the selected cluster")
+			}
+		})
+	}
 	for _, section := range []string{"general", "notifications", "telemetry", "i18n", "modRegistries", "auth"} {
 		key := "config:" + section + ":read"
 		t.Run(key, func(t *testing.T) {
