@@ -118,6 +118,17 @@ func (c *configRuleCache) rulesFor(ctx context.Context, gs *unstructured.Unstruc
 	if err != nil {
 		return configRules{failClosed: true}
 	}
+	rules := effectiveConfigRules(gs, tmpl)
+	if rules.failClosed {
+		return rules
+	}
+	c.mu.Lock()
+	c.entries[key] = rules
+	c.mu.Unlock()
+	return rules
+}
+
+func effectiveConfigRules(gs, tmpl *unstructured.Unstructured) configRules {
 	rules := rulesFromTemplate(tmpl)
 	if rules.failClosed {
 		return rules
@@ -129,9 +140,6 @@ func (c *configRuleCache) rulesFor(ctx context.Context, gs *unstructured.Unstruc
 	for _, key := range protected {
 		rules.password[key] = true
 	}
-	c.mu.Lock()
-	c.entries[key] = rules
-	c.mu.Unlock()
 	return rules
 }
 
@@ -139,6 +147,12 @@ func (c *configRuleCache) rulesFor(ctx context.Context, gs *unstructured.Unstruc
 // configRedactedMarker. Empty values are left empty. Callers that do not own gs
 // (watch events, objects returned by a client) must pass a copy.
 func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructured) {
+	redactServerConfig(gs, func() configRules { return c.rulesFor(ctx, gs) })
+}
+
+func redactServerConfig(gs *unstructured.Unstructured, loadRules func() configRules) {
+	// Both config and env must use the same result even if the first lookup fails.
+	loadRules = sync.OnceValue(loadRules)
 	// kubectl apply stores a complete older manifest here, including passwords
 	// that may no longer exist in the current config or template schema.
 	unstructured.RemoveNestedField(gs.Object, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
@@ -151,7 +165,7 @@ func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructu
 	env, hasEnv, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "env")
 	if hasEnv {
 		rows, ok := env.([]any)
-		if !ok || !maskEnvCredentials(rows, c.rulesFor(ctx, gs)) {
+		if !ok || !maskEnvCredentials(rows, loadRules()) {
 			unstructured.RemoveNestedField(gs.Object, "spec", "env")
 		}
 	}
@@ -167,7 +181,7 @@ func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructu
 	if len(cfg) == 0 {
 		return
 	}
-	rules := c.rulesFor(ctx, gs)
+	rules := loadRules()
 	for key, val := range cfg {
 		if !rules.redacts(key) {
 			continue

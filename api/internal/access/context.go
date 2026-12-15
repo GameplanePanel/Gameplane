@@ -22,6 +22,9 @@ type Binding struct {
 	Server     Server
 	Snapshot   Snapshot
 	Revalidate func(context.Context, int64) bool
+	// ReadCurrent returns the exact server revision and policy rechecked for
+	// a detail response. Other routes require their own dispatch checks.
+	ReadCurrent func(context.Context) (Binding, bool)
 }
 
 // ServerView evaluates the caller's current visibility on the resolved server.

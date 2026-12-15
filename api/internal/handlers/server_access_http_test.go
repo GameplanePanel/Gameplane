@@ -447,7 +447,7 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	if !visible {
 		t.Fatal("same UID disappeared after controller update")
 	}
-	projected := projectCurrentServer(actorCtx, b, newConfigRuleCache(k))
+	projected := projectCurrentServer(actorCtx, b)
 	freshHost, _, _ := unstructured.NestedString(projected.Object, "spec", "networking", "hostname")
 	if freshHost != "old" || projected.GetResourceVersion() != "15" {
 		t.Fatalf("returned stale inventory revision: %v", projected)

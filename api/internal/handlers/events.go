@@ -182,7 +182,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 					b.Snapshot.Decide(access.Request{Action: "server.view", Operation: op}, b.Server.Gates(ctx)).Status != access.Permitted {
 					continue
 				}
-				u = projectCurrentServer(ctx, b, newConfigRuleCache(k))
+				u = projectCurrentServer(ctx, b)
 			case projected:
 				current, err := k.Dynamic.Resource(kube.GVRs[event.kind]).Namespace(ns).Get(ctx, u.GetName(), metav1.GetOptions{})
 				if err != nil || !validWatchObject(current, event.kind, ns) || current.GetName() != u.GetName() ||

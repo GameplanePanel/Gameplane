@@ -506,7 +506,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 					permissions = effectiveFleetAccess(ctx, b)
 					actions := recoveryCreateActions(ctx, b)
 					permissions.Recovery = &actions
-					obj = *projectCurrentServer(ctx, b, cfgRules)
+					obj = *projectCurrentServer(ctx, b)
 				} else if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
 					continue
 				} else {

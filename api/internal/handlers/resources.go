@@ -231,19 +231,18 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 			list, err = k.Dynamic.Resource(gvr).Namespace(ns).List(req.Context(), metav1.ListOptions{})
 		}
 		if err == nil && list != nil && gvr.Resource == "gameservers" {
-			cfgRules := newConfigRuleCache(k)
 			if rt := access.RuntimeFrom(req.Context()); rt != nil {
 				ns, ok := resolveNS(w, req)
 				if !ok {
 					return
 				}
-				projectServerRows(req.Context(), rt, scope.RequestedCluster(req), ns, list, cfgRules, read)
+				projectServerRows(req.Context(), rt, scope.RequestedCluster(req), ns, list, read)
 				read.finish(req.Context(), list)
 			} else {
 				for i := range list.Items {
 					gateStaleAgent(&list.Items[i])
 				}
-				cfgRules.redactList(req.Context(), list)
+				newConfigRuleCache(k).redactList(req.Context(), list)
 			}
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil && access.RuntimeFrom(req.Context()) != nil {
@@ -294,19 +293,27 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 				return
 			}
 			if gvr.Resource == "gameservers" {
+				if prior, bound := access.ServerFrom(req.Context()); bound {
+					live, ok := currentServerDetail(req.Context(), prior, scope.RequestedCluster(req), ns, name)
+					if !ok {
+						httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
+						return
+					}
+					writeJSON(w, projectCurrentServer(req.Context(), live))
+					return
+				}
+				if access.RuntimeFrom(req.Context()) != nil {
+					httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
+					return
+				}
 				obj, ok = authorizedServer(w, req, k, ns, name)
 				if !ok {
 					return
 				}
+				gateStaleAgent(obj)
+				newConfigRuleCache(k).redact(req.Context(), obj)
 			} else {
 				obj, err = k.Dynamic.Resource(gvr).Namespace(ns).Get(req.Context(), name, metav1.GetOptions{})
-			}
-		}
-		if err == nil && obj != nil && gvr.Resource == "gameservers" {
-			gateStaleAgent(obj)
-			newConfigRuleCache(k).redact(req.Context(), obj)
-			if binding, bound := access.ServerFrom(req.Context()); bound {
-				obj = projectServer(req.Context(), binding, obj)
 			}
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && obj != nil {

@@ -214,19 +214,28 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				RetiredCollaborators(w, cl, ns, name)
 				return
 			}
+			reload := func(check context.Context) (access.Binding, bool) {
+				live, err := rt.Resolve(check, cl, ns, name)
+				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
+					return access.Binding{}, false
+				}
+				current, err := access.ReloadForCaller(check, rt.Store, snap.UserID, live.Target)
+				if err != nil || !permitted(current, live, check) || !pin.Current(rt.Registry, cl) ||
+					install != nil && !install.permits(check, server, live, current) || check.Err() != nil {
+					return access.Binding{}, false
+				}
+				return access.Binding{Server: live, Snapshot: current}, true
+			}
 			binding := access.Binding{Server: server, Snapshot: snap, Revalidate: func(check context.Context, id int64) bool {
 				if id != snap.UserID {
 					return false
 				}
-				live, err := rt.Resolve(check, cl, ns, name)
-				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
-					return false
-				}
-				current, err := access.ReloadForCaller(check, rt.Store, id, live.Target)
-				return err == nil && permitted(current, live, check) &&
-					pin.Current(rt.Registry, cl) &&
-					(install == nil || install.permits(check, server, live, current))
+				_, ok := reload(check)
+				return ok
 			}}
+			if r.Method == http.MethodGet && r.URL.Path == "/servers/"+name {
+				binding.ReadCurrent = reload
+			}
 			ctx = access.WithBinding(ctx, binding)
 			r = r.WithContext(ctx)
 			if capture {

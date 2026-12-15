@@ -357,7 +357,7 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 			if list == nil {
 				continue
 			}
-			projectServerRows(req.Context(), rt, cl, ns, list, newConfigRuleCache(k), read)
+			projectServerRows(req.Context(), rt, cl, ns, list, read)
 			scopes = append(scopes, pending{read, list})
 		}
 		for _, rows := range scopes {

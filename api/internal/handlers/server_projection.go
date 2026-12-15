@@ -22,29 +22,46 @@ func evaluateServer(ctx context.Context, rt *access.Runtime, actor int64, cl, ns
 	return rt.ServerView(ctx, actor, s)
 }
 
+// Return values and field permissions from the same live resolution. A
+// concurrent policy change needs a fresh request, even on the same UID.
+func currentServerDetail(ctx context.Context, prior access.Binding, cluster, namespace, name string) (access.Binding, bool) {
+	target := prior.Server.Target
+	if prior.ReadCurrent == nil || target.Cluster != cluster || target.Namespace != namespace || target.Name != name {
+		return access.Binding{}, false
+	}
+	live, ok := prior.ReadCurrent(ctx)
+	return live, ok && prior.Snapshot.SameAuthority(live.Snapshot)
+}
+
 // Call read.finish after the last namespace's rows are collected.
-func projectServerRows(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList, cfgRules *configRuleCache, read *collectionRead) {
+func projectServerRows(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList, read *collectionRead) {
 	items := make([]unstructured.Unstructured, 0, len(list.Items))
 	u := auth.UserFromContext(ctx)
 	if u != nil {
 		for i := range list.Items {
 			b, ok := evaluateServer(ctx, rt, u.ID, cl, ns, &list.Items[i])
 			if ok && read.record(&list.Items[i], b.Snapshot) {
-				items = append(items, *projectCurrentServer(ctx, b, cfgRules))
+				items = append(items, *projectCurrentServer(ctx, b))
 			}
 		}
 	}
 	list.Items = items
 }
 
-func projectCurrentServer(ctx context.Context, b access.Binding, cfgRules *configRuleCache) *unstructured.Unstructured {
+func projectCurrentServer(ctx context.Context, b access.Binding) *unstructured.Unstructured {
 	current := b.Server.Object.DeepCopy()
 	gateStaleAgent(current)
-	cfgRules.redact(ctx, current)
+	// Re-reading an unpinned template here could classify a password as
+	// ordinary after authorization, or wait on Kubernetes after revocation.
+	redactServerConfig(current, func() configRules {
+		return effectiveConfigRules(current, b.Server.ContentTemplate())
+	})
 	return projectServer(ctx, b, current)
 }
 
 func projectServer(ctx context.Context, b access.Binding, original *unstructured.Unstructured) *unstructured.Unstructured {
+	count := access.Request{Action: "players.count", Operation: access.Projection("players.count")}
+	showCount := b.Snapshot.Decide(count, b.Server.Gates(ctx)).Status == access.Permitted
 	if b.Snapshot.FullBaselineRead() {
 		obj := original.DeepCopy()
 		annotations := obj.GetAnnotations()
@@ -52,6 +69,10 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 		delete(annotations, collaboratorNamesAnnotation)
 		delete(annotations, transferReceiptAnnotation)
 		obj.SetAnnotations(annotations)
+		if !showCount {
+			unstructured.RemoveNestedField(obj.Object, "status", "agent", "playersOnline")
+			unstructured.RemoveNestedField(obj.Object, "status", "agent", "playersMax")
+		}
 		return obj
 	}
 	// Generic labels, annotations, status messages and nested kube references
@@ -67,8 +88,7 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 	for _, p := range [][]string{{"status", "phase"}, {"spec", "templateRef", "name"}} {
 		copyProjection(obj, original, p)
 	}
-	count := access.Request{Action: "players.count", Operation: access.Projection("players.count")}
-	if b.Snapshot.Decide(count, b.Server.Gates(ctx)).Status == access.Permitted {
+	if showCount {
 		for _, key := range []string{"playersOnline", "playersMax"} {
 			copyProjection(obj, original, []string{"status", "agent", key})
 		}
