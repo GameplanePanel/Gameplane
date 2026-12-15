@@ -222,7 +222,12 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reason := securityChangeReason(r.Context(), k, updated, live)
-	if !settingsWriteCurrent(r.Context(), k, b, updated, live) {
+	switch settingsWriteStatus(r.Context(), k, b, updated, live) {
+	case http.StatusOK:
+	case http.StatusConflict:
+		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
+		return
+	default:
 		http.Error(w, "field is unavailable", http.StatusForbidden)
 		return
 	}

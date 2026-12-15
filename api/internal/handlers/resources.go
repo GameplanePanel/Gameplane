@@ -515,7 +515,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			changeReason = securityChangeReason(req.Context(), k, obj, live)
-			if b, bound := access.ServerFrom(req.Context()); bound && (!serverDestinationsCurrent(req, k, obj, live) || !settingsWriteCurrent(req.Context(), k, b, obj, live)) {
+			if b, bound := access.ServerFrom(req.Context()); bound && (!serverDestinationsCurrent(req, k, obj, live) || settingsWriteStatus(req.Context(), k, b, obj, live) != http.StatusOK) {
 				http.Error(w, "server update is unavailable", http.StatusForbidden)
 				return
 			}

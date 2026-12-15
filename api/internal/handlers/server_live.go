@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"reflect"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,21 +31,43 @@ func refreshedServerBinding(ctx context.Context, k *kube.Client, prior access.Bi
 // final Kubernetes update still carries the checked UID and resourceVersion.
 func settingsAuthorityCurrent(ctx context.Context, k *kube.Client, b access.Binding) bool {
 	live, ok := refreshedServerBinding(ctx, k, b)
-	return ok && b.Snapshot.SameAuthority(live.Snapshot) &&
+	return ok && sameSettingsAuthority(b, live)
+}
+
+func sameSettingsAuthority(b, live access.Binding) bool {
+	return b.Snapshot.SameAuthority(live.Snapshot) &&
 		reflect.DeepEqual(b.Server.ContentTemplate(), live.Server.ContentTemplate()) &&
 		sameModInputs(b.Server.Object, live.Server.Object) &&
 		reflect.DeepEqual(b.Server.Object.GetAnnotations(), live.Server.Object.GetAnnotations()) &&
 		reflect.DeepEqual(b.Server.Object.GetLabels(), live.Server.Object.GetLabels())
 }
 
-func settingsWriteCurrent(ctx context.Context, k *kube.Client, b access.Binding, desired, prior *unstructured.Unstructured) bool {
-	if !settingsAuthorityCurrent(ctx, k, b) {
-		return false
+func settingsWriteStatus(ctx context.Context, k *kube.Client, b access.Binding, desired, prior *unstructured.Unstructured) int {
+	live, ok := refreshedServerBinding(ctx, k, b)
+	if !ok || prior == nil || live.Server.Object.GetResourceVersion() == "" {
+		return http.StatusForbidden
+	}
+	// An ordinary settings request has no stream session guard. Verify the
+	// original browser credential even when the role itself did not change.
+	if _, err := auth.WorkloadCredentialRole(ctx, access.RuntimeFrom(ctx).Store.DB); err != nil {
+		return http.StatusForbidden
+	}
+	// The same visible UID may have received controller annotations or status
+	// after the first read. Return the same retryable conflict as Kubernetes,
+	// without rebasing any submitted field onto a new version.
+	if prior.GetResourceVersion() != live.Server.Object.GetResourceVersion() {
+		return http.StatusConflict
+	}
+	if !sameSettingsAuthority(b, live) {
+		return http.StatusForbidden
 	}
 	// Field selections are separate from the server authority snapshot.
 	checked := desired.DeepCopy()
 	if validateSecurityOverride(ctx, b.Server.Target.Cluster, b.Server.Target.Namespace, checked, prior) != nil {
-		return false
+		return http.StatusForbidden
 	}
-	return reflect.DeepEqual(checked.Object["spec"], desired.Object["spec"])
+	if !reflect.DeepEqual(checked.Object["spec"], desired.Object["spec"]) {
+		return http.StatusForbidden
+	}
+	return http.StatusOK
 }
