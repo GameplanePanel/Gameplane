@@ -21,7 +21,7 @@ vi.mock("@tanstack/react-router", () => ({
 function standalone(clusters: Array<{ name: string; displayName?: string; canViewInventory?: boolean }> = []) {
   server.use(
     http.get("/admin/installation", () => HttpResponse.json({ standalone: true, localCluster: false })),
-    http.get("/clusters", () => HttpResponse.json({ items: clusters })),
+    http.get("/clusters", () => HttpResponse.json({ canRegister:true, items: clusters })),
   );
 }
 
@@ -259,7 +259,7 @@ describe("standalone panel", () => {
     standalone();
     let registered = false;
     const body = vi.fn();
-    server.use(http.get("/clusters", () => HttpResponse.json({ items: registered ? [{ name: "east", displayName: "East", phase: "Unknown" }] : [] })),
+    server.use(http.get("/clusters", () => HttpResponse.json({ canRegister:true, items: registered ? [{ name: "east", displayName: "East", phase: "Unknown" }] : [] })),
       http.post("/clusters", async ({ request }) => {
         body(await request.json()); registered = true;
         return HttpResponse.json({ name: "east" }, { status: 201 });

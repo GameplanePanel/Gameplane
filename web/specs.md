@@ -905,6 +905,7 @@ further writes when the last configuration read failed.
 **Access to installation settings**
 
 - `ClusterConfiguration` requests the install-time storage setting only on the local cluster with `config:read`. Backup destinations, SFTP, security overrides and registration actions use separate target checks.
+- Open the SFTP drawer only when the cluster reports `canReadSftp`. Endpoint read and edit, token read, issue and revoke are independent duties. Editing a remote endpoint requires both the current registration and endpoint versions. Keep the address and fingerprint in a single draft if a concurrent edit changes the endpoint. Require the registration version on token writes, including for callers who cannot see endpoint metadata. Discard the one-time token when access changes or the token no longer appears on the same registration. A failed refresh never restores it.
 - The Admin Settings route requires at least one readable configuration section. Authentication edits and the Helm override editor require a primary panel administrator.
 - Existing `helmOverride.roleMappings` data uses key presence to distinguish an omitted role from an explicitly empty group list. The editor saves `helmOverride.roleRules` as a complete ordered list plus a fallback role. See [SSO role rules](#sso-role-rules-and-role-source-spec-034). If the Helm provider is unavailable, the dashboard explains where to configure it.
 

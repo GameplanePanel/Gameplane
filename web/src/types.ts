@@ -1582,6 +1582,7 @@ export interface ClusterRegistry {
   /** Readable role or assignment scopes. "*" denotes the whole cluster. */
   accessScopes?: string[];
   registrationActions?: string[];
+  registrationUID?: string;
   canReadSftp?: boolean;
   name: string;
   displayName: string;

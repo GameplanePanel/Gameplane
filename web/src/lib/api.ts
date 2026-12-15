@@ -687,6 +687,8 @@ export interface ClusterSftpToken {
 }
 
 export interface ClusterSftpView {
+  registrationVersion?: string;
+  endpointVersion?: string;
   cluster: string;
   local: boolean;
   address?: string | null;
@@ -717,20 +719,26 @@ export const CLUSTER_SFTP_TOKEN_LIMIT = 2;
 
 const clusterSftpPath = (cluster: string) => `/clusters/${encodeURIComponent(cluster)}/sftp`;
 
-// GET /clusters/{name}/sftp (cluster:manage) — endpoint and active tokens.
+// Endpoint and token visibility are independent. All writes carry the
+// registration version, including credential issuance and revocation.
 export const getClusterSftp = (cluster: string) => api<ClusterSftpView>(clusterSftpPath(cluster));
 
-// PUT /clusters/{name}/sftp (cluster:manage) — refused for the panel's own cluster.
-export const putClusterSftp = (cluster: string, body: { address: string; hostKeyFingerprint: string }) =>
-  api<ClusterSftpEndpoint>(clusterSftpPath(cluster), { method: "PUT", body });
+export const putClusterSftp = (cluster: string, registrationVersion: string, endpointVersion: string,
+  body: { address: string; hostKeyFingerprint: string }) =>
+  api<ClusterSftpEndpoint>(clusterSftpPath(cluster), { method: "PUT", body, headers: {
+    "X-Gameplane-Registration-Version": registrationVersion, "X-Gameplane-Endpoint-Version": endpointVersion,
+  } });
 
-// POST /clusters/{name}/sftp-token (cluster:manage) — 201; the only response that carries the token.
-export const createClusterSftpToken = (cluster: string) =>
-  api<ClusterSftpTokenCreated>(`${clusterSftpPath(cluster)}-token`, { method: "POST" });
+// Only the create response carries the plaintext token.
+export const createClusterSftpToken = (cluster: string, registrationVersion: string) =>
+  api<ClusterSftpTokenCreated>(clusterSftpPath(cluster) + "-token", {
+    method: "POST", headers: {"X-Gameplane-Registration-Version": registrationVersion},
+  });
 
-// DELETE /clusters/{name}/sftp-token/{id} (cluster:manage) — 204.
-export const revokeClusterSftpToken = (cluster: string, tokenId: number) =>
-  api<void>(`${clusterSftpPath(cluster)}-token/${encodeURIComponent(String(tokenId))}`, { method: "DELETE" });
+export const revokeClusterSftpToken = (cluster: string, registrationVersion: string, tokenId: number) =>
+  api<void>(clusterSftpPath(cluster) + "-token/" + encodeURIComponent(String(tokenId)), {
+    method: "DELETE", headers: {"X-Gameplane-Registration-Version": registrationVersion},
+  });
 
 // ---------------------------------------------------------------------
 // DNS zones and hosted records (spec 046, contracts/rest-api.md). Admin only.
