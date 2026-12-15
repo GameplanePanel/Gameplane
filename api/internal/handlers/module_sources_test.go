@@ -75,7 +75,7 @@ func TestSourceCreate(t *testing.T) {
 	})
 
 	t.Run("git with options", func(t *testing.T) {
-		r := mountModulesRouter(fakeKubeClient())
+		r := settingsAdminFixture(mountModulesRouter(fakeKubeClient()))
 		rr := do(t, r, "POST", "/modules/sources", map[string]any{
 			"name": "community",
 			"type": "git",

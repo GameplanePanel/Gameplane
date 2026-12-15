@@ -34,6 +34,12 @@ rules:
   - apiGroups: [""]
     resources: [nodes, events]
     verbs: [get, list, watch]
+  # Pin workload grants to the local cluster incarnation and to the exact
+  # managed namespace UID. Neither operation needs namespace enumeration.
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: {{ uniq (concat (list "kube-system" .Values.gamesNamespace) $rbac.additionalAPIGameNamespaces) | toJson }}
+    verbs: [get]
   # Per-node pod counts for the dashboard's cluster meters
   # (countNodePods in api/internal/handlers/cluster.go lists pods cluster-wide).
   - apiGroups: [""]
@@ -119,6 +125,11 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, list, create, update, patch, delete]
+  {{- else if $rbac.backupDestinationNames }}
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: {{ $rbac.backupDestinationNames | toJson }}
+    verbs: [get]
   {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -230,8 +241,10 @@ metadata:
   name: gameplane-api
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    gameplane.local/access-reset-protocol: {{ ternary "pending" "1" (.Values.api.accessMaintenance | default false) | quote }}
 spec:
-  replicas: {{ .Values.api.replicas }}
+  replicas: {{ ternary 0 .Values.api.replicas (.Values.api.accessMaintenance | default false) }}
   {{- if $ha }}
   minReadySeconds: 5
   {{- end }}
@@ -499,6 +512,23 @@ spec:
             {{- if (.Values.api.trustedCA | default dict).configMapName }}
             - name: SSL_CERT_DIR
               value: "/etc/ssl/certs:/etc/gameplane/trusted-ca"
+            {{- end }}
+            {{- with .Values.api.invitations }}
+            {{- with .publicURL }}
+            - name: GAMEPLANE_INVITE_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .smtpSecretName }}
+            {{- $relay := . }}
+            {{- range $key := list "host" "from" "port" "tls" "username" "password" }}
+            - name: GAMEPLANE_INVITE_SMTP_{{ upper $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $relay | quote }}
+                  key: {{ $key | quote }}
+                  optional: {{ not (has $key (list "host" "from")) }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if .Values.api.oidc.enabled }}
             - name: GAMEPLANE_OIDC_CLIENT_SECRET

@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
-import { makeConfig } from "@/test/factories";
+import { makeConfig, makeUser } from "@/test/factories";
 import type { TelemetryCfg } from "@/lib/config";
 import type { TelemetryInfo } from "@/lib/api";
 import { TELEMETRY_STATEMENT_URL } from "@/lib/links";
@@ -92,6 +92,60 @@ function switchDisabled(el: HTMLElement): boolean {
 const ON: TelemetryCfg = { sendMetrics: true, extended: true };
 const BASIC: TelemetryCfg = { sendMetrics: true, extended: false };
 const OFF: TelemetryCfg = { sendMetrics: false, extended: false };
+
+describe("AdminSettings telemetry: scoped permissions", () => {
+  function identify(...permissions: string[]) {
+    server.use(http.get("/users/me", () => HttpResponse.json(
+      makeUser({ role: "telemetry", permissions: { "*": permissions } }),
+    )));
+  }
+
+  it.each([true, false])("keeps consent editable without exposing a full report or ID (masked response: %s)", async masked => {
+    identify("config:telemetry:read", "config:telemetry:manage");
+    const seen = setup(ON, masked ? makeInfo({ installId: null, preview: null }) : makeInfo());
+    renderWithQuery(<AdminSettingsPage />);
+    expect(await screen.findByText("Sending to telemetry.example.org")).toBeInTheDocument();
+    expect(screen.queryByText(ID)).toBeNull();
+    expect(screen.queryByText("Install ID")).toBeNull();
+    expect(screen.queryByText(/No install ID while/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset ID" })).toBeNull();
+    expect(screen.queryByText("Next report preview")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Next report JSON" })).toBeNull();
+    await userEvent.click(screen.getByRole("switch", { name: "Disable extended telemetry" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(seen.puts).toEqual([BASIC]));
+  });
+
+  it("allows a full reader with telemetry management to review a reset and withdraws it when the ID changes", async () => {
+    identify("config:read", "config:telemetry:manage");
+    const seen = setup(ON, makeInfo());
+    server.use(http.post("/admin/telemetry/install-id", () => {
+      seen.resets += 1;
+      return HttpResponse.json({ installId: "unexpected" });
+    }));
+    const { client } = renderWithQuery(<AdminSettingsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reset ID" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(ID);
+    server.use(http.get("/admin/telemetry", () => HttpResponse.json(makeInfo({ installId: "changed", preview: null }))));
+    await act(() => client.refetchQueries({ queryKey: ["telemetry"] }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByText("changed")).toBeVisible();
+    expect(seen.resets).toBe(0);
+  });
+
+  it("withdraws a cached report, install ID and all edits when a telemetry refresh is denied", async () => {
+    setup(ON, makeInfo());
+    const { client } = renderWithQuery(<AdminSettingsPage />);
+    await open();
+    expect(await screen.findByText(ID)).toBeVisible();
+    server.use(http.get("/admin/telemetry", () => new HttpResponse(null, { status: 403 })));
+    await act(() => client.refetchQueries({ queryKey: ["telemetry"] }));
+    await waitFor(() => expect(screen.queryByText(ID)).toBeNull());
+    expect(screen.queryByRole("region", { name: "Next report JSON" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset ID" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+});
 
 describe("AdminSettings telemetry: destination", () => {
   it("shows the project default with a statement link", async () => {

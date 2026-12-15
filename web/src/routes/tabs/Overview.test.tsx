@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { OverviewTab } from "./Overview";
+import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { GameServer, PlayersResp } from "@/types";
 
 const fetchMock = vi.fn();
@@ -130,6 +131,45 @@ describe("OverviewTab metric tiles", () => {
 });
 
 describe("OverviewTab players card", () => {
+  it.each([true,false])("applies each independent read and drops stale player information (roster %s)",async names=>{
+    let refused = false;
+    fetchMock.mockImplementation(()=> Promise.resolve(refused ? new Response(null,{status:403}) : jsonRes({
+      online:87, players:["Alex"], entries:[{displayName:"Alex",steamId:"private-id",faction:"private-faction"}],
+      capabilities:{},
+    })));
+    const {client} = renderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",cluster:"west",namespace:"games"}}
+      access={{availableActions:[names?"players.roster":"players.count"],canControl:false,canWrite:false,
+        canDelete:false,canConsole:false,isOwner:false,isCollaborator:false}}>
+      <OverviewTab name="s1" gs={gs()} />
+    </ResourceTargetProvider>);
+    await screen.findByText(names ? "Alex" : "87");
+    expect(screen.queryByText(names ? "87" : "Alex")).toBeNull();
+    expect(screen.queryByText(/private-/)).toBeNull();
+    refused = true;
+    await act(async()=>{ await client.invalidateQueries(); });
+    await waitFor(()=>expect(screen.queryByText(names ? "Alex" : "87")).toBeNull());
+  });
+
+  it("renders the readable roster without a count and does not fetch events", async () => {
+    const paths: string[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      const path = new URL(url, "http://localhost").pathname;
+      paths.push(path);
+      return jsonRes({ players: ["Rowan"], capabilities: {} });
+    });
+    renderWithQuery(
+      <ResourceTargetProvider target={{ name: "s1", uid: "u1", namespace: "games", cluster: "remote" }}
+        access={{ availableActions: ["players.roster"], canWrite: false, canControl: false, canDelete: false,
+          canConsole: false, isOwner: false, isCollaborator: false }}>
+        <OverviewTab gs={gs()} name="s1" />
+      </ResourceTargetProvider>,
+    );
+    expect(await screen.findByText("Rowan")).toBeInTheDocument();
+    expect(screen.queryByText("Recent events")).not.toBeInTheDocument();
+    expect(screen.queryByText("No players connected.")).not.toBeInTheDocument();
+    expect(paths).toEqual(["/servers/s1/players"]);
+  });
+
   it("shows 'No players connected.' when online is 0", async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonRes({
       online: 0, max: 20, players: [], asOf: "now",
@@ -173,8 +213,7 @@ describe("OverviewTab players card", () => {
     expect(await screen.findByText("+ 2 more")).toBeInTheDocument();
   });
 
-  it("calls onViewAllEvents when the View all link is clicked", async () => {
-    const onViewAllEvents = vi.fn();
+  it("filters the event list inline on Overview", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {
         return Promise.resolve(jsonRes([
@@ -187,10 +226,12 @@ describe("OverviewTab players card", () => {
       }
       return Promise.resolve(jsonRes({ online: 0, max: 20, players: [], asOf: "now" }));
     });
-    renderWithQuery(
-      <OverviewTab gs={gs()} name="s1" onViewAllEvents={onViewAllEvents} />,
-    );
-    expect(await screen.findByText(/View all/i)).toBeInTheDocument();
+    renderWithQuery(<OverviewTab gs={gs()} name="s1" />);
+    expect(await screen.findByText("Created: Pod created")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", {name: "Warnings"}));
+    expect(screen.queryByText("Created: Pod created")).not.toBeInTheDocument();
+    expect(screen.getByText("No warnings or errors.")).toBeVisible();
+    expect(screen.queryByText(/View all/i)).not.toBeInTheDocument();
   });
 });
 

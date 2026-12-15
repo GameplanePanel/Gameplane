@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -220,10 +219,8 @@ func TestRegistry_ServesHomeClusterOnly(t *testing.T) {
 func TestCaptureDownload_RequiresRemoteGateway(t *testing.T) {
 	const server, captureID = "dl-home-only", "cap-home-only"
 	fixtures := func() *kube.Client {
-		return fakeCaptureClient(
-			newCaptureServerObj(server, true),
-			newCompletedNetworkCapture(t, captureID, server, time.Minute, 86400),
-		)
+		gs, nc := localCaptureObjects(t, server, captureID)
+		return fakeCaptureClient(gs, nc)
 	}
 	home, remote := fixtures(), fixtures()
 	reg := kube.NewRegistry(scope.DefaultCluster)
@@ -278,7 +275,7 @@ func mountHomeClientRoutes(t *testing.T, r chi.Router, home *kube.Client, reg *k
 	MountNotifications(r, notify.New(store, home, controlNS), home, controlNS)
 	MountAuthProviderSecrets(r, home, controlNS)
 	MountClusterActions(r, home, true, "")
-	MountClustersWithSFTP(r, reg, home, controlNS, SFTPClusterMount{
+	MountClustersWithSFTP(r, reg, home, controlNS, false, SFTPClusterMount{
 		Sessions: auth.NewSessionStore(store), Kube: home, Namespace: controlNS,
 		HostKeySecret: "gameplane-sftp-host-key", Enabled: true,
 	})

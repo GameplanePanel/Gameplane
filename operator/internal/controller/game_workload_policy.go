@@ -234,6 +234,12 @@ func (p *GameWorkloadPolicy) placement(gs *gameplanev1alpha1.GameServer, tmpl *g
 func (p *GameWorkloadPolicy) placeVolumeWorker(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer,
 	tmpl *gameplanev1alpha1.GameTemplate, pod *corev1.PodSpec, boundTolerations []corev1.Toleration,
 ) error {
+	// A stopped server can predate template snapshots and outlive its
+	// catalog entry. It has no template architecture to merge, but its
+	// selectors and the operator's worker pool still apply.
+	if tmpl == nil {
+		tmpl = &gameplanev1alpha1.GameTemplate{}
+	}
 	selector, tolerations := p.placement(gs, tmpl)
 	affinity := hostportAffinity(gs)
 	if len(selector) == 0 && len(tolerations) == 0 && affinity == nil {

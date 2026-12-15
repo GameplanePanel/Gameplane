@@ -18,6 +18,10 @@ func TestIsStreamingRequest(t *testing.T) {
 	}{
 		{"websocket upgrade", "GET", "/ws/servers/alpha/console", "websocket", true},
 		{"websocket upgrade case-insensitive", "GET", "/ws/servers/alpha/console", "WebSocket", true},
+		{"coalesced pod upgrade", "GET", "/ws/servers/alpha/logs/pod", "h2c, WebSocket", true},
+		{"invalid websocket token", "GET", "/ws/servers/alpha/logs", "xwebsocket", false},
+		{"unrelated path with upgrade", "GET", "/servers/alpha", "websocket", false},
+		{"not a handshake", "POST", "/ws/servers/alpha/logs", "websocket", false},
 		{"events GET", "GET", "/events", "", true},
 		{"events GET with query", "GET", "/events?namespace=gameplane-games", "", true},
 		{"events wrong method", "POST", "/events", "", false},
@@ -50,6 +54,31 @@ func TestIsStreamingRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBoundedStreamsStillRecheckSession(t *testing.T) {
+	for _, path := range []string{"/servers/alpha/files/read", "/servers/alpha/logs/history", "/servers/alpha/logs/pod/history", "/servers/alpha/logs/pod/tail"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		if !requiresRevalidation(r) {
+			t.Errorf("no credential recheck on %s", path)
+		}
+		r.Header.Add("Upgrade", "websocket")
+		requestTimeout(time.Minute)(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+			if _, ok := req.Context().Deadline(); !ok {
+				t.Errorf("Upgrade header exempted %s from the normal timeout", path)
+			}
+		})).ServeHTTP(httptest.NewRecorder(), r)
+	}
+}
+
+func TestRequestTimeout_FileWrite(t *testing.T) {
+	h := requestTimeout(time.Minute)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) > 30*time.Second || !isStreamingRequest(r) {
+			t.Fatal("writes must be revalidated and bounded to 30 seconds")
+		}
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/servers/a/files/write", nil))
 }
 
 // TestIsUploadPath pins the bodyLimit exemption set (F-075): only the

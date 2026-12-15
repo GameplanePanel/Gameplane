@@ -95,6 +95,38 @@
 {{- if not (regexMatch "^v1\\.[0-9]+$" (.Values.podSecurity.version | default "v1.34")) }}
 {{- fail "podSecurity.version must pin a Kubernetes minor such as v1.34" }}
 {{- end }}
+{{- if and (hasKey .Values.api "accessMaintenance") (not (kindIs "bool" .Values.api.accessMaintenance)) }}
+{{- fail "api.accessMaintenance must be a boolean" }}
+{{- end }}
+{{- if and (hasKey .Values.api "accessResetCheckpoint") (not (kindIs "string" .Values.api.accessResetCheckpoint)) }}
+{{- fail "api.accessResetCheckpoint must be a string" }}
+{{- end }}
+{{- $checkpoint := .Values.api.accessResetCheckpoint | default "" }}
+{{- $activated := regexMatch "^[0-9a-f]{64}$" $checkpoint }}
+{{- if and $checkpoint (not (or $activated (eq $checkpoint "fresh"))) }}
+{{- fail "api.accessResetCheckpoint must be the policy digest from access-reset checkpoint or fresh for an empty database" }}
+{{- end }}
+{{- if and .Values.api.accessMaintenance $checkpoint }}
+{{- fail "Clear api.accessResetCheckpoint during access maintenance. Collect a new checkpoint after activation" }}
+{{- end }}
+{{- if and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.accessMaintenance) }}
+{{- $previous := lookup "apps/v1" "Deployment" .Release.Namespace "gameplane-api" }}
+{{- if $previous }}
+{{- $protocol := index ($previous.metadata.annotations | default dict) "gameplane.local/access-reset-protocol" | default "" }}
+{{- /* Early 0.7.0 betas already required the reset but predate the annotation. */}}
+{{- $version := index ($previous.metadata.labels | default dict) "app.kubernetes.io/version" | default "0.0.0" }}
+{{- if and (ne $protocol "1") (ne $protocol "pending") (semverCompare "<0.7.0-0" $version) }}
+{{- fail "This installation needs the per-server access reset before the new API can start. Fence ingress and writers, then upgrade with --set api.accessMaintenance=true and follow docs/upgrades/per-server-access.md" }}
+{{- end }}
+{{- /* Older maintenance renders set protocol 1 even while holding the API at zero. */}}
+{{- if and (or (eq $protocol "pending") (eq (int $previous.spec.replicas) 0)) (not $activated) }}
+{{- fail "The API is fenced. After access-reset activate, set api.accessResetCheckpoint to the policy digest from access-reset checkpoint. See docs/upgrades/per-server-access.md" }}
+{{- end }}
+{{- else if and (not $checkpoint) (or (.Values.argoCD | default dict).enabled (not (include "gameplane.liveCluster" .))) }}
+{{- /* A plain helm template also reports IsInstall when applied to an old release. */}}
+{{- fail "Offline API renders and Argo CD require api.accessMaintenance=true for the cutover, or api.accessResetCheckpoint set to the policy digest after activation or fresh for an empty database. See docs/upgrades/per-server-access.md" }}
+{{- end }}
+{{- end }}
 {{- $ha := .Values.api.postgresHA | default dict }}
 {{- if and (hasKey $ha "enabled") (not (kindIs "bool" $ha.enabled)) }}
 {{- fail "api.postgresHA.enabled must be a boolean" }}
@@ -107,6 +139,9 @@
 {{- fail "api.postgresHA.enabled requires at least two integer api.replicas" }}
 {{- end }}
 {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace "gameplane-api" }}
+{{- if and $live (eq (int $live.spec.replicas) 0) (ne (index ($live.spec.strategy | default dict) "type") "RollingUpdate") }}
+{{- fail "Reopen and verify the PostgreSQL singleton after maintenance before enabling additional writers" }}
+{{- end }}
 {{- if and $live (ne (index ($live.spec.template.metadata.annotations | default dict) "gameplane.local/postgres-ha-protocol") "1") }}
 {{- fail "First upgrade at api.replicas=1 with api.postgresHA.enabled=false and the new PostgreSQL API image, then wait for the singleton rollout before enabling HA" }}
 {{- end }}
@@ -136,6 +171,36 @@
 {{- end }}
 {{- if (.Values.gateway | default dict).enabled }}
 {{- fail "api.standalone cannot host gateway.enabled; install the gateway in the remote game cluster" }}
+{{- end }}
+{{- end }}
+{{- if hasKey .Values.api "invitations" }}
+{{- $invites := .Values.api.invitations }}
+{{- if not (kindIs "map" $invites) }}
+{{- fail "api.invitations must contain only publicURL and smtpSecretName" }}
+{{- end }}
+{{- range $key, $value := $invites }}
+{{- if not (has $key (list "publicURL" "smtpSecretName")) }}
+{{- fail "api.invitations accepts only publicURL and smtpSecretName. Store SMTP settings in a Secret." }}
+{{- end }}
+{{- if not (kindIs "string" $value) }}
+{{- fail (printf "api.invitations.%s must be a string" $key) }}
+{{- end }}
+{{- end }}
+{{- $origin := $invites.publicURL | default "" }}
+{{- $relay := $invites.smtpSecretName | default "" }}
+{{- if $origin }}
+{{- $label := "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" }}
+{{- $pattern := printf "^https://(%s([.]%s)*[.]?|[[][a-f0-9:.]+[]])(:[0-9]{1,5})?/?$" $label $label }}
+{{- $port := regexFind ":[0-9]+$" (trimSuffix "/" $origin) | trimPrefix ":" }}
+{{- if or (not (regexMatch $pattern (lower $origin))) (and $port (or (eq (atoi $port) 0) (gt (atoi $port) 65535))) }}
+{{- fail "api.invitations.publicURL must be an HTTPS dashboard origin without credentials, path, query or fragment" }}
+{{- end }}
+{{- end }}
+{{- if and $relay (not $origin) }}
+{{- fail "api.invitations.smtpSecretName requires api.invitations.publicURL" }}
+{{- end }}
+{{- if and $relay (or (gt (len $relay) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $relay))) }}
+{{- fail "api.invitations.smtpSecretName must be a valid Secret name" }}
 {{- end }}
 {{- end }}
 {{- /* URLs that carry credentials must be https (plain HTTP removed, no opt-in). */}}

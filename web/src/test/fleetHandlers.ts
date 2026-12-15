@@ -1,9 +1,36 @@
 import { http, HttpResponse } from "msw";
 import type { FleetIssue, FleetItem, FleetResult } from "@/lib/fleet";
-import type { User } from "@/types";
-import { makeBackup, makeClusterStats, makeClusterView, makeRestore, makeSchedule, makeServer, makeTemplate } from "./factories";
+import type { GameServer, GameTemplate, User } from "@/types";
+import { can } from "@/lib/auth";
+import { controlledTemplate } from "@/lib/contentConfig";
+import { makeBackup, makeClusterStats, makeClusterView, makeDestination, makeRestore, makeSchedule, makeServer, makeTemplate } from "./factories";
+import { fixtureActions } from "./serverActions";
 
 type Resource = { metadata: { name: string; namespace?: string; uid?: string; annotations?: Record<string, string> } };
+
+// The built-in fixtures grant all selectors for a permitted key. Tests for
+// narrower selectors return the explicit placement response under review.
+function placement(user:User, cluster:string, namespace:string, templates:GameTemplate[]) {
+  const granted = (key:string) => can(user,key,namespace,cluster);
+  const templatesLimited = !granted("templates:read");
+  if (!templates.length || !(granted("servers:write") || granted("servers:create")) ||
+    (templatesLimited && !granted("templates:use"))) return [];
+  const securityFields = granted("servers:security") ? ["runAsUser","runAsGroup","fsGroup","volumeOwnershipCheck"] : [];
+  const visible = templatesLimited ? templates.map(template=>{
+    const {metadata,spec} = controlledTemplate(template,false);
+    const {game,displayName,description,version,icon,ports,resources} = spec;
+    const configSchema = spec.configSchema?.map(f => ({
+      name:f.name,displayName:f.displayName,description:f.description,type:f.type,required:f.required,
+      enum:f.enum,min:f.min,max:f.max,contentControl:f.contentControl,
+      default:f.type === "password" ? undefined : f.default,
+    }));
+    return {metadata:{name:metadata.name,uid:metadata.uid},spec:{
+      game,displayName,description,version,icon,ports,resources,configSchema,
+      versions:spec.versions?.map(({id,displayName,loader})=>({id,displayName,loader})),
+    }};
+  }) : templates;
+  return [{cluster, namespace, templatesLimited, securityFields, templates:visible}];
+}
 
 // Adapt the existing single-site fixtures (including screenshot datasets and
 // per-test overrides) to the new response envelope. Cross-site regressions
@@ -13,6 +40,49 @@ async function fixture(request: Request, path: string) {
 }
 
 export const fleetHandlers = [
+  http.get("/access/review", () => HttpResponse.json({items:[],people:0,servers:0,scopes:0,unknown:0,observations:0})),
+  http.get("/servers/:name/players/operators", () => HttpResponse.json([])),
+  http.get("/servers/:name/modpack", () => HttpResponse.json({
+    active:null,phase:"",message:"",backupName:"",keyShared:false,missingFiles:[],
+    missingFilesUnknown:false,downloadsPath:"",backupAvailable:false,
+  })),
+  http.get("/servers/:name/settings/security", async ({params,request}) => {
+    const url = new URL(request.url);
+    const response = await fixture(request, "/servers/"+encodeURIComponent(String(params.name))+"/access"+url.search);
+    if (!response.ok) return new HttpResponse(null,{status:response.status});
+    const access = await response.json() as {target:{uid:string}; permissions:string[]; availableActions:string[]};
+    const uid = access.target.uid;
+    if (!uid || url.searchParams.get("expectedUid") !== uid) return new HttpResponse(null,{status:409});
+    if (!access.availableActions?.includes("settings.security.view")) return new HttpResponse(null,{status:403});
+    const editable = access.availableActions.includes("settings.security.edit") &&
+      access.permissions.some(key => key === "*" || key === "servers:security");
+    const id = {kind:"security-id",editable};
+    return HttpResponse.json({
+      uid,resourceVersion:"1",
+      fields:{runAsUser:null,runAsGroup:null,fsGroup:null,volumeOwnershipCheck:null},
+      controls:{runAsUser:id,runAsGroup:id,fsGroup:id,
+        volumeOwnershipCheck:{kind:"string",editable,choices:["EveryStart","OnlyWhenWrong"]}},
+    });
+  }),
+  http.get("/servers/:name/template", async ({ params, request }) => {
+    const response = await fixture(request, `/servers/${encodeURIComponent(String(params.name))}${new URL(request.url).search}`);
+    if (!response.ok) return new HttpResponse(null, { status: response.status });
+    const resource = await response.json() as GameServer;
+    return fixture(request, "/templates/" + encodeURIComponent(resource.spec.templateRef.name));
+  }),
+  http.get("/servers/:name/access/recovery-options", ({request}) => {
+    const { name, uid } = makeDestination();
+    return HttpResponse.json(new URL(request.url).searchParams.get("projection") === "references"
+      ? [{name,uid,approved:true}] : [name]);
+  }),
+  http.post("/servers/:name/access/preview", async ({ params, request }) => {
+    const { expectedUid, requests } = await request.json() as { expectedUid: string; requests: { action: string }[] };
+    const response = await fixture(request, `/servers/${encodeURIComponent(String(params.name))}/access${new URL(request.url).search}`);
+    if (!response.ok) return new HttpResponse(null, { status: response.status });
+    const { target, availableActions } = await response.json() as { target: { uid: string }; availableActions?: string[] };
+    if (!expectedUid || expectedUid !== target.uid) return new HttpResponse(null, { status: 409 });
+    return HttpResponse.json(requests.map(({ action }) => ({ status: availableActions?.includes(action) ? "permitted" : "denied" })));
+  }),
   http.get("/servers/:name/capabilities", async ({ params, request }) => {
     const url = new URL(request.url);
     const cluster = url.searchParams.get("cluster") || "local";
@@ -35,15 +105,23 @@ export const fleetHandlers = [
     if (cluster !== "local") serverURL.searchParams.set("cluster", cluster);
     const resourceResponse = await fixture(request, serverURL.pathname + serverURL.search);
     if (!resourceResponse.ok) return new HttpResponse(null, { status: resourceResponse.status });
-    const resource = await resourceResponse.json() as Resource;
+    const resource = await resourceResponse.json() as GameServer;
     const namespace = resource.metadata.namespace || requestedNamespace;
     const user = await (await fixture(request, "/users/me")).json() as User;
     const permissions = [...(user.permissions?.["*"] ?? []), ...(user.permissions?.[namespace] ?? [])];
     const has = (perm: string) => permissions.includes("*") || permissions.includes(perm);
     const isOwner = resource.metadata.annotations?.["gameplane.local/owner-id"] === String(user.id);
-    const isCollaborator = (resource.metadata.annotations?.["gameplane.local/collaborators"] ?? "").split(",").includes(String(user.id));
+    const availableActions = fixtureActions(has, isOwner);
+    const captureEnabled = !!resource.spec.capture?.enabled;
+    const manage = has("captures:manage");
+    const read = manage || has("captures:server:read");
+    const action = (verb:string) => read && (manage || has("captures:server:"+verb));
     return HttpResponse.json({ target: { cluster, namespace, name: String(params.name), uid: resource.metadata.uid }, permissions,
-      canWrite: has("servers:write"), canControl: isOwner || isCollaborator || has("servers:write"), canConsole: isOwner || isCollaborator || has("servers:console"), canDelete: isOwner || has("*"), isOwner, isCollaborator });
+      capture: { read, enabled:read ? captureEnabled : undefined, enable:action("enable") && !captureEnabled,
+        disable:action("disable") && captureEnabled, start:action("start") && captureEnabled, editRetention:manage && has("servers:write") },
+      availableActions, fullSettings: has("servers:read") && has("servers:write"), canViewMembers: availableActions.includes("members.view"),
+      canWrite: has("servers:write"), canControl: availableActions.some(id => id.startsWith("power.")),
+      canConsole: availableActions.includes("console.send"), canDelete: isOwner || has("*"), isOwner, isCollaborator: false });
   }),
   http.get("/fleet/:kind", async ({ params, request, cookies }) => {
     const kind = String(params.kind);
@@ -65,16 +143,16 @@ export const fleetHandlers = [
       const remoteSite = longNodes ? "remote-location-with-a-long-registered-cluster-identifier" : "remote-demo";
       const sites = ["local", remoteSite].filter((site) => !url.searchParams.has("cluster") || site === cluster);
       const scopes = sites.map((site) => ({ cluster: site, namespace: "gameplane-games" }));
-      const items = sites.map((site) => {
+      const items = kind === "placements" ? sites.flatMap(site=>placement(user,site,"gameplane-games",[makeTemplate()])) : sites.map((site) => {
         if (kind === "inventory") return { cluster: site, name: site, stats: makeClusterStats(), view: makeClusterView({ name: site, ready: 1, total: 1,
           nodes: [{ name: longNodes ? `${site}-control-plane-with-a-long-unique-node-identifier` : site === "local" ? "gp-demo-central-control-plane" : "gp-demo-remote-control-plane", status: "Ready", cpu: { used: site === "local" ? 1 : 3, capacity: 4 }, memory: { used: 1024, capacity: 4096 } }] }) };
-        if (kind === "placements") return { cluster: site, namespace: "gameplane-games", templates: [makeTemplate()] };
         const target = { cluster: site, namespace: "gameplane-games", name: kind === "servers" ? "smoke-same" : `smoke-${kind}`, uid: `${site}-${kind}-uid` };
-        const resource = kind === "backups" ? makeBackup({ metadata: { name: target.name, namespace: target.namespace }, spec: { serverRef: { name: "smoke-same" } } })
-          : kind === "schedules" ? makeSchedule({ metadata: { name: target.name, namespace: target.namespace } })
+        const resource = kind === "backups" ? makeBackup({ accessTarget:{name:"smoke-same",uid:site+"-servers-uid"},metadata: { name: target.name, namespace: target.namespace, uid:target.uid }, spec: { serverRef: { name: "smoke-same" } } })
+          : kind === "schedules" ? makeSchedule({accessTarget:{name:"smoke-same",uid:site+"-servers-uid"},metadata: { name: target.name, namespace: target.namespace, uid:target.uid },spec:{serverRef:{name:"smoke-same"},schedule:"0 3 * * *"}})
           : kind === "restores" ? makeRestore({ metadata: { name: target.name, namespace: target.namespace } })
           : makeServer({ metadata: { name: target.name, namespace: target.namespace, uid: target.uid }, status: { phase: "Running" } });
-        return { target, resource, permissions: ["*"], access: { canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: false, isCollaborator: false } };
+        return { target, resource, permissions: ["*"], access: { canWrite: true, canControl: true, power:["wake","start","stop","restart"],
+          recovery:["backups.create","schedules.create","restores.applyExisting"],canConsole: true, canDelete: true, isOwner: false, isCollaborator: false } };
       });
       return HttpResponse.json({ items, scopes, partial: false, issues: [], totalReturned: items.length });
     }
@@ -82,8 +160,9 @@ export const fleetHandlers = [
       const namespacesResponse = await fixture(request, scoped("/namespaces"));
       const namespaces = namespacesResponse.ok ? (await namespacesResponse.json() as { namespaces: string[] }).namespaces : [];
       const templatesResponse = await fixture(request, scoped("/templates"));
-      const templates = templatesResponse.ok ? (await templatesResponse.json() as { items: unknown[] }).items : [];
-      const items = namespaces.filter((namespace) => has(permissions(namespace), "servers:write")).map((namespace) => ({ cluster, namespace, templates }));
+      const templates = templatesResponse.ok ? (await templatesResponse.json() as { items: GameTemplate[] }).items : [];
+      const items = namespaces.filter(ns => !selectedNamespace || ns === selectedNamespace)
+        .flatMap(namespace => placement(user,cluster,namespace,templates));
       return HttpResponse.json({ items, scopes: items.map(({ cluster: site, namespace }) => ({ cluster: site, namespace })), partial: false, issues: [], totalReturned: items.length });
     }
     if (kind === "inventory") {
@@ -109,8 +188,16 @@ export const fleetHandlers = [
       const target = { cluster, namespace: ns, name: resource.metadata.name, uid: resource.metadata.uid || `${cluster}/${ns}/${resource.metadata.name}` };
       const key = `${cluster}/${ns}/${target.name}`;
       if (items.has(key)) return;
-      items.set(key, { target, resource, permissions: perms,
-        ...(kind === "servers" ? { access: { canWrite: has(perms, "servers:write"), canControl: owner || has(perms, "servers:write"), canConsole: owner || has(perms, "servers:console"), canDelete: owner || has(perms, "servers:write"), isOwner: owner, isCollaborator: false } } : {}),
+      const actions = fixtureActions(id=>has(perms,id),owner);
+      const recovery = actions.filter(id=>id === "backups.create" || id === "restores.applyExisting" || id === "schedules.create" && actions.includes("backups.create"));
+      const power = actions.filter(id=>id.startsWith("power.")).map(id=>id.slice(6));
+      const controls = kind === "backups" ? {canDownload:actions.includes("backups.download")} : kind === "schedules" ? {
+        canToggle:actions.includes("schedules.pause"),canDelete:actions.includes("schedules.delete"),
+        canOpenSettings:has(perms,"servers:read") && has(perms,"servers:write") && actions.includes("schedules.view"),
+      } : {};
+      const restore = kind === "backups" && { canRestore: actions.includes("backups.download") && ("canRestore" in resource ? resource.canRestore === true : true) };
+      items.set(key, { target, resource:{...controls,...resource,...restore,metadata:{...resource.metadata,uid:target.uid}}, permissions: perms,
+        ...(kind === "servers" ? { access: { power,recovery,canWrite: has(perms, "servers:write"), canControl: !!power.length, canConsole: owner || has(perms, "servers:console"), canDelete: owner || has(perms, "*"), canViewMembers: owner || has(perms, "*"), isOwner: owner, isCollaborator: false } } : {}),
       });
     };
     for (const namespace of namespaces) {

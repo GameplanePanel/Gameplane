@@ -4,13 +4,22 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
+	"strconv"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -229,4 +238,178 @@ func TestNamespaces_UnknownClusterRejected(t *testing.T) {
 	if rr.Code == http.StatusOK {
 		t.Fatalf("got 200, want an error for an unregistered cluster")
 	}
+}
+
+func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
+	ns := scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns})
+	store := newTestStore(t)
+	owner := &auth.User{ID: seedUser(t, store, "arena-owner", assignedServersOnly, "")}
+	reg := bindingTestRegistry()
+	k, _ := reg.Get("remote")
+	rt := &access.Runtime{Store: store, Registry: reg}
+	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+	listed := fleetObject("GameServer", ns, "arena", "arena-uid")
+	listed.SetAnnotations(map[string]string{"gameplane.local/owner-id": strconv.FormatInt(owner.ID, 10)})
+	current := listed.DeepCopy()
+	var pages, gets []string
+	var repeatTail, cycle bool
+	dyn.PrependReactor("list", "gameservers", func(action ktesting.Action) (bool, runtime.Object, error) {
+		opts := action.(interface{ GetListOptions() metav1.ListOptions }).GetListOptions()
+		if opts.Limit <= 0 {
+			t.Fatal("unbounded namespace inventory")
+		}
+		pages = append(pages, opts.Continue)
+		page := &unstructured.UnstructuredList{}
+		switch opts.Continue {
+		case "":
+			page.Items = []unstructured.Unstructured{*fleetObject("GameServer", ns, "hidden", "hidden-uid")}
+			page.SetContinue("second")
+		case "second":
+			page.Items = []unstructured.Unstructured{*listed}
+			page.SetContinue("tail")
+		case "tail":
+			if repeatTail {
+				page.SetContinue("tail")
+				repeatTail = false
+			} else if cycle {
+				page.SetContinue("second")
+				cycle = false
+			}
+		default:
+			t.Fatalf("unexpected continuation %q", opts.Continue)
+		}
+		return true, page, nil
+	})
+	dyn.PrependReactor("get", "gameservers", func(action ktesting.Action) (bool, runtime.Object, error) {
+		gets = append(gets, action.(ktesting.GetAction).GetName())
+		return true, current, nil
+	})
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listNamespacesHandler(reg)(w, r.WithContext(access.WithRuntime(r.Context(), rt)))
+	})
+	check := func(want []string, wantPages, wantGets []string) {
+		t.Helper()
+		pages, gets = nil, nil
+		rr := doNamespaces(t, router, owner, "cluster=remote")
+		if got := decodeNamespaces(t, rr); rr.Code != http.StatusOK || !slices.Equal(got, want) {
+			t.Fatalf("HTTP %d namespaces %v, want %v", rr.Code, got, want)
+		}
+		if !slices.Equal(pages, wantPages) || !slices.Equal(gets, wantGets) {
+			t.Fatalf("LIST pages %q, GET servers %q; want %q and %q", pages, gets, wantPages, wantGets)
+		}
+	}
+	check([]string{ns}, []string{"", "second"}, []string{"arena"})
+	current.SetAnnotations(nil)
+	check(nil, []string{"", "second", "tail"}, []string{"arena"})
+	current = listed.DeepCopy()
+	current.SetUID("replacement")
+	check(nil, []string{"", "second", "tail"}, []string{"arena"})
+	current = listed.DeepCopy()
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_blocks
+		(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('hide-arena',?,'remote','remote-generation',?,?,'arena','arena-uid','server.view','[]')`, owner.ID, ns, "uid-"+ns); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, []string{"", "second", "tail"}, nil)
+	repeatTail = true
+	check(nil, []string{"", "second", "tail"}, nil)
+	cycle = true
+	check(nil, []string{"", "second", "tail"}, nil)
+}
+
+func TestNamespacedDiscoveryRechecksFleetAuthority(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns})
+	store, reg := newTestStore(t), bindingTestRegistry()
+	seedRole(t, store, "discovery-reader", "servers:read")
+	id := seedUser(t, store, "reader", "discovery-reader", "")
+	pgBind(t, store, id, "discovery-reader")
+	caller := loadedBindingUser(t, auth.NewSessionStore(store), id)
+	rt := &access.Runtime{Store: store, Registry: reg}
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listNamespacesHandler(reg)(w, r.WithContext(access.WithRuntime(r.Context(), rt)))
+	})
+	check := func(want []string) {
+		t.Helper()
+		rr := doNamespaces(t, router, caller, "")
+		if got := decodeNamespaces(t, rr); rr.Code != http.StatusOK || !slices.Equal(got, want) {
+			t.Fatalf("HTTP %d namespaces %v, want %v", rr.Code, got, want)
+		}
+	}
+	check([]string{ns})
+	if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM role_permissions WHERE role_name='discovery-reader'"); err != nil {
+		t.Fatal(err)
+	}
+	// A request authenticated before the change cannot borrow that old grant.
+	check(nil)
+	k, _ := reg.Get("local")
+	server := fleetObject("GameServer", ns, "assigned", "current")
+	server.SetAnnotations(map[string]string{"gameplane.local/owner-id": strconv.FormatInt(id, 10)})
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(t.Context(), server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{ns})
+}
+
+func TestInventoryDiscoveryRequiresLiveHTTPVisibility(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns, "empty"})
+	store, reg := newTestStore(t), bindingTestRegistry()
+	seedRole(t, store, "inventory", "servers:inventory")
+	caller := &auth.User{ID: seedUser(t, store, "reader", "inventory", "")}
+	bindAccountActor(t, store, caller, "inventory")
+	rt := &access.Runtime{Store: store, Registry: reg}
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountNamespaces(r, reg)
+	check := func(want []string) {
+		t.Helper()
+		rr := doNamespaces(t, r, caller, "")
+		if got := decodeNamespaces(t, rr); rr.Code != 200 || !slices.Equal(got, want) {
+			t.Fatalf("namespaces %d %v want %v", rr.Code, got, want)
+		}
+	}
+	check(nil)
+	k, _ := reg.Get("local")
+	resource := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	gs := fleetObject("GameServer", ns, "arena", "server-uid")
+	if _, err := resource.Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{ns})
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('view',?,'local','local-generation',?,?,'arena','server-uid','server.view','[]')`, caller.ID, ns, "uid-"+ns); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+	if err := resource.Delete(t.Context(), gs.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	gs.SetUID("replacement")
+	if _, err := resource.Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Only the restricted name is held pending primary-admin review.
+	// A different name can still make the namespace discoverable.
+	check(nil)
+	sibling := fleetObject("GameServer", ns, "sibling", "sibling-uid")
+	if _, err := resource.Create(t.Context(), sibling, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{ns})
+	if err := resource.Delete(t.Context(), sibling.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+	// A hold never retargets the stored rule. Releasing that exact
+	// rule restores the independent inventory grant for the new UID.
+	result, err := store.DB.ExecContext(t.Context(), "DELETE FROM access_blocks WHERE id='view' AND server_uid='server-uid'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("original Block changed: %d rows, %v", n, err)
+	}
+	check([]string{ns})
 }

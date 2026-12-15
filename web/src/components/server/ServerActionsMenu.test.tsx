@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { GameServer } from "@/types";
 import type { ServerAccess, ResourceTarget } from "@/lib/resourceTarget";
 import { ServerActionsMenu } from "./ServerActionsMenu";
+import { http, HttpResponse } from "msw";
+import { server } from "@/test/server";
 
 // Mock the dialog components
 vi.mock("./CloneServerDialog", () => ({
@@ -84,6 +86,8 @@ describe("ServerActionsMenu", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     targetAccess = administratorAccess;
+    server.use(http.get("/servers/:name/access/clone", () =>
+      HttpResponse.json({ permitted: targetAccess.canWrite, sourceGeneration: 1 })));
   });
 
   it("renders the menu trigger button", () => {
@@ -121,9 +125,36 @@ describe("ServerActionsMenu", () => {
     render(<Subject gs={gs} />);
 
     await user.click(screen.getByRole("button", { name: "Server actions" }));
+    await waitFor(() => expect(screen.getByText("Clone server").closest("[role='menuitem']")).not.toHaveAttribute("aria-disabled", "true"));
     await user.click(screen.getByText("Clone server"));
 
     expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
+  });
+
+  it("rejects a detached server instead of inferring clone authority from write access", () => {
+    render(<Subject gs={createGameServer({metadata:{uid:undefined}})} />);
+    expect(screen.queryByRole("button",{name:"Server actions"})).toBeNull();
+  });
+
+  it.each([
+    ["Transfer ownership","transfer-dialog"], ["Wipe world data","wipe-dialog"], ["Delete server","delete-dialog"],
+  ])("abandons %s on revocation or replacement",async(label,id)=>{
+    const gs=createGameServer();
+    const {rerender}=render(<Subject gs={gs}/>);
+    await userEvent.click(screen.getByRole("button",{name:"Server actions"}));
+    await userEvent.click(screen.getByText(label));
+    expect(screen.getByTestId(id)).toBeVisible();
+    targetAccess=readerAccess;
+    rerender(<Subject gs={gs}/>);
+    expect(screen.queryByTestId(id)).toBeNull();
+    targetAccess=administratorAccess;
+    rerender(<Subject gs={gs}/>);
+    expect(screen.queryByTestId(id)).toBeNull();
+    await userEvent.click(screen.getByRole("button",{name:"Server actions"}));
+    await userEvent.click(screen.getByText(label));
+    expect(screen.getByTestId(id)).toBeVisible();
+    rerender(<Subject gs={createGameServer({metadata:{uid:"other"}})}/>);
+    expect(screen.queryByTestId(id)).toBeNull();
   });
 
   it("opens transfer dialog when transfer ownership is clicked", async () => {
@@ -219,6 +250,26 @@ describe("ServerActionsMenu", () => {
     expect(transferItem).toHaveClass("text-foreground");
   });
 
+  it("uses the checked source and destination instead of the generic write flag", async () => {
+    targetAccess = readerAccess;
+    let reads = 0;
+    server.use(http.get("/servers/test-server/access/clone", ({request}) => {
+      const url = new URL(request.url);
+      expect(url.searchParams.get("newName")).toBe("test-server-copy");
+      expect(url.searchParams.get("cluster")).toBe("remote");
+      expect(request.headers.get("X-Gameplane-Server-UID")).toBe("uid-123");
+      reads++;
+      return HttpResponse.json({ permitted:true, sourceGeneration:9 });
+    }));
+    render(<Subject gs={createGameServer()} />);
+    expect(reads).toBe(0);
+    await userEvent.click(screen.getByRole("button", {name:"Server actions"}));
+    const clone = await screen.findByText("Clone server");
+    await waitFor(() => expect(clone.closest("[role='menuitem']")).not.toHaveAttribute("aria-disabled", "true"));
+    await userEvent.click(clone);
+    expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
+  });
+
   it("shows hints on disabled items", async () => {
     const user = userEvent.setup();
     const gs = createGameServer();
@@ -230,7 +281,7 @@ describe("ServerActionsMenu", () => {
 
     const cloneItem = screen.getByText("Clone server").closest("[role='menuitem']");
     const titleAttr = cloneItem?.querySelector("[title]");
-    expect(titleAttr).toHaveAttribute("title", "Requires operator role");
+    expect(titleAttr).toHaveAttribute("title", "Your role does not allow cloning servers.");
   });
 
   it("renders separator between action groups", async () => {
@@ -256,6 +307,7 @@ describe("ServerActionsMenu", () => {
 
     render(<Subject gs={gs} />);
     await user.click(screen.getByRole("button", { name: "Server actions" }));
+    await waitFor(() => expect(screen.getByText("Clone server").closest("[role='menuitem']")).not.toHaveAttribute("aria-disabled", "true"));
     await user.click(screen.getByText("Clone server"));
 
     // The clone dialog should be open (mocked component validates this)
@@ -313,9 +365,11 @@ describe("ServerActionsMenu", () => {
     const user = userEvent.setup();
     render(<Subject gs={createGameServer()} />);
     await user.click(screen.getByRole("button", { name: "Server actions" }));
-    expect(screen.getByText("Clone server").closest("[role='menuitem']")).not.toHaveAttribute("aria-disabled", "true");
+    await waitFor(()=>expect(screen.getByText("Clone server").closest("[role='menuitem']")).not.toHaveAttribute("aria-disabled", "true"));
     for (const label of ["Transfer ownership", "Wipe world data", "Delete server"]) {
-      expect(screen.getByText(label).closest("[role='menuitem']")).toHaveAttribute("aria-disabled", "true");
+      const item=screen.getByText(label).closest("[role='menuitem']");
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item?.querySelector("[title]")).toHaveAttribute("title","Requires server owner or admin");
     }
   });
 

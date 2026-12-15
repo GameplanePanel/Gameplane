@@ -1,4 +1,5 @@
-import { useResourcePermissions, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
+import { backupReady, boundBackup, isSnapshotBackup } from "@/lib/backupArchives";
+import { type ResourceTarget } from "@/lib/resourceTarget";
 import { Button, Table } from "@heroui/react";
 import { formatRelative } from "@/lib/utils";
 import { BackupSize } from "@/components/backups/BackupSize";
@@ -9,7 +10,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 
 interface Props {
   target?: ResourceTarget;
-  permissions?: string[];
+  restoreEligible?: boolean;
   backup: Backup;
   showServer: boolean;
   onSelect: (b: Backup) => void;
@@ -18,11 +19,9 @@ interface Props {
   onDownload?: (b: Backup) => void;
 }
 
-export function BackupRow({ backup, showServer, onSelect, onRestore, onDownload, target, permissions: explicitPermissions }: Props) {
+export function BackupRow({ backup, showServer, onSelect, onRestore, onDownload, target, restoreEligible }: Props) {
   const intl = useOptionalIntl();
-  const permissions = useResourcePermissions(explicitPermissions);
-  const restorable =
-    backup.status?.phase === "Succeeded" && Boolean(backup.status.snapshotID);
+  const restorable = restoreEligible && backup.canRestore === true && boundBackup(backup);
   return (
     <Table.Row
       className="cursor-pointer"
@@ -30,10 +29,10 @@ export function BackupRow({ backup, showServer, onSelect, onRestore, onDownload,
     >
       <Table.Cell className="font-mono text-xs">{backup.metadata.name}{target && <div className="text-muted">{intl.formatMessage({ id: "web.components.backups.backup_row.cluster_namespace", defaultMessage: "{cluster} / {namespace}", description: "Backup row: cluster and namespace of the backup's target server; {cluster} is the cluster name, {namespace} is the namespace" }, { cluster: target.cluster, namespace: target.namespace })}</div>}</Table.Cell>
       <Table.Cell>
-        {showServer && backup.spec.serverRef.name}
+        {showServer && backup.spec?.serverRef?.name}
       </Table.Cell>
       <Table.Cell>
-        <PhaseChip phase={backup.status?.phase} awaitingSnapshot={backupAwaitingSnapshot(backup.status)} />
+        <PhaseChip phase={backup.status?.phase} awaitingSnapshot={!isSnapshotBackup(backup) && backupAwaitingSnapshot(backup.status)} />
       </Table.Cell>
       <Table.Cell className="font-mono"><BackupSize backup={backup} /></Table.Cell>
       <Table.Cell>
@@ -41,13 +40,13 @@ export function BackupRow({ backup, showServer, onSelect, onRestore, onDownload,
       </Table.Cell>
       <Table.Cell className="text-right">
         <div className="flex items-center justify-end gap-2">
-          <Button
+          {restorable && <Button
             size="sm"
             variant="outline"
-            isDisabled={!restorable || !resourceCan(permissions, "backups:restore")}
+            isDisabled={!backupReady(backup)}
             onPress={() => onRestore(backup)}
-          >{intl.formatMessage({ id: "web.components.backups.backup_row.restore", defaultMessage: "Restore", description: "Backup row: button in each backup table row that starts restoring that backup; keep it short" })}</Button>
-          {onDownload && <DownloadAction backup={backup} permissions={permissions} onDownload={onDownload} />}
+          >{intl.formatMessage({ id: "web.components.backups.backup_row.restore", defaultMessage: "Restore", description: "Backup row: button in each backup table row that starts restoring that backup; keep it short" })}</Button>}
+          {onDownload && <DownloadAction backup={backup} allowed={backup.canDownload === true} onDownload={onDownload} />}
         </div>
       </Table.Cell>
     </Table.Row>

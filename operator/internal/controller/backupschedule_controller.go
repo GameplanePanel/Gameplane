@@ -8,7 +8,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -55,12 +54,39 @@ func (r *BackupScheduleReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	logger := log.FromContext(ctx)
 
 	var sched gameplanev1alpha1.BackupSchedule
-	if err := r.Get(ctx, req.NamespacedName, &sched); err != nil {
+	if err := r.scheduleReader().Get(ctx, req.NamespacedName, &sched); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if sched.DeletionTimestamp != nil {
+		return ctrl.Result{}, nil
 	}
 	// Snapshot the observed status so we can write back exactly once, and
 	// only when something actually changed (avoids reconcile churn).
 	before := sched.Status.DeepCopy()
+	owner := metav1.GetControllerOf(&sched)
+	if _, pinned := sched.Annotations[accessServerUID]; pinned || owner != nil && owner.Kind == "GameServer" {
+		uid, err := r.liveServerUID(ctx, &sched)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("verify schedule target: %w", err)
+		}
+		if uid == "" {
+			sched.Status.NextScheduleTime = nil
+			sched.Status.Active = nil
+			sched.Status.Conditions = upsertCondition(sched.Status.Conditions, metav1.Condition{Type: conditionScheduleValid, Status: metav1.ConditionFalse, Reason: "TargetReplaced", Message: "authorized server identity is no longer present", ObservedGeneration: sched.Generation})
+			return ctrl.Result{RequeueAfter: time.Minute}, r.persistStatus(ctx, before, &sched)
+		}
+	}
+	if ok, err := r.scheduleDestination(ctx, &sched); err != nil {
+		return ctrl.Result{}, fmt.Errorf("verify schedule destination: %w", err)
+	} else if !ok {
+		sched.Status.NextScheduleTime = nil
+		sched.Status.Active = nil
+		sched.Status.Conditions = upsertCondition(sched.Status.Conditions, metav1.Condition{
+			Type: conditionScheduleValid, Status: metav1.ConditionFalse, Reason: "DestinationUnavailable",
+			Message: "approved backup destination is unavailable", ObservedGeneration: sched.Generation,
+		})
+		return ctrl.Result{RequeueAfter: time.Minute}, r.persistStatus(ctx, before, &sched)
+	}
 
 	// The controller watches BackupSchedules only; it finds a schedule's
 	// Backups by the gameplane.local/backup-schedule label on each reconcile
@@ -73,16 +99,7 @@ func (r *BackupScheduleReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		sched.Status.NextScheduleTime = nil
 		return ctrl.Result{}, r.persistStatus(ctx, before, &sched)
 	}
-
-	// Five-field cron by default; the CRD pattern also admits an optional
-	// sixth field for the seconds-prefix dialect, so enable seconds when six
-	// fields are present. Otherwise a six-token schedule is admitted by the
-	// CRD but rejected here, and the schedule silently never fires.
-	fields := cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow
-	if len(strings.Fields(sched.Spec.Schedule)) == 6 {
-		fields |= cron.Second
-	}
-	expr, err := cron.NewParser(fields).Parse(sched.Spec.Schedule)
+	expr, err := parseBackupCron(sched.Spec.Schedule)
 	if err != nil {
 		logger.Error(err, "invalid cron expression", "schedule", sched.Spec.Schedule)
 		sched.Status.Conditions = upsertCondition(sched.Status.Conditions, metav1.Condition{
@@ -173,6 +190,16 @@ func (r *BackupScheduleReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
+// BackupSchedule uses cluster time and five fields with optional seconds.
+// Reject timezone directives before the parser tries to split them on
+// an ASCII space. Kubernetes also accepts tabs between cron fields.
+func parseBackupCron(value string) (cron.Schedule, error) {
+	if strings.Contains(value, "=") {
+		return nil, fmt.Errorf("expected a backup schedule in cluster time")
+	}
+	return cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse(value)
+}
+
 func (r *BackupScheduleReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&gameplanev1alpha1.BackupSchedule{}).
@@ -206,6 +233,17 @@ func (r *BackupScheduleReconciler) fire(
 			Quiesce:      sched.Spec.Quiesce,
 		},
 	}
+	for _, key := range []string{accessServerUID, accessDestinationUID} {
+		if id, ok := sched.Annotations[key]; ok {
+			if b.Annotations == nil {
+				b.Annotations = map[string]string{}
+			}
+			b.Annotations[key] = id
+		}
+	}
+	if pin, ok := sched.Annotations[accessServerUID]; ok && (pin == "" || pin != string(serverUID)) {
+		return fmt.Errorf("authorized schedule target changed before dispatch")
+	}
 	return r.Create(ctx, b)
 }
 
@@ -215,13 +253,17 @@ func (r *BackupScheduleReconciler) inFlightBackups(
 	ctx context.Context, sched *gameplanev1alpha1.BackupSchedule,
 ) ([]gameplanev1alpha1.Backup, error) {
 	var list gameplanev1alpha1.BackupList
-	if err := r.List(ctx, &list,
+	if err := r.scheduleReader().List(ctx, &list,
 		client.InNamespace(sched.Namespace),
 		client.MatchingLabels{"gameplane.local/backup-schedule": sched.Name}); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list in-flight backups: %w", err)
 	}
 	active := make([]gameplanev1alpha1.Backup, 0, len(list.Items))
+	id, pinned := sched.Annotations[accessServerUID]
 	for i := range list.Items {
+		if pinned && !backupFromSchedule(&list.Items[i], sched, types.UID(id)) {
+			continue
+		}
 		switch list.Items[i].Status.Phase {
 		case gameplanev1alpha1.BackupPhaseSucceeded, gameplanev1alpha1.BackupPhaseFailed:
 			// Terminal — not in flight.
@@ -281,8 +323,8 @@ func (r *BackupScheduleReconciler) updateLastSuccessfulTime(
 // Replace deletes the in-flight ones first, Allow always fires. An empty policy
 // is treated as the CRD default (Forbid).
 //
-// Forbid is non-destructive, so any in-flight Backup carrying the schedule
-// label holds it back. Replace is destructive: it only cancels Backups this
+// Forbid still honors legacy labels on unpinned schedules. Pinned schedules
+// exclude unrelated jobs even from the status list. Replace only cancels Backups this
 // exact schedule generated for the live server (see backupFromSchedule), never
 // a predecessor's that happens to share the name.
 func (r *BackupScheduleReconciler) shouldFire(
@@ -308,7 +350,7 @@ func (r *BackupScheduleReconciler) shouldFire(
 			if !backupFromSchedule(&active[i], sched, serverUID) {
 				continue
 			}
-			if err := r.Delete(ctx, &active[i]); err != nil && !apierrors.IsNotFound(err) {
+			if err := deleteScheduledBackup(ctx, r.Client, &active[i]); err != nil {
 				return false, fmt.Errorf("replace in-flight backup %s: %w", active[i].Name, err)
 			}
 		}

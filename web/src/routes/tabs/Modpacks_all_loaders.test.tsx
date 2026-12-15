@@ -53,7 +53,7 @@ const baseView: ModpackView = {
   missingFiles: [],
   missingFilesUnknown: false,
   downloadsPath: "/data/mods-downloads",
-  backupAvailable: true,
+  backupAvailable: true, backupDestination: "daily", backupDestinationUid: "daily-uid",
 };
 
 const posts: unknown[] = [];
@@ -62,6 +62,7 @@ const allLoadersSeen: (string | null)[] = [];
 function route() {
   fetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
     const method = init?.method ?? "GET";
+    if (url.includes("/access/preview")) return Promise.resolve(jsonRes([{ status: "permitted" }, { status: "permitted" }]));
     if (url.endsWith("/users/me")) return Promise.resolve(jsonRes(operator));
     if (url.includes("/mods/registry/providers")) {
       return Promise.resolve(jsonRes([{ provider: "ftb", available: true, modpacks: true }]));
@@ -71,7 +72,7 @@ function route() {
       allLoadersSeen.push(new URL(url, "http://x").searchParams.get("allLoaders"));
       return Promise.resolve(jsonRes([neoforgeVersion]));
     }
-    if (url.endsWith("/servers/s1")) return Promise.resolve(jsonRes({ metadata: { name: "s1" }, spec: {} }));
+    if (new URL(url, "http://x").pathname.endsWith("/servers/s1")) return Promise.resolve(jsonRes({ metadata: { name: "s1" }, spec: {} }));
     if (url.includes("/servers/s1/modpack") && method === "POST") {
       posts.push(JSON.parse(init?.body ?? "{}"));
       return Promise.resolve(jsonRes({ ...baseView, phase: "BackingUp" }, 202));
@@ -93,7 +94,7 @@ function fabricTmpl(): GameTemplate {
       capabilities: {
         mods: {
           loaders: { fabric: { path: "mods" } },
-          registry: { providers: [{ provider: "ftb" as "modrinth", modpacks: { refEnv: "FTB_MODPACK" } }] },
+          registry: { providers: [{ provider: "ftb", modpacks: { refEnv: "FTB_MODPACK" } }] },
         },
       },
     },
@@ -103,8 +104,9 @@ function fabricTmpl(): GameTemplate {
 function renderTab() {
   return baseRenderWithQuery(
     <ResourceTargetProvider
-      target={{ cluster: "local", name: "s1", namespace: undefined }}
+      target={{ cluster: "local", name: "s1", namespace: "games", uid: "server-uid" }}
       access={{
+        availableActions: ["content.view", "content.browse", "content.packInstall"],
         canWrite: true, canControl: true, canConsole: true, canDelete: false,
         isOwner: false, isCollaborator: false,
         permissions: ["servers:read", "servers:write"],
@@ -133,6 +135,7 @@ describe("Modpacks All loaders", () => {
     expect(await screen.findByText("The server version changes")).toBeInTheDocument();
     expect(screen.getByText("The server version changes from Latest · Fabric to 26.1.2 · NeoForge.")).toBeInTheDocument();
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install and restart" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
     await waitFor(() =>
       expect(posts).toEqual([

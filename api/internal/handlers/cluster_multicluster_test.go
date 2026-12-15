@@ -261,7 +261,7 @@ func TestClusterActions_RejectRemoteBeforeCredentialOperations(t *testing.T) {
 			r := chi.NewRouter()
 			r.Use(rbac.Middleware(reg))
 			MountClusterActions(r, home, enabled, "")
-			rr := inventoryRequest(t, r, inventoryUser("local", "*", "*"), http.MethodPost, route+"?cluster=remote")
+			rr := inventoryRequest(t, r, inventoryUser("*", "*", "*"), http.MethodPost, route+"?cluster=remote")
 			if rr.Code != http.StatusNotImplemented {
 				t.Fatalf("%s: status=%d body=%s", route, rr.Code, rr.Body)
 			}

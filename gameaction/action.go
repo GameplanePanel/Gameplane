@@ -75,6 +75,9 @@ func validateParam(p Param, val string) (string, error) {
 	case "enum":
 		for _, e := range p.Enum {
 			if val == e {
+				if err := CheckText(val); err != nil {
+					return "", fmt.Errorf("parameter %q contains unsafe characters: %w", p.Name, err)
+				}
 				return val, nil
 			}
 		}

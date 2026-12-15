@@ -1,0 +1,801 @@
+{
+  "file": "1545853368-6",
+  "name": "Gameplane/Users & RBAC — Account invitation and renewal",
+  "type": "FRAME",
+  "x": 160,
+  "y": 141835,
+  "width": 1128,
+  "height": 818,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Account setup",
+      "type": "TEXT",
+      "x": 24,
+      "y": 22,
+      "width": 490,
+      "height": 24,
+      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Account setup",
+      "font": ["Geist", 600, 16],
+      "lineHeight": {"value": 24, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Users & RBAC   /   Casey Morgan",
+      "type": "TEXT",
+      "x": 24,
+      "y": 50,
+      "width": 860,
+      "height": 22,
+      "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Users & RBAC   /   Casey Morgan",
+      "font": ["Geist", 400, 14],
+      "lineHeight": {"value": 20, "unit": "PIXELS"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Account support · pending",
+      "type": "FRAME",
+      "x": 24,
+      "y": 92,
+      "width": 704,
+      "height": 122,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Account support",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 490,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account support",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Awaiting setup",
+          "type": "FRAME",
+          "x": 182,
+          "y": 16,
+          "width": 120,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#332D22"}],
+          "cornerRadius": 12,
+          "children": [
+            {
+              "name": "Awaiting setup",
+              "type": "TEXT",
+              "x": 0,
+              "y": 2,
+              "width": 120,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F4CA85"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Awaiting setup",
+              "font": ["Geist", 600, 12],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Account setup",
+          "type": "FRAME",
+          "x": 20,
+          "y": 64,
+          "width": 148,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Account setup",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 148,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Account setup",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Suspend account",
+          "type": "FRAME",
+          "x": 180,
+          "y": 64,
+          "width": 164,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Suspend account",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 164,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Suspend account",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Delete account",
+          "type": "FRAME",
+          "x": 356,
+          "y": 64,
+          "width": 156,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Delete account",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 156,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Delete account",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Users · pending user actions",
+      "type": "FRAME",
+      "x": 746,
+      "y": 92,
+      "width": 358,
+      "height": 122,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Casey Morgan",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 210,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Casey Morgan",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Pending",
+          "type": "TEXT",
+          "x": 268,
+          "y": 16,
+          "width": 75,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F4CA85"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Pending",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Divider",
+          "type": "FRAME",
+          "x": 20,
+          "y": 51,
+          "width": 318,
+          "height": 1,
+          "fills": [{"type": "SOLID", "color": "#3A3640"}]
+        },
+        {
+          "name": "Account setup",
+          "type": "TEXT",
+          "x": 20,
+          "y": 65,
+          "width": 318,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account setup",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Edit account",
+          "type": "TEXT",
+          "x": 20,
+          "y": 90,
+          "width": 318,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Edit account",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "Private setup link",
+      "type": "FRAME",
+      "x": 24,
+      "y": 232,
+      "width": 530,
+      "height": 240,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Account setup",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 490,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account setup",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Share this one-time password setup link privately. It expires in one hour.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 49,
+          "width": 490,
+          "height": 40,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Share this one-time password setup link privately. It expires in one hour.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Private setup link",
+          "type": "TEXT",
+          "x": 20,
+          "y": 100,
+          "width": 490,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Private setup link",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Private setup link input",
+          "type": "FRAME",
+          "x": 20,
+          "y": 126,
+          "width": 490,
+          "height": 38,
+          "fills": [{"type": "SOLID", "color": "#17151A"}],
+          "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "https://panel.example.test/login#invite=…",
+              "type": "TEXT",
+              "x": 12,
+              "y": 9,
+              "width": 455,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "https://panel.example.test/login#invite=…",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Done",
+          "type": "FRAME",
+          "x": 416,
+          "y": 186,
+          "width": 94,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Done",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 94,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Done",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Renew pending invitation",
+      "type": "FRAME",
+      "x": 574,
+      "y": 232,
+      "width": 530,
+      "height": 240,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Account setup",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 490,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account setup",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Review Casey’s current access before sending a new setup link to the original email address.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 49,
+          "width": 482,
+          "height": 50,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Review Casey’s current access before sending a new setup link to the original email address.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "The new link expires in one hour. The previous link will stop working.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 108,
+          "width": 482,
+          "height": 58,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "The new link expires in one hour. The previous link will stop working.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Cancel",
+          "type": "FRAME",
+          "x": 208,
+          "y": 186,
+          "width": 94,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Cancel",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 94,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Cancel",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Resend invitation",
+          "type": "FRAME",
+          "x": 314,
+          "y": 186,
+          "width": 196,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Resend invitation",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 196,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Resend invitation",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Invitation emailed",
+      "type": "FRAME",
+      "x": 24,
+      "y": 490,
+      "width": 530,
+      "height": 143,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Account setup",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 490,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account setup",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "The password setup link was emailed to the new member. It expires in one hour.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 45,
+          "width": 485,
+          "height": 40,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "The password setup link was emailed to the new member. It expires in one hour.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Done",
+          "type": "FRAME",
+          "x": 416,
+          "y": 92,
+          "width": 94,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Done",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 94,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Done",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Delivery failed",
+      "type": "FRAME",
+      "x": 574,
+      "y": 490,
+      "width": 530,
+      "height": 143,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Account setup",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 490,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account setup",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "The panel account was created, but the invitation email could not be delivered.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 45,
+          "width": 490,
+          "height": 40,
+          "fills": [{"type": "SOLID", "color": "#FF939D"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "The panel account was created, but the invitation email could not be delivered.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Retry invitation email",
+          "type": "FRAME",
+          "x": 306,
+          "y": 92,
+          "width": 204,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Retry invitation email",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 204,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Retry invitation email",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Delivery in progress",
+      "type": "FRAME",
+      "x": 24,
+      "y": 651,
+      "width": 530,
+      "height": 143,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Account setup",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 490,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account setup",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "An invitation email is being sent. Check delivery again in one minute.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 45,
+          "width": 490,
+          "height": 40,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "An invitation email is being sent. Check delivery again in one minute.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Done",
+          "type": "FRAME",
+          "x": 416,
+          "y": 92,
+          "width": 94,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Done",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 94,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Done",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Renew private setup link",
+      "type": "FRAME",
+      "x": 574,
+      "y": 651,
+      "width": 530,
+      "height": 143,
+      "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+      "strokes": [{"type": "SOLID", "color": "#35303B"}],
+      "strokeWeight": 1,
+      "cornerRadius": 14,
+      "children": [
+        {
+          "name": "Account setup",
+          "type": "TEXT",
+          "x": 20,
+          "y": 16,
+          "width": 490,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Account setup",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 24, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Review Casey’s current access before sharing a new one-time link privately. The previous link will stop working.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 45,
+          "width": 485,
+          "height": 40,
+          "fills": [{"type": "SOLID", "color": "#BCB6C2"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Review Casey’s current access before sharing a new one-time link privately. The previous link will stop working.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Cancel",
+          "type": "FRAME",
+          "x": 194,
+          "y": 92,
+          "width": 94,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#1D1B20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Cancel",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 94,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Cancel",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Create setup link",
+          "type": "FRAME",
+          "x": 300,
+          "y": 92,
+          "width": 210,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "strokeWeight": 1,
+          "cornerRadius": 17,
+          "children": [
+            {
+              "name": "Create setup link",
+              "type": "TEXT",
+              "x": 0,
+              "y": 7,
+              "width": 210,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Create setup link",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

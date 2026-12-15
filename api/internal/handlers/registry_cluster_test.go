@@ -216,7 +216,7 @@ func TestClusterModRoutesEnforceScopedPermissionsAndOwnership(t *testing.T) {
 			want int
 		}{
 			{"owner", &auth.User{ID: 42}, http.StatusOK},
-			{"collaborator", &auth.User{ID: 43}, http.StatusOK},
+			{"retired collaborator", &auth.User{ID: 43}, http.StatusForbidden},
 			{"unrelated", &auth.User{ID: 99}, http.StatusForbidden},
 			{"local grant", modRouteUser("local", "servers:read", "servers:write"), http.StatusForbidden},
 			{"remote read grant", modRouteUser("remote", "servers:read"), http.StatusOK},

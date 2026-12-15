@@ -217,6 +217,14 @@ the Restore's Completed condition.
 Other operations wait until the restore completes. Existing data-PVC restores
 continue to require an observed stopped workload and drained writers.
 
+For panel restores, the requesting account owns the new CSI server. Select an
+unused name and check the intended template, content, schedule and destination
+at the new placement. The source's memberships, capture opt-in, pending pack
+backup and schedule approvals do not transfer. If the source still uses raw
+mod environment overrides, migrate its selections before restoring. Inspect
+the Restore status and the new server's data before enabling capture.
+
+
 If initial startup fails or the Restore is deleted, cleanup first retires its
 startup permission and suspends the target. The operation remains held until the
 StatefulSet has observed zero replicas and every live or terminating game/PVC
@@ -368,8 +376,9 @@ written straight into the server, not saved as a backup.
 captured volume under its own folder and a `gameplane-backup.json` manifest
 (server, namespace, template and revision, game version, capture time, restic
 snapshot ID, Gameplane version). The archive is a plain, unencrypted file and
-holds every server file, including configs that may contain passwords. Anyone
-who can view backups can download them (`backups:read`). Snapshot (CSI) backups
+holds every server file, including configs that may contain passwords.
+Download requires `backups.view` and `backups.download` on the source server UID.
+The historical `backups:read` grant retains its covered archive access. Snapshot (CSI) backups
 cannot be downloaded; they stay inside the storage system.
 
 The download streams from a worker Pod that the operator starts for each
@@ -380,7 +389,8 @@ download, or the worker fails, the browser gets a broken transfer rather than a
 file that looks complete.
 
 **Upload and restore.** On the Backups tab choose **Upload backup** and pick a
-`.tar.gz` or `.zip` file (`backups:restore`). A Gameplane archive is checked
+`.tar.gz` or `.zip` file. Staging requires `restores.view` and `restores.upload` on
+the destination server UID. A Gameplane archive is checked
 against the server: the game and template must match, and every volume the
 server uses must be present. A plain archive (for example a world copied from
 another host) needs you to confirm the game, and Gameplane then cannot check its
@@ -391,7 +401,9 @@ only its contents. Nothing is chosen for you. Warnings (an older game version, o
 permissions reset to the server's defaults) appear before you confirm.
 
 The file is received onto a temporary staging volume and unpacked there. Nothing
-on the server changes until the checks pass and you confirm. Confirmation must
+on the server changes until the checks pass and a user with `restores.view`
+and `restores.applyExisting` confirms the reviewed Restore UID and generation.
+A different operator can perform this step. Confirmation must
 come within 30 minutes of the upload, or the restore fails. Only then is the
 server stopped and its data replaced from the staging volume. The staging volume
 is deleted when the restore ends, on success or failure.
@@ -403,13 +415,12 @@ Operator notes:
   server stops, and the message names this value.
 - `backups.maxUploadSize` (default `20Gi`) caps an upload. Larger files are
   refused as soon as the upload starts, and nothing is stored.
-- Gameplane takes a recovery point of the server's current data before the
-  copy starts: into the server's own backup repository (its backup policy's
-  `repoRef`) when that Secret holds `repo` and `password`, else into the
-  namespace's backup destination (see
-  [restore one server](disaster-recovery.md#restore-one-server)). With neither
-  the upload restore runs without one, and the Restore's `RecoveryPoint`
-  condition says so.
+- With recovery points enabled, an archive restore first uses the server's
+  backup policy, then a usable namespace destination for an unpinned server.
+  If neither is available, the upload can continue and the `RecoveryPoint`
+  condition records the omission. A missing or replaced pinned repository
+  stops the restore. [Restoring one server](disaster-recovery.md#restore-one-server)
+  explains how the destination differs for stored Restic backups.
 - A failure during the final copy can leave the server's data partly replaced.
   The restore then ends Failed, the server stays stopped, and the message says
   so and names the recovery point, if one was taken. Check the data before

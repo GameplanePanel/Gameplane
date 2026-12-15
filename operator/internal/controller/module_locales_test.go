@@ -322,10 +322,10 @@ func TestApplyLocales_BadTemplateYAMLIsLoggedNotFatal(t *testing.T) {
 }
 
 func TestLocalesNamespaceDefault(t *testing.T) {
-	if got := (&ModuleReconciler{}).localesNamespace(); got != "gameplane-system" {
+	if got := (&ModuleReconciler{}).moduleConfigMapNamespace(); got != "gameplane-system" {
 		t.Errorf("default namespace = %q", got)
 	}
-	if got := (&ModuleReconciler{Namespace: "x"}).localesNamespace(); got != "x" {
+	if got := (&ModuleReconciler{Namespace: "x"}).moduleConfigMapNamespace(); got != "x" {
 		t.Errorf("namespace = %q", got)
 	}
 }

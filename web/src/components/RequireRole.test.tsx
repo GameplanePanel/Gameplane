@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { RequirePermission } from "./RequireRole";
+import { canOpenUsers } from "@/lib/auth";
 import { APIError } from "@/lib/api";
 
 const useMeMock = vi.fn();
@@ -37,6 +38,15 @@ describe("RequirePermission", () => {
       </RequirePermission>,
     );
   }
+
+  it("admits role editors without granting user administration duties", () => {
+    useMeMock.mockReturnValue({
+      data: { id: 7, username: "editor", role: "custom", permissionsByCluster: {local: {"*": ["roles:read", "roles:edit"]}} },
+      error: null, isLoading: false,
+    });
+    render(<RequirePermission perm={canOpenUsers}><div>Panel roles</div></RequirePermission>);
+    expect(screen.getByText("Panel roles")).toBeInTheDocument();
+  });
 
   it("renders children when the permission is held", () => {
     useMeMock.mockReturnValue({
@@ -82,6 +92,16 @@ describe("RequirePermission", () => {
     });
     renderPerm("users:manage");
     expect(screen.getByText(/HTTP 502/)).toBeInTheDocument();
+  });
+
+  it("rejects a stale privileged identity after its refresh failed", () => {
+    useMeMock.mockReturnValue({
+      data:{id:1,username:"former",role:"admin",permissions:{"*":["*"]}},
+      error:new APIError(403,"forbidden"),isLoading:false,refetch:refetchMock,
+    });
+    renderPerm("users:manage");
+    expect(screen.queryByText("secret")).toBeNull();
+    expect(screen.getByText(/HTTP 403/)).toBeVisible();
   });
 
   it("RequirePermission redirects 401 to login", () => {

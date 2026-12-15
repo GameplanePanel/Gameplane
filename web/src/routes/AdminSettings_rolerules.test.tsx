@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -51,9 +51,10 @@ function serveAuth(auth: AuthCfg, installTimeSettings?: InstallTimeSettings) {
 }
 
 async function gotoAuth(user: User) {
-  renderWithQuery(<AdminSettingsPage />);
+  const { client } = renderWithQuery(<AdminSettingsPage />);
   await screen.findByRole("heading", { name: /Admin settings/i });
   await user.click(await screen.findByRole("button", { name: /Authentication/i }));
+  return client;
 }
 
 async function openProviderForm(user: User) {
@@ -86,6 +87,7 @@ describe("AdminSettings role rules: provider form", () => {
     await gotoAuth(user);
     await user.click(await screen.findByRole("button", { name: /Add provider/i }));
     expect(screen.getByText("No rules. SSO users get viewer and their role is never changed at sign-in.")).toBeInTheDocument();
+    expect(screen.getByText("Used when no rule matches. An active account with a manually assigned role keeps that role.")).toBeVisible();
     expect(screen.getByRole("button", { name: /Fallback role/ })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Add rule" }));
     expect(groupField(1)).toHaveValue("");
@@ -167,6 +169,55 @@ describe("AdminSettings role rules: provider form", () => {
     }
   });
 
+  it("reserves deny for refusing fallback sign-in without hiding a same-named rule role", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("/roles", () => HttpResponse.json([{ name: "viewer" }, { name: "deny" }])));
+    serveAuth({ providers: [{ name: "local", kind: "local", enabled: true }] });
+    await openProviderForm(user);
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await pick(user, /Rule 1 role/, "deny");
+    await user.click(screen.getByRole("button", { name: /Fallback role/ }));
+    expect(await screen.findByRole("option", { name: "Refuse sign-in" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "deny" })).toBeNull();
+  });
+
+  it("verifies every staged provider role before creating any credential", async () => {
+    const user = userEvent.setup();
+    const api = serveAuth({ providers: [{ name: "local", kind: "local", enabled: true }] });
+    await openProviderForm(user);
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.type(groupField(1), "engineering");
+    await pick(user, /Rule 1 role/, "operator");
+    await user.click(screen.getByRole("button", { name: /^Add provider$/i }));
+    await screen.findByText(/oidc · https:\/\/idp\.corp\.example/i);
+    const write = vi.fn(() => HttpResponse.json({ name: "gameplane-auth-corp", keys: ["clientSecret"] }));
+    server.use(
+      http.get("/roles", () => HttpResponse.json([{ name: "viewer" }])),
+      http.put("/admin/auth/providers/:name/secret", write),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText(/Unable to verify the selected roles/)).toBeVisible();
+    expect(write).not.toHaveBeenCalled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it("requires confirmation for an admin fallback even with no explicit admin group", async () => {
+    const user = userEvent.setup();
+    const api = serveAuth({ providers: [{ name: "local", kind: "local", enabled: true }] });
+    await openProviderForm(user);
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.type(groupField(1), "guests");
+    await pick(user, /Fallback role/, "admin");
+    await user.click(screen.getByRole("button", { name: /^Add provider$/i }));
+    expect(await screen.findByText(/Users who match no rule will get full admin access/)).toBeVisible();
+    expect(screen.queryByText(/Group\(s\) being mapped/)).toBeNull();
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /Map to admin role/ }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledOnce());
+    expect(api.saved()?.providers.at(-1)?.defaultRole).toBe("admin");
+  });
+
   it("saves a stored old-form provider as roleRules in admin, operator, viewer order", async () => {
     const user = userEvent.setup();
     const corp: AuthProvider = {
@@ -184,6 +235,7 @@ describe("AdminSettings role rules: provider form", () => {
     await gotoAuth(user);
     const toggles = await screen.findAllByRole("button", { name: /^Enabled$/i });
     await user.click(toggles[1]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: /^Save changes$/i }));
     await waitFor(() => expect(api.put).toHaveBeenCalled());
     expect(api.saved()?.providers).toContainEqual({
@@ -202,6 +254,33 @@ describe("AdminSettings role rules: provider form", () => {
         { group: "gp-view", role: "viewer" },
       ],
     });
+  });
+
+  it("reviews the effective admin rules and fallback before reactivating a disabled provider", async () => {
+    const user = userEvent.setup();
+    const api = serveAuth({providers:[
+      { name:"local", kind:"local", enabled:true },
+      { name:"corp", kind:"oidc", enabled:false, issuer:"https://idp.example", clientID:"panel",
+        defaultRole:"admin", roleRules:[
+          {group:"support",role:"viewer"}, {group:"support",role:"admin"}, {group:"on-call",role:"admin"},
+        ] },
+    ]});
+    await gotoAuth(user);
+    await user.click(await screen.findByRole("button", {name:"Disabled"}));
+    const save = screen.getByRole("button", {name:"Save changes"});
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect(await screen.findByText(/Users who match no rule will get full admin access/)).toBeVisible();
+    expect(screen.getByText("on-call")).toBeVisible();
+    expect(screen.queryByText("support")).toBeNull();
+    expect(api.put).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("button", {name:"Map to admin role"})).toBeNull());
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(save);
+    await user.click(await screen.findByRole("button", {name:"Map to admin role"}));
+    await waitFor(() => expect(api.put).toHaveBeenCalledOnce());
+    expect(api.saved()?.providers[1].enabled).toBe(true);
   });
 });
 
@@ -286,7 +365,9 @@ describe("AdminSettings role rules: Helm provider", () => {
     expect(within(override).getByText("From Helm values")).toBeInTheDocument();
     expect(within(override).getByRole("button", { name: "Override" })).toBeInTheDocument();
     expect(within(override).getByText("gp-admins")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", {name:"Save changes"})).toBeEnabled());
     await user.click(screen.getByRole("button", { name: /^Save changes$/i }));
+    await user.click(await screen.findByRole("button", { name: "Map to admin role" }));
     await waitFor(() => expect(api.put).toHaveBeenCalled());
     expect(api.saved()).toBeDefined();
     expect(api.saved()?.helmOverride).toBeUndefined();
@@ -294,7 +375,7 @@ describe("AdminSettings role rules: Helm provider", () => {
 
   it("flags a rule whose role no longer exists and blocks the save", async () => {
     const user = userEvent.setup();
-    serveAuth(
+    const api = serveAuth(
       {
         providers: [{ name: "local", kind: "local", enabled: true }],
         helmOverride: { roleRules: [{ group: "contractors", role: "ops-team" }], defaultRole: "viewer" },
@@ -306,9 +387,43 @@ describe("AdminSettings role rules: Helm provider", () => {
       await screen.findByText("Role ops-team no longer exists. Pick another role or remove this rule."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save role rules" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     await pick(user, /Rule 1 role/, "operator");
     expect(screen.queryByText(/no longer exists/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save role rules" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    await user.clear(groupField(1));
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save role rules" })).toBeDisabled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it("withdraws admin fallback confirmation on a failed roles refresh and preserves unsaved rules", async () => {
+    const user = userEvent.setup();
+    const api = serveAuth({
+      providers: [{ name: "local", kind: "local", enabled: true }],
+      helmOverride: { roleRules: [{ group: "guests", role: "viewer" }], defaultRole: "deny" },
+    }, helmInstall);
+    const client = await gotoAuth(user);
+    await screen.findByText("Role rule override");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled());
+    await pick(user, /Fallback role/, "admin", card("Role rule override"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText(/Users who match no rule will get full admin access/)).toBeVisible();
+    server.use(http.get("/roles", () => new HttpResponse(null, { status: 403 }), { once: true }));
+    const refresh = () => act(() => client.refetchQueries({ queryKey: ["roles"] }));
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Map to admin role" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save role rules" })).toBeDisabled();
+    expect(groupField(1)).toHaveValue("guests");
+    expect(api.put).not.toHaveBeenCalled();
+    await refresh();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save role rules" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Save role rules" }));
+    await user.click(await screen.findByRole("button", { name: "Map to admin role" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledOnce());
+    expect(api.saved()?.helmOverride?.defaultRole).toBe("admin");
   });
 
   it("saves an old per-role override as the effective roleRules", async () => {
@@ -332,6 +447,7 @@ describe("AdminSettings role rules: Helm provider", () => {
     const override = card("Role rule override");
     expect(groupField(1, override)).toHaveValue("dash-admins");
     expect(groupField(2, override)).toHaveValue("helm-ops");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: /^Save changes$/i }));
     await waitFor(() => expect(api.put).toHaveBeenCalled());
     expect(api.saved()?.helmOverride).toEqual({

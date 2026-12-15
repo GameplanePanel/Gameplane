@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
-import { renderWithQuery } from "@/test/render";
 import { UploadModuleDialog } from "./UploadModuleDialog";
 
 const previewBody = {
@@ -17,6 +17,45 @@ function pickFile() {
 }
 
 describe("UploadModuleDialog", () => {
+  it("preserves a preview during unrelated source refreshes but expires it on same-name replacement", async () => {
+    server.use(http.post("/modules/sources/a/upload", () => HttpResponse.json(previewBody)));
+    const form = (sources: string[], uid: string) => <UploadModuleDialog open onOpenChange={() => undefined}
+      sources={sources} sourceUIDs={new Map([["a",uid]])} onUploaded={() => undefined} />;
+    const { rerender } = render(form(["a"], "original"));
+    const initial = screen.getByTestId("bundle-file-input");
+    pickFile();
+    await screen.findByText("Factorio");
+    rerender(form(["b","a"],"original"));
+    expect(screen.getByTestId("bundle-file-input")).toBe(initial);
+    expect(screen.getByText("Factorio")).toBeVisible();
+    expect(screen.getByRole("button",{name:"Upload"})).toBeEnabled();
+    rerender(form(["a"],"replacement"));
+    expect(screen.getByTestId("bundle-file-input")).not.toBe(initial);
+    expect(screen.queryByText("Factorio")).toBeNull();
+    expect(screen.getByRole("button",{name:"Upload"})).toBeDisabled();
+  });
+
+  it("requires a fresh preview on the new upload source", async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    server.use(http.post("/modules/sources/:source/upload", ({params, request}) => {
+      const dryRun = new URL(request.url).searchParams.get("dryRun") === "true";
+      calls.push(String(params.source) + (dryRun ? "-preview" : "-save"));
+      return HttpResponse.json({...previewBody,dryRun});
+    }));
+    render(<UploadModuleDialog open onOpenChange={() => undefined} sources={["a","b"]} onUploaded={() => undefined} />);
+    pickFile();
+    await screen.findByText("Factorio");
+    await user.click(screen.getByRole("button",{name:/Upload to/}));
+    await user.click(await screen.findByRole("option",{name:"b"}));
+    expect(screen.queryByText("Factorio")).toBeNull();
+    expect(screen.getByRole("button",{name:"Upload"})).toBeDisabled();
+    pickFile();
+    await screen.findByText("Factorio");
+    await user.click(screen.getByRole("button",{name:"Upload"}));
+    await waitFor(() => expect(calls).toEqual(["a-preview","b-preview","b-save"]));
+  });
+
   it("dry-runs on file pick and uploads on confirm", async () => {
     const calls: string[] = [];
     server.use(
@@ -30,7 +69,7 @@ describe("UploadModuleDialog", () => {
       }),
     );
     const onUploaded = vi.fn();
-    renderWithQuery(
+    render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["uploads"]} onUploaded={onUploaded} />,
     );
 
@@ -50,7 +89,7 @@ describe("UploadModuleDialog", () => {
         HttpResponse.text("bundle has no module.yaml", { status: 400 }),
       ),
     );
-    renderWithQuery(
+    render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["uploads"]} onUploaded={() => undefined} />,
     );
     pickFile();
@@ -60,13 +99,13 @@ describe("UploadModuleDialog", () => {
   });
 
   it("offers a source picker only with multiple upload sources", () => {
-    const { unmount } = renderWithQuery(
+    const { unmount } = render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["a", "b"]} onUploaded={() => undefined} />,
     );
     expect(screen.getByText("Upload to")).toBeInTheDocument();
     unmount();
 
-    renderWithQuery(
+    render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["uploads"]} onUploaded={() => undefined} />,
     );
     expect(screen.queryByText("Upload to")).not.toBeInTheDocument();
@@ -78,7 +117,7 @@ describe("UploadModuleDialog", () => {
         HttpResponse.text("bundle has no module.yaml", { status: 400 }),
       ),
     );
-    renderWithQuery(
+    render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["uploads"]} onUploaded={() => undefined} />,
     );
     pickFile();
@@ -107,7 +146,7 @@ describe("UploadModuleDialog", () => {
       }),
     );
     const onUploaded = vi.fn();
-    renderWithQuery(
+    render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["uploads"]} onUploaded={onUploaded} />,
     );
     pickFile();
@@ -124,7 +163,7 @@ describe("UploadModuleDialog", () => {
         HttpResponse.json(previewBody, { status: 200 }),
       ),
     );
-    const { rerender } = renderWithQuery(
+    const { rerender } = render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["uploads"]} onUploaded={() => undefined} />,
     );
     pickFile();
@@ -146,7 +185,7 @@ describe("UploadModuleDialog", () => {
   });
 
   it("resets to first source when dialog closes and reopens with different sources", () => {
-    const { rerender } = renderWithQuery(
+    const { rerender } = render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={["first", "second"]} onUploaded={() => undefined} />,
     );
 
@@ -174,7 +213,7 @@ describe("UploadModuleDialog", () => {
   });
 
   it("handles missing source gracefully when sources list is empty", () => {
-    renderWithQuery(
+    render(
       <UploadModuleDialog open onOpenChange={() => undefined} sources={[]} onUploaded={() => undefined} />,
     );
     // Dialog should render without crashing
@@ -193,7 +232,7 @@ describe("UploadModuleDialog", () => {
       }),
     );
     const onUploaded = vi.fn();
-    renderWithQuery(
+    render(
       <UploadModuleDialog open onOpenChange={onOpenChange} sources={["uploads"]} onUploaded={onUploaded} />,
     );
 

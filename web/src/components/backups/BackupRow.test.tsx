@@ -33,7 +33,7 @@ describe("BackupRow", () => {
     const onSelect = vi.fn();
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({ metadata: { name: "alpha-1" } })}
           showServer={true}
           onSelect={onSelect}
@@ -48,7 +48,7 @@ describe("BackupRow", () => {
   it("renders the backup name and server", async () => {
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({
             metadata: { name: "alpha-1" },
             spec: { serverRef: { name: "alpha" } }
@@ -103,11 +103,18 @@ describe("BackupRow", () => {
     expect(screen.queryByText("volume size")).not.toBeInTheDocument();
   });
 
+  it("hides an action without a verified target or a current source grant", () => {
+    const {rerender} = render(tableWrap(<BackupRow backup={makeBackup()} showServer={false} onSelect={()=>{}} onRestore={()=>{}} />));
+    expect(screen.queryByRole("button",{name:"Restore"})).toBeNull();
+    rerender(tableWrap(<BackupRow restoreEligible backup={makeBackup({canRestore:false})} showServer={false} onSelect={()=>{}} onRestore={()=>{}} />));
+    expect(screen.queryByRole("button",{name:"Restore"})).toBeNull();
+  });
+
   it("Restore button is enabled when phase=Succeeded with snapshotID", async () => {
     const onRestore = vi.fn();
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({
             metadata: { name: "alpha-1" },
             status: { phase: "Succeeded", snapshotID: "abc123" },
@@ -127,7 +134,7 @@ describe("BackupRow", () => {
   it("Restore button is disabled when no snapshotID", () => {
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({ status: { phase: "Succeeded" } })}
           showServer={false}
           onSelect={() => {}}
@@ -141,7 +148,7 @@ describe("BackupRow", () => {
   it("shows Awaiting snapshot ID instead of Succeeded while the snapshot ID is missing", () => {
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({ status: { phase: "Succeeded" } })}
           showServer={false}
           onSelect={() => {}}
@@ -156,7 +163,7 @@ describe("BackupRow", () => {
   it("Restore button is disabled when phase is not Succeeded", () => {
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({ status: { phase: "Running", snapshotID: "x" } })}
           showServer={false}
           onSelect={() => {}}
@@ -170,7 +177,7 @@ describe("BackupRow", () => {
   it("hides server column when showServer=false", () => {
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({ spec: { serverRef: { name: "srv-x" } } })}
           showServer={false}
           onSelect={() => {}}
@@ -184,7 +191,7 @@ describe("BackupRow", () => {
   it("shows the server name when showServer=true", () => {
     render(
       tableWrap(
-        <BackupRow permissions={["backups:restore"]}
+        <BackupRow restoreEligible
           backup={makeBackup({ spec: { serverRef: { name: "srv-x" } } })}
           showServer={true}
           onSelect={() => {}}

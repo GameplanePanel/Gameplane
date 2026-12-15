@@ -120,8 +120,12 @@ export function makeTemplate(over: TemplateOverride = {}): GameTemplate {
 }
 
 export function makeBackup(over: Partial<Backup> = {}): Backup {
+  const name = over.metadata?.name ?? "alpha-2026-05-07";
+  const namespace = over.metadata?.namespace ?? "gameplane-games";
+  const server = over.spec?.serverRef?.name ?? "alpha";
   return {
-    metadata: { name: "alpha-2026-05-07", namespace: "gameplane-games" },
+    accessTarget: {name:server,uid:["local",namespace,server].join("/")},
+    canRestore: true,
     spec: { serverRef: { name: "alpha" } },
     status: {
       phase: "Succeeded",
@@ -131,18 +135,23 @@ export function makeBackup(over: Partial<Backup> = {}): Backup {
       snapshotID: "abcd1234ef",
     },
     ...over,
+    metadata:{name,namespace,uid:name+"-uid",generation:1,resourceVersion:"1",...over.metadata},
   };
 }
 
 export function makeSchedule(over: Partial<BackupSchedule> = {}): BackupSchedule {
+  const name = over.metadata?.name ?? "alpha-daily";
+  const namespace = over.metadata?.namespace ?? "gameplane-games";
+  const server = over.spec?.serverRef?.name ?? "alpha";
   return {
-    metadata: { name: "alpha-daily", namespace: "gameplane-games" },
+    accessTarget: {name:server,uid:["local",namespace,server].join("/")},
     spec: { serverRef: { name: "alpha" }, schedule: "0 3 * * *", retention: { keepLast: 7 } },
     status: {
       lastSuccessfulTime: "2026-05-07T03:01:30Z",
       nextScheduleTime: "2026-05-08T03:00:00Z",
     },
     ...over,
+    metadata: { name, namespace, uid:name+"-uid", generation:1, resourceVersion:"1", ...over.metadata },
   };
 }
 
@@ -166,6 +175,8 @@ export function makeRestore(over: Partial<Restore> = {}): Restore {
 export function makeDestination(over: Partial<BackupDestination> = {}): BackupDestination {
   return {
     name: "default",
+    uid: (over.name ?? "default") + "-uid",
+    version: '"destination-v1"',
     url: "s3:s3.amazonaws.com/gameplane-backups",
     hasPassword: true,
     createdAt: "2026-04-01T00:00:00Z",
@@ -273,12 +284,12 @@ export function makePlayers(over: Partial<PlayersResp> = {}): PlayersResp {
   };
 }
 
-export function makePlayerEntry(over: Partial<PlayerEntry> = {}): PlayerEntry {
+export function makePlayerEntry(over: Partial<PlayerEntry> = {}): PlayerEntry & { steamId: string } {
   return {
-    steamId: "76561198000000001",
     faction: "Boscali",
     displayName: "Pilot_Vance",
     ...over,
+    steamId: over.steamId ?? "76561198000000001",
   };
 }
 
@@ -320,6 +331,7 @@ export function makeConfig(over: Partial<AllConfig> = {}): AllConfig {
 export function makeCapture(over: Partial<NetworkCapture> = {}): NetworkCapture {
   return {
     captureId: "cap-12345",
+    controls: { download: true, stop: true, delete: true },
     phase: "Completed",
     serverName: "alpha",
     filter: "tcp port 25565",

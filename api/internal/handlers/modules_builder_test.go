@@ -598,6 +598,19 @@ func TestBuilderExport_InstallToCluster_UpdateAndConflicts(t *testing.T) {
 	}
 
 	reqBody.TargetSource = "uploads"
+	author := moduleSourceEditor()
+	delete(author.Perms["local"]["*"], "moduleSources:read")
+	author.Perms["local"]["*"]["moduleSources:upload"] = struct{}{}
+	if rr := doWithUser(t, r, http.MethodPost, "/modules/builder/export", reqBody, author); rr.Code != http.StatusForbidden {
+		t.Fatalf("published without a source view: %d %s", rr.Code, rr.Body)
+	}
+	author.Perms["local"]["*"]["moduleSources:read"] = struct{}{}
+	limited := newUploadSource("uploads")
+	limited.Object["spec"].(map[string]any)["allow"] = []any{"other-*"}
+	restricted, _ := setupTestBuilderRouter(t, limited)
+	if rr := doWithUser(t, restricted, http.MethodPost, "/modules/builder/export", reqBody, author); rr.Code != http.StatusForbidden {
+		t.Fatalf("published disallowed package: %d %s", rr.Code, rr.Body)
+	}
 	reqBody.IconBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" // 1x1 png
 	jb, _ = json.Marshal(reqBody)
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/modules/builder/export", bytes.NewReader(jb))

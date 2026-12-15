@@ -1,10 +1,12 @@
 // Cluster SFTP drawer (spec 040, US4; design Screen/Clusters — SFTP (remote-lab) 309702331-255,
 // token created 309702331-453, token limit 309702331-643). Opened from a cluster card on Clusters by a
-// user with cluster:manage. It sets the remote cluster's SFTP endpoint (address and host key fingerprint),
+// user with endpoint or service-token read access. It sets the remote cluster's SFTP endpoint (address and host key fingerprint),
 // lists its active endpoint tokens, creates a token (shown once) and revokes one. The panel's own cluster
 // reads its endpoint from Helm values and the host key Secret, so its endpoint is shown read-only.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { validSftpAddress, validSftpFingerprint } from "@/lib/sftpEndpoint";
+import { validClusterVersion } from "@/lib/registration";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -30,70 +32,109 @@ import {
   getClusterSftp,
   putClusterSftp,
   revokeClusterSftpToken,
-  type ClusterSftpEndpoint,
+  APIError,
   type ClusterSftpTokenCreated,
   type ClusterSftpView,
 } from "@/lib/api";
 
-// Same shape the API checks (sftpFingerprintPattern in sftp_cluster.go). Checked here for immediate feedback.
-const FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}$/;
+function mayReveal(data: ClusterSftpView | undefined, token: ClusterSftpTokenCreated, version: string) {
+  return data?.registrationVersion === version && data.cluster === token.cluster &&
+    data.capabilities.viewTokens && data.capabilities.issueToken &&
+    data.tokens?.some(row => row.id === token.id && row.cluster === token.cluster && row.prefix === token.prefix && !row.revokedAt);
+}
 
 export function ClusterSftpDrawer({
   cluster,
+  actor,
   label,
   onClose,
 }: {
   cluster: string;
+  actor: number;
   label: string;
   onClose: () => void;
 }) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
-  const queryKey = ["clusters", cluster, "sftp"] as const;
-  // Form fields stay undefined until the admin edits them, so the saved values show until then.
-  const [addressDraft, setAddressDraft] = useState<string | undefined>(undefined);
-  const [fingerprintDraft, setFingerprintDraft] = useState<string | undefined>(undefined);
-  const [created, setCreated] = useState<ClusterSftpTokenCreated | null>(null);
-
+  const queryKey = ["clusters", cluster, "sftp", actor] as const;
+  const loadFailed = intl.formatMessage({ id: "web.components.sftp.cluster_drawer.load_failed", defaultMessage: "Could not load the SFTP endpoint.", description: "Cluster SFTP drawer: error when the cluster's SFTP endpoint cannot be loaded" });
+  const [draft, setDraft] = useState<{
+    registration: string; endpoint: string; address: string; fingerprint: string;
+  }>();
+  const [created, setCreated] = useState<{value: ClusterSftpTokenCreated; registration: string}>();
   const { data, error, isPending } = useQuery({
-    queryKey,
-    queryFn: () => getClusterSftp(cluster),
+    queryKey, gcTime:0, retry:false, refetchInterval:10_000,
+    queryFn: async () => {
+      const view = await getClusterSftp(cluster);
+      if (view.cluster !== cluster || !view.capabilities ||
+        (view.capabilities.viewTokens && (!Array.isArray(view.tokens) ||
+          view.tokens.some(token => token.cluster !== cluster || !Number.isSafeInteger(token.id) || token.id <= 0)))) {
+        throw new Error(loadFailed);
+      }
+      return view;
+    },
   });
-
-  const refresh = () => {
-    void qc.invalidateQueries({ queryKey });
+  const refresh = () => qc.invalidateQueries({queryKey});
+  const refreshOnDenial = (cause: unknown) => {
+    if (cause instanceof APIError && [401,403,404,409].includes(cause.status)) void refresh();
   };
+  const rights = !error ? data?.capabilities : undefined;
+  const registration = validClusterVersion(data?.registrationVersion) ? data.registrationVersion : "";
+  const endpoint = validClusterVersion(data?.endpointVersion) ? data.endpointVersion : "";
+  const editable = !!registration && !!endpoint && data?.local === false &&
+    rights?.viewEndpoint === true && rights.editEndpoint === true;
+  const issue = !!registration && rights?.viewTokens === true && rights.issueToken === true;
+  const canRevoke = !!registration && rights?.viewTokens === true && rights.revokeToken === true;
+  // A response still in transit when authority is lost belongs to the
+  // earlier session, even if the same grant is restored before it arrives.
+  const issuer = useRef(0);
+  useEffect(() => {
+    return () => { issuer.current++; };
+  }, [actor, cluster, issue, registration]);
+  // Take both fields from the same endpoint revision, even if only one is edited.
+  const fields = draft ?? {registration, endpoint, address:data?.address ?? "", fingerprint:data?.hostKeyFingerprint ?? ""};
+  const { address, fingerprint } = fields;
+  const transient = error instanceof TypeError || (error instanceof APIError && error.status >= 500);
+  if (draft && ((!transient && !editable) || draft.registration !== registration)) setDraft(undefined);
+  const conflict = !!draft && draft.endpoint !== endpoint;
+  if (created && (!issue || !mayReveal(data, created.value, created.registration))) setCreated(undefined);
 
   const save = useMutation({
-    mutationFn: (body: { address: string; hostKeyFingerprint: string }) => putClusterSftp(cluster, body),
-    onSuccess: (endpoint: ClusterSftpEndpoint) => {
-      qc.setQueryData<ClusterSftpView>(queryKey, (prev) =>
-        prev ? { ...prev, address: endpoint.address, hostKeyFingerprint: endpoint.hostKeyFingerprint } : prev,
-      );
-      setAddressDraft(undefined);
-      setFingerprintDraft(undefined);
-      refresh();
+    mutationFn: () => putClusterSftp(cluster, fields.registration, fields.endpoint,
+      { address: address.trim(), hostKeyFingerprint: fingerprint.trim() }),
+    onSuccess: async () => {
+      await refresh();
+      setDraft(current => current?.registration === fields.registration ? undefined : current);
     },
+    onError: refreshOnDenial,
   });
 
   const createToken = useMutation({
-    mutationFn: () => createClusterSftpToken(cluster),
-    onSuccess: (token) => {
-      setCreated(token);
-      refresh();
+    gcTime: 0,
+    mutationFn: async () => {
+      const generation = issuer.current;
+      const token = await createClusterSftpToken(cluster, registration);
+      await refresh();
+      const latest = qc.getQueryState<ClusterSftpView>(queryKey);
+      // Store plaintext only in this mounted reveal, never in the mutation
+      // cache or a read response. Check the fresh list before the first reveal.
+      if (generation === issuer.current && latest?.status === "success" && mayReveal(latest.data, token, registration)) {
+        setCreated({value:token,registration});
+      }
     },
+    onError: refreshOnDenial,
   });
-
   const revoke = useMutation({
-    mutationFn: (tokenId: number) => revokeClusterSftpToken(cluster, tokenId),
-    onSuccess: refresh,
+    mutationFn: (tokenId: number) => revokeClusterSftpToken(cluster, registration, tokenId),
+    onSuccess: refresh, onError: refreshOnDenial,
   });
 
-  const address = addressDraft ?? data?.address ?? "";
-  const fingerprint = fingerprintDraft ?? data?.hostKeyFingerprint ?? "";
-  const tokenCount = data?.tokens.length ?? 0;
+  const tokens = rights?.viewTokens === true ? data?.tokens ?? [] : [];
+  const tokenCount = tokens.length;
   const atLimit = tokenCount >= CLUSTER_SFTP_TOKEN_LIMIT;
-  const canSave = address.trim() !== "" && FINGERPRINT_PATTERN.test(fingerprint.trim()) && !save.isPending;
+  const tokenBusy = createToken.isPending || revoke.isPending;
+  const canSave = editable && !conflict && validSftpAddress(address.trim()) &&
+    validSftpFingerprint(fingerprint.trim()) && !save.isPending;
   const actionError = save.error ?? createToken.error ?? revoke.error;
   const actionFallback = save.error
     ? intl.formatMessage({ id: "web.components.sftp.cluster_drawer.save_failed", defaultMessage: "The endpoint could not be saved.", description: "Cluster SFTP drawer: fallback error when saving the endpoint fails" })
@@ -112,47 +153,51 @@ export function ClusterSftpDrawer({
                   {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.title", defaultMessage: "SFTP · {cluster}", description: "Cluster SFTP drawer: heading; {cluster} is the cluster display name" }, { cluster: label })}
                 </ModalHeading>
                 <Description className="text-sm text-muted">
-                  {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.description", defaultMessage: "Users connect to this address with their own SSH key or SFTP password. Their permissions on this cluster decide what they can reach.", description: "Cluster SFTP drawer: explains that users connect to the address and their cluster permissions decide what they reach" })}
+                  {rights?.viewEndpoint === true && intl.formatMessage({ id: "web.components.sftp.cluster_drawer.description", defaultMessage: "Users connect to this address with their own SSH key or SFTP password. Their permissions on this cluster decide what they can reach.", description: "Cluster SFTP drawer: explains that users connect to the address and their cluster permissions decide what they reach" })}
                 </Description>
               </ModalHeader>
               <ModalBody className="space-y-6">
                 {error ? (
                   <p role="alert" className="text-sm text-danger">
-                    {errorTextIntl(intl, error, intl.formatMessage({ id: "web.components.sftp.cluster_drawer.load_failed", defaultMessage: "Could not load the SFTP endpoint.", description: "Cluster SFTP drawer: error when the cluster's SFTP endpoint cannot be loaded" }))}
+                    {errorTextIntl(intl, error, loadFailed)}
                   </p>
                 ) : isPending || !data ? (
                   <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.loading", defaultMessage: "Loading…", description: "Cluster SFTP drawer: loading text" })}</p>
                 ) : (
                   <>
-                    <section className="space-y-4">
-                      {data.local ? (
+                    {rights?.viewEndpoint === true && <section className="space-y-4">
+                      {!editable ? (
                         <>
-                          <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.local_note", defaultMessage: "This is the panel's own cluster. Its address comes from the chart and its host key fingerprint from the panel's host key.", description: "Cluster SFTP drawer: note for the panel's own cluster, whose endpoint is read-only and comes from the chart and host key" })}</p>
-                          <p className="break-all font-mono text-sm">{data.address ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
-                          <p className="break-all font-mono text-xs">{data.hostKeyFingerprint ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
+                          {data.local && <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.local_note", defaultMessage: "This is the panel's own cluster. Its address comes from the chart and its host key fingerprint from the panel's host key.", description: "Cluster SFTP drawer: note for the panel's own cluster, whose endpoint is read-only and comes from the chart and host key" })}</p>}
+                          <dl className="space-y-2 text-sm">
+                            <dt>{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.address", defaultMessage: "Address", description: "Cluster SFTP drawer: label for the SFTP address field (host or host:port)" })}</dt>
+                            <dd className="break-all font-mono text-sm">{data.address ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</dd>
+                            <dt>{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.host_key_fingerprint", defaultMessage: "Host key fingerprint (from the cluster registration)", description: "Cluster SFTP drawer: label for the host key fingerprint field; the value comes from the cluster registration" })}</dt>
+                            <dd className="break-all font-mono text-xs">{data.hostKeyFingerprint ?? intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</dd>
+                          </dl>
                         </>
                       ) : (
                         <form
                           className="space-y-4"
                           onSubmit={(event) => {
                             event.preventDefault();
-                            if (canSave) save.mutate({ address: address.trim(), hostKeyFingerprint: fingerprint.trim() });
+                            if (canSave) save.mutate();
                           }}
                         >
                           <div className="space-y-1">
                             <Label htmlFor="cluster-sftp-address">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.address", defaultMessage: "Address", description: "Cluster SFTP drawer: label for the SFTP address field (host or host:port)" })}</Label>
-                            <Input id="cluster-sftp-address" value={address} onChange={(event) => setAddressDraft(event.target.value)} placeholder={intl.formatMessage({ id: "web.components.sftp.cluster_drawer.address_placeholder", defaultMessage: "sftp.example.com:2222", description: "Cluster SFTP drawer: example value shown inside the empty address field; a sample, not a default" })} className="font-mono" />
+                            <Input id="cluster-sftp-address" value={address} disabled={save.isPending} onChange={(event) => setDraft({...fields,address:event.target.value})} placeholder={intl.formatMessage({ id: "web.components.sftp.cluster_drawer.address_placeholder", defaultMessage: "sftp.example.com:2222", description: "Cluster SFTP drawer: example value shown inside the empty address field; a sample, not a default" })} className="font-mono" />
                           </div>
                           <div className="space-y-1">
                             <Label htmlFor="cluster-sftp-fingerprint">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.host_key_fingerprint", defaultMessage: "Host key fingerprint (from the cluster registration)", description: "Cluster SFTP drawer: label for the host key fingerprint field; the value comes from the cluster registration" })}</Label>
-                            <Input id="cluster-sftp-fingerprint" value={fingerprint} onChange={(event) => setFingerprintDraft(event.target.value)} placeholder={intl.formatMessage({ id: "web.components.sftp.fingerprint_placeholder", defaultMessage: "SHA256:", description: "Cluster SFTP drawer: placeholder in the host key fingerprint field; the fingerprint format prefix, keep as is" })} className="font-mono text-xs" />
+                            <Input id="cluster-sftp-fingerprint" value={fingerprint} disabled={save.isPending} onChange={(event) => setDraft({...fields,fingerprint:event.target.value})} placeholder={intl.formatMessage({ id: "web.components.sftp.fingerprint_placeholder", defaultMessage: "SHA256:", description: "Cluster SFTP drawer: placeholder in the host key fingerprint field; the fingerprint format prefix, keep as is" })} className="font-mono text-xs" />
                           </div>
                           <Button type="submit" isDisabled={!canSave}>{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.save_endpoint", defaultMessage: "Save endpoint", description: "Cluster SFTP drawer: button that saves the cluster's SFTP address and host key fingerprint; keep it short" })}</Button>
                         </form>
                       )}
-                    </section>
+                    </section>}
 
-                    <section className="space-y-3 border-t border-divider pt-4">
+                    {rights?.viewTokens === true && <section className="space-y-3 border-t border-divider pt-4">
                       <h3 className="text-sm font-semibold">
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.tokens_heading", defaultMessage: "Endpoint tokens · {count} of {limit} in use", description: "Cluster SFTP drawer: heading of the endpoint token list with the active count and the per-cluster limit; {count} and {limit} are numbers" }, { count: tokenCount, limit: CLUSTER_SFTP_TOKEN_LIMIT })}
                       </h3>
@@ -167,7 +212,7 @@ export function ClusterSftpDrawer({
                       {tokenCount === 0 && (
                         <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.no_tokens", defaultMessage: "No active tokens.", description: "Cluster SFTP drawer: shown when the cluster has no active endpoint token" })}</p>
                       )}
-                      {data.tokens.map((t) => (
+                      {tokens.map((t) => (
                         <div key={t.id} className="flex items-start justify-between gap-3">
                           <div className="min-w-0 space-y-1">
                             <p className="break-all font-mono text-sm">{t.prefix}</p>
@@ -175,24 +220,28 @@ export function ClusterSftpDrawer({
                               {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.token_meta", defaultMessage: "Created {created} · {lastUsed}", description: "Cluster SFTP drawer: when an endpoint token was created and when it was last used; {created} and {lastUsed} are relative times" }, { created: formatRelative(t.createdAt, intl), lastUsed: t.lastUsedAt ? intl.formatMessage({ id: "web.components.sftp.cluster_drawer.last_used", defaultMessage: "Last used {time}", description: "Cluster SFTP drawer: when a token was last used; {time} is a relative time" }, { time: formatRelative(t.lastUsedAt, intl) }) : intl.formatMessage({ id: "web.components.sftp.cluster_drawer.never_used", defaultMessage: "Never used", description: "Cluster SFTP drawer: a token that has never been used" }) })}
                             </p>
                           </div>
-                          <Button size="sm" variant="danger" className="shrink-0" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
+                          {canRevoke && <Button size="sm" variant="danger" className="shrink-0" isDisabled={tokenBusy} onPress={() => revoke.mutate(t.id)}>
                             <Trash2 className="h-4 w-4" />{intl.formatMessage({ id: "web.components.sftp.cluster_drawer.revoke", defaultMessage: "Revoke", description: "Cluster SFTP drawer: button that revokes one endpoint token; keep it short" })}
-                          </Button>
+                          </Button>}
                         </div>
                       ))}
-                      <Button size="sm" variant="outline" isDisabled={atLimit || createToken.isPending} onPress={() => createToken.mutate()}>
+                      {issue && <Button size="sm" variant="outline" isDisabled={atLimit || tokenBusy} onPress={() => createToken.mutate()}>
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.create_token", defaultMessage: "Create token", description: "Cluster SFTP drawer: button that creates a new endpoint token; disabled at the token limit; keep it short" })}
-                      </Button>
+                      </Button>}
                       <p className="text-xs text-muted">
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.token_limit_hint", defaultMessage: "A cluster can have at most {limit} active tokens. Revoking a token stops that endpoint from logging users in.", description: "Cluster SFTP drawer: explains the per-cluster token limit and what revoking does; {limit} is a number" }, { limit: CLUSTER_SFTP_TOKEN_LIMIT })}
                       </p>
                       <p className="text-xs text-muted">
                         {intl.formatMessage({ id: "web.components.sftp.cluster_drawer.token_use_hint", defaultMessage: "Used only by this cluster's SFTP server to reach the central API. Never give these to users.", description: "Cluster SFTP drawer: explains that endpoint tokens are for the cluster's SFTP server only" })}
                       </p>
-                    </section>
+                    </section>}
                   </>
                 )}
-                {actionError && (
+                {conflict && editable && !save.isPending ? (
+                  <p role="alert" className="text-sm text-danger">
+                    {intl.formatMessage({ id: "web.routes.admin_settings.configuration_changed", defaultMessage: "Configuration changed. Copy your edits and reopen this section before saving.", description: "Admin settings: error shown when the saved config changed under an open edit form" })}
+                  </p>
+                ) : !!actionError && (
                   <p role="alert" className="text-sm text-danger">
                     {errorTextIntl(intl, actionError, actionFallback)}
                   </p>
@@ -205,7 +254,7 @@ export function ClusterSftpDrawer({
           </ModalContainer>
         </ModalBackdrop>
       </Modal>
-      {created && <ClusterSftpTokenShownOnce token={created.token} onDone={() => setCreated(null)} />}
+      {created && <ClusterSftpTokenShownOnce token={created.value.token} onDone={() => setCreated(undefined)} />}
     </>
   );
 }

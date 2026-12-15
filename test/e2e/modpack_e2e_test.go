@@ -21,6 +21,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // Spec 035 (CurseForge and FTB modpacks) end-to-end tests: T017, T031, T040.
@@ -43,9 +44,8 @@ import (
 //     drops its client-only mods; checked with docker run, "Done" in about a
 //     minute). A client pack such as Fabulously Optimized does not: itzg
 //     excludes YACL as client-only but keeps Controlify and Zoomify, which
-//     need it, so Fabric refuses to start. No key is needed in CI: the itzg
-//     image (Java 17+ tags) ships a built-in CurseForge key, and the API
-//     install route never calls CurseForge (it only records spec.modpack).
+//     need it, so Fabric refuses to start. The runner tests both the panel's
+//     catalog credential check and the image's ability to boot a stored pin.
 //   - Modrinth: "FPS Modpack" (slug fps, project nJ2Rn3SV), version kedIKix5 =
 //     3.2 for 26.1.2, Fabric, a 5 KB .mrpack. Found with the keyless search
 //     https://api.modrinth.com/v2/search?facets=[["project_type:modpack"],
@@ -567,7 +567,59 @@ func bootCurseForgePack(t *testing.T, name string) (*APIClient, string) {
 	t.Cleanup(func() { logGameContainerOnFailure(t, gs) })
 	waitPVCBound(t, modpackNamespace, gs+"-data", 90*time.Second)
 
-	installModpack(t, cli, gs, "curseforge", cfPackSlug, cfPackFileID, cfPackTitle, cfPackFileName)
+	// The game image can install this pin itself. The API requires a panel
+	// catalog credential to verify CurseForge's project/version relationship.
+	resp, body, err := cli.Get("/servers/" + gs + "/mods/registry/providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	var providers []struct {
+		Provider  string
+		Available bool
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &providers) != nil {
+		t.Fatalf("registry providers: %d", resp.StatusCode)
+	}
+	configured, declared := false, false
+	for _, p := range providers {
+		if p.Provider == "curseforge" {
+			declared = true
+			configured = p.Available
+		}
+	}
+	if !declared {
+		t.Fatal("fixture must declare CurseForge")
+	}
+	if configured {
+		installModpack(t, cli, gs, "curseforge", cfPackSlug, cfPackFileID, cfPackTitle, cfPackFileName)
+	} else {
+		pin := map[string]any{"provider": "curseforge", "project": cfPackSlug, "version": cfPackFileID, "title": cfPackTitle, "versionName": cfPackFileName}
+		res, data, err := cli.Post("/servers/"+gs+"/modpack", pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("unverifiable pack: %d, %s", res.StatusCode, data)
+		}
+		gsResource := envInstance.Dyn.Resource(gameServerGVR).Namespace(modpackNamespace)
+		live, err := gsResource.Get(t.Context(), gs, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, present, _ := unstructured.NestedMap(live.Object, "spec", "modpack"); present {
+			t.Fatal("rejected pack was installed")
+		}
+		// Seed the existing, pinned server for operator compatibility coverage.
+		patch, err := json.Marshal(map[string]any{"spec": map[string]any{"modpack": pin}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gsResource.Patch(t.Context(), gs, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	waitModpackApplied(t, cli, gs, cfPackSlug, cfPackFileID)
 	waitServerRunning(t, gs)
 	return cli, gs

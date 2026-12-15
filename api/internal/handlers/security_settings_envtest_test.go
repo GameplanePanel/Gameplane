@@ -29,7 +29,7 @@ func secSetViewer() *auth.User {
 		Username: "sec-setting-viewer",
 		Role:     rbac.RoleViewer,
 		Perms: map[string]map[string]map[string]struct{}{
-			"*": {"*": {"config:read": {}}},
+			scope.DefaultCluster: {"*": {"config:read": {}}},
 		},
 	}
 }

@@ -105,9 +105,8 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 			layout, source = pod.Spec, "Pod"
 		}
 	}
-	tmpl, err := effectiveGameTemplate(ctx, reader, gs)
-	templateFound := err == nil
-	if err != nil && (gs.Annotations[effectiveTemplateAnnotation] != "" || !apierrors.IsNotFound(err)) {
+	tmpl, templateFound, err := volumeWorkerTemplate(ctx, reader, gs)
+	if err != nil {
 		return err
 	}
 	primary := gs.Name + "-data"

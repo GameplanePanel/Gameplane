@@ -128,14 +128,11 @@ kubectl -n gameplane-system exec deploy/gameplane-api -- \
   /api bootstrap-admin --enable-local-login
 ```
 
-It force-enables the local provider in the auth config row, keeping
-everything else in that row as it was (the other providers and the
-`helmOverride` role-mapping overlay), and takes effect on the next login
-attempt.
+The command enables local sign-in while preserving the other providers and Helm overrides in a valid configuration. A fresh database with no auth row already allows local sign-in. Both SQLite and PostgreSQL refuse local sign-in when the stored configuration is malformed.
 
-`bootstrap-admin --username <name> --force` resets that account's password,
-promotes it to `admin`, and ends every existing session of the account, the
-same way a dashboard password reset does.
+For a malformed row, first inspect the error and take a database backup. Only if the stored configuration needs replacement, add `--archive-invalid-auth` to `--enable-local-login`. The command preserves the original value and timestamp in the private SQL config entry `authRecoveryArchive-<sha256>` and replaces the row with local-only settings. Reconfigure and test the intended providers after recovery. Helm-supplied providers remain installation settings.
+
+To create a recovery administrator, add `--username recovery-admin --password-stdin`, use `kubectl exec -i` and supply the password from a private file. Prefer a new username. The command rejects a pending invitation even with `--force`. For an existing account, `--force` replaces its password, lifts suspension, sets a manual primary `admin` role and invalidates earlier sessions and tokens. Pass `--display-name` and `--email` to retain those values. They otherwise default to the username and an empty address. The provider change, optional archive and administrator update commit together. A failure leaves all three unchanged.
 
 ### Client IP extraction from forwarded headers
 
@@ -219,96 +216,30 @@ in a single rate-limit bucket.
 
 ## Authorization
 
-RBAC is **permission-based**. A *permission* is a fixed `resource:action`
-string from the server-defined catalog (`api/internal/rbac/catalog.go`,
-e.g. `servers:write`, `backups:restore`, `users:manage`). A *role* is a
-named set of permissions, and a user is bound to roles **per namespace**.
+Gameplane separates panel administration, workload scope and server access. The panel role lives in SQL with its logical primary binding at `local/*`. Only the built-in primary `admin` resolves to a wildcard on every current and future registration. A scoped grant cannot confer that authority. **Assigned servers only** (`@assigned-servers-only`) is an explicit primary role with no fleet grants.
 
-- **Roles** live in the API database (`roles` / `role_permissions`). The
-  built-in `admin`, `operator`, and `viewer` roles are seeded so their
-  cluster-wide grants reproduce the historical role matrix exactly. `admin`
-  holds the `*` wildcard and is immutable; `operator`/`viewer` are editable
-  templates; custom roles can be created with any subset of the catalog (the
-  `*` wildcard is never grantable through the API). Built-in roles and roles
-  still assigned to a user cannot be deleted.
-- **Bindings** (`user_role_bindings`) grant a role in a namespace; `*` means
-  cluster-wide. A user's primary role (`PATCH /users/{id}`) is their
-  cluster-wide binding; additional per-namespace grants are managed via
-  `…/users/{id}/bindings`. Allowed namespaces are the `GAMEPLANE_EXTRA_NAMESPACES`
-  allow-list plus the default `gameplane-games`.
-- **Enforcement** (`api/internal/rbac/rbac.go`): each route maps to one
-  required permission; the middleware resolves the request's target namespace
-  and checks the caller's resolved permission set. A *namespaced* permission
-  is granted by a cluster-wide binding **or** a binding in the target
-  namespace; a *cluster-scoped* permission requires a cluster-wide binding —
-  the same Role vs ClusterRole split Kubernetes uses. Unmatched routes fail
-  closed.
-- **Lockout guards.** The API refuses to demote or delete the last user who
-  can manage users, and refuses self-demotion below `users:manage`. Role
-  edits follow the same rules: a change that removes `users:manage` from the
-  caller's own primary role, or from the role every user manager holds, is
-  refused.
-- **Admin-only grants.** `users:manage`, `roles:manage`, `config:manage` and
-  `cluster:manage` lead to full administrator access, so only a holder of
-  the `*` wildcard may add them to a role, assign a role that carries them
-  (or `admin`), or edit, reset, delete or re-bind another account that holds
-  them. Sign-in provider settings (`/admin/config/auth`, `/admin/auth/…`)
-  also need `*`. Other managers can still grant every other permission.
-- **Password reset** bumps the account's `session_epoch`; a session is valid
-  only while its epoch matches the account's, so a reset ends every earlier
-  session, including one a concurrent login was still creating.
-- **Event stream.** `GET /events` carries only the resource kinds the caller
-  may read in the resolved cluster and namespace, using the same read
-  permission as each kind's list route.
-- **Account removal.** `DELETE /users/{id}` removes the account and every row
-  tied to it in one transaction (SSO links, preferences, sessions, API
-  tokens, role bindings) and revokes the share links the account created.
-  The API does this itself rather than relying on foreign-key cascades,
-  which the shipped SQLite DSN leaves off. An SSO user who is deleted and
-  signs in again is provisioned as a new user.
+- **Panel roles** define panel duties and can retain historical fleet grants. The role editor uses the caller's current primary authority to decide which keys they may grant. The wildcard cannot be placed in a custom role. A change to credential issuance or its required view needs a current impact preview. Review node join commands, kubeconfigs and SFTP service tokens separately. Removing issuance rights does not cancel existing credentials.
+- **Workload roles** grant infrastructure duties and optional server roles on an exact registration or namespace. Manage them through `/scope-roles` and `/scope-bindings`. The API verifies registration and namespace UIDs. Replacing an object under the same name requires a new preview and explicit rebind. A primary administrator can revoke an assignment while its cluster is offline.
+- **Enforcement** combines the caller's live permissions with the credential's limits. Mutations require the applicable view and write permissions on the same target. Unknown routes fail closed. The `/events` stream filters each object and rechecks access while idle, including registration and namespace identity.
+- **Account changes** protect the last usable primary administrator and user manager from manual removal or demotion. See [SSO role decisions](oidc.md#audit-log-reasons) for verified identity-provider changes. Only a primary administrator can grant protected authority or manage sign-in providers.
+- **Password reset** replaces an existing password and advances the session epoch. Pending accounts need invitation setup to establish their first password. Deleting the inviter leaves the pending account in place. A primary administrator can review its access and renew the invitation.
+- **Account removal** deletes the account's sign-in links, sessions, tokens, preferences and assignments, and revokes its share links. A later OIDC sign-in with that identity goes through new-user provisioning.
 
-The middleware decides each request as follows:
+### Per-server access
 
-```mermaid
-flowchart TD
-  A["Authenticated request"] --> B{"Route in the permission table?"}
-  B -- no --> X["Refused (fail closed)"]
-  B -- yes --> C{"Route needs no permission?"}
-  C -- yes --> OK["Allowed"]
-  C -- no --> D["Resolve cluster (cluster selector) and namespace"]
-  D --> E{"Permission namespaced?"}
-  E -- no --> F{"Cluster-wide binding on any cluster?"}
-  E -- yes --> G{"Cluster-wide or same-namespace binding grants it?"}
-  F -- yes --> OK
-  F -- no --> X
-  G -- yes --> OK
-  G -- no --> X
-```
+The primary panel role controls panel administration. A cluster or namespace role can grant infrastructure duties and optionally include server roles. A direct membership grants access to one server UID. Server-role assignments reference their current definitions, so edits take effect for existing members and for future matching servers.
 
-### Per-GameServer access (owner + collaborators)
+The API evaluates the selected registration, namespace and server identities. It combines the primary role, verified scope grants, direct membership and ownership, then applies Blocks on that target. An operation requires `server.view` and its applicable view and selector. For example, someone who can restart Survival sees Survival in the server list. That membership reveals no sibling. A namespace inventory duty can expose its permitted inventory projection without granting server operation rights.
 
-In addition to namespace-based RBAC, GameServers support ownership and
-collaboration: the **owner** (who created the server) and any **collaborators**
-(managed via `PUT /servers/{name}:collaborators`) gain operational control over
-that specific server, regardless of their namespace role. This is purely additive
-— it does not override namespace bindings. Collaborators retain: read, console,
-WebSocket access, start/stop/restart/clone operations, and files/players/config
-subroutes. Destructive operations are owner-only: delete, wipe-data, ownership
-transfer, and collaborator list edits. Only the server's owner or an admin (a
-role holding `*` in the server's cluster and namespace) can perform owner-only
-operations. The namespace `servers:write` permission alone does not grant them,
-and a server with no recorded owner (for example one created with kubectl or
-GitOps) can be transferred, wiped or deleted only by an admin. Generic POST/PUT never take
-`metadata.ownerReferences` or `metadata.finalizers` from the client (POST clears
-them, PUT keeps the stored values), so the owner-only delete rule cannot be
-bypassed by planting a dangling ownerReference that makes the garbage collector
-delete the object, or a finalizer that blocks its deletion. The transfer,
-collaborator-edit and wipe patches are conditional on the server's
-`resourceVersion` as read by the ownership check: if the server changes in
-between (for example its ownership is transferred), the API re-reads it and
-repeats the check, so a caller who is no longer the owner is refused, and
-after three conflicting attempts the request fails with 409. Backups,
-restore jobs, schedules, and events remain namespace-gated in this release.
+A server owner or target administrator needs effective visibility to delete, wipe or transfer the server. A Block on `server.view` closes all three paths. The protected primary administrator can inspect and remove a Block in the panel access editor. Files and SFTP additionally check the paths reached. Long-running streams revalidate access within five seconds.
+
+The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
+
+In **GameTemplate proposals**, a primary panel administrator can withdraw an approved addition or active recommendation for one named base. The preview shows which holders lose rights across verified installations and which keep them through an independent assignment. A recommendation stays available for withdrawal even when a later module release stops offering it. Approving a later declaration set can restore a withdrawn addition after the administrator reviews that gain.
+
+The operator records changes to each server’s effective template permission definitions, including while the panel is offline. If a reviewed command changes or disappears, rolling back the template leaves that command suspended on the affected server. A primary panel administrator can review its current meaning and affected users under **GameTemplate proposals**. Other servers still using the approved version keep it.
+
+The beta upgrade retires collaborator annotations and previous supplemental bindings installation-wide. The old collaborator endpoint returns 410. Operators can inspect what survived, review verified replacements and leave an item unassigned. [Upgrade and reassignment procedure](upgrades/per-server-access.md)
 
 Generic GameServer create/update requests cannot set or remove annotations in
 the `gameplane.local` domain or its subdomains, except the user-editable
@@ -677,24 +608,25 @@ installed until cleanup finishes. Disabling the deployment option deletes the
 diagnostics namespace and retained files. No games-namespace or RuntimeClass
 exemption is used.
 
-**Data sensitivity**: Captures contain binary game protocols, player IP addresses,
-and may include sensitive data like in-game chat or credentials. An admin with
-`captures:manage` permission can start a capture and read all traffic reaching
-that pod, including other players' packets. This access is admin-only and fully
-audited (every capture operation is logged). Default capture retention is 24 hours,
-reducing the exposure window for captured data.
+Captures contain player IP addresses and may contain chat or credentials. Exporting
+packet contents requires download and read permission on the capture's actual
+server or node backend. Collection, stopping and deletion have separate duties.
+The capture history exposes metadata to authorized readers and redacts packet
+filters in their granular view. The default retention window is 24 hours.
+Local capture download and cleanup require a capture sidecar that verifies both the server UID and the capture UID. A missing cleanup acknowledgement can leave a local file behind. Check `fileCleanupUnconfirmed` in the delete response and the audit record. Never retry against a replacement capture using its old name alone.
 
 ### Server security overrides
 
 A module sets default run-as ids, the filesystem group and the ownership check in
 `spec.security` of its `GameTemplate` (see [`module-authoring.md`](module-authoring.md#security-context)).
-A server owner can override these per server in `GameServer.spec.security`. An
-override never changes a running pod: the new values apply at the server's next
-start, and the dashboard shows the value as pending until then.
+A server editor with access to the relevant security fields can override these
+defaults in `GameServer.spec.security`. The new values apply at the server's next
+start. The dashboard shows the override as pending until then.
 
-**Who may override.** Writing `spec.security` needs the `servers:security`
-permission, which the admin role holds by default. A user without it gets 403 on
-create and update.
+**Who may override.** Changing an existing field requires its
+`settings.security.view` and `settings.security.edit` selectors. Creating,
+updating or cloning a server with protected overrides also requires the
+`servers:security` fleet permission for the selected fields at the destination.
 
 **The root rule.** A root value is `runAsUser` or `runAsGroup` set to `0` or to
 the image default, or `fsGroup` set to `0`. Root values are refused unless the
@@ -1834,8 +1766,7 @@ Role source decides whether sign-in may change the stored role:
 A refused result (fallback `deny`, or a matched rule or fallback that names a role that
 no longer exists) refuses a new or SSO-managed user. The refusal is the same generic
 403 as any other refused sign-in, so the response does not reveal the group, the rule
-or the role. A `manual` user is always let in with their stored role, even when the
-result is a refusal, so a fallback of `deny` cannot lock out a hand-set admin.
+or the role. An active `manual` account retains its stored role even when the fallback is `deny`. Suspension and incomplete invitation setup take precedence over role source.
 
 An SSO sign-in with mapping on writes one audit event when it changes, keeps or refuses
 a role. The reason has the form:
@@ -1845,27 +1776,23 @@ oidc role decision: provider=<name> rule=<n|default|none> group=<group|-> role=<
 ```
 
 `result` is one of `applied`, `unchanged`, `kept_manual`, `admitted_manual`,
-`guard_last_manager`, `refused_deny` or `refused_missing_role`. Refusals are recorded
-with status 403; the others with 200. The event is part of the audit hash chain (see
+`guard_last_manager`, `refused_suspended`, `refused_pending`, `refused_deny` or
+`refused_missing_role`. Refusals have status 403 and other results have status 200. The event is part of the audit hash chain (see
 "Audit log integrity"). A sign-in whose rule result equals the stored role writes no
 event, as before, except when it moves an `sso_pending` user to `sso`
 (`result=unchanged`).
 
+Account creation, a primary role change, and a return to SSO control require a
+successful audit commit before sign-in can issue a session. The account change
+and its audit event share a transaction. For a decision that leaves authority
+unchanged, an audit failure logs a warning and the sign-in follows the original
+decision. An existing manual administrator can still sign in with their stored
+role during an audit-write failure.
+
 If no rule and no old-form mapping is configured for a provider, new OIDC users receive
 the fixed `viewer` role and existing users' roles are never re-evaluated.
 
-Two guards prevent lockout during re-evaluation:
-
-- **No lockout rule at login**: If re-evaluating a user's role would remove the
-  last user able to manage users (hold the `users:manage` permission), the
-  re-evaluation is **not applied** — that user retains their old role and can
-  still manage other users. The decision is recorded as `guard_last_manager`. This
-  prevents an operator from accidentally creating an unrecoverable lockout via a rule
-  change.
-- **Break-glass mechanism**: If role mappings are misconfigured such that nobody
-  can reach admin, an operator can run the `bootstrap-admin` break-glass command
-  to create a local admin account and fix the mappings. Bootstrap-admin and
-  OIDC-mapped admin accounts coexist peacefully.
+A delegated manager who would lose the last assigned or usable user-management grant retains the role. This is recorded as `guard_last_manager`. A verified demotion of an SSO-managed primary `admin` takes effect even if it leaves the panel without an administrator. Keep a tested local administrator or use [bootstrap recovery](#lockout-guard-and-break-glass).
 
 ### Admin-Mapping Warning (FR-015)
 

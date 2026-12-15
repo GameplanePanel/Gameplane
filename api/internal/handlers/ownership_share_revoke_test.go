@@ -13,14 +13,15 @@ import (
 // previous owner's links stop resolving.
 func TestOwnership_TransferRevokesShareLinks(t *testing.T) {
 	store := newTestStore(t)
-	uid := seedUser(t, store, "bob", "viewer", "")
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
+	owner := insertShareTestUser(t, store, "original-owner")
+	uid := seedUser(t, store, "bob", "viewer", "recipient-password")
+	k := fakeKubeClient(newShareTestServer("alpha", owner))
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
 	r := chi.NewRouter()
 	MountOwnership(r, reg, store)
 
-	raw, _, err := store.CreateShareLink(t.Context(), scope.DefaultCluster, "gameplane-games", "alpha", 1, true, nil)
+	raw, _, err := store.CreateShareLink(t.Context(), scope.DefaultCluster, "gameplane-games", "alpha", owner, true, nil)
 	if err != nil {
 		t.Fatalf("create share link: %v", err)
 	}

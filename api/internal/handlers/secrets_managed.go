@@ -31,13 +31,27 @@ const managedByValue = "gameplane-api"
 
 var errNotManagedSecret = errors.New("a secret with that name exists but is not managed by Gameplane")
 
-// upsertLabelledSecret creates or updates ns/name with featureLabel=true
+func secretField(secret *corev1.Secret, key string) (string, bool) {
+	if v, ok := secret.StringData[key]; ok {
+		return v, true
+	}
+	v, ok := secret.Data[key]
+	return string(v), ok
+}
+
+type secretWrite struct {
+	createOnly bool
+	prepare    func(*corev1.Secret) error
+}
+
+// upsertSecret creates or updates ns/name with featureLabel=true
 // + managed-by and the supplied keys. Callers must pass the complete key
 // set for their schema (empty string for unset optionals) — supplied keys
 // are merged into the current Secret, so omitted keys retain their value.
 // Updating a Secret that lacks featureLabel is refused, so this path
 // can't overwrite arbitrary control-plane Secrets.
-func upsertLabelledSecret(ctx context.Context, k *kube.Client, ns, name, featureLabel string, data map[string]string) error {
+// The preparation hook runs against the version Update will conditionally write.
+func upsertSecret(ctx context.Context, k *kube.Client, ns, name, featureLabel string, data map[string]string, opts secretWrite) (*corev1.Secret, error) {
 	labels := map[string]string{featureLabel: "true", ManagedByLabel: managedByValue}
 	desired := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -48,19 +62,28 @@ func upsertLabelledSecret(ctx context.Context, k *kube.Client, ns, name, feature
 		Type:       corev1.SecretTypeOpaque,
 		StringData: data,
 	}
-	_, err := k.Secrets(ns).Create(ctx, desired, metav1.CreateOptions{})
-	if err == nil {
-		return nil
+	vault := k.Secrets(ns)
+	if vault == nil || ns == "" {
+		return nil, errNotManagedSecret
 	}
+	created, err := vault.Create(ctx, desired, metav1.CreateOptions{})
 	if !apierrors.IsAlreadyExists(err) {
-		return err
+		return created, err
 	}
-	existing, err := k.Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+	if opts.createOnly {
+		return nil, errCredentialPrecondition
+	}
+	existing, err := vault.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if existing.Labels[featureLabel] != "true" {
-		return errNotManagedSecret
+	if existing == nil || existing.Name != name || existing.Namespace != ns || existing.Labels[featureLabel] != "true" || existing.DeletionTimestamp != nil {
+		return nil, errNotManagedSecret
+	}
+	if opts.prepare != nil {
+		if err := opts.prepare(existing); err != nil {
+			return nil, err
+		}
 	}
 	// Keep unrelated keys/labels and bind the update to the version just read.
 	if existing.Labels == nil {
@@ -75,20 +98,35 @@ func upsertLabelledSecret(ctx context.Context, k *kube.Client, ns, name, feature
 	for key, value := range data {
 		existing.StringData[key] = value
 	}
-	_, err = k.Secrets(ns).Update(ctx, existing, metav1.UpdateOptions{})
-	return err
+	return vault.Update(ctx, existing, metav1.UpdateOptions{})
 }
 
 // deleteManagedSecret deletes ns/name only when it carries BOTH the
 // feature label and managed-by=gameplane-api. Anything else reads as
 // not-found so the endpoint doesn't leak which Secrets exist.
 func deleteManagedSecret(ctx context.Context, k *kube.Client, ns, name, featureLabel string) error {
-	existing, err := k.Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+	return deleteManagedSecretIf(ctx, k, ns, name, featureLabel, nil)
+}
+
+// Check mutable references again after the Secret lookup. UID and resource
+// version preconditions protect the Secret itself through the deletion.
+func deleteManagedSecretIf(ctx context.Context, k *kube.Client, ns, name, featureLabel string, check func(*corev1.Secret) error) error {
+	vault := k.Secrets(ns)
+	if vault == nil || ns == "" {
+		return errNotManagedSecret
+	}
+	existing, err := vault.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
-	if existing.Labels[featureLabel] != "true" || existing.Labels[ManagedByLabel] != managedByValue {
+	if existing == nil || existing.Name != name || existing.Namespace != ns || existing.DeletionTimestamp != nil ||
+		existing.Labels[featureLabel] != "true" || existing.Labels[ManagedByLabel] != managedByValue {
 		return apierrors.NewNotFound(corev1.Resource("secrets"), name)
 	}
-	return k.Secrets(ns).Delete(ctx, name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(existing)})
+	if check != nil {
+		if err := check(existing); err != nil {
+			return err
+		}
+	}
+	return vault.Delete(ctx, name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(existing)})
 }

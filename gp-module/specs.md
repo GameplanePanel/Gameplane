@@ -97,6 +97,31 @@ gp-module/
 - Check that `capabilities.players.query.port` is one of the template's declared UDP ports (`validatePlayerQuery`); the CRD bounds the port's range but can't see `spec.ports`, so a query aimed at a TCP port or an undeclared one is an `ERROR` (rule `template-schema-violation`) rather than a server that silently never reports a count.
 - Check `spec.srv` (`validateSRV`, spec 046): each entry needs an RFC 6335 service name, protocol `tcp` or `udp`, and a named `spec.ports` entry that is advertised and uses the same protocol (TCP when the port declares none); the `service` and `protocol` pair must be unique, at most 8 entries, priority and weight 0 to 65535. These are the checks the operator repeats before it publishes an SRV record, so a bad declaration is an `ERROR` (rule `template-schema-violation`) at authoring time instead of a record that is silently never published.
 
+## Server access declarations
+
+`internal/validator/server_access.go` validates local identifiers and
+references against the same [server action catalog](../specs/039-per-server-access/contracts/permission-catalog.md#gametemplate-roles)
+used for dispatch. `ValidateAccessSpec` checks declarations on the effective
+template. Missing or ambiguous targets, incompatible environment selectors,
+managed file paths and excessive base grants produce schema findings.
+`pkg/validator.EffectiveAccess` keeps independently valid permissions usable
+during a partial rollout. Only a complete declaration is reviewable.
+
+`pkg/serveraccess.TemplateCandidate` binds each definition to its effective
+operation and implementation. It includes the applicable module provider
+and storage policy for content and files, and marks environment aliases
+that serve as provider credentials. The preview omits private inputs to
+the digest. Loader display names can change without revoking a grant.
+The panel owns approvals and Blocks. The CLI never publishes a grant.
+
+`pkg/serveraccess.TemplatePasswords` maps schema keys and their effective
+environment names to password, RCON and mod-provider credential inputs. A
+file-only field has no environment alias. The panel and operator both use
+these classifications. Missing or ambiguous bindings cannot declassify a
+stored credential. `CredentialReserved` screens infrastructure names, types
+and purpose labels before a Secret can supply a game. `ServerCredentialReserved`
+keeps controller outputs separate from incoming references.
+
 ## Theme packages (`theme`)
 
 - **Commands** (`cmd/gp-module/theme.go`, logic in `internal/theme/`): `init <name> [--dark] [--light] [--from-preset pink|legacy]` scaffolds `<name>/theme.yaml` and an empty `theme.css` and never overwrites an existing `theme.yaml`; `from-export <export.json> --name <name> [--version]` converts a spec 016 `gameplane-theme` v1 export, expanding custom colors with `themepkg.Derive` into the mode the derivation implies (dark for a dark surface) and copying `customCss` to `theme.css` only when the overlay is enabled; `validate [dir] [--json]` prints each failure with its rule id and line, and `lowContrast` as a warning; `preview <dir> [--port 8787] [--mode light|dark]` validates, then serves the embedded sample page on `127.0.0.1` until stopped; `package <dir> [--out <oci-layout-dir>] [--push <registry>]` validates, then writes an OCI image layout or pushes `<registry>/<name>:<version>` through ORAS with the Docker config credentials.

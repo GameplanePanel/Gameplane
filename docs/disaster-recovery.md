@@ -183,19 +183,30 @@ The Backup must be in the same namespace, in phase `Succeeded`, with a
 snapshot ID. Follow it with
 `kubectl -n gameplane-games get restore my-game-restore-1 -w`.
 
-Before a restic restore writes to the server's volume, Gameplane takes a restic
-snapshot of the data that is there now and waits for it to finish. This
-recovery point goes into the same repository as the backup and is tagged
-`gameplane-pre-restore`; its ID is in the Restore's `status.preRestoreSnapshot`.
-Expect the restore to take longer and the repository to grow by that snapshot.
-The repository credentials must allow writing: a restore from a repository you
-can only read (an imported repository, a read-only key) stops at the recovery
-point. If the recovery point fails, the restore does not start, nothing is
-changed and the server stays stopped. A restore from an uploaded archive takes a recovery point
-too: into the server's own backup repository when its backup policy names one
-(`spec.backupPolicy.repoRef`, a Secret with `repo` and `password`), else into
-the namespace's backup destination. With neither it runs without one, and the
-Restore's `RecoveryPoint` condition says so. CSI volume snapshot restores never take one: they create a new server.
+Before an overwrite, Gameplane normally saves the target's current data in a
+Restic recovery point. Allow extra time and storage, and make sure the
+recovery repository is writable. The Restore records the snapshot ID and
+repository Secret in `status.preRestoreSnapshot`. Look for the
+`gameplane-pre-restore` tag in that repository.
+
+- For a **panel restore from a stored Restic backup**, the source repository
+  supplies the files to restore. The recovery point goes to the target's
+  approved backup destination. Without a target policy, the panel selects the
+  first usable labelled destination by name in the target namespace. If the
+  panel cannot verify that choice or its Secret UID changes, the operator
+  refuses the overwrite while recovery points are enabled.
+- For a **Restore created directly in Kubernetes** without panel approvals,
+  the operator still writes the recovery point to the source repository.
+  Check that the repository is an appropriate recipient for the target's
+  current data, especially when restoring to a different server.
+- An **uploaded archive** uses the server's repository or an available
+  namespace destination. Without either, the upload can proceed and the
+  `RecoveryPoint` condition records why. A lost or changed policy pin stops
+  the operation. A **CSI restore** creates a server and needs no recovery point.
+
+If the recovery Job fails, the operator leaves the target stopped and does
+not start the overwrite. Check the destination, permissions and available
+space before retrying.
 
 Gameplane forgets a recovery point from the repository 7 days after it was
 taken (Helm value `backups.preRestoreRecoveryPoint.keepDays`; `0` keeps them
@@ -212,10 +223,10 @@ find it with `restic snapshots --tag restore-uid-<restore UID>`. To restore
 without a recovery point, set `backups.preRestoreRecoveryPoint.enabled` to
 `false`.
 
-A restore that fails during the final copy can still leave the data partly
-replaced. The server then stays stopped and the Restore's message names the
-recovery point, so you can restore that snapshot with restic from the same
-repository. Check the data before you start the server.
+If the final copy fails, data may be partly replaced. Leave the server
+stopped and read the Restore's message. Recover the named snapshot with
+Restic from the recorded recovery repository. Check the data before starting
+the server again.
 
 Once a restic restore has pinned its snapshot, deleting the backup it came from
 no longer cancels it: the restore keeps the repository reference and snapshot ID
@@ -307,6 +318,8 @@ with `bootstrap-admin` as in [first-time setup](install.md#first-time-setup).
 Users, roles, share links and audit history are then lost, and server owners
 must be assigned again.
 
+If SSO group synchronization demotes the last primary administrator, use a trusted operator session on the API pod and run `/api bootstrap-admin --enable-local-login --username recovery-admin --force --password-stdin` with a new password on protected stdin. This restores local sign-in, clears suspension for that account and invalidates its old sessions. Verify local administration and repair the group mapping before the next SSO login. During an access cutover, follow the [fenced recovery procedure](upgrades/per-server-access.md#before-the-window).
+
 ### 4. Restore the Gameplane objects
 
 With an etcd or cluster backup, restore the Gameplane objects and Secrets
@@ -335,16 +348,20 @@ An old database backup brings back users, grants and sessions that were
 removed after it was taken. Before the API serves traffic, follow steps 3 and
 4 of [database loss and recovery order](panel-recovery.md#database-loss-and-recovery-order):
 remove stale accounts and grants, and invalidate restored sessions and share
-links. Then start the API:
+links. On reset-aware releases, verify the independently retained access
+checkpoint while ingress is fenced. Reapply the reset if the backup predates
+activation. [Access recovery procedure](upgrades/per-server-access.md#restore-under-a-fence)
+
+Start the reset-aware API behind the fence:
 
 ```sh
 kubectl -n gameplane-system scale deployment gameplane-api --replicas=1
 kubectl -n gameplane-system rollout status deployment/gameplane-api
 ```
 
-The panel links servers to owners and collaborators by user ID. Check each
-server's owner in the dashboard after the objects and the database are both
-back.
+Check each server's owner and memberships against the recorded account and
+server UIDs in the dashboard. Reconcile any subsequent Blocks, revocations
+and template decisions before opening ingress.
 
 ### 6. Restore the worlds
 

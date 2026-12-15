@@ -22,6 +22,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -112,7 +113,7 @@ func podPageRows(rows []string, end, limit int) ([]string, int, bool) {
 	return lines, start, limited
 }
 
-func historyContainers(pod *corev1.Pod) []corev1.ContainerStatus {
+func historyContainers(ctx context.Context, pod *corev1.Pod) []corev1.ContainerStatus {
 	states := make(map[string]corev1.ContainerStatus)
 	for _, s := range pod.Status.InitContainerStatuses {
 		states[s.Name] = s
@@ -127,8 +128,10 @@ func historyContainers(pod *corev1.Pod) []corev1.ContainerStatus {
 			ordered = append(ordered, s)
 		}
 	}
-	for _, c := range pod.Spec.InitContainers {
-		appendStarted(c.Name)
+	if canReadSetupLogs(ctx) {
+		for _, c := range pod.Spec.InitContainers {
+			appendStarted(c.Name)
+		}
 	}
 	appendStarted(gameContainer)
 	return ordered
@@ -178,6 +181,10 @@ func mountPodHistory(r chi.Router, reg *kube.Registry) {
 		}
 		h := podLogProxy{k: k, podUID: pod.UID}
 		page, err := h.historyPage(req.Context(), ns, pod, cursor)
+		if errors.Is(err, rbac.ErrServerIdentityChanged) || !StreamAuthorized(req.Context()) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if errors.Is(err, errPodHistoryChanged) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -193,7 +200,7 @@ func mountPodHistory(r chi.Router, reg *kube.Registry) {
 }
 
 func (h *podLogProxy) historyPage(ctx context.Context, ns string, pod *corev1.Pod, cursor podHistoryCursor) (podHistoryPage, error) {
-	steps := historyContainers(pod)
+	steps := historyContainers(ctx, pod)
 	index := len(steps) - 1
 	if cursor.Pod != "" {
 		for index >= 0 && !sameHistoryContainer(cursor, pod, steps[index]) {
@@ -298,7 +305,7 @@ func (h *podLogProxy) checkHistoryContainer(ctx context.Context, ns, name string
 	if err != nil {
 		return err
 	}
-	for _, state := range historyContainers(pod) {
+	for _, state := range historyContainers(ctx, pod) {
 		if sameHistoryContainer(identity, pod, state) {
 			return nil
 		}
@@ -311,6 +318,9 @@ func (h *podLogProxy) checkHistoryContainer(ctx context.Context, ns, name string
 func (h *podLogProxy) historyWindow(ctx context.Context, ns, name string, identity podHistoryCursor, opts *corev1.PodLogOptions) ([]string, bool, error) {
 	if err := h.checkHistoryContainer(ctx, ns, name, identity); err != nil {
 		return nil, false, err
+	}
+	if !StreamAuthorized(ctx) {
+		return nil, false, rbac.ErrServerIdentityChanged
 	}
 	nbytes := int64(podHistoryReadBytes + 1)
 	opts.LimitBytes = &nbytes

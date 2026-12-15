@@ -33,7 +33,8 @@ import (
 func fleetTestClient(objects ...runtime.Object) *kube.Client {
 	kinds := map[schema.GroupVersionResource]string{
 		kube.GVRCluster: "ClusterList", kube.GVRs["servers"]: "GameServerList",
-		kube.GVRs["backups"]: "BackupList", kube.GVRs["schedules"]: "BackupScheduleList",
+		kube.GVRNetworkCapture: "NetworkCaptureList",
+		kube.GVRs["backups"]:   "BackupList", kube.GVRs["schedules"]: "BackupScheduleList",
 		kube.GVRs["restores"]: "RestoreList", kube.GVRs["templates"]: "GameTemplateList",
 	}
 	return &kube.Client{Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, objects...), Typed: kubefake.NewClientset()}
@@ -144,7 +145,7 @@ func TestFleetServers_PermissionsOwnershipAndIdentity(t *testing.T) {
 	u := inventoryUser("local", scope.DefaultNamespace, "*")
 	u.Perms["remote"] = map[string]map[string]struct{}{scope.DefaultNamespace: {"servers:read": {}}}
 	got := decodeFleet[fleetResource](t, fleetRouter(reg), u, "/fleet/servers")
-	if got.Partial || len(got.Items) != 4 {
+	if got.Partial || len(got.Items) != 3 {
 		t.Fatalf("wrong visible set: %+v", got)
 	}
 	byUID := map[string]fleetResource{}
@@ -163,11 +164,11 @@ func TestFleetServers_PermissionsOwnershipAndIdentity(t *testing.T) {
 	if a := byUID["owner-uid"].Access; !a.IsOwner || !a.CanDelete || !a.CanControl || a.CanWrite {
 		t.Fatalf("owner access widened/lost: %+v", a)
 	}
-	if a := byUID["collaborator-uid"].Access; !a.IsCollaborator || !a.CanConsole || a.CanDelete || a.CanWrite {
-		t.Fatalf("collaborator access widened/lost: %+v", a)
+	if _, ok := byUID["collaborator-uid"]; ok {
+		t.Fatal("obsolete collaborator annotation disclosed a server")
 	}
 	filtered := decodeFleet[fleetResource](t, fleetRouter(reg), u, "/fleet/servers?cluster=remote&namespace=extra-games")
-	if len(filtered.Items) != 2 {
+	if len(filtered.Items) != 1 {
 		t.Fatalf("filter=%+v", filtered)
 	}
 	for _, item := range filtered.Items {

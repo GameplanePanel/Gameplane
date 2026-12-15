@@ -8,7 +8,7 @@ import type { SectionProps } from "./types";
  * game runs as and how the data volume's group is fixed). The panel itself
  * lives in components/SecurityAdvanced; this wires it to the settings draft.
  */
-export function SecuritySection({ draft, onChange, template, onValidityChange }: SectionProps) {
+export function SecuritySection({ draft, onChange, template, onValidityChange, editableFields }: SectionProps & { editableFields?: readonly string[] }) {
   const access = useResourceAccess();
   const permissions = useResourcePermissions();
   const canSecurity = access?.permissions !== undefined && resourceCan(permissions, "servers:security");
@@ -27,7 +27,8 @@ export function SecuritySection({ draft, onChange, template, onValidityChange }:
       template={template}
       status={draft.status?.security}
       heldBack={heldBack}
-      readOnly={!canSecurity}
+      readOnly={!canSecurity || editableFields?.length === 0}
+      editableFields={editableFields}
       defaultOpen
       onValidityChange={onValidityChange}
     />

@@ -14,7 +14,7 @@ import (
 )
 
 func TestSnapshotPVCRefusesIncompleteAbortedAndReplacedCapture(t *testing.T) {
-	for _, mode := range []string{"valid", "pending", "running", "failed", "abort-before-status", "copy-aborted", "snapshot-aborted", "owner-replaced", "snapshot-replaced", "not-ready", "external"} {
+	for _, mode := range []string{"valid", "pending", "running", "failed", "abort-before-status", "copy-aborted", "snapshot-aborted", "owner-replaced", "snapshot-replaced", "not-ready", "external", "panel", "lost-owner", "wrong-strategy", "replaced-pair", "owner-missing", "snapshot-missing", "other-owner", "changed-content", "empty-identity"} {
 		t.Run(mode, func(t *testing.T) {
 			b := guardBackup("snapshot")
 			b.Spec.Strategy = "volume-snapshot"
@@ -25,7 +25,31 @@ func TestSnapshotPVCRefusesIncompleteAbortedAndReplacedCapture(t *testing.T) {
 			}
 			b.Annotations = map[string]string{backupSnapshotIdentityAnnotation: string(identity)}
 			vs := &snapshotv1.VolumeSnapshot{ObjectMeta: metav1.ObjectMeta{Name: b.Name, Namespace: b.Namespace, UID: "snapshot-uid", OwnerReferences: []metav1.OwnerReference{{APIVersion: gameplanev1alpha1.GroupVersion.String(), Kind: "Backup", Name: b.Name, UID: b.UID, Controller: ownerBoolPtr(true)}}}, Status: &snapshotv1.VolumeSnapshotStatus{ReadyToUse: ownerBoolPtr(true)}}
+			approval := map[string]string{accessSnapshotUID: string(vs.UID), accessBackupUID: string(b.UID)}
 			switch mode {
+			case "panel":
+				b.Status.VolumeSnapshotContentName = "content"
+				vs.Status.BoundVolumeSnapshotContentName = ptrTo("content")
+			case "lost-owner":
+				vs.OwnerReferences = nil
+			case "wrong-strategy":
+				b.Spec.Strategy = "restic-snapshot"
+			case "replaced-pair":
+				delete(b.Annotations, backupSnapshotIdentityAnnotation)
+				vs.UID = "new-snapshot"
+			case "owner-missing":
+				delete(approval, accessBackupUID)
+			case "snapshot-missing":
+				delete(approval, accessSnapshotUID)
+			case "other-owner":
+				vs.OwnerReferences = append(vs.OwnerReferences, metav1.OwnerReference{Kind: "Backup", UID: "other"})
+			case "changed-content":
+				b.Status.VolumeSnapshotContentName = "recorded"
+				vs.Status.BoundVolumeSnapshotContentName = ptrTo("different")
+			case "empty-identity":
+				b.Annotations[backupSnapshotIdentityAnnotation] = ""
+			case "valid":
+				approval = nil
 			case "pending":
 				b.Status.Phase = gameplanev1alpha1.BackupPhasePending
 			case "running":
@@ -45,6 +69,7 @@ func TestSnapshotPVCRefusesIncompleteAbortedAndReplacedCapture(t *testing.T) {
 			case "not-ready":
 				vs.Status = nil
 			case "external":
+				approval = nil
 				vs.OwnerReferences = nil
 				vs.Status = nil
 			}
@@ -53,9 +78,10 @@ func TestSnapshotPVCRefusesIncompleteAbortedAndReplacedCapture(t *testing.T) {
 				t.Fatal(err)
 			}
 			gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "restored", Namespace: b.Namespace, UID: "restored-uid"}, Spec: gameplanev1alpha1.GameServerSpec{Storage: &gameplanev1alpha1.GameStorageSpec{DataSource: &gameplanev1alpha1.GameDataSource{Kind: "VolumeSnapshot", Name: b.Name}}}}
+			gs.Annotations = approval
 			gr := &GameServerReconciler{Client: r.Client, APIReader: r.Client, Scheme: r.Scheme}
 			err = gr.reconcilePVC(t.Context(), gs, &gameplanev1alpha1.GameTemplate{})
-			allowed := mode == "valid" || mode == "external"
+			allowed := mode == "valid" || mode == "external" || mode == "panel"
 			if (err == nil) != allowed {
 				t.Fatalf("PVC source validation mode=%s err=%v", mode, err)
 			}

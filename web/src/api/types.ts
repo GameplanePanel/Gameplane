@@ -4,6 +4,4184 @@
  */
 
 export interface paths {
+    "/servers/{name}/files/stat": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read one authorized entry's metadata */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    path: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Entry metadata with a confined server-relative path */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FileEntry"];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/files/create": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a file at an authorized parent */
+        post: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    path: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            responses: {
+                /** @description File created */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Destination already exists */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/files/rename": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a confined file or directory
+         * @description Checks source, destination and affected descendants. Overwriting an existing entry also checks authority on that entry.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        from: string;
+                        to: string;
+                        overwrite?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Entry moved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/files/stream": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Write or resume an authorized file stream */
+        put: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    path: string;
+                    offset?: number;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            responses: {
+                /** @description Upload completed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Upload exceeds the server limit */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List administrator Blocks */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Administrator Block inventory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": (components["schemas"]["BlockRule"] & {
+                            editable?: boolean;
+                            rebindable?: boolean;
+                        })[];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/blocks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Apply a Block change
+         * @description To remove a Block, omit rule. Otherwise supply one subject and a specific namespace. The panel verifies the registration, namespace and any server UID before saving.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BlockChange"];
+                };
+            };
+            responses: {
+                /** @description Reviewed policy saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/blocks/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a Block change
+         * @description To remove a Block, omit rule. Otherwise supply one subject and a specific namespace. The panel verifies the registration, namespace and any server UID before saving.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BlockChange"];
+                };
+            };
+            responses: {
+                /** @description Before and after policy impact with a confirmation digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicyImpact"];
+                    };
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/people/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Inspect the access sources for one account */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Primary panel administrator view of the account profile, access sources and target coverage. roleNames maps assigned role IDs to display names for the visible memberships. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            profile: {
+                                /** Format: int64 */
+                                id: number;
+                                username: string;
+                                displayName?: string;
+                                email?: string;
+                                /** @description Explicit name from a linked identity provider. */
+                                givenName?: string;
+                                /** @description Explicit family name from the same linked identity. */
+                                familyName?: string;
+                                /**
+                                 * Format: uri
+                                 * @description Optional HTTPS picture on the verified issuer's origin. Clients can fall back to initials.
+                                 */
+                                avatarUrl?: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /**
+                                 * Format: date-time
+                                 * @description Latest recorded successful browser sign-in. Omitted when no historical timestamp is available.
+                                 */
+                                lastSignInAt?: string;
+                                suspended: boolean;
+                                /** @description Unexpired browser sessions valid for the account's current credential epoch. */
+                                activeSessions: number;
+                                /** @description Linked sign-in methods. Empty for accounts awaiting setup. */
+                                providers: {
+                                    /** @enum {string} */
+                                    kind: "local" | "oidc";
+                                    /** @description Administrator-configured provider display label, when available. */
+                                    label?: string;
+                                }[];
+                            };
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description The caller is not a current primary panel administrator. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List retained evidence from the access cutover */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Administrator review inventory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/review/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Apply a keep-removed review decision
+         * @description Resolve a retained record without activating a grant.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KeepRemoved"];
+                };
+            };
+            responses: {
+                /** @description Reviewed policy saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/review/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a keep-removed review decision
+         * @description Resolve a retained record without activating a grant.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KeepRemoved"];
+                };
+            };
+            responses: {
+                /** @description Before and after policy impact with a confirmation digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicyImpact"];
+                    };
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/review/{id}/returning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Apply an inventory observation
+         * @description Recheck the connected registration before recording the identities that returned.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Confirmation"];
+                };
+            };
+            responses: {
+                /** @description Reviewed policy saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/review/{id}/returning/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an inventory observation
+         * @description Recheck the connected registration before recording the identities that returned.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Confirmation"];
+                };
+            };
+            responses: {
+                /** @description Before and after policy impact with a confirmation digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicyImpact"];
+                    };
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the server role library and action catalog */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live role definitions, canonical actions and individually selectable published GameTemplate permissions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            roles?: {
+                                [key: string]: unknown;
+                            }[];
+                            actions?: ({
+                                id?: string;
+                                /** @description Platform-defined fields accepted by this action. Template-qualified fields require a reviewed template definition. */
+                                fields?: string[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            templateGrants?: components["schemas"]["ServerGrant"][];
+                            /** @description Permissions contributed by approved templates, keyed by server role ID. Each applies on matching installations and stays separate from the editable role definition. */
+                            roleTemplateGrants?: {
+                                [key: string]: components["schemas"]["ServerGrant"][];
+                            };
+                        };
+                    };
+                };
+                /** @description Protected policy management requires a primary administrator */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Apply a server role change
+         * @description The primary administrator reviews affected current and future assignments before changing the shared definition.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["LibraryRoleChange"];
+                };
+            };
+            responses: {
+                /** @description Reviewed policy saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/roles/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a server role change
+         * @description The primary administrator reviews affected current and future assignments before changing the shared definition.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["LibraryRoleChange"];
+                };
+            };
+            responses: {
+                /** @description Before and after policy impact with a confirmation digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicyImpact"];
+                    };
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/templates/{template}": {
+        parameters: {
+            query?: {
+                /** @description UID of the reviewed installation. Preserve this through preview and save. */
+                expectedTemplateUid?: components["parameters"]["ExpectedTemplateUID"];
+                /** @description UID of the server whose pinned template was reviewed. Include only with server. */
+                expectedServerUid?: components["parameters"]["ExpectedTemplateServerUID"];
+            };
+            header?: never;
+            path: {
+                template: string;
+            };
+            cookie?: never;
+        };
+        /** Inspect installed template declarations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description UID of the reviewed installation. Preserve this through preview and save. */
+                    expectedTemplateUid?: components["parameters"]["ExpectedTemplateUID"];
+                    /** @description UID of the server whose pinned template was reviewed. Include only with server. */
+                    expectedServerUid?: components["parameters"]["ExpectedTemplateServerUID"];
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    server?: string;
+                };
+                header?: never;
+                path: {
+                    template: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Verified candidate and currently published policy */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            templateUid: string;
+                            /** @description Set on a server-specific selection. */
+                            serverUid?: string;
+                        };
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Apply a template publication decision
+         * @description The primary administrator reviews the implementation on the effective target. The optional server query selects a pinned installation.
+         */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description UID of the reviewed installation. Preserve this through preview and save. */
+                    expectedTemplateUid?: components["parameters"]["ExpectedTemplateUID"];
+                    /** @description UID of the server whose pinned template was reviewed. Include only with server. */
+                    expectedServerUid?: components["parameters"]["ExpectedTemplateServerUID"];
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    server?: string;
+                };
+                header?: never;
+                path: {
+                    template: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TemplatePolicyChange"];
+                };
+            };
+            responses: {
+                /** @description Reviewed policy saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/templates/{template}/preview": {
+        parameters: {
+            query?: {
+                /** @description UID of the reviewed installation. Preserve this through preview and save. */
+                expectedTemplateUid?: components["parameters"]["ExpectedTemplateUID"];
+                /** @description UID of the server whose pinned template was reviewed. Include only with server. */
+                expectedServerUid?: components["parameters"]["ExpectedTemplateServerUID"];
+            };
+            header?: never;
+            path: {
+                template: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a template publication decision
+         * @description The primary administrator reviews the implementation on the effective target. The optional server query selects a pinned installation.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description UID of the reviewed installation. Preserve this through preview and save. */
+                    expectedTemplateUid?: components["parameters"]["ExpectedTemplateUID"];
+                    /** @description UID of the server whose pinned template was reviewed. Include only with server. */
+                    expectedServerUid?: components["parameters"]["ExpectedTemplateServerUID"];
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    server?: string;
+                };
+                header?: never;
+                path: {
+                    template: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TemplatePolicyChange"];
+                };
+            };
+            responses: {
+                /** @description Before and after policy impact with a confirmation digest. The usernames map names only accounts present in targets. A target may reflect a change in the source of an existing permission. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicyImpact"];
+                    };
+                };
+                /** @description Required management duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/{name}:download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Download a restic backup archive */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Selected Backup UID for browser downloads. Use the exact case and supply once. */
+                    expectedUID?: string;
+                    format?: "tar.gz" | "zip";
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the selected source Backup. Must agree with any expectedUID. */
+                    "X-Gameplane-Backup-UID"?: components["parameters"]["BackupUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Streamed archive */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/gzip": string;
+                        "application/zip": string;
+                    };
+                };
+                /** @description Unsupported format, CSI snapshot or invalid identity selectors */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Archive download is denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The backup is incomplete or unavailable for export */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{name}/gateway": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Configure the gateway on a selected registration */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        url: string;
+                        caCert: string;
+                        clientCert: string;
+                        clientKey: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Gateway configuration saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Remove the selected registration gateway */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Gateway removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{name}/kubeconfig": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace the selected registration credential */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        kubeconfig: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Replacement credential recorded */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{name}/sftp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read the registration's SFTP endpoint */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Endpoint detail and permitted token metadata */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SftpRegistrationView"];
+                    };
+                };
+            };
+        };
+        /** Update the registration's SFTP endpoint */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+                    "X-Gameplane-Registration-Version"?: components["parameters"]["SftpRegistrationVersion"];
+                    /** @description Opaque endpointVersion from the SFTP view. Supply with the registration version to prevent stale edits. */
+                    "X-Gameplane-Endpoint-Version"?: components["parameters"]["SftpEndpointVersion"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description DNS hostname, dotted IPv4 address or bracketed IPv6 address without a zone. An optional port must be a decimal number from 1 through 65535. The trimmed address must be nonempty and no longer than 255 bytes. */
+                        address: string;
+                        /** @description OpenSSH SHA256 fingerprint with a canonical unpadded base64 digest. */
+                        hostKeyFingerprint: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated endpoint */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description Invalid address, fingerprint or request, or attempted edit of a local endpoint */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration or endpoint changed, or invalid version header */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{name}/sftp-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue an SFTP service token for this registration
+         * @description Omit the request body or send one empty object. Other JSON values and trailing content are rejected.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+                    "X-Gameplane-Registration-Version"?: components["parameters"]["SftpRegistrationVersion"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Token metadata and one-time plaintext credential */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description Invalid request body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed or invalid version header */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{name}/sftp-token/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a registration's SFTP service token
+         * @description Omit the request body or send one empty object. Other JSON values and trailing content are rejected.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+                    "X-Gameplane-Registration-Version"?: components["parameters"]["SftpRegistrationVersion"];
+                };
+                path: {
+                    name: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Token revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid request body or token ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed or invalid version header */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restores:upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage an archive for a verified destination
+         * @description Supply each value once and a positive Content-Length within the upload limit. A plain archive needs the destination's template name. Upload permission stages bytes only. Record both returned fields and verify the Restore UID, generation and destination before confirmation.
+         */
+        post: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    server: string;
+                    format: "tar.gz" | "zip";
+                    fileName: string;
+                    template?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            responses: {
+                /** @description Restore name for tracking validation and confirmation */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            restore: string;
+                            restoreUid: string;
+                        };
+                    };
+                };
+                /** @description Missing or repeated archive selection, or invalid server identity header */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Upload is denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The destination is busy */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Positive Content-Length required */
+                411: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Archive exceeds the configured limit */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restores/{name}:confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a staged restore onto the destination
+         * @description Use the current Restore UID and generation while awaiting confirmation. Supply dropTopFolder when validation found one enclosing directory. Closing a review leaves the archive to expire. The upload grant does not authorize this overwrite.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RestoreConfirmation"];
+                };
+            };
+            responses: {
+                /** @description Restore accepted for application */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            restore: string;
+                        };
+                    };
+                };
+                /** @description Invalid request or missing folder choice */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Restore phase or generation changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/roles/permissions/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read panel role selector options */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible template, backup destination, security field and registration targets */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DutySelections"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/roles/permissions/issuance-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview changes to credential issuance permissions for a panel role */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IssuancePreviewRequest"];
+                };
+            };
+            responses: {
+                /** @description Current and proposed grants with a digest bound to the actor and role */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IssuancePreview"];
+                    };
+                };
+                /** @description Invalid role proposal or selections */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The actor cannot grant the proposed permissions or change this role */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Role to edit not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The selected scope changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A required workload scope is unreachable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scope-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read redacted audit history in a verified scope */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                    before?: number;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible count and newest entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: {
+                                [key: string]: unknown;
+                            }[];
+                            /** Format: int64 */
+                            total?: number;
+                        };
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scope-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List assignments in a verified workload scope */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible workload bindings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description The binding matches the current scope UIDs. */
+                            active?: boolean;
+                            revocable?: boolean;
+                            rebindable?: boolean;
+                        }[];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scope-roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List eligible scoped role definitions */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current definitions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            assignable?: boolean;
+                            editable?: boolean;
+                            deletable?: boolean;
+                            serverRoles?: components["schemas"]["RoleOption"][];
+                        }[];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /** Create the reviewed workload role */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ScopeRoleChange"];
+                };
+            };
+            responses: {
+                /** @description New role */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description The role or selected effects exceed the caller's delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scope-roles/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a scoped role */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                };
+                header?: never;
+                path: {
+                    role: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ScopeRoleChange"];
+                };
+            };
+            responses: {
+                /** @description Updated role */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description The role or selected effects exceed the caller's delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Delete an unused scoped role */
+        delete: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                    preview: string;
+                };
+                header?: never;
+                path: {
+                    role: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Role deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The role or selected effects exceed the caller's delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scope-roles/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read delegable scoped role options */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Selectable duties, server roles and permitted targets */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScopeRoleOptions"];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scope-roles/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a scoped role change */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Use a verified workload namespace or * for the entire registration. */
+                    namespace?: components["parameters"]["WorkloadNamespace"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ScopeRoleChange"];
+                };
+            };
+            responses: {
+                /** @description Authorized current counts, future role coverage and a short-lived confirmation token */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScopeImpact"];
+                    };
+                };
+                /** @description The role or selected effects exceed the caller's delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Workload identity unavailable for verification */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UnverifiedScope"];
+                        "application/problem+json": components["schemas"]["UnverifiedScope"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read effective server access */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Capabilities of the caller on the live UID */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            target?: {
+                                cluster: string;
+                                namespace: string;
+                                name: string;
+                                uid: string;
+                            };
+                            /** @description Navigation and immediate operations available on this UID. Value, path and child-specific requests are evaluated with their exact inputs. */
+                            availableActions?: string[];
+                            /** @description The complete settings representation is available for this caller. */
+                            fullSettings?: boolean;
+                            power?: ("start" | "stop" | "restart" | "wake")[];
+                            /** @description Capture duties on the current workload backend. Each visible history item supplies its own controls. */
+                            capture?: {
+                                read: boolean;
+                                /** @description Current opt-in state when visible. */
+                                enabled?: boolean;
+                                enable: boolean;
+                                disable: boolean;
+                                start: boolean;
+                            };
+                            permissions?: string[];
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/members": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** List direct server members */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible direct members and assignments */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: int64 */
+                            userId?: number;
+                            username?: string;
+                            editable?: boolean;
+                            /**
+                             * @description Pending enrollment on this server, visible to its issuer or a primary administrator.
+                             * @enum {string}
+                             */
+                            enrollment?: "manual" | "email";
+                            assignment?: components["schemas"]["DirectAssignment"];
+                        }[];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Invite a direct server member
+         * @description Use the returned preview with the exact proposed account and assignment.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description Required when submitting newAccount. */
+                    "X-Gameplane-Server-UID"?: string;
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            responses: {
+                /** @description Membership saved and account enrollment returned when the request includes newAccount. Email delivery starts after the account and membership commit. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            account: components["schemas"]["MemberEnrollment"];
+                        };
+                    };
+                };
+                /** @description Membership saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Account lookup, invitation authority, or a proposed permission is unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/members/{user}/invitation": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header: {
+                "X-Gameplane-Server-UID": string;
+            };
+            path: {
+                name: string;
+                user: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew or check a pending member's password setup link
+         * @description Uses the original server, account and delivery address. Reuses a delivered email until expiry. A manual reissue replaces the earlier link.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header: {
+                    "X-Gameplane-Server-UID": string;
+                };
+                path: {
+                    name: string;
+                    user: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Enrollment status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MemberEnrollment"];
+                    };
+                };
+                /** @description Missing invitation authority or setup is unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No pending enrollment for this member on this server */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server identity changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/members/{user}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+                user: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Edit a direct server membership */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    user: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            responses: {
+                /** @description Membership change saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The actor cannot convey the proposed rights */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Remove a direct server membership */
+        delete: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    user: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            responses: {
+                /** @description Membership change saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The actor cannot convey the proposed rights */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/roles": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header: {
+                "X-Gameplane-Server-UID": string;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a named role for this server
+         * @description Requires the member invitation duty and authority to delegate every included grant. The new role is available to assign to a member.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header: {
+                    "X-Gameplane-Server-UID": string;
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        grants: components["schemas"]["ServerGrant"][];
+                    };
+                };
+            };
+            responses: {
+                /** @description Created server role */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RoleOption"];
+                    };
+                };
+                /** @description Invalid role name or grants */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing membership duty or delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server hidden or unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Duplicate local role name or changed server identity */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/roles/{role}": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header: {
+                "X-Gameplane-Server-UID": string;
+            };
+            path: {
+                name: string;
+                role: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an unassigned local server role */
+        delete: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header: {
+                    "X-Gameplane-Server-UID": string;
+                };
+                path: {
+                    name: string;
+                    role: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted the unused role */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing membership removal duty or delegation authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Local role or server hidden or unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Role is in use or the server identity changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/members/options": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read membership choices and management rights */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Transferable roles and custom selectors, inherited assignments, owner and management flags */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MemberOptions"];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/members/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview an invite, edit or removal */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description Required when submitting newAccount. */
+                    "X-Gameplane-Server-UID"?: string;
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            responses: {
+                /** @description Live UID, effective change, confirmation digest, and optional account status. The preview creates no account or membership and sends no email. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicyImpact"] & {
+                            account?: components["schemas"]["MemberEnrollment"];
+                        };
+                    };
+                };
+                /** @description The actor cannot convey the proposed rights */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/preview": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate requested actions on this server */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DecisionPreview"];
+                };
+            };
+            responses: {
+                /** @description One decision per supplied action and operation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccessDecision"][];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/recovery-options": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** List backup destinations available to the caller on this server */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description UID of the selected GameServer. */
+                    expectedUid: string;
+                    projection?: "references";
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sorted permitted destination names, or objects with stable UIDs for projection=references. At most one is approved by the server policy or default. An empty list also covers missing backup creation rights. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": string[] | {
+                            name: string;
+                            uid: string;
+                            approved?: boolean;
+                        }[];
+                    };
+                };
+                /** @description Invalid or repeated projection */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable, hidden or has a different UID */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Recovery destinations cannot be verified */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/activity": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read activity attributable to this server UID */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    before?: number;
+                    limit?: number;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Newest activities first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServerActivity"][];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/pods": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** List pods owned by this server */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pods reached through the current GameServer and StatefulSet owner UIDs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/settings/{section}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+                section: "general" | "version" | "game" | "resources" | "networking" | "environment" | "lifecycle" | "placement" | "security";
+            };
+            cookie?: never;
+        };
+        /**
+         * Read selected server settings
+         * @description Password values are write-only. The security section includes desired and applied state only for visible fields.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    section: "general" | "version" | "game" | "resources" | "networking" | "environment" | "lifecycle" | "placement" | "security";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Permitted field values and their resource version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SettingsProjection"];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** Update selected server settings atomically */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    section: "general" | "version" | "game" | "resources" | "networking" | "environment" | "lifecycle" | "placement" | "security";
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SettingsWrite"];
+                };
+            };
+            responses: {
+                /** @description Accepted fields and current resource version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SettingsProjection"];
+                    };
+                };
+                /** @description A field, prerequisite or protected duty is unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description UID or resource version changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/bindings/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview assignment, replacement, rebind or revocation */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BindingChange"];
+                };
+            };
+            responses: {
+                /** @description Effective changes, authorized current counts and a short-lived confirmation token bound to the verified scope */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScopeImpact"];
+                    };
+                };
+                /** @description Workload identity unavailable for verification */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UnverifiedScope"];
+                        "application/problem+json": components["schemas"]["UnverifiedScope"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable an account */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Account state recorded */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing duty or protected account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Account state conflicts with the requested change */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable an account */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Account state recorded */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing duty or protected account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Account state conflicts with the requested change */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/mcp-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Read another account's MCP token metadata */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MCP token metadata */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TokenMetadata"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/mcp-tokens/{tokenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                tokenId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke another account's MCP token */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    tokenId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Token revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Read account profile details */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Permitted identity and status fields */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountProfile"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/sftp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Read a user's SFTP credential metadata */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Credential metadata, with protected target checks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/sftp/keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                keyId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a user's SFTP key */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    keyId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Key revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/sftp/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a user's SFTP password */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Password revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/invitations/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read delivery methods for general invitations */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Available delivery methods for the current inviter */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            setupLinks: boolean;
+                            emailInvites: boolean;
+                        };
+                    };
+                };
+                /** @description Missing invitation or lookup rights */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{id}/invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew or check a pending account or multi-server invitation
+         * @description The original inviter or a primary administrator must still be authorized for the account, role and every assigned server. The existing recipient stays fixed. Manual renewal invalidates the earlier link. A delivered email remains valid until its one-hour expiry. For an invitation made through Server Access use the original server's member endpoint.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current enrollment status and, for manual delivery, a one-time setup URL */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MemberEnrollment"];
+                    };
+                };
+                /** @description Invitation, authority or local setup unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit an account invitation and memberships atomically
+         * @description Submit the same proposal and preview digest. Supply either an active username or a new account object. Use POST /users for an invitation with no server membership.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            responses: {
+                /** @description Selected account ID and, for a passwordless new account, setup status after commit */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: int64 */
+                            id: number;
+                            account?: components["schemas"]["MemberEnrollment"];
+                        };
+                    };
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/invitations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview account creation and selected direct memberships */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            responses: {
+                /** @description Per-server effects and an invitation preview digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PolicyImpact"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Look up an exact account username */
+        get: {
+            parameters: {
+                query: {
+                    username: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Account ID and username */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: int64 */
+                            id?: number;
+                            username?: string;
+                        };
+                    };
+                };
+                /** @description Exact lookup duty is missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No matching account */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/mcp-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List personal MCP tokens */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MCP token metadata */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TokenMetadata"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Issue a personal read-only MCP token */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PersonalTokenRequest"];
+                };
+            };
+            responses: {
+                /** @description Token secret shown once */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TokenMetadata"] & {
+                            token?: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/me/mcp-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a personal MCP token */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Token revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/audit": {
         parameters: {
             query?: never;
@@ -107,21 +4285,75 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
+        /**
+         * Stage or rotate a provider credential
+         * @description Use a new provider name and Secret reference for a new issuer or client. Verify sign-in with the new provider before retiring the old one. To rotate in place, keep the recipient.
+         */
         put: {
             parameters: {
                 query?: never;
-                header?: never;
-                path?: never;
+                header?: {
+                    /** @description Stage a new, unreferenced panel-managed Secret only. */
+                    "If-None-Match"?: "*";
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        clientSecret: string;
+                        kind?: string;
+                        /**
+                         * Format: uri
+                         * @description HTTPS issuer
+                         */
+                        issuer?: string;
+                        clientID?: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Stored write-only credential. The response includes the Secret name and key names. */
                 200: {
+                    headers: {
+                        /** @description Opaque value for conditional cleanup */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or ambiguous credential document */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unmanaged reference or conflicting credential recipient */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or stale precondition */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid credential or incomplete provider identity */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -130,17 +4362,40 @@ export interface paths {
             };
         };
         post?: never;
+        /** Delete a panel-managed provider credential */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Remove only an unreferenced managed Secret. Requires If-Match. */
+                    unreferenced?: "true";
+                };
+                header?: {
+                    /** @description Use the ETag returned by staging or the matching cleanup version from settings. */
+                    "If-Match"?: string;
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Credential removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Provider references a different Secret */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or stale precondition */
+                412: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -160,6 +4415,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * Read permitted configuration sections
+         * @description Results include the redacted sections the caller can read. Only config:read discloses installTimeSettings. Malformed sign-in settings cannot be used to enable local login.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -169,8 +4428,39 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Authorized section values */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            general?: {
+                                [key: string]: unknown;
+                            };
+                            auth?: {
+                                [key: string]: unknown;
+                            };
+                            notifications?: {
+                                [key: string]: unknown;
+                            };
+                            modRegistries?: {
+                                [key: string]: unknown;
+                            };
+                            telemetry?: {
+                                [key: string]: unknown;
+                            };
+                            i18n?: {
+                                [key: string]: unknown;
+                            };
+                            installTimeSettings?: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description No readable sections */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -190,23 +4480,42 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                role: "admin" | "operator" | "viewer";
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
         post?: never;
+        /** Restore a legacy Helm role mapping as a primary panel administrator */
         delete: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    role: "admin" | "operator" | "viewer";
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Updated authentication section */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid legacy role */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Protected authentication settings */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -223,21 +4532,66 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                section: "general" | "auth" | "notifications" | "modRegistries" | "telemetry" | "i18n";
+            };
             cookie?: never;
         };
         get?: never;
+        /**
+         * Replace a permitted configuration section
+         * @description Requires read and management access to the section plus applicable credential duties. Only primary panel administrators may change authentication. Use a new provider name and a distinct credential for a different issuer or client ID. Stage new credentials before committing a section. A successful save may identify unreferenced managed credentials for conditional cleanup. Keep external credentials and entries without cleanup versions.
+         */
         put: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    section: "general" | "auth" | "notifications" | "modRegistries" | "telemetry" | "i18n";
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Saved section and optional cleanup versions */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            section: string;
+                            value: {
+                                [key: string]: unknown;
+                            };
+                            cleanupVersions?: {
+                                [key: string]: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Protected section or credential effect */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Change conflicts with the current policy */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid section contents */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -252,15 +4606,18 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/notifications/sinks/{name}/secret": {
+    "/admin/installation": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put: {
+        /**
+         * Read authenticated installation metadata
+         * @description Available to signed-in dashboard users. Other general settings are not exposed by this endpoint.
+         */
+        get: {
             parameters: {
                 query?: never;
                 header?: never;
@@ -269,8 +4626,120 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Current installation capabilities and saved display name */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            standalone: boolean;
+                            localCluster: boolean;
+                            version: string;
+                            /**
+                             * @description Trimmed configured name; gameplane when unset, blank, unreadable, or malformed. Capabilities and version remain available when the name cannot be loaded.
+                             * @example gameplane
+                             */
+                            instanceName: string;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/notifications/sinks/{name}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Stage or rotate the credential of a panel-managed notification sink
+         * @description An omitted or empty SMTP password preserves the old password only when all delivery settings are unchanged. Changing these settings requires a fresh password if one was stored. Do not send a redaction marker. A saved sink must reference its own managed Secret. Send only the selected sink's credential fields. Use token with ntfy, authorization with webhook, Discord or Slack, and host, port, username, password, from, to and tls with SMTP. HTTP sinks require an HTTPS URL. Null values are invalid.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Stage a new, unreferenced panel-managed Secret only. */
+                    "If-None-Match"?: "*";
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        kind: "discord" | "slack" | "webhook" | "ntfy" | "smtp";
+                        /** Format: uri */
+                        url?: string;
+                        authorization?: string;
+                        token?: string;
+                        host?: string;
+                        port?: string;
+                        username?: string;
+                        password?: string;
+                        from?: string;
+                        to?: string;
+                        /** @enum {string} */
+                        tls?: "" | "starttls" | "implicit" | "none";
+                    };
+                };
+            };
+            responses: {
+                /** @description Stored write-only credential. The response includes the Secret name and key names. */
+                200: {
+                    headers: {
+                        /** @description Opaque value for conditional cleanup */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or ambiguous credential document */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unmanaged reference or conflicting credential recipient */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or stale precondition */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid credential or fields for a different sink */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -281,15 +4750,44 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Remove only an unreferenced managed Secret. Requires If-Match. */
+                    unreferenced?: "true";
+                };
+                header?: {
+                    /** @description Use the ETag returned by staging or the matching cleanup version from settings. */
+                    "If-Match"?: string;
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Deleted the API-managed notification Secret */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No API-managed Secret found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The saved sink does not use its managed credential reference */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or stale precondition */
+                412: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -297,6 +4795,84 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/notifications/sinks/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test the saved sink with notification read and test authority */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Delivered */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @constant */
+                            delivered: true;
+                        };
+                    };
+                };
+                /** @description Testing unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sink unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sink not configured */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Rate limited */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Test delivery failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -306,21 +4882,65 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                provider: "curseforge" | "steam" | "nexus";
+            };
             cookie?: never;
         };
         get?: never;
+        /** Store a fresh registry key */
         put: {
             parameters: {
                 query?: never;
-                header?: never;
-                path?: never;
+                header?: {
+                    /** @description Stage only if unreferenced and absent. */
+                    "If-None-Match"?: "*";
+                };
+                path: {
+                    provider: "curseforge" | "steam" | "nexus";
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        apiKey: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Managed key stored */
                 200: {
+                    headers: {
+                        /** @description Opaque value for conditional cleanup */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed credential or unknown provider */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unmanaged reference or conflicting credential recipient */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or stale precondition */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing or redacted key */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -329,17 +4949,39 @@ export interface paths {
             };
         };
         post?: never;
+        /** Remove the panel-managed registry key */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Require detachment and a matching If-Match. */
+                    unreferenced?: "true";
+                };
+                header?: {
+                    "If-Match"?: string;
+                };
+                path: {
+                    provider: "curseforge" | "steam" | "nexus";
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Managed key deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unmanaged reference or conflicting credential recipient */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or stale precondition */
+                412: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -352,18 +4994,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/system-logs/{component}": {
+    "/admin/registries/curseforge/share": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
+        /** Check whether the managed key is available to authorized servers */
         get: {
             parameters: {
                 query?: never;
                 header?: never;
                 path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current sharing state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RegistryShare"];
+                    };
+                };
+            };
+        };
+        /**
+         * Change sharing of the managed CurseForge key
+         * @description Requires an explicit choice. A key set by a startup flag cannot be shared here.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        share: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Current sharing state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RegistryShare"];
+                    };
+                };
+                /** @description Invalid body or size greater than 1024 bytes */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No matching panel-managed key */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/system-logs/{component}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                component: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    component: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -379,6 +5104,313 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inspect telemetry consent and delivery status
+         * @description The installation ID and report preview are null without config:read.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current consent and status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            destination?: {
+                                [key: string]: unknown;
+                            };
+                            operatorDisabled?: boolean;
+                            consent?: {
+                                basic?: boolean;
+                                extended?: boolean;
+                                source?: string;
+                            };
+                            installId?: string | null;
+                            preview?: {
+                                [key: string]: unknown;
+                            } | null;
+                            status?: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description No telemetry view */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/telemetry/install-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the installation ID when extended reporting is enabled
+         * @description Requires config:read and telemetry management.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description New ID */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            installId: string;
+                        };
+                    };
+                };
+                /** @description Missing installation ID view or telemetry management */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Extended telemetry unavailable */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/telemetry/notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check whether the current user can respond to a pending notice */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Notice state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            pending: boolean;
+                            destination?: {
+                                [key: string]: unknown;
+                            };
+                            fields?: {
+                                [key: string]: string[];
+                            };
+                        };
+                    };
+                };
+                /** @description Missing telemetry view */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /** Acknowledge or respond to the pending telemetry notice */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "seen" | "keep" | "extended-off" | "all-off";
+                    };
+                };
+            };
+            responses: {
+                /** @description Response recorded or already seen */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid decision */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing consent management authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No pending choice or telemetry disabled */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with an existing local password
+         * @description Send a single JSON object within 1 MiB. Duplicate and null fields are invalid.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        username: string;
+                        /** Format: password */
+                        password: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Session established */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            user: components["schemas"]["CurrentAccount"];
+                            csrf: string;
+                        };
+                    };
+                };
+                /** @description Malformed credentials */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid credentials */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Local login is disabled */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Expected JSON */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Too many requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authentication service unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -403,8 +5435,15 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Session cleared */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Session could not be revoked */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -434,8 +5473,22 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Redirect to the configured identity provider */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Identity provider unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Identity provider initialization failed */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -455,20 +5508,38 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                provider: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    provider: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Redirect to the configured identity provider */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Identity provider unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Identity provider initialization failed */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -478,6 +5549,69 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/accept-invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set an invited account's first local password */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        token: string;
+                        /** Format: password */
+                        password: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Password set and token consumed. Sign in normally. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid password or request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Local login disabled or invitation unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Too many attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -519,41 +5653,108 @@ export interface paths {
     };
     "/backup-destinations": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
+        /** List visible backup destinations */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Destinations in the selected placement */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["DestinationView"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create or update a backup destination
+         * @description Creation requires a repository URL and a restic password. For an existing destination, a password-only update preserves its connection settings. Supplying provider or SSH credentials replaces the complete set for the stored URL. A full save with URL and password also replaces those settings. Changing a repository that holds credentials requires a replacement password and permission to edit the repository and replace credentials. To create only, use If-None-Match with *. To update only, supply the returned version in If-Match. Omit both for the original create-or-update behavior. Never send a masked URL.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    "If-None-Match"?: "*";
+                    "If-Match"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @description Restic repository URL. Omit to keep the existing repository. */
+                        url?: string;
+                        /** @description Restic repository encryption password. */
+                        password?: string;
+                        /** @description Unencrypted OpenSSH or PEM private key for an sftp repository. Supply with knownHosts. */
+                        sshPrivateKey?: string;
+                        /** @description OpenSSH known_hosts entries for the sftp repository host. */
+                        knownHosts?: string;
+                        /** @description Use the keys for the repository provider. S3 accepts a key pair, a region, or both. B2 and Azure each require their respective pair when setting connection credentials. Each value must fit on one line and within 4096 bytes. */
+                        credentials?: {
+                            AWS_ACCESS_KEY_ID?: string;
+                            AWS_SECRET_ACCESS_KEY?: string;
+                            AWS_DEFAULT_REGION?: string;
+                            B2_ACCOUNT_ID?: string;
+                            B2_ACCOUNT_KEY?: string;
+                            AZURE_ACCOUNT_NAME?: string;
+                            AZURE_ACCOUNT_KEY?: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved destination */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DestinationView"];
+                    };
+                };
+                /** @description Name in use by an inactive or unrelated Secret */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-            };
-        };
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
+                /** @description Invalid preconditions or changed destination */
+                412: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -569,42 +5770,76 @@ export interface paths {
     };
     "/backup-destinations/{name}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description The selected destination */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["DestinationView"];
+                    };
                 };
             };
         };
         put?: never;
         post?: never;
+        /** Remove the selected managed backup destination */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description Opaque version from the reviewed destination. */
+                    "If-Match"?: string;
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Destination removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid preconditions or changed destination */
+                412: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -619,21 +5854,31 @@ export interface paths {
     };
     "/backups": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Projected backup history for authorized live servers */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -643,17 +5888,46 @@ export interface paths {
             };
         };
         put?: never;
+        /**
+         * Create a backup of the selected server
+         * @description Validates the source server and selected backup destination and records their UIDs.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created resource */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -669,22 +5943,45 @@ export interface paths {
     };
     "/backups/{name}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Projected backup */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
+                };
+                /** @description Backup unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -694,15 +5991,22 @@ export interface paths {
         };
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Stored backups cannot be edited */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -711,17 +6015,56 @@ export interface paths {
             };
         };
         post?: never;
+        /**
+         * Delete a backup at a reviewed revision
+         * @description Rechecks the parent server and backup. Include both query selectors for a conditional delete.
+         */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    expectedUID?: string;
+                    expectedResourceVersion?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the selected source Backup. Must agree with any expectedUID. */
+                    "X-Gameplane-Backup-UID"?: components["parameters"]["BackupUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Backup deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Incomplete, repeated or conflicting selectors */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Backup hidden, unauthorized or no longer matches a supplied UID header */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The reviewed UID or resource version changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -736,21 +6079,28 @@ export interface paths {
     };
     "/cluster": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
+        /** Read permitted health and node sections of the selected cluster */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Connectivity and version require cluster health read. Node identities and readiness require node inventory read. The historical cluster read returns the full view. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -769,14 +6119,21 @@ export interface paths {
     };
     "/cluster/info": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
+        /** Read selected cluster connectivity and version */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -802,24 +6159,56 @@ export interface paths {
     };
     "/cluster/kubeconfig": {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
             path?: never;
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Issue a read-only local kubeconfig
+         * @description Requires kubeconfig issuance for the current local registration.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Generated kubeconfig for the local registration */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/yaml": string;
+                    };
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -835,24 +6224,62 @@ export interface paths {
     };
     "/cluster/nodes:join": {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
             path?: never;
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Issue a local node join command
+         * @description Requires node-join issuance for the current local registration.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Time-limited command and join parameters */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            command?: string;
+                            token?: string;
+                            caCertHash?: string;
+                            endpoint?: string;
+                            expiresAt?: string;
+                        };
+                    };
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -868,22 +6295,369 @@ export interface paths {
     };
     "/cluster/stats": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
+        /** Read the selected cluster's authorized resource totals */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Node count, provisioned storage, and aggregate CPU and memory are projected independently. An unmeasured resource has no used value. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List visible servers across registrations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description One exact registration ID. Omit to consider all visible registrations. */
+                    cluster?: components["parameters"]["FleetCluster"];
+                    /** @description One exact managed namespace name. Omit to consider all visible namespaces. */
+                    namespace?: components["parameters"]["FleetNamespace"];
+                    /** @description Bounds the returned rows. Use partial and issues to check for incomplete results. */
+                    limit?: components["parameters"]["FleetLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Authorized rows and scope information */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FleetResources"];
+                    };
+                };
+                /** @description Invalid or repeated scope filter or limit */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Fleet read limit reached */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List visible backups across registrations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description One exact registration ID. Omit to consider all visible registrations. */
+                    cluster?: components["parameters"]["FleetCluster"];
+                    /** @description One exact managed namespace name. Omit to consider all visible namespaces. */
+                    namespace?: components["parameters"]["FleetNamespace"];
+                    /** @description Bounds the returned rows. Use partial and issues to check for incomplete results. */
+                    limit?: components["parameters"]["FleetLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Authorized rows and scope information */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FleetResources"];
+                    };
+                };
+                /** @description Invalid or repeated scope filter or limit */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Fleet read limit reached */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List visible schedules across registrations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description One exact registration ID. Omit to consider all visible registrations. */
+                    cluster?: components["parameters"]["FleetCluster"];
+                    /** @description One exact managed namespace name. Omit to consider all visible namespaces. */
+                    namespace?: components["parameters"]["FleetNamespace"];
+                    /** @description Bounds the returned rows. Use partial and issues to check for incomplete results. */
+                    limit?: components["parameters"]["FleetLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Authorized rows and scope information */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FleetResources"];
+                    };
+                };
+                /** @description Invalid or repeated scope filter or limit */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Fleet read limit reached */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/restores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List visible restores across registrations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description One exact registration ID. Omit to consider all visible registrations. */
+                    cluster?: components["parameters"]["FleetCluster"];
+                    /** @description One exact managed namespace name. Omit to consider all visible namespaces. */
+                    namespace?: components["parameters"]["FleetNamespace"];
+                    /** @description Bounds the returned rows. Use partial and issues to check for incomplete results. */
+                    limit?: components["parameters"]["FleetLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Authorized rows and scope information */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FleetResources"];
+                    };
+                };
+                /** @description Invalid or repeated scope filter or limit */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Fleet read limit reached */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/placements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List permitted server placements and creation fields */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description One exact registration ID. Omit to consider all visible registrations. */
+                    cluster?: components["parameters"]["FleetCluster"];
+                    /** @description One exact managed namespace name. Omit to consider all visible namespaces. */
+                    namespace?: components["parameters"]["FleetNamespace"];
+                    /** @description Bounds the returned rows. Use partial and issues to check for incomplete results. */
+                    limit?: components["parameters"]["FleetLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Authorized templates and security controls */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FleetPlacements"];
+                    };
+                };
+                /** @description Invalid or repeated scope filter or limit */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Fleet read limit reached */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Return authorized inventory sections across visible cluster registrations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description One exact registration ID. Omit to consider all visible registrations. */
+                    cluster?: components["parameters"]["FleetCluster"];
+                    /** @description Bounds the returned rows. Use partial and issues to check for incomplete results. */
+                    limit?: components["parameters"]["FleetLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A bounded fleet envelope with items, scopes and partial results. Usage-only access returns aggregate measurements and excludes node names. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FleetResult"];
+                    };
+                };
+                /** @description Invalid filter or limit, or a namespace supplied for inventory */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Fleet read limit reached */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -906,6 +6680,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List visible registrations */
         get: {
             parameters: {
                 query?: never;
@@ -915,16 +6690,41 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Registration projections permitted by workload access or registration discovery. Each row lists the managed access scopes in which the caller can read roles or assignments. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            canRegister: boolean;
+                            items: ({
+                                name: string;
+                                displayName: string;
+                                phase: string;
+                                /** @description Only for a caller with registration read access. */
+                                registrationUID?: string;
+                                registrationActions: ("cluster:remove" | "cluster:configureGateway" | "cluster:replaceKubeconfig" | "cluster:joinNode" | "cluster:issueKubeconfig")[];
+                                /** @description Local installation support for credential issuance. Only returned to an authorized issuer. */
+                                clusterOps?: boolean;
+                                canViewInventory: boolean;
+                                canViewHealth: boolean;
+                                canReadSftp: boolean;
+                                /** @description Managed namespace names, including * when the caller can read cluster-wide roles or assignments. */
+                                accessScopes: string[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                        };
+                    };
                 };
             };
         };
         put?: never;
+        /**
+         * Register a workload cluster
+         * @description Requires registration creation for the collection. Registration configuration and credential replacement have separate checks.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -932,14 +6732,27 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        displayName?: string;
+                        kubeconfig: string;
+                        controlPlaneNamespace?: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description New registration */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
                 };
             };
         };
@@ -952,24 +6765,52 @@ export interface paths {
     "/clusters/{name}": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
         post?: never;
+        /**
+         * Remove a selected registration
+         * @description Requires removal authority on the current registration UID.
+         */
         delete: {
             parameters: {
                 query?: never;
-                header?: never;
-                path?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Registration removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -984,22 +6825,45 @@ export interface paths {
     };
     "/events": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
+        /**
+         * Stream events from a visible workload scope
+         * @description Requires visible server access or permission to watch an applicable collection. servers:inventory alone grants HTTP inventory only. Events are filtered by the live workload identities and permissions. Access changes can close an active stream.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Authorized server-sent events */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                /** @description Scope unavailable, hidden or unknown */
+                400: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1050,14 +6914,20 @@ export interface paths {
     };
     "/modules": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1076,7 +6946,10 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1265,14 +7138,20 @@ export interface paths {
     };
     "/modules/catalog": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1298,41 +7177,67 @@ export interface paths {
     };
     "/modules/sources": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Visible module sources and credential linking authority */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: Record<string, never>[];
+                            /** @description Only a primary panel administrator can link a pull Secret to a new recipient. */
+                            canLinkCredential?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a module source
+         * @description Linking credentials also requires primary administrator authority, including when re-adding a source.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Source created */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-            };
-        };
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
+                /** @description Source or credential selection is unavailable */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1348,23 +7253,44 @@ export interface paths {
     };
     "/modules/sources/{name}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
+        /**
+         * Update a module source
+         * @description A source manager may preserve an unchanged link. Only a primary panel administrator may add a link or change its recipient.
+         */
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Updated source */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Source or credential selection is unavailable */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1375,15 +7301,27 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Source removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Source is in use */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1398,18 +7336,28 @@ export interface paths {
     };
     "/modules/sources/{name}/upload": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -1431,9 +7379,15 @@ export interface paths {
     };
     "/modules/sources/{name}/upload/{module}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+                module: string;
+            };
             cookie?: never;
         };
         get?: never;
@@ -1441,9 +7395,15 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                    module: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -1464,16 +7424,26 @@ export interface paths {
     };
     "/modules/{name}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -1491,9 +7461,14 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -1511,9 +7486,14 @@ export interface paths {
         head?: never;
         patch: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -1529,16 +7509,67 @@ export interface paths {
         };
         trace?: never;
     };
+    "/modules/{name}/locales/{tag}": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: never;
+            path: {
+                name: string;
+                tag: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                    tag: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/namespaces": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1564,21 +7595,31 @@ export interface paths {
     };
     "/restores": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Projected restore history in this namespace */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1588,17 +7629,55 @@ export interface paths {
             };
         };
         put?: never;
+        /**
+         * Create a restore from an existing backup
+         * @description Pin the source Backup UID. For a Restic overwrite, pin the destination server UID. This requires source download and target restore permissions. A recovery point uses the target's own approved repository. For a CSI restore, pin the source server UID and use an unused name in its namespace. The API checks live snapshot, template and provisioning permissions. The new server belongs to the caller, with capture and node diagnostics off.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the selected source Backup. Must agree with any expectedUID. */
+                    "X-Gameplane-Backup-UID"?: components["parameters"]["BackupUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created resource */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
+                };
+                /** @description Source, target, effects or placement unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1614,22 +7693,45 @@ export interface paths {
     };
     "/restores/{name}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Restore status and the permitted confirmation fields */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
+                };
+                /** @description Restore unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1637,17 +7739,38 @@ export interface paths {
                 };
             };
         };
+        /**
+         * Confirm an uploaded restore at its current revision
+         * @description Only upload.confirmed and the applicable dropTopFolder choice may change. Prefer POST /restores/{name}:confirm.
+         */
         put: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Confirmed upload */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized, unsupported or stale change */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1658,15 +7781,22 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Restore deletion is unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1695,16 +7825,28 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Panel roles and actions allowed for each role */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            name?: string;
+                            transferable?: boolean;
+                            editable?: boolean;
+                            deletable?: boolean;
+                            permissions?: string[];
+                            selections?: {
+                                [key: string]: string[];
+                            };
+                        }[];
+                    };
                 };
             };
         };
         put?: never;
+        /** Create a panel role after reviewing any credential effects */
         post: {
             parameters: {
                 query?: never;
@@ -1712,10 +7854,24 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PanelRoleChange"] & {
+                        /** @constant */
+                        operation?: "create";
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created role */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Role name reserved or a matching credential preview is required */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1745,7 +7901,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Catalog groups and the subset of grantable keys */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1766,7 +7922,9 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
@@ -1776,13 +7934,22 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Role deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Role still referenced */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1792,17 +7959,34 @@ export interface paths {
         };
         options?: never;
         head?: never;
+        /** Edit a panel role after reviewing any credential effects */
         patch: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PanelRoleChange"] & {
+                        /** @constant */
+                        operation?: "edit";
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Updated role */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Role changed or a matching credential preview is required */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1814,21 +7998,31 @@ export interface paths {
     };
     "/schedules": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Authorized schedules. A serverManaged schedule reflects its parent backupPolicy and is read-only on these routes. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1838,17 +8032,46 @@ export interface paths {
             };
         };
         put?: never;
+        /**
+         * Create a server backup schedule
+         * @description Checks the source server, backup destination, and every effect of the proposed schedule.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created resource */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1864,40 +8087,79 @@ export interface paths {
     };
     "/schedules/{name}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Projected schedule */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecoveryObject"];
+                    };
+                };
+            };
+        };
+        /**
+         * Edit an independent schedule using its current resource version
+         * @description Supply the current parent server UID. A retarget checks both servers. Each changed field and every job effect must be permitted. A pause alone needs no destination. Leave a hidden repository reference omitted to preserve it. Change generated schedules in Server Settings.
+         */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Updated schedule */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-            };
-        };
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
+                /** @description Generated schedule, changed selection or unauthorized effect */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1906,17 +8168,53 @@ export interface paths {
             };
         };
         post?: never;
+        /** @description Only independent schedules may be deleted. To stop a generated schedule, edit its GameServer policy. */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description UID of the confirmed schedule. Supply together with expectedResourceVersion. */
+                    expectedUID?: string;
+                    /** @description Resource version of the confirmed schedule. Supply together with expectedUID. */
+                    expectedResourceVersion?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Schedule deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Incomplete or repeated delete preconditions */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Generated, hidden or unavailable schedule */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The schedule changed after confirmation */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1929,23 +8227,190 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/security-settings": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
+            header?: {
+                /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+                "X-Gameplane-Policy-Version"?: components["parameters"]["PolicyVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the root override policy for the selected cluster
+         * @description Requires security:rootOverrides:read on the registration. The local cluster also accepts config:read. Missing settings are reported as absent.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    preview?: "disable";
+                };
+                header?: {
+                    /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+                    "X-Gameplane-Policy-Version"?: components["parameters"]["PolicyVersion"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current policy and permitted directions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RootPolicy"];
+                    };
+                };
+                /** @description Invalid policy version header */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy view unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The policy revision changed before or during preview */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Cluster read failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Enable or disable root overrides
+         * @description Requires the policy view and the applicable enable or disable duty. The local cluster also accepts config:manage for the change. Send one JSON object of at most 1 MiB with exactly one allowRootOverrides boolean.
+         */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: {
+                    /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+                    "X-Gameplane-Policy-Version"?: components["parameters"]["PolicyVersion"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        allowRootOverrides: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Effective policy */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RootPolicy"];
+                    };
+                };
+                /** @description Empty or unreadable body or invalid policy version header */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing permission or changed registration */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing settings ConfigMap */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or registration changed since selection */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid policy */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Kubernetes read or update failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Visible servers with redacted configuration. An inventory grant permits only its inventory projection. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1955,17 +8420,36 @@ export interface paths {
             };
         };
         put?: never;
+        /**
+         * Provision a server at a permitted placement
+         * @description Choose an authorized template. The API checks protected fields, any snapshot data source and every inline backup policy effect at the destination. Start with capture and node diagnostics off. Omit owner and policy annotations. The creator becomes the owner.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created server */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unavailable placement, configuration or policy */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1981,16 +8465,36 @@ export interface paths {
     };
     "/servers/{name}": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -2004,17 +8508,47 @@ export interface paths {
                 };
             };
         };
+        /**
+         * Update the current server with its resource version
+         * @description Only changed fields are evaluated. Preserve hidden values and their references. Changing a snapshot also requires authority to restore onto this UID. Inline schedules require all applicable schedule, job and repository permissions. Use dedicated actions for capture opt-in.
+         */
         put: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Updated projection */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing authorization, identity or required version, or protected change */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server revision changed. Read the current version and review changes before retrying. */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2025,15 +8559,25 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Server deleted by an authorized owner or target administrator */
+                204: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2049,23 +8593,63 @@ export interface paths {
     "/servers/{name}/actions/run": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Run an approved named command on the current server
+         * @description Checks the effective template, command definition, parameters and every declared effect. Moderation also requires the relevant player permissions. A kick or a roster-based ban must match an uncached roster from a compatible agent and gateway.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        id: string;
+                        params?: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Command acknowledgement */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            raw?: string;
+                        };
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2079,24 +8663,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/servers/{name}/events": {
+    "/servers/{name}/capabilities": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * Read the capture capabilities advertised for a visible server
+         * @description Platform support and limits do not grant permission to start a capture or read its files.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Selected workload and available site capabilities */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            target: {
+                                cluster: string;
+                                namespace: string;
+                                name: string;
+                                uid: string;
+                            };
+                            capture: {
+                                /** @enum {string} */
+                                state: "unavailable" | "unsupported" | "ready";
+                                enabled: boolean;
+                                files: boolean;
+                                /** Format: int64 */
+                                defaultRetentionSeconds: number;
+                                /** Format: int64 */
+                                maxRetentionSeconds: number;
+                                /** Format: int64 */
+                                defaultMaxDurationSeconds: number;
+                                /** Format: int64 */
+                                defaultMaxSizeBytes: number;
+                            };
+                        };
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/events": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the selected server's events
+         * @description Requires events.view. Only events belonging to the verified workload appear.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Events for this server */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2114,25 +8816,74 @@ export interface paths {
     };
     "/servers/{name}/files/delete": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
         post?: never;
+        /**
+         * Delete a file or directory
+         * @description Omit type for recursive deletion. The server root cannot be removed. Deletion requires files.delete and the applicable read or list checks for every affected entry.
+         */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description One relative path below the selected server root. The agent checks the current object and all effects of the operation. */
+                    path: components["parameters"]["FilePath"];
+                    recursive?: boolean;
+                    type?: "file" | "dir";
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Selected entry deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid path or incompatible options */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Deletion or access to a descendant is forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2145,24 +8896,310 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/servers/{name}/files/download": {
+    "/servers/{name}/files/archive": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+                /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                expectedUID?: components["parameters"]["ExpectedServerUID"];
+                path: string[];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * Download selected paths as a ZIP
+         * @description Each selected path and included child must allow archive download, file download and the applicable read or list operations.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                    path: string[];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Completed ZIP */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/zip": string;
+                    };
+                };
+                /** @description Invalid or protected selection */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A selected path does not exist */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Another archive is running */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Archive limit exceeded */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a ZIP on the server
+         * @description Requires authorized sources and a new destination. The agent checks each child, directory creation and file creation before publishing the archive.
+         */
+        post: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                    path: string[];
+                    dest: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Archive created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid destination or selection */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A selected path does not exist */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Destination exists or another archive is running */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Archive limit exceeded */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/files/download": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a regular file with files.read and files.download */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                    /** @description One relative path below the selected server root. The agent checks the current object and all effects of the operation. */
+                    path: components["parameters"]["FilePath"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional HTTP byte range for an authorized regular file. */
+                    Range?: components["parameters"]["FileRange"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description File attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Requested byte range */
+                206: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description File download is forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server identity changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/files/review": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review one selected directory for recursive delete and ZIP operations
+         * @description Resolves the actual entries on the UID-bound Files agent. The response contains operation decisions for the selected directory. Archive creation also requires a separate decision for the destination. File operations repeat the checks at execution.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    path: string;
+                    /** @description Opaque tag from an earlier review of this selection. A matching tag revalidates its policy without inspecting the files again. */
+                    policyTag?: string;
+                };
+                header: {
+                    "X-Gameplane-Server-UID": string;
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current recursive permissions or confirmation that the selection policy is unchanged. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            policyTag: string;
+                            actions?: {
+                                [key: string]: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description The selected directory cannot be reviewed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable. */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2180,22 +9217,67 @@ export interface paths {
     };
     "/servers/{name}/files/list": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** List entries in an authorized directory */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    path?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Visible entries only. Ancestor directories needed to reach a permitted subtree can appear with just their names, paths and directory flag. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FileEntry"][];
+                    };
+                };
+                /** @description Invalid path or request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description File permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2213,24 +9295,71 @@ export interface paths {
     };
     "/servers/{name}/files/mkdir": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Create directories
+         * @description Missing directories require files.mkdir and files.list at each new path.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description One relative path below the selected server root. The agent checks the current object and all effects of the operation. */
+                    path: components["parameters"]["FilePath"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Directory ready */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid path or request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description File permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2246,22 +9375,82 @@ export interface paths {
     };
     "/servers/{name}/files/read": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Read a regular file up to 2 MiB */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description One relative path below the selected server root. The agent checks the current object and all effects of the operation. */
+                    path: components["parameters"]["FilePath"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional HTTP byte range for an authorized regular file. */
+                    Range?: components["parameters"]["FileRange"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Authorized file content */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Requested byte range */
+                206: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid path or request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description File permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Use a separately authorized download for a larger file */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2279,24 +9468,76 @@ export interface paths {
     };
     "/servers/{name}/files/upload": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Upload multiple files into one directory
+         * @description Send up to 64 files with distinct, non-hidden filenames and no directory components. The 64 MiB request limit includes the multipart envelope. Each file requires files.upload. Creating a file needs files.create and files.list. Replacing one needs files.write and files.read. Missing directories require files.mkdir and files.list at each new path.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    path?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        files: string[];
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Files uploaded */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid path or request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description File permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2312,24 +9553,75 @@ export interface paths {
     };
     "/servers/{name}/files/write": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Write a file up to 64 MiB
+         * @description Creating a file needs files.create and files.list. Replacing one needs files.write and files.read. Missing directories require files.mkdir and files.list at each new path.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description One relative path below the selected server root. The agent checks the current object and all effects of the operation. */
+                    path: components["parameters"]["FilePath"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description File written */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid path or request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description File permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2345,22 +9637,264 @@ export interface paths {
     };
     "/servers/{name}/logs/download": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Download a log file with logs.download */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Authorized log download */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Download unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Selected server changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/logs/pod/tail": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a bounded tail from the selected server pod
+         * @description Requires logs.history. Server-only readers receive game output. Other containers require full baseline read.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    pod: string;
+                    container?: string;
+                    previous?: boolean;
+                    tailLines?: number;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pod log tail */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description History or requested container unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server or pod hidden or replaced */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/logs/history": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read game-file history through the selected server's agent
+         * @description Requires logs.history. A live-only grant cannot retrieve earlier lines.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    before?: string;
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Log text and optional preceding-page cursor */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description File replaced or truncated */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/logs/pod/history": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read earlier output of an authorized game or init container
+         * @description Requires logs.history. Only full baseline readers can see setup and init output.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    before?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Log text, source container, optional before cursor and limited flag */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Container replaced or requested boundary unavailable */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2378,24 +9912,119 @@ export interface paths {
     };
     "/servers/{name}/modpack": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
-        get?: never;
-        put?: never;
-        post: {
+        /** Read active pack and available preparation options */
+        get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Credential-free pack state. A limited reader receives a backup destination only for a permitted change, including restart authority and access to the approved repository. Recheck the destination UID before requesting backupFirst. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            backupAvailable?: boolean;
+                            backupDestination?: string;
+                            backupDestinationUid?: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Install or replace a pack after checking the selected provider and side effects */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Must agree with any provider in the body. */
+                    provider?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        provider?: string;
+                        project?: string;
+                        /** @deprecated */
+                        ref?: string;
+                        version?: string;
+                        title?: string;
+                        versionName?: string;
+                        /** @description A version change also requires access to edit this setting. */
+                        serverVersion?: string;
+                        backupFirst?: boolean;
+                    } & (unknown | unknown);
+                };
+            };
+            responses: {
+                /** @description Installation accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid selection or version */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing permission or stale backup destination */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Provider conflict or change in progress */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2403,7 +10032,45 @@ export interface paths {
                 };
             };
         };
-        delete?: never;
+        /** Queue removal of the selected pack */
+        delete: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    backupFirst?: boolean;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removal accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing permission or stale backup destination */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -2411,22 +10078,52 @@ export interface paths {
     };
     "/servers/{name}/mods": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** List installed files using the scoped agent route */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Installed content on this server */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledMod"][];
+                    };
+                };
+                /** @description Content view unavailable */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2436,17 +10133,43 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        /** Remove one installed file */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    name: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Ambiguous or missing file name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Removal unavailable */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2461,22 +10184,61 @@ export interface paths {
     };
     "/servers/{name}/mods/ids": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Read a template's ID list */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Current selection */
                 200: {
+                    headers: {
+                        /** @description Opaque version of this selection on this server */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModIDs"];
+                    };
+                };
+                /** @description Content view unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Template has no ID list */
+                501: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2484,17 +10246,68 @@ export interface paths {
                 };
             };
         };
+        /**
+         * Replace the reviewed list of mod IDs
+         * @description The dashboard sends the current ETag in If-Match. A conflict requires a fresh read. The API checks all additions, changes, removals and required restart effects.
+         */
         put: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    "If-Match"?: string;
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ModIDs"];
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Current selection */
                 200: {
+                    headers: {
+                        /** @description Opaque version of this selection on this server */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModIDs"];
+                    };
+                };
+                /** @description Invalid selection */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Requested effects are unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid precondition or stale selection */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Template has no ID list */
+                501: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2511,24 +10324,87 @@ export interface paths {
     };
     "/servers/{name}/mods/install": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** @description Send one JSON object within 4096 bytes. For registry installs, the API resolves the artifact from its approved provider and verifies any supplied URL. A replacement also requires update authority. For direct URL installs, omit meta and replaces. All modes require a scoped agent route. A modpacksOnly provider using image-based pack selection cannot install or update individual mods. Dependency-based pack installs still support individual files. */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        intent?: "url" | "install" | "update";
+                        /** Format: uri */
+                        url?: string;
+                        name?: string;
+                        replaces?: string;
+                        meta?: components["schemas"]["ModIdentity"];
+                    } | unknown | unknown;
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Installed file */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledMod"];
+                    };
+                };
+                /** @description Invalid file or selection */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Content operation unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Publication conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Upstream unavailable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2544,22 +10420,67 @@ export interface paths {
     };
     "/servers/{name}/mods/registry/projects/{project}/modpack": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+                project: string;
+            };
             cookie?: never;
         };
+        /** Resolve the file dependencies of a pack */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    provider?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    project: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Resolved file references */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid project ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No supported provider */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Dependency resolution failed */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2577,22 +10498,71 @@ export interface paths {
     };
     "/servers/{name}/mods/registry/projects/{project}/versions": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+                project: string;
+            };
             cookie?: never;
         };
+        /** List registry versions compatible with this server */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    provider?: string;
+                    /** @description Use modpack for packs. */
+                    type?: string;
+                    /** @description Only applies to pack browsing. */
+                    allLoaders?: boolean;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    project: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Project versions */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid project ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registry unavailable */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Version lookup failed */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2610,22 +10580,58 @@ export interface paths {
     };
     "/servers/{name}/mods/registry/providers": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Return declared providers and their available operations */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Browsing and installation capabilities for this template */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            provider?: string;
+                            available?: boolean;
+                            modsBrowse?: boolean;
+                            modpacks?: boolean;
+                            modpacksBlockedReason?: string;
+                        }[];
+                    };
+                };
+                /** @description Content browsing unavailable */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2643,22 +10649,67 @@ export interface paths {
     };
     "/servers/{name}/mods/registry/search": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Search a declared provider */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    provider?: string;
+                    /** @description Use modpack for packs. */
+                    type?: string;
+                    /** @description Only applies to pack browsing. */
+                    allLoaders?: boolean;
+                    q?: string;
+                    category?: string;
+                    sort?: string;
+                    limit?: number;
+                    offset?: number;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Matching projects */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registry unavailable */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Search failed */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2676,22 +10727,50 @@ export interface paths {
     };
     "/servers/{name}/mods/updates": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Check installed content for available updates */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Available updates */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Requires both content.view and content.browse */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2709,24 +10788,92 @@ export interface paths {
     };
     "/servers/{name}/mods/upload": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Publish a new file under the template's content directory
+         * @description Send a single file. The panel limits the multipart body to 512 MiB. Site limits may be lower.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: binary */
+                        file: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Installed file */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledMod"];
+                    };
+                };
+                /** @description Invalid file or selection */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Content operation unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Publication conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Upload exceeds the configured limit */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Upstream unavailable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2743,21 +10890,48 @@ export interface paths {
     "/servers/{name}/players": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Read permitted player counts, roster and moderation options */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Request supported, authorized controls without player identities. */
+                    projection?: "capabilities";
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Only authorized projections and currently supported controls */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RosterProjection"];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2776,23 +10950,53 @@ export interface paths {
     "/servers/{name}/players/ban": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Ban a player
+         * @description Requires ban access and the applicable view. Roster targets require roster access and a matching connection in a fresh, uncached roster. Older agents and gateways cannot verify such targets.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PlayerTarget"];
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Moderation acknowledgement */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2809,21 +11013,46 @@ export interface paths {
     "/servers/{name}/players/banned": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Read the authorized ban list */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Redacted player entries */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PlayerProjection"][];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2842,23 +11071,53 @@ export interface paths {
     "/servers/{name}/players/kick": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Kick a current player
+         * @description Requires access to the roster and kick action. The reviewed target must still match a fresh, uncached connection. Older agents and gateways cannot verify this selection.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PlayerTarget"];
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Moderation acknowledgement */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2875,23 +11134,53 @@ export interface paths {
     "/servers/{name}/players/unban": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Unban a player
+         * @description Ban-list access and a supported unban effect are required. Use an action-specific target reference when available.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PlayerTarget"];
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Moderation acknowledgement */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2905,24 +11194,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/servers/{name}/players/whitelist": {
+    "/servers/{name}/players/operators": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Read the authorized operator list */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Redacted player entries */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PlayerProjection"][];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/players/whitelist": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the server allowlist
+         * @description The entries projection includes an action-specific removal reference when the caller may remove that entry.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    projection?: "entries";
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Display names or projected entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": string[] | components["schemas"]["PlayerProjection"][];
+                    };
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2941,23 +11317,52 @@ export interface paths {
     "/servers/{name}/players/whitelist/add": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Add one allowlist member */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Allowlist change acknowledged */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2974,23 +11379,50 @@ export interface paths {
     "/servers/{name}/players/whitelist/remove": {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Remove one allowlist member */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PlayerTarget"];
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Allowlist change acknowledged */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3006,19 +11438,165 @@ export interface paths {
     };
     "/servers/{name}/shares/{id}": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+                id: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
         post?: never;
+        /** Revoke an existing link as its issuing owner */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Link revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Caller does not own this server */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Link unavailable for the selected server */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change an active share link's wake permission
+         * @description Only the server owner can edit a link. Changes apply to everyone with its existing URL.
+         */
+        patch: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        canStart: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Wake permission updated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Expected a boolean canStart field */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Caller does not own this server */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No active link for this server matches the ID */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/servers/{name}/status": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -3032,29 +11610,60 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/servers/{name}/status": {
+    "/servers/{name}/template": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Read the effective template for this server */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Catalog readers receive a redacted effective template. Limited readers receive display fields for authorized actions, metrics and content controls. Treat contentControl and removalOnly as read-only hints. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server is hidden or the effective template is unavailable. */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3072,22 +11681,53 @@ export interface paths {
     };
     "/servers/{name}:capture": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+                /** @description Capture ID on this server. */
+                id: string;
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Capture ID on this server. */
+                    id: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Selected capture in an authorized backend. The filter can be redacted. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Hidden, expired or replaced capture */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3099,15 +11739,47 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Capture ID on this server. */
+                    id: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Capture record deleted. If fileCleanupUnconfirmed is true, local file removal could not be confirmed. An older sidecar is never retried with just a filename. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            captureId: string;
+                            deleted: boolean;
+                            fileCleanupUnconfirmed?: boolean;
+                        };
+                    };
+                };
+                /** @description Capture still running */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Remote file cleanup unavailable. Capture retained for retry. */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3122,24 +11794,59 @@ export interface paths {
     };
     "/servers/{name}:capture-disable": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Disable capture on this server and request a stop for active captures */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Capture disabled */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Required capture duties are missing for one or more backends */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Capture is already disabled */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3155,24 +11862,198 @@ export interface paths {
     };
     "/servers/{name}:capture-enable": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Opt this server into capture after creation
+         * @description New, cloned and snapshot-restored servers start with capture off. Privileged node diagnostics use a separate action.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Capture enabled */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Required capture duties are missing */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server is terminating */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Capture is disabled at the site */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Gateway unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}:capture-node-enable": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable the privileged node diagnostic exception */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Enabled on this server UID */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Requires cluster administrator authority and applicable capture duties */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}:capture-node-disable": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable the privileged exception and stop node captures on this server */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Disabled on this server UID */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Requires cluster administrator authority and applicable capture duties */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3188,22 +12069,61 @@ export interface paths {
     };
     "/servers/{name}:capture-file": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * Download a completed capture from a verified backend
+         * @description File operations require a UID-aware sidecar. Local reads and deletions never fall back to an unqualified filename.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    id: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Authorized capture data */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Hidden, expired or replaced capture */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Capture incomplete */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3221,24 +12141,98 @@ export interface paths {
     };
     "/servers/{name}:capture-start": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Start a capture on an enabled server
+         * @description Use the selected site's limits. Local captures require a positive duration and size. For a remote server, omitted or zero values select the gateway's defaults. The effective retention must be between 60 seconds and the site's maximum.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description At most 1024 bytes. */
+                        filter?: string;
+                        maxDurationSeconds?: number;
+                        /** Format: int64 */
+                        maxSizeBytes?: number;
+                        /**
+                         * Format: int64
+                         * @description Zero or omission selects the server or site retention.
+                         */
+                        ttlSecondsAfterFinished?: number & (0 | unknown);
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Capture accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid request or capture is disabled */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing authority on the current backend */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Capture already in progress */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Site does not support capture */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Gateway unavailable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3254,24 +12248,72 @@ export interface paths {
     };
     "/servers/{name}:capture-stop": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Request a stop for a pending or running capture */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        captureId: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Stop requested */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Capture is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Capture is no longer running */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3287,22 +12329,118 @@ export interface paths {
     };
     "/servers/{name}:captures": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** List visible unexpired captures on this server */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Each row can include stop, download and delete controls for the current account. The server rechecks the backend and capture identity on use. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{name}/access/clone": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview a same-namespace clone of the current server */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    newName: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Source visibility, copied fields and destination provisioning decision */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            permitted: boolean;
+                            /** Format: int64 */
+                            sourceGeneration: number;
+                            /** @description Current repository UID when the clone carries an inline policy. */
+                            destinationUid?: string;
+                        };
+                    };
+                };
+                /** @description Hidden or unavailable source */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3320,24 +12458,79 @@ export interface paths {
     };
     "/servers/{name}:clone": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Clone the checked source configuration into the same namespace
+         * @description Pass the reviewed generation and any destination UID from the clone preview. Capture starts off. The clone does not inherit grants or the source's control annotations.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+                    "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        newName: string;
+                        /** Format: int64 */
+                        sourceGeneration?: number;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Created server with caller ownership and redacted configuration */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Insufficient source or destination authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Hidden or unavailable source */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Changed source or conflicting destination */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3353,23 +12546,62 @@ export interface paths {
     };
     "/servers/{name}:collaborators": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
+        /**
+         * Retired collaborator mutation
+         * @deprecated
+         * @description Returns Gone after authentication, server visibility and ownership authority checks.
+         */
         put: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Insufficient ownership authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Hidden server */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Use the server members preview and mutation routes */
+                410: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3386,24 +12618,59 @@ export interface paths {
     };
     "/servers/{name}:restart": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Restart the selected server */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Restart requested */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Power action unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3419,16 +12686,40 @@ export interface paths {
     };
     "/servers/{name}:shares": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * List share links for the current GameServer
+         * @description Returns the owner's view of active, expired, and revoked links for this server incarnation. The ID identifies a link in the dashboard. The secret token is returned only at creation.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -3443,17 +12734,63 @@ export interface paths {
             };
         };
         put?: never;
+        /**
+         * Create a personal share as the current owner
+         * @description Specify a future expiresAt or set neverExpires to true. The legacy expiresIn duration is used only when neither option is set. The returned token is available once. Transferring ownership revokes the link.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: date-time */
+                        expiresAt?: string;
+                        neverExpires?: boolean;
+                        /** @deprecated */
+                        expiresIn?: string;
+                        canStart?: boolean;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Owner view with private share token */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or ambiguous expiry */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Owner access required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server or ownership changed */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3469,24 +12806,59 @@ export interface paths {
     };
     "/servers/{name}:start": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Start the selected server */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Start requested */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Power action unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3502,24 +12874,59 @@ export interface paths {
     };
     "/servers/{name}:stop": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Stop the selected server */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Stop requested */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Power action unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3535,24 +12942,69 @@ export interface paths {
     };
     "/servers/{name}:transfer": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Transfer ownership to an active account
+         * @description Supply a known user ID, or resolve it using authorized directory access. Requires effective server.view and owner or primary panel administrator authority. The former owner's share links are revoked. Their other permissions continue to apply.
+         */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: int64 */
+                        userId: number;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Ownership updated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Ownership authority required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server or active recipient unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3568,22 +13020,65 @@ export interface paths {
     };
     "/servers/{name}:tunnel-credentials": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+                expectedUid?: string;
+                resourceVersion?: string;
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /** Check whether this server has a managed tunnel credential */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    expectedUid?: string;
+                    resourceVersion?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Only configuration status is disclosed. */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            configured: boolean;
+                        };
+                    };
+                };
+                /** @description Cannot view tunnel credential status */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server unavailable or replaced */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3591,17 +13086,78 @@ export interface paths {
                 };
             };
         };
+        /**
+         * Replace credentials for one tunneling provider
+         * @description The provider in the request determines the required key. Staging a new provider preserves the active key. Inactive keys remain when the editor lacks removal authority. Do not send a masked value. The server must already exist and own the credential exclusively.
+         */
         put: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    expectedUid?: string;
+                    resourceVersion?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        provider: "frp" | "tailscale" | "playit";
+                        values: {
+                            token?: string;
+                            authKey?: string;
+                            secretKey?: string;
+                        };
+                    } & ({
+                        /** @constant */
+                        provider?: "frp";
+                        values?: unknown;
+                    } | {
+                        /** @constant */
+                        provider?: "tailscale";
+                        values?: unknown;
+                    } | {
+                        /** @constant */
+                        provider?: "playit";
+                        values?: unknown;
+                    });
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Credential replaced */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid credentials or ambiguous input */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Credential operation unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server changed or credential has a different owner */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3610,17 +13166,44 @@ export interface paths {
             };
         };
         post?: never;
+        /** Remove this server's credentials after disabling the tunnel */
         delete: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    expectedUid?: string;
+                    resourceVersion?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Credentials removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing removal authority or shared credential */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Tunnel enabled or resource version changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3635,24 +13218,59 @@ export interface paths {
     };
     "/servers/{name}:wake": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Wake the selected server */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Wake requested */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Power action unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3668,24 +13286,73 @@ export interface paths {
     };
     "/servers/{name}:wipe-data": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Suspend the server and request a data wipe */
         post: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The exact server name */
+                        confirm: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Data wipe requested */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid confirmation */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Requires the owner or a primary panel administrator */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Target is unavailable or hidden */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3703,20 +13370,32 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                token: string;
+            };
             cookie?: never;
         };
+        /** Resolve the public status for a shared server */
         get: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    token: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Public server status, including manuallyStopped and effective canStart booleans */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Link unavailable */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3736,26 +13415,50 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                token: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /** Request an idle wake through a shared link */
         post: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    token: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Wake requested; status may remain asleep until reconciliation observes it */
+                202: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Link unavailable or does not permit waking */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Owner manually stopped the server; no wake request is recorded */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @constant */
+                            error: "server stopped";
+                        };
+                    };
                 };
             };
         };
@@ -3767,21 +13470,27 @@ export interface paths {
     };
     "/templates": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Templates on the selected cluster with credential fields redacted. Requires templates:read. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -3791,17 +13500,28 @@ export interface paths {
             };
         };
         put?: never;
+        /** @description Requires templates:read, templates:admin and either templates:create or templates:write on the selected cluster. Provider keys require registry credential permissions. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Template created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing template permissions on the target cluster */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3817,16 +13537,50 @@ export interface paths {
     };
     "/templates/{name}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+            };
             header?: never;
-            path?: never;
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redacted template, including its UID and resource version. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** @description Requires templates:read and either templates:edit or templates:write on the target cluster. Changes beyond display name, description, categories, icon and accent color also require templates:admin. Supply the reviewed UID and resourceVersion. A presentation-only edit can round-trip masked fields at that revision. Other changes require fresh credentials for new recipients. Provider changes require the applicable registry credential permissions. */
+        put: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
@@ -3838,19 +13592,15 @@ export interface paths {
                     };
                     content?: never;
                 };
-            };
-        };
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
+                /** @description Missing template permissions on the target cluster */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A module manages this template or its revision changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3859,17 +13609,37 @@ export interface paths {
             };
         };
         post?: never;
+        /** @description Requires templates:read and either templates:delete or templates:write. Provider credentials also require removal authority. Referenced fields remain protected. */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Template deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing permission or protected credential reference */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Managed template or stale revision */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3891,23 +13661,29 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Directory readers can request at most ten accounts whose usernames start with this literal text. Results contain only id and username. */
+                    usernamePrefix?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Authorized directory entries or limited username matches */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["AccountResponse"][];
+                    };
                 };
             };
         };
         put?: never;
+        /** Create an account with an explicit panel role */
         post: {
             parameters: {
                 query?: never;
@@ -3915,10 +13691,30 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ManualAccount"];
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Saved account and, for a passwordless invitation, setup status after commit */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountResponse"];
+                    };
+                };
+                /** @description Missing role or invalid account fields */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Account, role or delivery method unavailable */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3948,12 +13744,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Current account and cluster-specific permission summaries */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["CurrentAccount"];
+                    };
                 };
             };
         };
@@ -4085,7 +13883,9 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                id: number;
+            };
             cookie?: never;
         };
         get?: never;
@@ -4095,13 +13895,15 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    id: number;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Account deleted */
+                204: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4111,17 +13913,56 @@ export interface paths {
         };
         options?: never;
         head?: never;
+        /**
+         * Update profile fields or the primary role
+         * @description Send a single JSON object up to 1 MiB. Each field can appear only once. Set roleSource to sso to return control to a verified mapping.
+         */
         patch: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    id: number;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        displayName?: string;
+                        email?: string;
+                        role?: string;
+                        /** @constant */
+                        roleSource?: "sso";
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
+                /** @description Updated account projected for the caller */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountResponse"];
+                    };
+                };
+                /** @description Invalid, repeated or conflicting fields */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Account or role change unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Requested change would remove protected access */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4135,39 +13976,66 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                id: string;
+            };
             cookie?: never;
         };
+        /** Read the account's role bindings */
         get: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    id: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Primary and workload assignments visible to the caller */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        }[];
+                    };
                 };
             };
         };
         put?: never;
+        /** Apply a reviewed workload assignment */
         post: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    id: string;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BindingChange"];
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Verified workload binding */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4185,23 +14053,43 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                id: string;
+                role: string;
+                namespace: string;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
         post?: never;
+        /** Revoke a reviewed scoped assignment */
         delete: {
             parameters: {
-                query?: never;
+                query: {
+                    cluster: string;
+                    preview: string;
+                    kind?: "workload";
+                };
                 header?: never;
-                path?: never;
+                path: {
+                    id: string;
+                    role: string;
+                    namespace: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Binding revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or identity changed since preview */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4218,22 +14106,43 @@ export interface paths {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                id: number;
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
+        /**
+         * Reset an existing local password
+         * @description First passwords require an invitation. A reset cannot activate a pending or OIDC-only account.
+         */
         post: {
             parameters: {
                 query?: never;
                 header?: never;
-                path?: never;
+                path: {
+                    id: number;
+                };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        password: string;
+                    };
+                };
+            };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Password reset and existing browser sessions invalidated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing authority or protected account */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4249,22 +14158,69 @@ export interface paths {
     };
     "/ws/servers/{name}/console": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * Exchange console commands and output with the selected server
+         * @description Requires console.send and an authorized read prerequisite. Use the console transport supported by the effective template.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description WebSocket accepted. A subsequent upstream failure closes the stream. */
+                101: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Access or transport unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server hidden or unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Selected server UID changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4282,22 +14238,69 @@ export interface paths {
     };
     "/ws/servers/{name}/console-pty": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * Attach to the game container's interactive terminal
+         * @description Requires console.send, an authorized read prerequisite and a PTY-capable game container.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description WebSocket accepted. A subsequent upstream failure closes the stream. */
+                101: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Access or transport unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server hidden or unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Selected server UID changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4315,22 +14318,72 @@ export interface paths {
     };
     "/ws/servers/{name}/logs": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * Follow the game log through the server agent
+         * @description Requires logs.live. Without logs.history, including when Blocked, the only permitted upstream is /logs/live. It starts at the end with zero replay. The gateway strips from and tail. Older agents and gateways close the stream instead of falling back to history.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                    from?: "start" | "end";
+                    /** @description Applies only with logs.history. */
+                    tail?: number;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description WebSocket accepted. A subsequent upstream failure closes the stream. */
+                101: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Access or transport unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server hidden or unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Selected server UID changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4348,22 +14401,70 @@ export interface paths {
     };
     "/ws/servers/{name}/logs/pod": {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
             cookie?: never;
         };
+        /**
+         * Follow the selected server's verified pod
+         * @description Requires logs.live. Without logs.history, including when Blocked, only new game output is available with zero replay. With history, from=end follows the last 200 game lines. From the beginning, only a full baseline reader with history can receive init and setup output. A replacement pod terminates the stream.
+         */
         get: {
             parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+                    expectedUID?: components["parameters"]["ExpectedServerUID"];
+                    from?: "start" | "end";
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description WebSocket accepted. A subsequent upstream failure closes the stream. */
+                101: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Access or transport unavailable */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server hidden or unavailable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Selected server UID changed */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4382,9 +14483,798 @@ export interface paths {
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: never;
+    schemas: {
+        RootPolicy: {
+            cluster: string;
+            /** @description Opaque registration and ConfigMap revision when present. */
+            policyVersion?: string;
+            allowRootOverrides: boolean;
+            /** @description False when the settings ConfigMap is missing. */
+            present: boolean;
+            canEnable: boolean;
+            canDisable: boolean;
+            /** @description When disabling an active policy, counts only visible affected servers. */
+            restartImpact?: {
+                visibleServers: number;
+                partial: boolean;
+            };
+        };
+        ModIDs: {
+            id: string;
+            /** @description At most 128 UTF-8 bytes. */
+            name?: string;
+        }[];
+        ModIdentity: {
+            provider: string;
+            projectId?: string;
+            projectName?: string;
+            versionId?: string;
+            versionNumber?: string;
+            loader?: string;
+            gameVersion?: string;
+            installedAt?: string;
+        };
+        InstalledMod: {
+            name: string;
+            /** Format: int64 */
+            size: number;
+            modTime?: string;
+            meta?: components["schemas"]["ModIdentity"];
+        };
+        SftpRegistrationView: {
+            cluster: string;
+            local: boolean;
+            /** @description Opaque identity of the current registration, including for token-only readers. */
+            registrationVersion?: string;
+            /** @description Version of the address and fingerprint together. Present only for endpoint readers, even before configuration. */
+            endpointVersion?: string;
+            /** @description Present for endpoint readers. */
+            address?: string | null;
+            /** @description Present for endpoint readers. */
+            hostKeyFingerprint?: string | null;
+            /** @description Active service-token metadata visible to token readers. */
+            tokens?: {
+                /** Format: int64 */
+                id?: number;
+                prefix?: string;
+            }[];
+            capabilities: {
+                viewEndpoint: boolean;
+                editEndpoint: boolean;
+                viewTokens: boolean;
+                issueToken: boolean;
+                revokeToken: boolean;
+            };
+        };
+        PlayerProjection: {
+            displayName?: string;
+            steamId?: string;
+            name?: string;
+            uuid?: string;
+            faction?: string;
+            reason?: string;
+            source?: string;
+            targets?: {
+                [key: string]: string;
+            };
+        };
+        RosterProjection: {
+            online?: number;
+            max?: number;
+            players?: string[];
+            entries?: components["schemas"]["PlayerProjection"][];
+            capabilities?: {
+                [key: string]: boolean;
+            };
+        };
+        PlayerTarget: {
+            name?: string;
+            target?: string;
+            reason?: string;
+        } & (unknown | unknown);
+        FileEntry: {
+            name?: string;
+            path?: string;
+            /** Format: int64 */
+            size?: number;
+            mode?: string;
+            dir?: boolean;
+            modTime?: string;
+        };
+        RoleOption: {
+            id: string;
+            name: string;
+            templateIdentity?: string;
+            /** @description Display name of a matching template installation visible to this scope role editor. */
+            templateName?: string;
+            /** @description True for a role defined on this exact server. */
+            serverOnly?: boolean;
+            /** @description Permissions the role grants on this server, including approved template contributions. Included in member options. */
+            grants?: components["schemas"]["ServerGrant"][] | null;
+        };
+        MemberSource: {
+            username: string;
+            scope: string;
+            role?: string;
+            /**
+             * @description Where the inherited assignment was made.
+             * @enum {string}
+             */
+            kind?: "panel" | "cluster" | "namespace";
+            /** @description Panel or workload role that supplies the server permissions. */
+            bindingRole?: string;
+        };
+        MemberOptions: {
+            uid: string;
+            roles: components["schemas"]["RoleOption"][];
+            /** @description Server-only definitions this reviewer can remove but cannot assign, for example after a template grant is withdrawn. */
+            unassignableLocalRoles?: components["schemas"]["RoleOption"][];
+            grants: components["schemas"]["ServerGrant"][];
+            decisions: components["schemas"]["AccessDecision"][];
+            management: {
+                view?: boolean;
+                invite?: boolean;
+                /** @description Can search the panel username directory. */
+                listAccounts?: boolean;
+                /** @description Can identify an existing account by exact username or ID for an invitation. */
+                lookupAccounts?: boolean;
+                /** @description Can create a new pending panel account when confirming an invitation. */
+                inviteAccounts?: boolean;
+                /** @description Can issue a setup link for private handoff. */
+                setupLinks?: boolean;
+                /** @description Can send the setup link to the original email address. */
+                emailInvites?: boolean;
+                createRole?: boolean;
+                edit?: boolean;
+                remove?: boolean;
+            };
+            owner?: components["schemas"]["MemberSource"];
+            inherited: components["schemas"]["MemberSource"][];
+        };
+        AccountProfile: {
+            /** Format: int64 */
+            id: number;
+            username: string;
+            displayName: string;
+            email: string;
+            suspended: boolean;
+            /** @description Present for an authorized role manager. */
+            primaryRole?: string;
+            /** @description Present for an authorized credential manager. */
+            localCredential?: boolean;
+            /** @description Whether this account is within the actor's management authority. */
+            editable?: boolean;
+            /**
+             * @description The original delivery method for an invitation this actor can renew.
+             * @enum {string}
+             */
+            enrollment?: "manual" | "email";
+        };
+        FleetTargetOption: {
+            id: string;
+            name: string;
+            namespace?: string;
+        };
+        /** @description Keys are selector-bearing duties. Each array contains the concrete targets the caller can assign. */
+        DutySelections: {
+            [key: string]: components["schemas"]["FleetTargetOption"][];
+        };
+        PanelRoleChange: {
+            /** @enum {string} */
+            operation?: "create" | "edit";
+            name?: string;
+            description?: string;
+            permissions?: string[];
+            selections?: {
+                [key: string]: string[];
+            };
+            /** @description Send the preview token from POST /roles/permissions/issuance-preview for the complete proposal when changing cluster:manage, cluster:joinNode, cluster:issueKubeconfig, cluster:registrations:read, sftp:tokens:issue or sftp:tokens:read, including their selectors. */
+            issuancePreview?: string;
+        };
+        /** @description Send the proposed name, complete permissions and all selections. Use the returned preview once, within 15 minutes, as issuancePreview on save. */
+        IssuancePreviewRequest: components["schemas"]["PanelRoleChange"] & unknown;
+        CredentialGrant: {
+            selected: boolean;
+            view: boolean;
+            selections?: string[];
+            viewSelections?: string[];
+            broad?: boolean;
+        };
+        IssuancePreview: {
+            /** @description Send this digest as issuancePreview when saving the same proposal. */
+            preview: string;
+            credentials: {
+                duty: string;
+                viewDuty: string;
+                scope: {
+                    cluster: string;
+                    namespace: string;
+                    registrationUid: string;
+                    namespaceUid?: string;
+                };
+                before: components["schemas"]["CredentialGrant"];
+                after: components["schemas"]["CredentialGrant"];
+                lifetimeHours?: number;
+            }[];
+        };
+        ScopeRoleOptions: {
+            /** @description Duties whose target choices the workload cluster refused to list. Other choices remain available. */
+            unavailableSelections?: string[];
+            permissions: string[];
+            /** @description The same delegable permissions grouped by resource, with display labels. */
+            groups?: {
+                resource: string;
+                label: string;
+                permissions: {
+                    key: string;
+                    label: string;
+                    namespaced: boolean;
+                    /** @description Historical grant which can cover more than one duty. */
+                    broad?: boolean;
+                    /** @description Visible individual duties that this broad grant can also authorize on some routes or targets. */
+                    overlaps?: string[];
+                }[];
+            }[];
+            selections?: components["schemas"]["DutySelections"];
+            serverRoles: components["schemas"]["RoleOption"][];
+        };
+        AccessSelector: {
+            field?: string;
+            path?: string;
+            /** @enum {string} */
+            mode?: "exact" | "subtree";
+            actionId?: string;
+            template?: string;
+            definition?: string;
+        };
+        TemplatePermissionRef: {
+            template: string;
+            id: string;
+            definition: string;
+        };
+        ServerGrant: {
+            action: string;
+            selectors?: components["schemas"]["AccessSelector"][];
+            templatePermission?: components["schemas"]["TemplatePermissionRef"];
+        };
+        ServerOperation: {
+            /** @enum {string} */
+            transport: "HTTP" | "WebSocket" | "SSE" | "SFTP" | "MCP";
+            name: string;
+        };
+        ServerRequest: {
+            action: string;
+            selector?: components["schemas"]["AccessSelector"];
+            operation: components["schemas"]["ServerOperation"];
+        };
+        DecisionSource: {
+            kind?: string;
+            id?: string;
+            role?: string;
+            scope?: string;
+            /** @description Trusted template identity for a published permission. */
+            template?: string;
+            /** @description Stable local permission ID. */
+            permission?: string;
+            /** @description Reviewed meaning of the selected permission. */
+            definition?: string;
+        };
+        AccessDecision: {
+            request: components["schemas"]["ServerRequest"];
+            /** @enum {string} */
+            status: "permitted" | "denied" | "unavailable";
+            /**
+             * @description Member options only. Explains a feature requirement or information needed to evaluate an action when it is used.
+             * @enum {string}
+             */
+            availabilityHint?: "wake-disabled" | "console" | "template" | "path" | "member" | "request";
+            missing?: string[];
+            grants?: components["schemas"]["DecisionSource"][];
+            blocks?: components["schemas"]["DecisionSource"][];
+            needed?: components["schemas"]["AccessDecision"][];
+        };
+        PolicyImpact: {
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview: string;
+            /** @description Some placements or targets could not be checked. */
+            partial?: boolean;
+            future?: boolean;
+            usernames?: {
+                [key: string]: string;
+            };
+            targets?: {
+                cluster?: string;
+                namespace?: string;
+                registrationUid?: string;
+                namespaceUid?: string;
+                server?: string;
+                uid?: string;
+                /** Format: int64 */
+                userId?: number;
+                suspended?: boolean;
+                pendingSetup?: boolean;
+                decisions?: {
+                    before?: components["schemas"]["AccessDecision"];
+                    after?: components["schemas"]["AccessDecision"];
+                }[];
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A current count within the reviewer's authority. Partial counts are verified lower bounds. An unknown count has no numeric value. */
+        ScopeCount: {
+            /** @constant */
+            state: "exact";
+            count: number;
+        } | {
+            /** @constant */
+            state: "partial";
+            count: number;
+        } | {
+            /** @constant */
+            state: "unknown";
+        };
+        TemplateMatchCount: {
+            /** @description Verified identity of the effective game template. */
+            templateIdentity: string;
+            /** @description Observed installation names sharing the verified identity. */
+            installations: string[];
+            matches: components["schemas"]["ScopeCount"];
+        };
+        InheritedRoleCounts: {
+            /** @description Distinct servers matched by at least one selected role. */
+            matches: components["schemas"]["ScopeCount"];
+            templates: components["schemas"]["TemplateMatchCount"][];
+            roles: {
+                id: string;
+                name: string;
+                /** @description If present, this role applies only to current and future servers with a verified match. Game-neutral roles cover all in-scope servers. */
+                templateIdentity?: string;
+                matches: components["schemas"]["ScopeCount"];
+                templates: components["schemas"]["TemplateMatchCount"][];
+            }[];
+        };
+        ScopeImpact: components["schemas"]["PolicyImpact"] & {
+            counts: {
+                servers: components["schemas"]["ScopeCount"];
+                /** @description Distinct servers gaining visibility for at least one affected assignee. */
+                newlyVisible: components["schemas"]["ScopeCount"];
+                /** @description Distinct servers losing visibility for at least one affected assignee. */
+                losingVisibility: components["schemas"]["ScopeCount"];
+                before: components["schemas"]["InheritedRoleCounts"];
+                after: components["schemas"]["InheritedRoleCounts"];
+            };
+            coverage: {
+                cluster: string;
+                namespace: string;
+                server: string;
+                uid: string;
+                beforeRoleIds: string[];
+                afterRoleIds: string[];
+                templateIdentity?: string;
+                templateName?: string;
+                visibility?: {
+                    /** Format: int64 */
+                    userId: number;
+                    change: {
+                        before: components["schemas"]["AccessDecision"];
+                        after: components["schemas"]["AccessDecision"];
+                    };
+                }[];
+            }[];
+            /** @description Authorized effective decision changes per assignee and target UID. */
+            targets: Record<string, never>[];
+            partial: boolean;
+            future: boolean;
+        };
+        /** @description The workload identity could not be verified. No confirmation token is issued. */
+        UnverifiedScope: {
+            /** @constant */
+            status: 503;
+            counts: {
+                servers: {
+                    /** @constant */
+                    state: "unknown";
+                };
+            };
+        };
+        /** @description Choose at least one role or one custom grant. The other selection can be omitted or empty. */
+        ActiveAssignment: {
+            roleIds: unknown[];
+            grants?: unknown[];
+        } | {
+            grants: unknown[];
+            roleIds?: unknown[];
+        };
+        DirectAssignment: {
+            roleIds?: string[];
+            grants?: components["schemas"]["ServerGrant"][];
+        };
+        /** @description Identify the account by username (subject) or userId. A user ID in the path supplies the same identity. Invitations require exact account lookup. Without newAccount, the person must already be active. Invite and edit require exactly one nonempty roleIds or grants list. Remove accepts neither. */
+        MemberChange: {
+            /** @enum {string} */
+            operation: "invite" | "edit" | "remove";
+            subject?: string;
+            /** @description Only for a deliberate invitation to a new username. Include subject, the same newAccount and X-Gameplane-Server-UID for both preview and confirmation. A name claimed in the meantime returns 409. */
+            newAccount?: {
+                /** @constant */
+                role: "@assigned-servers-only";
+                /**
+                 * Format: email
+                 * @description Optional recipient for a one-time password setup link.
+                 */
+                email?: string;
+            };
+            /** Format: int64 */
+            userId?: number;
+            reviewId?: string;
+            roleIds?: string[];
+            grants?: components["schemas"]["ServerGrant"][];
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        } & unknown;
+        MemberEnrollment: {
+            /**
+             * Format: int64
+             * @description Omitted for a preview of a new account.
+             */
+            userId?: number;
+            /** @enum {string} */
+            status: "new" | "pending" | "manual" | "emailed" | "emailFailed" | "sending";
+            /**
+             * Format: uri
+             * @description One-time HTTPS URL returned after confirmation or renewal for an authorized manual handoff.
+             */
+            setupUrl?: string;
+        };
+        LibraryRoleChange: {
+            /** @enum {string} */
+            operation: "create" | "edit" | "retire" | "delete";
+            name?: string;
+            grants?: components["schemas"]["ServerGrant"][];
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        };
+        ScopeRoleChange: {
+            /** @enum {string} */
+            operation?: "create" | "edit" | "delete";
+            name?: string;
+            description?: string;
+            permissions?: string[];
+            selections?: {
+                [key: string]: string[];
+            };
+            serverRoleIds?: string[];
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        };
+        BindingChange: {
+            roleName: string;
+            namespace: string;
+            cluster: string;
+            /** @enum {string} */
+            kind?: "workload";
+            replaceRole?: string;
+            rebind?: boolean;
+            /** @enum {string} */
+            operation?: "assign" | "revoke";
+            reviewId?: string;
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        };
+        BlockRule: {
+            id?: string;
+            /** Format: int64 */
+            subjectUser?: number;
+            subjectRole?: string;
+            cluster: string;
+            registrationUid?: string;
+            namespace: string;
+            namespaceUid?: string;
+            server?: string;
+            serverUid?: string;
+            action: string;
+            selectors?: components["schemas"]["AccessSelector"][];
+        } & (unknown | unknown);
+        BlockChange: {
+            /** @enum {string} */
+            operation: "create" | "edit" | "remove" | "rebind";
+            rule?: components["schemas"]["BlockRule"];
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        };
+        /** @description Omit unused selectors in both preview and save. The base must identify a shipped role. */
+        TemplatePolicyChange: {
+            /** @enum {string} */
+            operation: "approve" | "reject" | "publish-permission" | "reapprove" | "publish-role" | "activate-recommendation" | "withdraw-recommendation" | "withdraw-declared" | "withdraw";
+            base?: string;
+            id?: string;
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        } & ({
+            /** @enum {unknown} */
+            operation?: "approve" | "reject" | "withdraw";
+        } | {
+            /** @enum {unknown} */
+            operation?: "publish-permission" | "publish-role" | "reapprove";
+        } | {
+            /** @enum {unknown} */
+            operation?: "activate-recommendation" | "withdraw-recommendation" | "withdraw-declared";
+        });
+        KeepRemoved: {
+            /** @enum {string} */
+            operation: "keep-removed";
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        };
+        Confirmation: {
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        };
+        SettingsProjection: {
+            uid: string;
+            resourceVersion: string;
+            fields: {
+                [key: string]: unknown;
+            };
+            controls?: {
+                [key: string]: {
+                    kind: string;
+                    label?: string;
+                    choices?: string[];
+                    editable: boolean;
+                    contentControl?: string;
+                    removalOnly?: boolean;
+                };
+            };
+            securityStatus?: {
+                [key: string]: unknown;
+            };
+        };
+        SettingsWrite: {
+            uid: string;
+            resourceVersion: string;
+            fields: {
+                [key: string]: unknown;
+            };
+        };
+        DecisionPreview: {
+            /** @description Immutable UID of the server displayed when the controls were loaded. */
+            expectedUid?: string;
+            requests: {
+                action: string;
+                selector?: components["schemas"]["AccessSelector"];
+                operation: components["schemas"]["ServerOperation"];
+                /** @description Proposed setting value or complete recovery object. For an inline schedule supply an object with backupPolicy set to the proposed policy or null for removal. A file intent takes file, directory, new or browse-targets with the exact path selector. Execution rechecks all touched paths. */
+                value?: unknown;
+                /** @description For recovery actions, identify the existing Backup, Restore or Schedule. Archive confirmation also takes the reviewed generation and any required top-folder choice. Staging uses the server in the URL. */
+                resource?: {
+                    name: string;
+                    uid: string;
+                    /** Format: int64 */
+                    generation?: number;
+                    dropTopFolder?: boolean;
+                };
+            }[];
+        };
+        ServerActivity: {
+            /** Format: int64 */
+            id: number;
+            ts: string;
+            actor: string;
+            operation: string;
+            status: number;
+        };
+        /** @description Choose the primary panel role explicitly. Use @assigned-servers-only for no initial fleet rights. With no initial password, the account stays pending until setup. A nonempty email then selects email delivery. Omit email for private handoff. A manual link requires local sign-in, a public HTTPS origin and permission to create passwords. Without these, renew once setup is available. */
+        ManualAccount: {
+            username: string;
+            displayName?: string;
+            /** @description Bare mailbox or the empty string. */
+            email?: string;
+            /** @description Optional initial password. A nonempty password must be at least 12 bytes. */
+            password?: string;
+            role: string;
+        };
+        AccountResponse: {
+            /** Format: int64 */
+            id: number;
+            username: string;
+            displayName?: string;
+            email?: string;
+            provider?: string;
+            role?: string;
+            roleSource?: string;
+            createdAt?: string;
+            editable?: boolean;
+            /** @enum {string} */
+            enrollment?: "manual" | "email";
+            account?: components["schemas"]["MemberEnrollment"];
+        };
+        CurrentAccount: components["schemas"]["AccountResponse"] & {
+            accessResetNotice?: boolean;
+            permissions?: {
+                [key: string]: string[];
+            };
+            permissionsByCluster?: {
+                [key: string]: {
+                    [key: string]: string[];
+                };
+            };
+            preferences?: Record<string, never>;
+        };
+        RegistryShare: {
+            share: boolean;
+            managedKey: boolean;
+            /** @enum {string} */
+            keySource: "" | "admin" | "startup-flag";
+        };
+        Invitation: {
+            username?: string;
+            account?: components["schemas"]["ManualAccount"];
+            targets: ({
+                cluster: string;
+                namespace: string;
+                name: string;
+                uid: string;
+                roleIds?: string[];
+                grants?: components["schemas"]["ServerGrant"][];
+            } & components["schemas"]["ActiveAssignment"])[];
+            /** @description Opaque digest returned by a fresh preview of the same change. */
+            preview?: string;
+        } & (unknown | unknown);
+        /** @description A redacted Backup, BackupSchedule or Restore. Use the server identity in accessTarget for previews. A failed historical restore may have no live target. Every hint applies only to the current read. */
+        RecoveryObject: {
+            metadata?: {
+                name?: string;
+                namespace?: string;
+                uid?: string;
+                /** Format: int64 */
+                generation?: number;
+                resourceVersion?: string;
+            };
+            accessTarget?: {
+                name: string;
+                uid: string;
+            };
+            spec?: Record<string, never>;
+            status?: Record<string, never>;
+            /** @description Fleet backup read only. Check the selected backup again before export. */
+            canDownload?: boolean;
+            /** @description Source eligibility only. Preview the exact destination and job before submitting. */
+            canRestore?: boolean;
+            /** @description Generated schedule. Edit the policy in Server Settings. */
+            serverManaged?: boolean;
+            /** @description Fleet schedule read only. Covers the next pause or resume and its effects. */
+            canToggle?: boolean;
+            /** @description Fleet schedule read only. */
+            canDelete?: boolean;
+            /** @description Whether a fleet schedule links to its parent policy. */
+            canOpenSettings?: boolean;
+        };
+        /** @description Selection-only users receive name and uid. Additional management fields depend on authorization. Passwords and keys are write-only. */
+        DestinationView: {
+            name: string;
+            uid: string;
+            url?: string;
+            urlRedacted?: boolean;
+            /** @description Pass the opaque quoted value unchanged in If-Match. */
+            version?: string;
+            hasPassword?: boolean;
+            hasSSHKey?: boolean;
+            hasCredentials?: boolean;
+            createdAt?: string;
+        };
+        FleetResult: {
+            items: Record<string, never>[];
+            partial: boolean;
+            issues: {
+                cluster: string;
+                namespace?: string;
+                code: string;
+                message: string;
+            }[];
+            totalReturned: number;
+            /** @description Authorized scopes, including empty scopes only where a collection grant allows discovery. A missing scope can also mean a hidden or unavailable registration or namespace. */
+            scopes?: {
+                cluster: string;
+                namespace?: string;
+            }[];
+        };
+        FleetResources: components["schemas"]["FleetResult"] & {
+            items?: {
+                target: {
+                    cluster: string;
+                    namespace: string;
+                    name: string;
+                    uid: string;
+                };
+                /** @description A projected GameServer or RecoveryObject. Preserve the complete target when acting on a row. */
+                resource: Record<string, never>;
+                /** @description Fleet permissions for the scope. Individual server permissions and Blocks still apply. */
+                permissions: string[];
+                /** @description Server-specific controls. Refresh before a change. */
+                access?: {
+                    power?: string[];
+                    recovery?: string[];
+                    isOwner?: boolean;
+                    canViewMembers?: boolean;
+                    canWrite?: boolean;
+                    canConsole?: boolean;
+                    canControl?: boolean;
+                    canDelete?: boolean;
+                };
+            }[];
+        };
+        FleetPlacements: components["schemas"]["FleetResult"] & {
+            items?: {
+                cluster: string;
+                namespace: string;
+                templates: Record<string, never>[];
+                /** @description Restricted to fields needed to create a server. */
+                templatesLimited: boolean;
+                securityFields: string[];
+            }[];
+        };
+        RestoreConfirmation: {
+            uid: string;
+            /** Format: int64 */
+            generation: number;
+            dropTopFolder?: boolean;
+        };
+        PersonalTokenRequest: {
+            name: string;
+            expiresInDays?: number;
+        };
+        TokenMetadata: {
+            /** Format: int64 */
+            id?: number;
+            name?: string;
+            prefix?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+    };
     responses: never;
-    parameters: never;
+    parameters: {
+        /** @description Workload cluster registration. The configured default applies when omitted. */
+        Cluster: string;
+        /** @description Workload namespace. Defaults to gameplane-games. */
+        Namespace: string;
+        /** @description UID of the reviewed installation. Preserve this through preview and save. */
+        ExpectedTemplateUID: string;
+        /** @description UID of the server whose pinned template was reviewed. Include only with server. */
+        ExpectedTemplateServerUID: string;
+        /** @description The GameServer UID selected in the indicated registration and namespace. */
+        ServerUID: string;
+        /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+        RegistrationUID: string;
+        /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+        PolicyVersion: string;
+        /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+        SftpRegistrationVersion: string;
+        /** @description Opaque endpointVersion from the SFTP view. Supply with the registration version to prevent stale edits. */
+        SftpEndpointVersion: string;
+        /** @description UID of the selected source Backup. Must agree with any expectedUID. */
+        BackupUID: string;
+        /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
+        DestinationUID: string;
+        /** @description Use a verified workload namespace or * for the entire registration. */
+        WorkloadNamespace: string;
+        /** @description One exact registration ID. Omit to consider all visible registrations. */
+        FleetCluster: string;
+        /** @description One exact managed namespace name. Omit to consider all visible namespaces. */
+        FleetNamespace: string;
+        /** @description Bounds the returned rows. Use partial and issues to check for incomplete results. */
+        FleetLimit: number;
+        /** @description Server UID for browser connections that cannot set a header. Supply once and match any UID header. */
+        ExpectedServerUID: string;
+        /** @description One relative path below the selected server root. The agent checks the current object and all effects of the operation. */
+        FilePath: string;
+        /** @description Optional HTTP byte range for an authorized regular file. */
+        FileRange: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;

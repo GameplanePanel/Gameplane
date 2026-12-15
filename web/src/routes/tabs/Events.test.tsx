@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
-import { EventsTab } from "./Events";
+import { ServerEvents } from "./Events";
 
 const fetchMock = vi.fn();
 
@@ -22,7 +22,7 @@ function jsonRes(body: unknown): Response {
   });
 }
 
-describe("EventsTab", () => {
+describe("ServerEvents", () => {
   it("renders all events by default", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {
@@ -54,7 +54,7 @@ describe("EventsTab", () => {
       return Promise.reject(new Error("unexpected fetch"));
     });
 
-    renderWithQuery(<EventsTab name="s1" />);
+    renderWithQuery(<ServerEvents name="s1" />);
     expect(await screen.findByText("Created: created pod")).toBeInTheDocument();
     expect(await screen.findByText("Failed: Back-off pulling image")).toBeInTheDocument();
   });
@@ -91,7 +91,7 @@ describe("EventsTab", () => {
     });
 
     const user = userEvent.setup();
-    renderWithQuery(<EventsTab name="s1" />);
+    renderWithQuery(<ServerEvents name="s1" />);
     expect(await screen.findByText("Created: created pod")).toBeInTheDocument();
 
     const infoButton = screen.getByRole("button", { name: "Info" });
@@ -135,7 +135,7 @@ describe("EventsTab", () => {
     });
 
     const user = userEvent.setup();
-    renderWithQuery(<EventsTab name="s1" />);
+    renderWithQuery(<ServerEvents name="s1" />);
     expect(await screen.findByText("Created: created pod")).toBeInTheDocument();
 
     const warningsButton = screen.getByRole("button", { name: "Warnings" });
@@ -169,7 +169,7 @@ describe("EventsTab", () => {
     });
 
     const user = userEvent.setup();
-    renderWithQuery(<EventsTab name="s1" />);
+    renderWithQuery(<ServerEvents name="s1" />);
     expect(await screen.findByText("Created: created pod")).toBeInTheDocument();
 
     const warningsButton = screen.getByRole("button", { name: "Warnings" });
@@ -186,7 +186,7 @@ describe("EventsTab", () => {
       return Promise.reject(new Error("unexpected fetch"));
     });
 
-    renderWithQuery(<EventsTab name="s1" />);
+    renderWithQuery(<ServerEvents name="s1" />);
     expect(await screen.findByText(/No events yet/i)).toBeInTheDocument();
   });
 });

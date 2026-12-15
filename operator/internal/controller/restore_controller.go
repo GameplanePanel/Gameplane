@@ -121,6 +121,13 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 			return ctrl.Result{}, err
 		}
+		reason, err := verifyRestoreSource(ctx, r.apiReader(), &rs, &src)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if reason != "" {
+			return r.fail(ctx, &rs, reason)
+		}
 		if src.Status.Phase == gameplanev1alpha1.BackupPhaseFailed || src.Annotations[backupSnapshotAbortAnnotation] == "true" || src.Annotations[backupCopyAbortAnnotation] != "" {
 			// Terminal: a Failed backup will never grow a snapshotID, so
 			// waiting would leave the Restore Pending forever.
@@ -151,6 +158,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			mode = "all-data-v2"
 		}
 		rs.Annotations[restoreFormatAnnotation] = mode
+		if uid, pinned := src.Annotations[accessDestinationUID]; pinned && src.Spec.Strategy != "volume-snapshot" {
+			rs.Annotations[sourceDestinationUID] = uid
+		}
 		if err := r.Update(ctx, &rs); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -194,6 +204,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		return ctrl.Result{}, err
 	}
+	if !matchesAccessPin(rs.Annotations, accessBackupUID, &src) {
+		return r.fail(ctx, &rs, "authorized source backup was replaced")
+	}
 	// Binding the target does not change the restore strategy. CSI's own
 	// preparation path checks that binding before awaiting startup, repairing
 	// references and enforcing the deadline on every subsequent reconcile.
@@ -225,8 +238,32 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		return ctrl.Result{}, err
 	}
+	if !matchesAccessPin(rs.Annotations, accessServerUID, &gs) {
+		return r.fail(ctx, &rs, "authorized destination server was replaced")
+	}
 	if !gs.DeletionTimestamp.IsZero() {
 		return r.fail(ctx, &rs, "target server is being deleted")
+	}
+	if _, pinned := src.Annotations[accessDestinationUID]; pinned && rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending {
+		ok, err := readApprovedDestination(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef, src.Annotations)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !ok {
+			return r.fail(ctx, &rs, "source backup repository is no longer approved")
+		}
+	}
+	// A panel restore cannot write the target's pre-restore files to the
+	// source repository. Refuse a lost approval before claiming the target.
+	var point recoveryPointSource
+	if rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending && r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
+		point, err = r.resticRecoveryPointSource(ctx, &rs, &src, &gs)
+		if err != nil {
+			if errors.Is(err, errRefNotOwned) {
+				return r.fail(ctx, &rs, err.Error())
+			}
+			return ctrl.Result{}, err
+		}
 	}
 	if changed, err := r.preflightRecovery(ctx, &rs, &src, &gs); err != nil {
 		return r.fail(ctx, &rs, err.Error())
@@ -264,13 +301,10 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	}
 
-	// A pinned snapshot is mandatory once established. Legacy targets retain
-	// the historical missing-template fallback for their initial operation.
-	effective, err := effectiveGameTemplate(ctx, r.apiReader(), &gs)
-	if err != nil && (gs.Annotations[effectiveTemplateAnnotation] != "" || !apierrors.IsNotFound(err)) {
+	tmpl, _, err := volumeWorkerTemplate(ctx, r.apiReader(), &gs)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	tmpl := *effective
 
 	if rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending {
 		if rs.Status.RecoveryPlan == nil && gs.Status.Phase != gameplanev1alpha1.GameServerPhaseSuspended &&
@@ -281,7 +315,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// stopped check below because its own Job mounts the volume read-only
 		// until it finishes, and a Restore already Running never gets here.
 		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
-			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, &tmpl, resticRecoveryPointSource(&rs, &src))
+			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, tmpl, point)
 			if err != nil || !proceed {
 				return res, err
 			}
@@ -337,22 +371,25 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		job.Annotations = map[string]string{restoreTargetAnnotation: rs.Annotations[restoreTargetAnnotation]}
 		job.Spec.Template.Labels = map[string]string{backupRestoreJobLabel: backupRestoreJobValue, restoreUIDLabel: string(rs.UID)}
 		// The restore writes into the data volume as the server last set it up (spec 030, FR-011).
-		appliedFSGroup, err := appliedBackupFSGroup(ctx, r.apiReader(), &gs, &tmpl)
+		appliedFSGroup, err := appliedBackupFSGroup(ctx, r.apiReader(), &gs, tmpl)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		// It writes as the game's user, so restored files belong to the game again.
-		runAs, err := appliedBackupRunAs(ctx, r.apiReader(), &gs, &tmpl)
+		runAs, err := appliedBackupRunAs(ctx, r.apiReader(), &gs, tmpl)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, &tmpl, appliedFSGroup)
+		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, tmpl, appliedFSGroup)
 		runAs.apply(&job.Spec.Template.Spec)
-		if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+		if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef.Name, src.Annotations, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+			if errors.Is(err, errRefNotOwned) || apierrors.IsNotFound(err) {
+				return r.fail(ctx, &rs, "source backup repository is no longer approved")
+			}
 			return ctrl.Result{}, err
 		}
 		policy := r.GameWorkloadPolicy
-		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
+		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 			var rejected workloadPolicyRejection
 			if errors.As(err, &rejected) {
 				return r.fail(ctx, &rs, rejected.Error())

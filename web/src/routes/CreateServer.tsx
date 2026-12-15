@@ -11,6 +11,7 @@ import { ConfigFields } from "@/components/server/ConfigFields";
 import { SecurityAdvanced, securityIsValid } from "@/components/SecurityAdvanced";
 import { useMe, can } from "@/lib/auth";
 import { assignGameCodesForTemplates } from "@/lib/gameIcon";
+import { controlledTemplate } from "@/lib/contentConfig";
 import { useFleetPlacements, type FleetPlacement } from "@/lib/fleet";
 import { serverLink } from "@/lib/resourceTarget";
 import { LoadingCard } from "@/components/ui/LoadingCard";
@@ -29,7 +30,7 @@ import {
 import { parseCpuQuantity, cpuCores, parseMemQuantity, memBytes, cpuQuantityCores, memQuantityBytes } from "@/lib/quantity";
 import { cn, ignoreRejection } from "@/lib/utils";
 import { categoryFilters, categoryLabel, matchesCategory, resolveCategories } from "@/lib/games";
-import type { GameTemplate, PortOverride, GameServerTunnel, GameServerSecuritySpec } from "@/types";
+import type { GameTemplate, PortOverride, GameServerSecuritySpec } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { moduleIds, useModuleText, useModuleTexts, type ModuleText } from "@/lib/i18n/moduleText";
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
@@ -73,16 +74,6 @@ interface WizardState {
   hostname: string;
   sourceRanges: string;
   portOverrides: PortOverride[];
-  tunnelEnabled: boolean;
-  tunnelProvider: "frp" | "tailscale" | "playit";
-  tunnelCredentialsValue: string;
-  tunnelCredentialsSecretName: string;
-  frpServerAddr: string;
-  frpServerPort: string;
-  frpRemotePortMappings: Array<{ name: string; remotePort: number }>;
-  tailscaleHostname: string;
-  tailscaleTags: string;
-  playitTunnelName: string;
   addressPool: string;
   requestedAddress: string;
   // Spec 030: optional per-server security overrides (omitted when empty).
@@ -100,15 +91,6 @@ const initial: WizardState = {
   storageSize: "20Gi", nodePlacement: "auto",
   expose: "NodePort", hostname: "", sourceRanges: "",
   portOverrides: [],
-  tunnelEnabled: false, tunnelProvider: "frp",
-  tunnelCredentialsValue: "",
-  tunnelCredentialsSecretName: "",
-  frpServerAddr: "",
-  frpServerPort: "7000",
-  frpRemotePortMappings: [],
-  tailscaleHostname: "",
-  tailscaleTags: "",
-  playitTunnelName: "",
   addressPool: "",
   requestedAddress: "",
 };
@@ -137,69 +119,15 @@ export function nonEmptyPortOverrides(overrides: PortOverride[]): PortOverride[]
   return overrides.filter((p) => p.name.trim() !== "");
 }
 
-// Drop rows whose name is blank or port is invalid (0 or unset) so an
-// incomplete mapping never pollutes the tunnel config payload.
-export function nonEmptyTunnelPortMappings(
-  mappings: Array<{ name: string; remotePort: number }>,
-): Array<{ name: string; remotePort: number }> {
-  return mappings.filter((m) => m.name.trim() && m.remotePort && m.remotePort > 0);
-}
-
 /**
  * Turns the wizard state into the GameServer create payload: template and
- * version, config, networking or tunnel, resources (requests equal to limits
+ * version, config, networking, resources (requests equal to limits
  * unless the user reserves less) and node placement.
  */
 function buildCreateBody(state: WizardState): ServerCreate {
   let nodeSelector: Record<string, string> | undefined;
   if (state.nodePlacement === "pin") nodeSelector = { "gameplane.local/pinned": "true" };
   else if (state.nodePlacement === "gpu") nodeSelector = { "gameplane.local/gpu": "true" };
-
-  let tunnel: GameServerTunnel | undefined;
-  if (state.tunnelEnabled) {
-    // Determine credentialsSecretRef: either an existing secret name (GitOps) or
-    // a deterministic name derived from the server name (for new credentials).
-    // The handler creates the Secret at <serverName>-tunnel-auth and the operator
-    // mounts it with Optional: true, so the ref can point to a Secret that doesn't
-    // yet exist at create time.
-    let credentialsSecretRef: { name: string } | undefined;
-    if (state.tunnelCredentialsSecretName.trim()) {
-      credentialsSecretRef = { name: state.tunnelCredentialsSecretName };
-    } else if (state.tunnelCredentialsValue.trim()) {
-      credentialsSecretRef = { name: `${state.name}-tunnel-auth` };
-    }
-
-    const tunnelBase: GameServerTunnel = {
-      enabled: true,
-      provider: state.tunnelProvider,
-      ...(credentialsSecretRef ? { credentialsSecretRef } : {}),
-    };
-
-    if (state.tunnelProvider === "frp") {
-      tunnelBase.frp = {
-        serverAddr: state.frpServerAddr,
-        ...(state.frpServerPort && state.frpServerPort !== "0"
-          ? { serverPort: parseInt(state.frpServerPort, 10) }
-          : {}),
-        remotePorts: nonEmptyTunnelPortMappings(state.frpRemotePortMappings),
-      };
-    } else if (state.tunnelProvider === "tailscale") {
-      tunnelBase.tailscale = {
-        ...(state.tailscaleHostname ? { hostname: state.tailscaleHostname } : {}),
-        ...(state.tailscaleTags
-          ? { tags: state.tailscaleTags.split(/[\s,]+/).filter(Boolean) }
-          : {}),
-      };
-    } else if (state.tunnelProvider === "playit") {
-      tunnelBase.playit = {
-        ...(state.playitTunnelName ? { tunnelName: state.playitTunnelName } : {}),
-      };
-    }
-    // tunnelBase always carries `provider` alongside `enabled`, so it is
-    // never just `{ enabled: true }` — include it whenever the wizard step
-    // is enabled.
-    tunnel = tunnelBase;
-  }
 
   return {
     name: state.name,
@@ -225,7 +153,6 @@ function buildCreateBody(state: WizardState): ServerCreate {
       ...(state.addressPool.trim() ? { addressPool: state.addressPool.trim() } : {}),
       // Specific IP to request from the pool; omit when empty.
       ...(state.requestedAddress.trim() ? { address: state.requestedAddress.trim() } : {}),
-      ...(tunnel ? { tunnel } : {}),
     },
     resources: {
       // The create form uses Guaranteed QoS by default: requests == limits, so
@@ -301,45 +228,17 @@ function validateStep(
     }
     return { ok: true };
   }
-  if (key === "network") {
-    if (state.tunnelEnabled) {
-      // Tunnel requires either a credential value (new) or existing secret name (GitOps).
-      if (!state.tunnelCredentialsValue.trim() && !state.tunnelCredentialsSecretName.trim()) {
-        return { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_tunnel_credentials", defaultMessage: "Tunnel requires credentials (enter value or existing secret name)", description: "Create server: validation message shown when the tunnel is enabled without credentials or a secret name" }) };
-      }
-      if (state.tunnelProvider === "frp") {
-        if (!state.frpServerAddr.trim()) {
-          return { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_frp_server_address", defaultMessage: "frp requires a server address", description: "Create server: validation message shown when frp is selected without a server address" }) };
-        }
-        // Filter out empty mappings and check that at least one remains
-        const nonEmptyMappings = state.frpRemotePortMappings.filter(
-          (m) => m.name.trim() && m.remotePort && m.remotePort > 0,
-        );
-        if (nonEmptyMappings.length === 0) {
-          return { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_frp_port_mapping", defaultMessage: "frp requires at least one complete port mapping", description: "Create server: validation message shown when frp has no complete port mapping" }) };
-        }
-        // Validate port numbers are in valid range
-        for (const mapping of nonEmptyMappings) {
-          const port = mapping.remotePort;
-          if (port < 1 || port > 65535) {
-            return { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_port_range", defaultMessage: "Port numbers must be between 1 and 65535", description: "Create server: validation message shown when a frp remote port is outside 1-65535" }) };
-          }
-        }
-        if (state.frpServerPort) {
-          const serverPort = parseInt(state.frpServerPort, 10);
-          if (isNaN(serverPort) || serverPort < 1 || serverPort > 65535) {
-            return { ok: false, reason: intl.formatMessage({ id: "web.routes.create_server.validation_server_port_range", defaultMessage: "Server port must be between 1 and 65535", description: "Create server: validation message shown when the frp server port is outside 1-65535" }) };
-          }
-        }
-      }
-    }
-    return { ok: true };
-  }
   return { ok: true };
 }
 
 function errorMessage(err: unknown, name: string, intl: IntlShape): { title: string; body: string } {
   if (err instanceof APIError) {
+    if (err.messageId === "server.content.legacy_override") {
+      return {
+        title: intl.formatMessage({ id: "web.routes.create_server.error_not_permitted_title", defaultMessage: "Not permitted", description: "Create server: error title when the user's role cannot create servers" }),
+        body: errorTextIntl(intl, err),
+      };
+    }
     if (err.messageId?.startsWith("server.security.")) {
       return {
         title: intl.formatMessage({ id: "web.routes.create_server.advanced_refused_title", defaultMessage: "Not created: security settings refused", description: "Create server: error title when the API refuses the Advanced security overrides" }),
@@ -372,7 +271,7 @@ function errorMessage(err: unknown, name: string, intl: IntlShape): { title: str
 export function CreateServerWizard() {
   const intl = useOptionalIntl();
   const search = useSearch({ from: "/app-layout/servers/new" });
-  const placements = useFleetPlacements();
+  const placements = useFleetPlacements(true);
   const [selected, setSelected] = useState<string>();
   const choices = placements.data?.items ?? [];
   const key = (p: FleetPlacement) => JSON.stringify([p.cluster, p.namespace]);
@@ -380,12 +279,14 @@ export function CreateServerWizard() {
   const placement = selected ? choices.find((p) => key(p) === selected) : requested.find((p) => p.cluster === "local") ?? requested[0];
   if (!selected && placement) setSelected(key(placement));
   if (placements.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.routes.create_server.finding_available_locations", defaultMessage: "Finding available clusters…", description: "Create server: loading text shown while the list of server clusters is being fetched" })} />;
-  if (placements.error) return <ErrorCard title={intl.formatMessage({ id: "web.routes.create_server.locations_unavailable", defaultMessage: "Clusters unavailable", description: "Create server: title of the error card shown when the list of authorized server clusters fails to load" })} message={intl.formatMessage({ id: "web.routes.create_server.unable_to_load_authorized_server", defaultMessage: "Unable to load authorized server clusters.", description: "Create server: message under the clusters error title, saying the authorized server clusters could not be loaded" })} onRetry={() => void placements.refetch()} />;
+  const failed = placements.error && <ErrorCard title={intl.formatMessage({ id: "web.routes.create_server.locations_unavailable", defaultMessage: "Clusters unavailable", description: "Create server: title of the error card shown when the list of authorized server clusters fails to load" })} message={intl.formatMessage({ id: "web.routes.create_server.unable_to_load_authorized_server", defaultMessage: "Unable to load authorized server clusters.", description: "Create server: message under the clusters error title, saying the authorized server clusters could not be loaded" })} onRetry={() => void placements.refetch()} />;
+  if (failed && !placement) return failed;
   if (!placement) return <ErrorCard title={intl.formatMessage({ id: "web.routes.create_server.no_available_location", defaultMessage: "No available cluster", description: "Create server: title of the error card shown when no cluster is available to create a server in" })} message={intl.formatMessage({ id: "web.routes.create_server.the_selected_location_is_unavailable_or", defaultMessage: "The selected cluster is unavailable or no reachable cluster permits creation. Restore its access or return to the server list to choose an available cluster.", description: "Create server: explanation under the no-cluster title; tells the user to restore access to the cluster or go back to the server list" })} />;
-  return <PlacedServerWizard key={key(placement)} placement={placement} choices={choices} onPlacementChange={setSelected} partial={placements.data?.partial === true} />;
+  return <PlacedServerWizard key={key(placement)} placement={placement} choices={choices} onPlacementChange={setSelected} partial={placements.data?.partial === true} failure={failed} />;
 }
 
-function PlacedServerWizard({ placement, choices, onPlacementChange, partial }: {
+function PlacedServerWizard({ placement, choices, onPlacementChange, partial, failure }: {
+  failure: React.ReactNode;
   placement: FleetPlacement; choices: FleetPlacement[]; onPlacementChange: (key: string) => void; partial: boolean;
 }) {
   const intl = useOptionalIntl();
@@ -398,8 +299,12 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial }: 
   const nav = useNavigate();
   const qc = useQueryClient();
   const templateText = useModuleTexts(placement.templates.map((t) => t.metadata.name), clusterId);
-  const me = useMe();
-  const canSecurity = can(me.data, "servers:security", placement.namespace, placement.cluster);
+  const me = useMe(10_000);
+  const actor = me.isSuccess ? me.data : undefined;
+  const canPlace = can(actor, "servers:write", namespace, clusterId);
+  const canSeeNodes = ["cluster:read", "cluster:nodes:read"].some(key => can(actor, key, "*", clusterId));
+  const securityFields = can(actor, "servers:security", namespace, clusterId)
+    ? placement.securityFields ?? [] : [];
   // Cancel/Close just leave the wizard; a rejected navigation (e.g. the
   // route change was interrupted) has nothing useful to show, but must not
   // become an unhandled promise rejection.
@@ -409,17 +314,18 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial }: 
   // (/servers/new?template=<name>), pre-select that template once the list
   // loads. One-shot, so manual changes afterwards aren't clobbered.
   const search = useSearch({ from: "/app-layout/servers/new" });
-  const templates = { items: placement.templates };
+  const templates = useMemo(() => placement.templates.map(template => controlledTemplate(template, placement.templatesLimited)),
+    [placement.templates, placement.templatesLimited]);
   const gameCodes = useMemo(() => assignGameCodesForTemplates(placement.templates), [placement.templates]);
-  const byName = useMemo(() => new Map(placement.templates.map((t) => [t.metadata.name, t])), [placement.templates]);
+  const byName = useMemo(() => new Map(templates.map((t) => [t.metadata.name, t])), [templates]);
   const [presetApplied, setPresetApplied] = useState(false);
   // Adjusted directly during render (not in an effect): re-checks on every
   // render until a match is found (templates may still be loading, or the
   // list may not include the requested name yet), but only calls setState
   // — flipping presetApplied, which stops the check — once it actually
   // finds one.
-  if (!presetApplied && search.template && templates) {
-    const match = templates.items.find((t) => t.metadata.name === search.template);
+  if (!presetApplied && search.template) {
+    const match = templates.find((t) => t.metadata.name === search.template);
     if (match) {
       setPresetApplied(true);
       setState((s) => ({ ...s, template: match, config: {}, version: defaultVersionId(match) ?? "" }));
@@ -427,48 +333,38 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial }: 
   }
 
   const create = useMutation({
-    mutationFn: async () => {
-      const server = await Servers.create(buildCreateBody(state));
-
-      // If tunnel is enabled and credential value was provided, save credentials after server creation.
-      if (state.tunnelEnabled && state.tunnelCredentialsValue.trim() && !state.tunnelCredentialsSecretName.trim()) {
-        const key =
-          state.tunnelProvider === "frp"
-            ? "token"
-            : state.tunnelProvider === "tailscale"
-              ? "authKey"
-              : "secretKey";
-        try {
-          await Servers.setTunnelCredentials(state.name, state.tunnelProvider, { [key]: state.tunnelCredentialsValue }, placement.namespace);
-        } catch (err) {
-          // Server was created with tunnel enabled and a ref to the secret, but the credential
-          // save (Secret creation) failed. Tell the user the server exists and how to retry.
-          const detail = errorTextIntl(intl, err, String(err));
-          throw new Error(
-            intl.formatMessage({ id: "web.routes.create_server.error_credential_save_failed", defaultMessage: "Server created but credential save failed: {detail}. The server exists with tunnel enabled. You can set the credential from the server's Networking settings.", description: "Create server: error shown when the server was created but saving its tunnel credential failed; {detail} is the underlying error text" }, { detail }),
-            { cause: err }
-          );
-        }
-      }
-
-      return server;
-    },
+    mutationFn: () => Servers.create(buildCreateBody(state)),
     onSuccess: async (server) => {
       await qc.invalidateQueries({ queryKey: ["fleet"] });
       await nav(serverLink({ cluster: placement.cluster, namespace: server.metadata.namespace ?? placement.namespace, name: server.metadata.name }));
     },
   });
 
+  // Bind the draft to the template the creator selected. Status polling may
+  // change metadata without changing any creation input. A replacement or a
+  // different schema must never inherit the old template’s password fields.
+  const current = state.template && byName.get(state.template.metadata.name);
+  if (state.template && (!current || current.metadata.uid !== state.template.metadata.uid ||
+      JSON.stringify(current.spec) !== JSON.stringify(state.template.spec))) {
+    setPresetApplied(true);
+    setStepIndex(0);
+    setState({ ...state, template: null, version: "", config: {}, security: undefined, securityDraftValid: undefined });
+  } else if ((!canPlace && state.nodePlacement !== "auto") ||
+      Object.keys(state.security ?? {}).some(field => !securityFields.includes(field))) {
+    const security = Object.fromEntries(Object.entries(state.security ?? {}).filter(([field]) => securityFields.includes(field)));
+    setState({ ...state, nodePlacement: canPlace ? state.nodePlacement : "auto", security, securityDraftValid: undefined });
+  }
+
   const steps = stepsFor(state.template);
   const currentKey: StepKey = steps[stepIndex] ?? "template";
   const isLast = stepIndex === steps.length - 1;
   // Resource ceilings from the cluster, for the Configure step's cap.
-  const { data: clusterView } = useQuery({
+  const inventory = useQuery({
     queryKey: ["cluster-view", clusterId],
     queryFn: ({ signal }) => client.withSignal(signal).Cluster.view(),
-    staleTime: 30_000,
+    enabled: canSeeNodes, staleTime: 30_000,
   });
-  const caps = nodeCaps(clusterView?.nodes ?? []);
+  const caps = nodeCaps(canSeeNodes && inventory.isSuccess ? inventory.data.nodes ?? [] : []);
   const stepCheck = validateStep(currentKey, state, intl, caps);
   const finalCheck = steps
     .filter((k) => k !== "review")
@@ -508,13 +404,14 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial }: 
           <p className="mt-1 text-xs text-muted">{intl.formatMessage({ id: "web.routes.create_server.changing_location_starts_a_fresh_draft", defaultMessage: "Changing cluster starts a fresh draft. The chosen cluster handles all creation steps.", description: "Create server: hint under the cluster dropdown warning that switching cluster starts a fresh draft and the chosen cluster handles all steps" })}</p>
           {partial && <p role="status" className="text-xs text-warning">{intl.formatMessage({ id: "web.routes.create_server.some_locations_are_unavailable", defaultMessage: "Some clusters are unavailable. Available clusters are shown.", description: "Create server: status note under the cluster dropdown shown when some clusters are unavailable and only the available ones are listed" })}</p>}
         </div>
+        {failure}
         <StepBar steps={steps} stepIndex={stepIndex} />
 
         <div className="grid flex-1 min-h-0 overflow-auto gap-6 px-6 py-6 md:grid-cols-[1fr_260px]">
           <fieldset disabled={create.isPending} className="min-w-0">
-            {currentKey === "template" && <PickTemplate templates={placement.templates} state={state} setState={setState} gameCodes={gameCodes} byName={byName} templateText={templateText} />}
+            {currentKey === "template" && <PickTemplate templates={templates} state={state} setState={setState} gameCodes={gameCodes} byName={byName} templateText={templateText} />}
             {currentKey === "version" && <PickVersion state={state} setState={setState} cluster={clusterId} />}
-            {currentKey === "configure" && <Configure caps={caps} state={state} setState={setState} cluster={clusterId} canSecurity={canSecurity} />}
+            {currentKey === "configure" && <Configure caps={caps} state={state} setState={setState} cluster={clusterId} canPlace={canPlace} securityFields={securityFields} />}
             {currentKey === "network" && <Network state={state} setState={setState} />}
             {currentKey === "review" && (
               <Review
@@ -565,7 +462,7 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial }: 
                 variant="primary"
                 className="rounded-full"
                 onPress={() => create.mutate()}
-                isDisabled={create.isPending || !finalCheck.ok}
+                isDisabled={create.isPending || !!failure || !finalCheck.ok}
               >
                 {create.isPending ? (
                   <>{intl.formatMessage({ id: "web.routes.create_server.creating", defaultMessage: "Creating…", description: "Create server: label of the final footer button while the server is being created, shown with a spinner; keep it short" })} <Loader2 className="h-4 w-4 animate-spin" /></>
@@ -703,8 +600,8 @@ function PickTemplate({
                 setState({
                   ...state,
                   template: t,
-                  config: {},
-                  version: defaultVersionId(t) ?? "",
+                  config: active ? state.config : {},
+                  version: active ? state.version : defaultVersionId(t) ?? "",
                   // Overrides were chosen (and any risky value confirmed)
                   // against the previous module, so a new template starts clean.
                   ...(active ? {} : { security: undefined, securityDraftValid: undefined }),
@@ -785,7 +682,7 @@ function PickVersion({ state, setState, cluster }: { state: WizardState; setStat
  * CPU and memory (capped at the largest node) with the optional reservation
  * below the limit, storage size and node placement.
  */
-function Configure({ state, setState, caps, cluster, canSecurity }: { state: WizardState; setState: (s: WizardState) => void; caps: { maxCpu: number; maxMemGi: number }; cluster: string; canSecurity: boolean }) {
+function Configure({ state, setState, caps, cluster, canPlace, securityFields }: { state: WizardState; setState: (s: WizardState) => void; caps: { maxCpu: number; maxMemGi: number }; cluster: string; canPlace: boolean; securityFields: string[] }) {
   const intl = useOptionalIntl();
   const text = useModuleText(state.template?.metadata.name, cluster);
   const fields = state.template?.spec.configSchema ?? [];
@@ -913,7 +810,7 @@ function Configure({ state, setState, caps, cluster, canSecurity }: { state: Wiz
         <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.mounted_at_data_rwo_pvc", defaultMessage: "Mounted at /data (RWO PVC).", description: "Create server: hint under the storage field saying the storage is mounted at /data as a RWO PVC; PVC is a technical term, usually left untranslated" })}</span>
       </div>
 
-      <div className="space-y-1.5">
+      {canPlace && <div className="space-y-1.5">
         <label className="block text-xs text-muted">{intl.formatMessage({ id: "web.routes.create_server.node_placement", defaultMessage: "Node placement", description: "Create server: field label for choosing which Kubernetes node runs the server, with automatic or pinned options" })}</label>
         <div className="inline-flex gap-1 rounded-md border border-border p-1">
           {(["auto", "pin", "gpu"] as const).map((p) => (
@@ -936,7 +833,7 @@ function Configure({ state, setState, caps, cluster, canSecurity }: { state: Wiz
           {state.nodePlacement === "pin" && intl.formatMessage({ id: "web.routes.create_server.node_placement_pin_hint", defaultMessage: "Pins to a specific node (selectable after create).", description: "Create server: help text under the pin node placement option" })}
           {state.nodePlacement === "gpu" && intl.formatMessage({ id: "web.routes.create_server.node_placement_gpu_hint", defaultMessage: "Requires node with a GPU-capable device plugin.", description: "Create server: help text under the GPU node placement option" })}
         </div>
-      </div>
+      </div>}
 
       {fields.length > 0 && (
         <div className="space-y-3 pt-3">
@@ -956,7 +853,8 @@ function Configure({ state, setState, caps, cluster, canSecurity }: { state: Wiz
         value={state.security}
         onChange={(security) => setState({ ...state, security })}
         template={state.template ?? undefined}
-        readOnly={!canSecurity}
+        readOnly={securityFields.length === 0}
+        editableFields={securityFields}
         onValidityChange={(securityDraftValid) => { if (state.securityDraftValid !== securityDraftValid) setState({ ...state, securityDraftValid }); }}
       />
     </div>
@@ -992,154 +890,11 @@ function Network({ state, setState }: { state: WizardState; setState: (s: Wizard
         </div>
       </div>
 
-      <div className="space-y-1.5 border-t border-border pt-4">
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={state.tunnelEnabled}
-            onChange={(e) => setState({ ...state, tunnelEnabled: e.target.checked })}
-            className="h-4 w-4 rounded border border-border bg-surface accent-primary"
-          />
-          <span className="text-xs font-medium">{intl.formatMessage({ id: "web.routes.create_server.enable_tunnel", defaultMessage: "Enable tunnel", description: "Create server: checkbox label that turns on a tunnel for reaching the server from outside the cluster" })}</span>
-        </label>
-        {state.tunnelEnabled && (
-          <div className="rounded-md border border-border bg-surface/40 p-3 space-y-3">
-            <div>
-              <label className="block text-xs mb-2">{intl.formatMessage({ id: "web.routes.create_server.tunnel_provider", defaultMessage: "Tunnel provider", description: "Create server: field label above the choice of tunnel provider, shown when the tunnel is enabled" })}</label>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {(["frp", "tailscale", "playit"] as const).map((p) => (
-                  <button
-                    key={p}
-                    onClick={() => setState({ ...state, tunnelProvider: p })}
-                    className={cn(
-                      "rounded-md border p-2 text-left text-xs",
-                      state.tunnelProvider === p
-                        ? "border-primary bg-primary/5"
-                        : "border-border hover:bg-surface/60",
-                    )}
-                  >
-                    <div className="font-medium">{p === "tailscale" ? intl.formatMessage({ id: "web.routes.create_server.provider_tailscale", defaultMessage: "Tailscale", description: "Create server: name of the Tailscale tunnel provider option" }) : p === "playit" ? intl.formatMessage({ id: "web.routes.create_server.provider_playit", defaultMessage: "playit.gg", description: "Create server: name of the playit.gg tunnel provider option" }) : intl.formatMessage({ id: "web.routes.create_server.provider_frp", defaultMessage: "frp", description: "Create server: name of the frp tunnel provider option" })}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium">{intl.formatMessage({ id: "web.routes.create_server.credentials", defaultMessage: "Credentials *", description: "Create server: field label for the tunnel credentials; the asterisk marks the field as required" })}</label>
-                <Input
-                  type="password"
-                  value={state.tunnelCredentialsValue}
-                  onChange={(e) => setState({ ...state, tunnelCredentialsValue: e.target.value })}
-                  placeholder={
-                    state.tunnelProvider === "frp"
-                      ? intl.formatMessage({ id: "web.routes.create_server.frp_token_placeholder", defaultMessage: "frp token", description: "Create server: placeholder of the credential input when frp is selected" })
-                      : state.tunnelProvider === "tailscale"
-                        ? intl.formatMessage({ id: "web.routes.create_server.tailscale_auth_key_placeholder", defaultMessage: "Tailscale auth key", description: "Create server: placeholder of the credential input when Tailscale is selected" })
-                        : intl.formatMessage({ id: "web.routes.create_server.playit_secret_key_placeholder", defaultMessage: "playit secret key", description: "Create server: placeholder of the credential input when playit.gg is selected" })
-                  }
-                  data-testid="tunnel-credentials-input"
-                />
-                <span className="text-[11px] text-muted">
-                  {state.tunnelProvider === "frp"
-                    ? intl.formatMessage({ id: "web.routes.create_server.frp_token_hint", defaultMessage: "Your frp authentication token", description: "Create server: help text under the credential input when frp is selected" })
-                    : state.tunnelProvider === "tailscale"
-                      ? intl.formatMessage({ id: "web.routes.create_server.tailscale_token_hint", defaultMessage: "Tailscale OAuth token (usually ts_{id}={secret})", description: "Create server: help text under the credential input when Tailscale is selected; {id} is the key id and {secret} the secret, shown as <id> and <secret>" }, { id: "<id>", secret: "<secret>" })
-                      : intl.formatMessage({ id: "web.routes.create_server.playit_secret_key_hint", defaultMessage: "Your playit.gg secret key", description: "Create server: help text under the credential input when playit.gg is selected" })}
-                </span>
-              </div>
-
-              <div className="border-t border-border/50 pt-3 space-y-1.5">
-                <label className="block text-xs">{intl.formatMessage({ id: "web.routes.create_server.or_use_existing_secret_gitops", defaultMessage: "Or use existing Secret (GitOps)", description: "Create server: field label for an option to reuse an existing Kubernetes Secret for the tunnel credentials instead of entering them" })}</label>
-                <Input
-                  value={state.tunnelCredentialsSecretName}
-                  onChange={(e) => setState({ ...state, tunnelCredentialsSecretName: e.target.value })}
-                  placeholder={intl.formatMessage({ id: "web.routes.create_server.my_tunnel_secret", defaultMessage: "my-tunnel-secret", description: "Create server: example placeholder in the existing Secret name field; an example name, not a default" })}
-                  data-testid="tunnel-existing-secret"
-                />
-                <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.name_of_a_pre_existing_kubernetes", defaultMessage: "Name of a pre-existing Kubernetes Secret. Leave empty to create a new one from the credentials above.", description: "Create server: hint under the existing Secret name field saying to leave it empty to create a new secret from the credentials above" })}</span>
-              </div>
-            </div>
-
-            {state.tunnelProvider === "frp" && (
-              <div className="space-y-3 pt-2 border-t border-border/50">
-                <div className="space-y-1.5">
-                  <label className="block text-xs">{intl.formatMessage({ id: "web.routes.create_server.server_address", defaultMessage: "Server address *", description: "Create server: field label for the frp relay server address; the asterisk marks it required; frp is a technical term, usually left untranslated" })}</label>
-                  <Input
-                    value={state.frpServerAddr}
-                    onChange={(e) => setState({ ...state, frpServerAddr: e.target.value })}
-                    placeholder={intl.formatMessage({ id: "web.routes.create_server.relay_example_com", defaultMessage: "relay.example.com", description: "Create server: example placeholder in the frp server address field; an example host, not a default" })}
-                    data-testid="frp-server-addr"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-xs">{intl.formatMessage({ id: "web.routes.create_server.server_port", defaultMessage: "Server port", description: "Create server: field label for the port of the frp relay server" })}</label>
-                  <Input
-                    type="number"
-                    min="1"
-                    max="65535"
-                    value={state.frpServerPort}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setState({ ...state, frpServerPort: val === "" ? "" : val });
-                    }}
-                    placeholder={intl.formatMessage({ id: "web.routes.create_server.frp_server_port_placeholder", defaultMessage: "7000", description: "Create server: placeholder of the frp server port input, an example port number" })}
-                    data-testid="frp-server-port"
-                  />
-                  <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.default_7000_must_be_between_1_and_65535", defaultMessage: "Default 7000. Must be between 1 and 65535.", description: "Create server: hint under the frp server port field giving the default port 7000 and the allowed range from 1 to 65535" })}</span>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-xs">{intl.formatMessage({ id: "web.routes.create_server.port_mappings", defaultMessage: "Port mappings *", description: "Create server: field label for the list of frp port mappings; the asterisk marks it required" })}</label>
-                  <TunnelPortMappingsEditor
-                    values={state.frpRemotePortMappings}
-                    onChange={(v) => setState({ ...state, frpRemotePortMappings: v })}
-                  />
-                  <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.map_at_least_one_port_name_to_a_remote", defaultMessage: "Map at least one port name to a remote port (1–65535).", description: "Create server: hint under the port mappings editor saying at least one port name must map to a remote port from 1 to 65535" })}</span>
-                </div>
-              </div>
-            )}
-
-            {state.tunnelProvider === "tailscale" && (
-              <div className="space-y-3 pt-2 border-t border-border/50">
-                <p className="text-[11px] text-warning bg-warning/10 rounded px-2 py-1.5">{intl.formatMessage({ id: "web.routes.create_server.tailscale_access_is_tailnet_private", defaultMessage: "Tailscale access is tailnet-private only and not reachable from the internet.", description: "Create server: warning note in the Tailscale section saying access stays private to the tailnet and cannot be reached from the internet; Tailscale is a technical term" })}</p>
-                <div className="space-y-1.5">
-                  <label className="block text-xs">{intl.formatMessage({ id: "web.routes.create_server.hostname_optional", defaultMessage: "Hostname (optional)", description: "Create server: field label for the optional hostname, shown in the Tailscale section and in the general network settings" })}</label>
-                  <Input
-                    value={state.tailscaleHostname}
-                    onChange={(e) => setState({ ...state, tailscaleHostname: e.target.value })}
-                    placeholder={intl.formatMessage({ id: "web.routes.create_server.my_server", defaultMessage: "my-server", description: "Create server: example placeholder in the Tailscale hostname field; an example value, not a default" })}
-                    data-testid="tailscale-hostname"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-xs">{intl.formatMessage({ id: "web.routes.create_server.tags_optional", defaultMessage: "Tags (optional)", description: "Create server: field label for optional Tailscale tags; Tailscale is a technical term, usually left untranslated" })}</label>
-                  <Input
-                    value={state.tailscaleTags}
-                    onChange={(e) => setState({ ...state, tailscaleTags: e.target.value })}
-                    placeholder={intl.formatMessage({ id: "web.routes.create_server.tag_game_tag_public", defaultMessage: "tag:game,tag:public", description: "Create server: example placeholder in the Tailscale tags field showing the tag format; an example value, not a default" })}
-                    data-testid="tailscale-tags"
-                  />
-                  <span className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.comma_or_space_separated", defaultMessage: "Comma or space separated.", description: "Create server: hint under the Tailscale tags field saying the tags can be separated by commas or spaces" })}</span>
-                </div>
-              </div>
-            )}
-
-            {state.tunnelProvider === "playit" && (
-              <div className="space-y-3 pt-2 border-t border-border/50">
-                <div className="space-y-1.5">
-                  <label className="block text-xs">{intl.formatMessage({ id: "web.routes.create_server.tunnel_name_optional", defaultMessage: "Tunnel name (optional)", description: "Create server: field label for the optional playit tunnel name; playit is a technical term, usually left untranslated" })}</label>
-                  <Input
-                    value={state.playitTunnelName}
-                    onChange={(e) => setState({ ...state, playitTunnelName: e.target.value })}
-                    placeholder={intl.formatMessage({ id: "web.routes.create_server.my_game_server", defaultMessage: "my-game-server", description: "Create server: example placeholder in the playit tunnel name field; an example value, not a default" })}
-                    data-testid="playit-tunnel-name"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <p className="text-xs text-muted">{intl.formatMessage({
+        id: "web.routes.create_server.tunnel_after_creation",
+        defaultMessage: "Configure tunnel credentials in Networking settings after creation.",
+        description: "New game server: a server must exist before its own tunnel credentials can be assigned",
+      })}</p>
 
       <div className="space-y-1.5">
         <label className="block text-xs text-muted">{intl.formatMessage({ id: "web.routes.create_server.hostname_optional", defaultMessage: "Hostname (optional)", description: "Create server: field label for the optional hostname, shown in the Tailscale section and in the general network settings" })}</label>
@@ -1210,70 +965,6 @@ function Network({ state, setState }: { state: WizardState; setState: (s: Wizard
   );
 }
 
-function TunnelPortMappingsEditor({
-  values,
-  onChange,
-}: {
-  values: Array<{ name: string; remotePort: number }>;
-  onChange: (v: Array<{ name: string; remotePort: number }>) => void;
-}) {
-  const intl = useOptionalIntl();
-  return (
-    <div className="space-y-2">
-      {values.map((item, i) => (
-        <div key={i} className="flex gap-2 items-end">
-          <div className="flex-1 space-y-1">
-            <label className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.port_name", defaultMessage: "Port name", description: "Create server: small field label for the port name in a tunnel port mapping row" })}</label>
-            <Input
-              value={item.name}
-              onChange={(e) => {
-                const newValues = [...values];
-                newValues[i] = { ...item, name: e.target.value };
-                onChange(newValues);
-              }}
-              placeholder={intl.formatMessage({ id: "web.routes.create_server.game_port", defaultMessage: "game-port", description: "Create server: example placeholder in a tunnel port mapping's port name field; an example value, not a default" })}
-              data-testid={`tunnel-port-name-${i}`}
-            />
-          </div>
-          <div className="flex-1 space-y-1">
-            <label className="text-[11px] text-muted">{intl.formatMessage({ id: "web.routes.create_server.remote_port", defaultMessage: "Remote port", description: "Create server: small field label for the remote port number in a tunnel port mapping row" })}</label>
-            <Input
-              type="number"
-              min="1"
-              max="65535"
-              value={item.remotePort}
-              onChange={(e) => {
-                const newValues = [...values];
-                const parsed = parseInt(e.target.value, 10);
-                newValues[i] = { ...item, remotePort: isNaN(parsed) ? 0 : parsed };
-                onChange(newValues);
-              }}
-              placeholder={intl.formatMessage({ id: "web.routes.create_server.tunnel_port_placeholder", defaultMessage: "25565", description: "Create server: placeholder of the tunnel remote port input, an example port number" })}
-              data-testid={`tunnel-port-number-${i}`}
-            />
-          </div>
-          <Button
-            size="sm"
-            variant="danger"
-            isIconOnly
-            onPress={() => onChange(values.filter((_, idx) => idx !== i))}
-            aria-label={intl.formatMessage({ id: "web.routes.create_server.delete", defaultMessage: "Delete", description: "Create server: icon-only button that removes one tunnel port mapping row; read by screen readers; keep it short" })}
-            data-testid={`tunnel-port-delete-${i}`}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      ))}
-      <Button
-        size="sm"
-        variant="primary"
-        onPress={() => onChange([...values, { name: "", remotePort: 0 }])}
-        data-testid="tunnel-port-add"
-      >{intl.formatMessage({ id: "web.routes.create_server.add_port_mapping", defaultMessage: "Add port mapping", description: "Create server: button that adds a new empty tunnel port mapping row to the list; keep it short" })}</Button>
-    </div>
-  );
-}
-
 const REVIEW_LABELS = defineMessages({
   template: { id: "web.routes.create_server.review_template", defaultMessage: "Template", description: "Create server: review section title and row label for the chosen game template" },
   version: { id: "web.routes.create_server.review_version", defaultMessage: "Version", description: "Create server: review section title and row label for the chosen game version" },
@@ -1289,14 +980,6 @@ const REVIEW_LABELS = defineMessages({
   network: { id: "web.routes.create_server.review_network", defaultMessage: "Network", description: "Create server: review section title for the network settings" },
   expose: { id: "web.routes.create_server.review_expose", defaultMessage: "Expose", description: "Create server: review row label for how the server is exposed" },
   hostname: { id: "web.routes.create_server.review_hostname", defaultMessage: "Hostname", description: "Create server: review row label for the server hostname" },
-  tunnel_provider: { id: "web.routes.create_server.review_tunnel_provider", defaultMessage: "Tunnel provider", description: "Create server: review row label for the tunnel provider" },
-  tunnel_credentials: { id: "web.routes.create_server.review_tunnel_credentials", defaultMessage: "Tunnel credentials", description: "Create server: review row label for the tunnel credentials" },
-  credentials_configured: { id: "web.routes.create_server.review_credentials_configured", defaultMessage: "✓ Configured", description: "Create server: review value shown when tunnel credentials were entered" },
-  frp_server: { id: "web.routes.create_server.review_frp_server", defaultMessage: "frp server", description: "Create server: review row label for the frp server address" },
-  frp_port_mappings: { id: "web.routes.create_server.review_frp_port_mappings", defaultMessage: "frp port mappings", description: "Create server: review row label for the frp remote port mappings" },
-  tailscale_hostname: { id: "web.routes.create_server.review_tailscale_hostname", defaultMessage: "Tailscale hostname", description: "Create server: review row label for the Tailscale hostname" },
-  tailscale_tags: { id: "web.routes.create_server.review_tailscale_tags", defaultMessage: "Tailscale tags", description: "Create server: review row label for the Tailscale tags" },
-  playit_tunnel_name: { id: "web.routes.create_server.review_playit_tunnel_name", defaultMessage: "playit tunnel name", description: "Create server: review row label for the playit.gg tunnel name" },
   port_overrides: { id: "web.routes.create_server.review_port_overrides", defaultMessage: "Port overrides", description: "Create server: review row label for the port override names" },
   ip_allow_list: { id: "web.routes.create_server.review_ip_allow_list", defaultMessage: "IP allow-list", description: "Create server: review row label for the load balancer source IP allow-list" },
   all_sources: { id: "web.routes.create_server.review_all_sources", defaultMessage: "all", description: "Create server: review value for the IP allow-list when no source range is set, meaning every address is allowed" },
@@ -1351,40 +1034,6 @@ function Review({ state, onEdit, location, cluster }: { state: WizardState; onEd
       rows: [
         [intl.formatMessage(REVIEW_LABELS.expose), state.expose],
         [intl.formatMessage(REVIEW_LABELS.hostname), state.hostname || empty],
-        ...(state.tunnelEnabled
-          ? [
-              [intl.formatMessage(REVIEW_LABELS.tunnel_provider), state.tunnelProvider === "tailscale" ? "Tailscale" : state.tunnelProvider === "playit" ? "playit.gg" : "frp"] as [string, string],
-              [intl.formatMessage(REVIEW_LABELS.tunnel_credentials), state.tunnelCredentialsValue.trim()
-                ? intl.formatMessage(REVIEW_LABELS.credentials_configured)
-                : state.tunnelCredentialsSecretName
-                  ? intl.formatMessage({ id: "web.routes.create_server.review_credentials_secret", defaultMessage: "Secret: {name}", description: "Create server: review value naming the existing tunnel Secret; {name} is the Secret name" }, { name: state.tunnelCredentialsSecretName })
-                  : empty] as [string, string],
-              ...(state.tunnelProvider === "frp"
-                ? [
-                    [intl.formatMessage(REVIEW_LABELS.frp_server), state.frpServerAddr || empty] as [string, string],
-                    ...(nonEmptyTunnelPortMappings(state.frpRemotePortMappings).length > 0
-                      ? [[
-                          intl.formatMessage(REVIEW_LABELS.frp_port_mappings),
-                          nonEmptyTunnelPortMappings(state.frpRemotePortMappings)
-                            .map((m) => `${m.name}→${m.remotePort}`)
-                            .join(", "),
-                        ] as [string, string]]
-                      : []),
-                  ]
-                : []),
-              ...(state.tunnelProvider === "tailscale"
-                ? [
-                    ...(state.tailscaleHostname ? [[intl.formatMessage(REVIEW_LABELS.tailscale_hostname), state.tailscaleHostname] as [string, string]] : []),
-                    ...(state.tailscaleTags ? [[intl.formatMessage(REVIEW_LABELS.tailscale_tags), state.tailscaleTags] as [string, string]] : []),
-                  ]
-                : []),
-              ...(state.tunnelProvider === "playit"
-                ? [
-                    ...(state.playitTunnelName ? [[intl.formatMessage(REVIEW_LABELS.playit_tunnel_name), state.playitTunnelName] as [string, string]] : []),
-                  ]
-                : []),
-            ]
-          : []),
         ...(nonEmptyPortOverrides(state.portOverrides).length > 0
           ? [[
               intl.formatMessage(REVIEW_LABELS.port_overrides),

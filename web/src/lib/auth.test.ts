@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { can } from "./auth";
+import { can, canOpenUsers } from "./auth";
 import type { User } from "@/types";
 
 const u = (role: User["role"]): User => ({
@@ -23,6 +23,21 @@ const withPermsByCluster = (
 });
 
 describe("can", () => {
+  it("recognizes a role editor with no account duties and requires the matching read grant", () => {
+    expect(canOpenUsers(withPerms({ "*": ["roles:read", "roles:edit"] }))).toBe(true);
+    expect(canOpenUsers(withPerms({ "*": ["roles:edit"] }))).toBe(false);
+    expect(canOpenUsers(withPerms({ "*": ["roles:read"] }))).toBe(false);
+  });
+
+  it.each(["cluster:read", "cluster:nodes:read", "modules:manage", "templates:read", "templates:admin"])(
+    "accepts wildcard cluster grants for %s but ignores namespace grants", (permission) => {
+      const global = withPermsByCluster({ "*": { "*": [permission, "users:manage"] } });
+      expect(can(global, permission)).toBe(true);
+      expect(can(global, "users:manage")).toBe(false);
+      expect(can(withPermsByCluster({ local: { games: [permission] } }), permission, "games", "local")).toBe(false);
+      expect(can(withPerms({ games: [permission] }), permission, "games")).toBe(false);
+    },
+  );
   it("is false for an undefined user or no permissions", () => {
     expect(can(undefined, "servers:read")).toBe(false);
     expect(can(u("viewer"), "servers:read")).toBe(false);
@@ -50,8 +65,10 @@ describe("can", () => {
     const clusterAdmin = withPermsByCluster({
       local: { "*": ["*"] },
     });
-    expect(can(clusterAdmin, "users:manage")).toBe(true);
-    expect(can(clusterAdmin, "servers:write")).toBe(true);
+    expect(can(clusterAdmin, "users:manage")).toBe(false);
+    expect(can(clusterAdmin, "*")).toBe(false);
+    expect(can(clusterAdmin, "servers:write", "*", "local")).toBe(true);
+    expect(can(clusterAdmin, "servers:write", "*", "remote")).toBe(false);
   });
 
   it("denies namespace-scoped perms when granted on different cluster", () => {
@@ -127,13 +144,13 @@ describe("can", () => {
     ).toBe(false);
   });
 
-  it("grants a control-plane perm from any cluster's cluster-wide binding", () => {
+  it("ignores a remote cluster-wide binding for a panel permission", () => {
     expect(
       can(
         withPermsByCluster({ b: { "*": ["users:manage"] } }),
         "users:manage"
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("does not let a wildcard or missing namespace leak across clusters", () => {

@@ -1,0 +1,378 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Button, Tabs } from "@heroui/react";
+import { defineMessages, type MessageDescriptor } from "react-intl";
+import { api, APIError } from "@/lib/api";
+import { useOptionalIntl } from "@/lib/i18n/format";
+import { useMediaQuery } from "@/lib/media";
+import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
+import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
+import { booleanChoice, CONFIG_REDACTED_MARKER } from "@/lib/validation";
+import { ManagedContentField } from "@/components/server/ManagedContentField";
+import { plainLaunchArguments } from "@/lib/contentConfig";
+import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
+import { editableControl, fieldPreview, useSettingsDrafts, useTypedSettings, type Draft, type Section } from "./useTypedSettings";
+
+const messages = defineMessages({
+  save: {
+    id: "web.routes.tabs.settings.save_changes",
+    defaultMessage: "Save changes",
+    description: "Settings: label of the button that saves the server settings",
+  },
+  discard: {
+    id: "web.routes.tabs.settings.discard",
+    defaultMessage: "Discard",
+    description:
+      "Settings tab: footer button that throws away unsaved settings edits; disabled when nothing changed; keep it short",
+  },
+  hostname: {
+    id: "web.routes.tabs.settings.networking.hostname",
+    defaultMessage: "Hostname",
+    description:
+      "Networking: field label for an optional hostname, used for Tailscale or for ingress and external-dns annotations",
+  },
+  loading: {
+    id: "web.routes.tabs.settings.loading",
+    defaultMessage: "Loading…",
+    description:
+      "Settings tab: loading text shown while the settings are fetched or a settings section is still loading",
+  },
+  inherit: {
+    id: "web.routes.tabs.settings.scoped.inherit",
+    defaultMessage: "Use default",
+    description: "Server setting: remove the field override and use the configured default.",
+  },
+  passwordSet: {
+    id: "web.routes.tabs.settings.scoped.password_set",
+    defaultMessage: "Password set",
+    description: "A password setting already has a saved value. Only a replacement can be entered.",
+  },
+  image: {
+    id: "web.routes.tabs.settings.scoped.image",
+    defaultMessage: "Use image default",
+    description: "Security setting: select the container image's default user or group.",
+  },
+  conflict: {
+    id: "web.routes.tabs.settings.scoped.conflict",
+    defaultMessage: "This server changed. Discard your edits to load its current settings.",
+    description: "Server settings: the displayed server UID or resource version no longer matches.",
+  },
+  denied: {
+    id: "web.routes.tabs.settings.scoped.denied",
+    defaultMessage: "This change is unavailable for the selected server.",
+    description: "A server field or the operation required by the proposed value is unavailable.",
+  },
+});
+
+function displayInput(value: unknown, kind: string, choices?: string[]): string {
+  if (value == null || value === CONFIG_REDACTED_MARKER) return "";
+  if (kind === "string" && choices?.length === 2 && choices[0] === "true" && choices[1] === "false") {
+    return booleanChoice(String(value)) ?? String(value);
+  }
+  if (kind === "security-id" && typeof value === "object") {
+    const id = value as { value?: number; useImageDefault?: boolean };
+    return id.useImageDefault ? "image" : String(id.value ?? "");
+  }
+  if (typeof value === "object") return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+function parseInput(text: string, kind: string): { valid: boolean; value: unknown } {
+  if (text === "") return { valid: true, value: null };
+  if (kind === "security-id" && text === "image") return { valid: true, value: { useImageDefault: true } };
+  if (kind === "integer" || kind === "security-id") {
+    const n = Number(text);
+    return {
+      valid: /^\d+$/.test(text) && Number.isSafeInteger(n),
+      value: kind === "security-id" ? { value: n } : n,
+    };
+  }
+  if (kind === "boolean") return { valid: text === "true" || text === "false", value: text === "true" };
+  if (kind === "json") {
+    try {
+      return { valid: true, value: JSON.parse(text) };
+    } catch {
+      return { valid: false, value: null };
+    }
+  }
+  return { valid: text !== CONFIG_REDACTED_MARKER, value: text };
+}
+
+export function ScopedSettings({
+  target,
+  sections,
+  initialSection,
+  extraPanel,
+  onDirtyChange,
+}: {
+  target: ResourceTarget;
+  sections: { key: string; label: MessageDescriptor }[];
+  initialSection?: string;
+  extraPanel: (key: string) => ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
+  const intl = useOptionalIntl();
+  const [selected, setSelected] = useState(initialSection);
+  const mobile = useMediaQuery("(max-width: 767px)");
+  const { drafts, changeDraft } = useSettingsDrafts();
+  const section = sections.find((s) => s.key === selected)?.key ?? sections[0]?.key;
+  const dirty = Object.keys(drafts).length > 0;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  if (!section) return null;
+  return (
+    <div className="flex min-h-0 flex-col gap-4 p-4 md:flex-row">
+      <nav className="overflow-x-auto md:w-52 md:shrink-0">
+        <Tabs
+          selectedKey={section}
+          onSelectionChange={(key) => setSelected(String(key))}
+          orientation={mobile ? "horizontal" : "vertical"}
+        >
+          <Tabs.List>
+            {sections.map((s) => (
+              <Tabs.Tab key={s.key} id={s.key}>
+                {intl.formatMessage(s.label)}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Tabs>
+      </nav>
+      <div className="min-w-0 flex-1">
+        {extraPanel(section) ?? (
+          <FieldEditor
+            key={section}
+            target={target}
+            section={section}
+            draft={drafts[section]}
+            changeDraft={(draft) => changeDraft(section, draft)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FieldEditor({
+  target,
+  section,
+  draft,
+  changeDraft,
+}: {
+  target: ResourceTarget;
+  section: string;
+  draft?: Draft;
+  changeDraft: (next?: Draft) => void;
+}) {
+  const intl = useOptionalIntl();
+  const qc = useQueryClient();
+  const { queryKey, query, data, path } = useTypedSettings(target, section);
+  // Reopening this section while its PUT is in flight must not offer a second
+  // edit that would then be cleared by the first request's success handler.
+  const saving = useIsMutating({mutationKey: queryKey}) > 0;
+  const baseline = draft?.base ?? data;
+  const values: Record<string, unknown> = {};
+  const requests: Record<string, ActionRequest> = {};
+  let valid = !!draft && !!data && !!baseline?.resourceVersion;
+  let stale = false;
+  for (const [key, text] of Object.entries(draft?.edits ?? {})) {
+    const ctrl = data?.controls?.[key];
+    // Do not reinterpret an earlier password as ordinary text if the live
+    // template changes. That would put the secret in a preview and cache key.
+    if (!editableControl(ctrl, baseline?.controls?.[key]) || !data || !Object.hasOwn(data.fields, key) ||
+        (ctrl.removalOnly && text !== "")) {
+      valid = false;
+      stale = true;
+      continue;
+    }
+    const parsed = parseInput(text, ctrl.kind);
+    if (!parsed.valid || (ctrl.contentControl === "appendMods" && !plainLaunchArguments(text))) {
+      valid = false;
+      continue;
+    }
+    values[key] = parsed.value;
+    requests[key] = fieldPreview(section, key, parsed.value, ctrl.kind === "password");
+  }
+  const permitted = useServerActionDecisions(target, requests);
+  const canSave =
+    valid && Object.keys(values).length > 0 && Object.keys(requests).every((key) => permitted(key));
+  const save = useMutation({
+    mutationKey: queryKey,
+    mutationFn: async () => {
+      if (!canSave || !baseline || baseline.uid !== target.uid)
+        throw new Error(intl.formatMessage(messages.denied));
+      return api<Section>(path, {
+        method: "PUT",
+        cluster: target.cluster,
+        body: { uid: baseline.uid, resourceVersion: baseline.resourceVersion, fields: values },
+      });
+    },
+    onSuccess: async () => {
+      changeDraft();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: resourceKey(target, "typed-settings") }),
+        qc.invalidateQueries({ queryKey: resourceKey(target, "server") }),
+      ]);
+    },
+  });
+  if (query.isPending) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
+  if (!data || !baseline) return <p role="alert">{intl.formatMessage(messages.denied)}</p>;
+  const change = (key: string, text: string, useDefault = false) => {
+    const control = data.controls?.[key];
+    if (saving || !editableControl(control, baseline.controls?.[key])) return;
+    save.reset();
+    const edits = { ...draft?.edits };
+    const original = baseline.fields[key];
+    if (control.removalOnly && useDefault) edits[key] = "";
+    else if (control.removalOnly || text === displayInput(original, control.kind, control.choices) &&
+      !(useDefault && original === CONFIG_REDACTED_MARKER))
+      delete edits[key];
+    else edits[key] = text;
+    changeDraft({ base: baseline, edits });
+  };
+  const inputStyle =
+    "min-h-9 w-full max-w-xl rounded-md border border-border bg-surface px-3 py-1.5 text-sm disabled:opacity-65";
+  return (
+    <div className="space-y-5">
+      {Object.entries(data.fields).map(([key, val]) => {
+        const control = data.controls?.[key];
+        const kind = control?.kind ?? "string";
+        if (kind === "credentials")
+          return (
+            <ScopedTunnelCredentials
+              key={key}
+              target={target}
+              resourceVersion={data.resourceVersion}
+              refresh={() => void query.refetch()}
+            />
+          );
+        const label =
+          control?.label ||
+          (key === "hostname"
+            ? intl.formatMessage(messages.hostname)
+            : key
+                .replaceAll(".", " · ")
+                .replace(/([a-z])([A-Z])/g, "$1 $2")
+                .replace(/^./, (c) => c.toUpperCase()));
+        const editable = editableControl(control,baseline.controls?.[key]);
+        if (control?.removalOnly || (control?.contentControl && control.contentControl !== "appendMods")) {
+          return <ManagedContentField key={key} label={label}
+            canRemove={editable && control.removalOnly}
+            removing={editable && draft?.edits[key] === ""}
+            onRemove={() => change(key,"",true)} onUndo={() => change(key,"")} disabled={saving}/>;
+        }
+        const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind, control?.choices);
+        const disabled = !editable || saving;
+        const options = kind === "boolean" ? ["true", "false"] : kind === "password" ? undefined : control?.choices;
+        const status = data.securityStatus?.[key];
+        return (
+          <div key={key} className="space-y-1">
+            <label className="block text-sm font-medium">
+              <span className="mb-1 block">{label}</span>
+              {options?.length ? (
+                <select
+                  className={inputStyle}
+                  disabled={disabled}
+                  value={text}
+                  onChange={(e) => change(key, e.target.value)}
+                >
+                  <option value="">{intl.formatMessage(messages.inherit)}</option>
+                  {options.map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              ) : kind === "json" ? (
+                <textarea
+                  className={inputStyle + " font-mono"}
+                  rows={4}
+                  disabled={disabled}
+                  value={text}
+                  onChange={(e) => change(key, e.target.value)}
+                />
+              ) : (
+                <input
+                  className={inputStyle}
+                  disabled={disabled}
+                  type={kind === "password" ? "password" : "text"}
+                  inputMode={
+                    ["integer", "numeric-string", "security-id"].includes(kind) ? "numeric" : undefined
+                  }
+                  autoComplete={kind === "password" ? "new-password" : "off"}
+                  value={text === "image" && kind === "security-id" ? "" : text}
+                  placeholder={
+                    kind === "security-id" && text === "image"
+                      ? intl.formatMessage(messages.image)
+                      : val === CONFIG_REDACTED_MARKER
+                      ? intl.formatMessage(messages.passwordSet)
+                      : undefined
+                  }
+                  onChange={(e) => change(key, e.target.value)}
+                />
+              )}
+            </label>
+            {editable && control.contentControl === "appendMods" && draft?.edits[key] !== undefined && !plainLaunchArguments(text) && (
+              <p className="text-xs text-danger" role="alert">
+                {intl.formatMessage({ id: "web.lib.validation.launch_arguments", defaultMessage: "Use plain launch arguments without mod flags.", description: "Configuration field shared with the template's appended mod list" })}
+              </p>
+            )}
+            {!disabled && (kind === "security-id" || val === CONFIG_REDACTED_MARKER) && (
+              <div className="flex gap-2">
+                {kind === "security-id" && (
+                  <Button size="sm" variant="ghost" onPress={() => change(key, "image")}>
+                    {intl.formatMessage(messages.image)}
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onPress={() => change(key, "", true)}>
+                  {intl.formatMessage(messages.inherit)}
+                </Button>
+              </div>
+            )}
+            {status && (
+              <p className="text-xs text-muted">
+                {intl.formatMessage(
+                  {
+                    id: "web.routes.tabs.settings.scoped.status",
+                    defaultMessage: "Desired: {desired} · Applied: {applied}",
+                    description: "Security setting: desired and current applied values for this field only.",
+                  },
+                  {
+                    desired: String(status.desired?.value ?? "—"),
+                    applied: String(status.applied?.value ?? "—"),
+                  },
+                )}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      {(save.isError || stale) && (
+        <p role="alert" className="text-sm text-danger">
+          {stale || (save.error instanceof APIError && save.error.status === 409)
+            ? intl.formatMessage(messages.conflict)
+            : intl.formatMessage(messages.denied)}
+        </p>
+      )}
+      {(draft || Object.entries(data.controls ?? {}).some(([key,control]) => editableControl(control,baseline.controls?.[key]))) && (
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            isDisabled={!draft || saving}
+            onPress={() => {
+              changeDraft();
+              save.reset();
+              void query.refetch();
+            }}
+          >
+            {intl.formatMessage(messages.discard)}
+          </Button>
+          <Button size="sm" isDisabled={!canSave || saving} onPress={() => save.mutate()}>
+            {intl.formatMessage(messages.save)}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

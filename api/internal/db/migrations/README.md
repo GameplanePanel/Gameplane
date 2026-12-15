@@ -38,6 +38,17 @@ number used in both the legacy set and `common/` is an error.
    with `;`, and don't use dollar-quoted function bodies.
 5. Migrations are append-only: never edit or renumber one that has shipped.
 
+## Pending invitations
+
+Migration 041 extends the account setup records introduced by 039. Existing
+single-server records keep their UID fields and the Assigned servers only
+role. A null `targets` value identifies these records. Invitations made from
+Users store the chosen role and a JSON array of reviewed server identities.
+An empty array means panel access only. `token_issuer_id` records who last
+issued the link and falls back to the original issuer for pre-041 records.
+The recovery checkpoint covers these fields even when renewal leaves the
+account and its assignments unchanged.
+
 ## Newer schemas (downgrades)
 
 After applying pending migrations, `Migrate` compares `schema_migrations` with

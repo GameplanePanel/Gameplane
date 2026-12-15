@@ -27,7 +27,7 @@ import { SettingsNav } from "@/components/ui/SettingsNav";
 import { LanguagePicker } from "@/components/settings/LanguagePicker";
 import { cn } from "@/lib/utils";
 import { errorTextIntl } from "@/lib/errors";
-import { can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, useMe } from "@/lib/auth";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { Themes, Users } from "@/lib/endpoints";
 import {
@@ -591,10 +591,10 @@ export function ThemeSettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         {/* Theme is open to every user; the admin sections only show for
-            users who can open /admin (config:manage). */}
+            editors with access to all admin sections. */}
         <SettingsNav
           active="theme"
-          showAdminSections={can(me, "config:manage")}
+          {...adminSettingsNav(me)}
           showThemeSources={can(me, THEMES_MANAGE_PERM)}
           onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
         />

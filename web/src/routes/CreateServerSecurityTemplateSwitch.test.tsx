@@ -43,7 +43,7 @@ function routeFetch() {
     if (url.includes("/users/me")) return Promise.resolve(json(200, makeUser()));
     if (url.includes("/cluster")) return Promise.resolve(json(200, { nodes: [] }));
     if ((init?.method ?? "GET") === "POST") return Promise.resolve(json(201, { metadata: { name: "mc-test" } }));
-    return Promise.resolve(json(200, { items: [{ cluster: "local", namespace: "gameplane-games", templates }], partial: false, issues: [], totalReturned: 2 }));
+    return Promise.resolve(json(200, { items: [{ cluster: "local", namespace: "gameplane-games", securityFields:["runAsUser","runAsGroup","fsGroup","volumeOwnershipCheck"], templatesLimited:false, templates }], partial: false, issues: [], totalReturned: 2 }));
   });
 }
 

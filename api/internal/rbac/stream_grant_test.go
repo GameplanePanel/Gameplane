@@ -49,7 +49,7 @@ func TestStreamLosesServerGrant(t *testing.T) {
 	obj.SetName("game")
 	obj.SetNamespace(scope.DefaultNamespace)
 	obj.SetUID("original")
-	obj.SetAnnotations(map[string]string{"gameplane.local/collaborators": "42"})
+	obj.SetAnnotations(map[string]string{"gameplane.local/owner-id": "42"})
 	for _, change := range []string{"removed", "replaced", "unavailable"} {
 		t.Run(change, func(t *testing.T) {
 			fetch := &streamServerFetcher{checked: make(chan struct{})}
@@ -78,7 +78,7 @@ func TestStreamLosesServerGrant(t *testing.T) {
 			active := conn.CloseRead(t.Context())
 			select {
 			case <-active.Done():
-				t.Fatal("socket closed while the collaborator was authorized")
+				t.Fatal("socket closed while the owner was authorized")
 			case <-fetch.checked:
 			case <-time.After(2 * time.Second):
 				t.Fatal("established console did not recheck its live server grant")

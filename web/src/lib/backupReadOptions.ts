@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ResourceTarget } from "./resourceTarget";
+import { useResourceAccess, type ResourceTarget } from "./resourceTarget";
 import { APIError } from "@/lib/api";
 
 export function isAuthorizationError(error: unknown): boolean {
@@ -29,7 +29,13 @@ export function backupReadOptions(allowed: boolean, interval: number | false) {
 // Opening a surface again permits one fresh read; rerenders keep a denial stopped.
 export function useBackupAccessKey(target: ResourceTarget, permissions: readonly string[], kind: "collections" | "backup" | "backup-destinations" = "collections"): string {
   const qc = useQueryClient();
-  const accessKey = [...permissions].sort().join(",");
+  // React Query replaces a collection on key changes. Ignore unrelated
+  // navigation updates so a game or console refresh cannot discard a draft.
+  const access = useResourceAccess();
+  const relevant = kind === "backup-destinations" ? /^(backups:create|backups:write|backups\.create|destinations:)/ :
+    kind === "backup" ? /^(backups|restores)[:.]/ : /^(backups|restores|schedules)[:.]/;
+  const accessKey = [...permissions,...(access?.availableActions ?? [])]
+    .filter(id=>id === "*" || relevant.test(id)).sort().join(",");
   const scopeKey = JSON.stringify([target.cluster, target.namespace, accessKey, kind, kind === "backup" ? target.name : ""]);
   const previousAccess = useRef<string | undefined>(undefined);
   useEffect(() => {

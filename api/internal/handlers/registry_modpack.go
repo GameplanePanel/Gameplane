@@ -16,10 +16,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Spec 035: GameServer.spec.modpack is the only place the API records a pack;
@@ -104,8 +106,9 @@ type modpackView struct {
 	DownloadsPath       string               `json:"downloadsPath"`
 	BackupAvailable     bool                 `json:"backupAvailable"`
 	// BackupDestination is the name of the backup destination the pre-change
-	// backup goes to (alphabetically first when several exist); empty when none.
-	BackupDestination string `json:"backupDestination,omitempty"`
+	// backup goes to (policy or first complete default). Empty when none.
+	BackupDestination    string `json:"backupDestination,omitempty"`
+	BackupDestinationUID string `json:"backupDestinationUid,omitempty"`
 }
 
 // getModpack serves GET /servers/{name}/modpack. A legacy server (pack env in
@@ -115,8 +118,32 @@ func (h *registryHandler) getModpack(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	gs := h.adoptLegacy(req.Context(), target)
-	writeJSON(w, h.modpackViewFor(req, target, gs, true))
+	gs := target.server
+	if _, scoped := access.ServerFrom(req.Context()); !scoped {
+		gs = h.adoptLegacy(req.Context(), target)
+	}
+	view := h.modpackViewFor(req, target, gs, true)
+	if initial, bound := access.ServerFrom(req.Context()); bound {
+		if view.BackupDestination != "" {
+			name, uid := recoveryPointDestination(req.Context(), target.k, initial)
+			if view.BackupDestination != name || view.BackupDestinationUID != "" && view.BackupDestinationUID != uid {
+				http.Error(w, "backup destination changed", http.StatusForbidden)
+				return
+			}
+		}
+		live, ok := target.currentBinding(req.Context())
+		if !ok || detailedPackView(initial) && !detailedPackView(live) ||
+			view.BackupDestinationUID != "" && (!canUsePackDestination(req.Context(), live, view.BackupDestination) ||
+				!detailedPackView(initial) && !canOfferPackBackup(req.Context(), live)) {
+			http.Error(w, "content access changed", http.StatusForbidden)
+			return
+		}
+	}
+	writeJSON(w, view)
+}
+
+func detailedPackView(b access.Binding) bool {
+	return b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("backups:read")
 }
 
 // modpackViewFor builds the GET body from a server object (the one just
@@ -124,22 +151,31 @@ func (h *registryHandler) getModpack(w http.ResponseWriter, req *http.Request) {
 // through the agent (GET only; POST/DELETE skip the agent round trip).
 func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, gs *unstructured.Unstructured, withMissing bool) modpackView {
 	view := modpackView{MissingFiles: []modpackMissingFile{}}
-	spec, hasSpec, _ := unstructured.NestedMap(gs.Object, "spec", "modpack")
 	st, _, _ := unstructured.NestedMap(gs.Object, "status", "modpack")
-	applied, hasApplied, _ := unstructured.NestedMap(st, "applied")
-	removing := gs.GetAnnotations()[modpackRemoveAnnotation] != ""
-
-	switch {
-	case hasSpec:
-		view.Active = activeFrom(spec, false)
-	case hasApplied && removing:
-		view.Active = activeFrom(applied, true)
-	}
+	view.Active = currentModpack(gs)
 	view.Phase = modpackPhase(gs)
+	if b, scoped := access.ServerFrom(req.Context()); scoped {
+		detailed := detailedPackView(b)
+		if !detailed && (!withMissing || !canOfferPackBackup(req.Context(), b)) {
+			return view
+		}
+		name, uid := recoveryPointDestination(req.Context(), target.k, b)
+		if uid != "" && canUsePackDestination(req.Context(), b, name) {
+			view.BackupDestinationUID = uid
+		}
+		if !detailed {
+			if view.BackupDestinationUID != "" {
+				view.BackupDestination, view.BackupAvailable = name, true
+			}
+			return view
+		}
+		view.BackupDestination = name
+	} else {
+		view.BackupDestination = h.backupDestinationName(req, target)
+	}
 	view.Message, _, _ = unstructured.NestedString(st, "message")
 	view.BackupName, _, _ = unstructured.NestedString(st, "backupName")
 	view.KeyShared, _, _ = unstructured.NestedBool(st, "keyShared")
-	view.BackupDestination = h.backupDestinationName(req, target)
 	view.BackupAvailable = view.BackupDestination != ""
 	if withMissing {
 		h.fillMissingFiles(req, target, gs, &view)
@@ -203,13 +239,13 @@ func modpackChangeInProgress(gs *unstructured.Unstructured) bool {
 }
 
 // currentModpack is the pack the server has now: spec.modpack, else the
-// applied pack of a removal still pending. Nil when none.
+// applied pack the operator still renders. Only an explicit removal is pending.
 func currentModpack(gs *unstructured.Unstructured) *modpackActive {
 	if spec, ok, _ := unstructured.NestedMap(gs.Object, "spec", "modpack"); ok {
 		return activeFrom(spec, false)
 	}
 	if applied, ok, _ := unstructured.NestedMap(gs.Object, "status", "modpack", "applied"); ok {
-		return activeFrom(applied, true)
+		return activeFrom(applied, gs.GetAnnotations()[modpackRemoveAnnotation] != "")
 	}
 	return nil
 }
@@ -238,12 +274,13 @@ func samePack(spec, applied map[string]any, hasApplied bool) bool {
 	return true
 }
 
-// backupDestinationName returns the name of the backup destination in the
-// server's namespace (a Secret labelled gameplane.local/backup-destination=true,
-// the same discovery the /backup-destinations routes use, destinations.go),
-// or "" when there is none. When several exist the alphabetically first name
-// wins, matching the operator's choice (gameserver_modpack.go).
+// Scoped changes use the same explicit policy or complete default as recovery
+// points. Only legacy mounts mirror the historical first-labelled-name lookup.
 func (h *registryHandler) backupDestinationName(req *http.Request, target *modTarget) string {
+	if b, ok := access.ServerFrom(req.Context()); ok {
+		name, _ := recoveryPointDestination(req.Context(), target.k, b)
+		return name
+	}
 	if target.k == nil || target.k.Typed == nil {
 		return ""
 	}
@@ -276,10 +313,18 @@ func (h *registryHandler) blockedReasonFor(ctx context.Context, target *modTarge
 	if p.modpacks == nil || len(p.modpacks.needsKeyImageTags) == 0 {
 		return ""
 	}
-	if entry == nil {
-		return ""
+	// The server override and template fallback participate even when no
+	// version-specific image is present.
+	var image string
+	if target.server != nil {
+		image = strAt(target.server, "spec", "image")
 	}
-	image, _ := entry["image"].(string)
+	if image == "" {
+		image, _ = entry["image"].(string)
+	}
+	if image == "" && target.template != nil {
+		image = strAt(target.template, "spec", "image")
+	}
 	tag := imageTag(image)
 	if tag == "" || !slices.Contains(p.modpacks.needsKeyImageTags, tag) {
 		return ""
@@ -326,13 +371,20 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		return
 	}
 	backupFirst := false
-	if raw := req.URL.Query().Get("backupFirst"); raw != "" {
+	if raw := req.URL.Query().Get("backupFirst"); req.URL.Query().Has("backupFirst") {
 		v, err := strconv.ParseBool(raw)
-		if err != nil {
+		if err != nil || len(req.URL.Query()["backupFirst"]) != 1 {
 			httperr.WriteCode(w, req, http.StatusBadRequest, errModpackBackupFirst)
 			return
 		}
 		backupFirst = v
+	}
+	_, scoped := access.ServerFrom(req.Context())
+	op := sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}/modpack"}
+	destination, admitted := h.admitPack(req, target, "content.packRemove", backupFirst, op)
+	if !admitted || !destinationIdentityMatches(req, destination.uid) {
+		http.Error(w, "modpack removal forbidden", http.StatusForbidden)
+		return
 	}
 	gs := target.server
 	spec, hasSpec, _ := unstructured.NestedMap(gs.Object, "spec", "modpack")
@@ -341,7 +393,7 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		httperr.WriteMessage(w, req, messages.New("server.modpack.not_found", nil))
 		return
 	}
-	if backupFirst && h.backupDestinationName(req, target) == "" {
+	if !scoped && backupFirst && h.backupDestinationName(req, target) == "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.backup_unavailable", nil))
 		return
 	}
@@ -366,7 +418,11 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		httperr.Write(w, req, fmt.Errorf("encode modpack removal request: %w", err))
 		return
 	}
+	h.pinPack(req, target, "content.packRemove", backupFirst, op, destination, "")
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
+		if scoped {
+			destination.stamp(current)
+		}
 		unstructured.RemoveNestedField(current.Object, "spec", "modpack")
 		ann := current.GetAnnotations()
 		if ann == nil {
@@ -439,22 +495,23 @@ func truncate(s string, n int) string {
 }
 
 // normalizeModpackBody resolves the legacy {"ref"} body and validates the
-// fields against the CRD patterns. ok is false after writing a 400.
-func normalizeModpackBody(w http.ResponseWriter, req *http.Request, b *modpackInstallBody) bool {
+// fields against the CRD patterns before preview or submission.
+func normalizeModpackBody(b *modpackInstallBody) error {
+	if b.Ref != "" && b.Project != "" {
+		return errModpackProject
+	}
 	b.Project = strings.TrimSpace(b.Project)
 	if b.Project == "" {
 		b.Project = strings.TrimSpace(b.Ref)
 	}
 	b.Version = strings.TrimSpace(b.Version)
-	if !modpackProjectRe.MatchString(b.Project) {
-		httperr.WriteCode(w, req, http.StatusBadRequest, errModpackProject)
-		return false
+	if !validProjectID(b.Project) || !modpackProjectRe.MatchString(b.Project) {
+		return errModpackProject
 	}
-	if !modpackVersionRe.MatchString(b.Version) {
-		httperr.WriteCode(w, req, http.StatusBadRequest, errModpackVersion)
-		return false
+	if b.Version != "" && !validProjectID(b.Version) || !modpackVersionRe.MatchString(b.Version) {
+		return errModpackVersion
 	}
-	return true
+	return nil
 }
 
 // writeJSONStatus is writeJSON with an explicit status. Content-Type is set

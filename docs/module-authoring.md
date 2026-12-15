@@ -356,6 +356,12 @@ local kind registry legitimately live there.
 
 ### Module source credentials
 
+The panel requires a primary administrator to link a credential to a new
+Git, HTTP or OCI source, change the destination or replace the reference.
+This includes adding a source again after removing it. A source editor can
+keep an existing link when the source and recipient stay the same. These
+panel permissions apply in addition to the operator's destination checks.
+
 For a private Git or HTTP source, an administrator authorizes the destination
 on the referenced Secret in `operator.moduleNamespace` (the release namespace
 by default). For the Git source above, annotate its existing credential with
@@ -617,6 +623,39 @@ dashboard — the app no longer hardcodes a per-game palette, so a new
 game shows the right color without any frontend change. Omit it for a
 neutral default.
 
+### Server permissions (`spec.serverAccess`)
+
+Use [the permission catalog](../specs/039-per-server-access/contracts/permission-catalog.md#gametemplate-roles)
+to propose a named command, a setting, a metric or a file operation. The
+catalog includes a CS2 example. Give each permission a stable local ID.
+Reference that ID in `baseRoleAdditions` to propose a grant for everyone
+with a particular base role. Put optional suggestions in
+`baseRoleRecommendations`. Use `roles` to offer a named bundle that a
+membership manager can assign separately.
+
+Run `gp-module validate` against the module directory. A selector for
+`actions.run` needs exactly one command ID in `capabilities.actions`.
+A `metrics.view` selector needs a unique `capabilities.status.metrics`
+ID in `field`. Use the key from `configSchema[].name` for a setting,
+including one exported under another `envName`. A field with `target: file`
+is available through Game configuration only. Every command needs a review
+of its in-game effects. Grant moderation through the matching player action.
+
+Choose a literal data-relative path with `mode: exact` or `mode: subtree`.
+An entire subtree includes files rendered into it by `configFiles`, so
+choose a narrower path that excludes them. For Operator, keep maintenance
+grants away from the data root, mod and plugin directories for every loader,
+startup files, passwords and mod-controlled inputs. Document how the game
+uses each file or setting in your module README.
+
+A primary panel administrator previews and approves the declarations.
+Only the bases you list receive additions. An optional recommendation needs
+its own activation. Test a rollout with an existing server on its previous
+revision. The panel compares the implementation in use on each server.
+Changing a provider policy, backing field, command or loader path can suspend
+the corresponding grants until a fresh review. Rolling back a change leaves
+the suspension in place.
+
 ### Version catalog (`spec.versions`)
 
 `spec.versions` declares the selectable game versions/flavors. The "New
@@ -800,9 +839,11 @@ writing or revising a module:
   version flows to servers that never overrode it.
 - `password` values are write-only in the dashboard: the API never returns a
   stored password, and the form shows an empty "Unchanged" input.
-- `min`/`max` (int) and `minLength`/`maxLength` (string, password) are
-  checked in the form for early feedback; the operator re-checks them and is
-  authoritative.
+- Integer bounds are inclusive. For strings and passwords, `minLength`
+  and `maxLength` count UTF-8 bytes. Removing an override restores the
+  template default. A required field must still resolve to a value.
+  The operator uses Go's `strconv.ParseBool` for booleans. Prefer
+  `"true"` and `"false"` in module examples.
 - **Removing or renaming a field orphans it.** A server that stored a value
   for the old name keeps that key in `spec.config`, and the operator rejects
   unknown keys: the server reports `invalid config: unknown config keys ...`
@@ -886,11 +927,21 @@ Materialization rules:
   the GameServer (phase `Failed`, message on the `Ready` condition)
   instead of materializing a pod that ignores user intent. Fixing
   `spec.config` recovers automatically.
-- **`password` fields never appear inline in the pod spec.** Values
-  are stored in an owned `<server>-config` Secret and injected via
-  `SecretKeyRef`.
-- **Precedence**: template `env` < schema-resolved config <
-  GameServer `spec.env` — an explicit env override always wins.
+- **Keep credentials private.** Declare `type: password` for credentials.
+  For environment fields the operator writes the value to the owned
+  `<server>-config` Secret and uses `secretKeyRef`. It applies that rule
+  to fields feeding `rcon.passwordEnv` or a provider's `apiKeyEnv` too.
+  Use a valid Kubernetes Secret key for each such field. Keep passwords
+  out of defaults, examples, choices and placeholder text.
+- Before changing a populated password field's target, console variable or
+  provider, clear the protected value on the old revision. Apply the revision,
+  then supply a fresh credential for that recipient. Check raw environment
+  overrides as well. Reusing a credential variable for a modpack project ID
+  prevents legacy pack discovery.
+- **Ordinary environment precedence** runs from template and version
+  defaults to schema-resolved config and then explicit `spec.env` values.
+  Gameplane reserves managed content and console variables. Select packs,
+  IDs and passwords through their dedicated controls.
 - **`target: file` fields feed `configFiles` templates** instead of
   becoming env vars — see the next section.
 - **`envName` exports a field under another env var name.** By default
@@ -1188,6 +1239,14 @@ operator retries until the grant matches. Each server needs its own
 annotation, including a server recreated with the same name. A template
 that explicitly references `<server>-rcon` also requires a grant. Generated
 credentials continue to work automatically.
+
+Use a dedicated Secret. An unowned Secret can carry grants for several
+servers. The generated name `<server>-rcon` also permits a Secret owned
+solely by that GameServer. Leave the grant off automatically generated
+passwords. Adding a grant reserves the Secret for explicit use and prevents
+automatic rotation or removal. The operator checks the exact key, Secret UID,
+resource version and type. A backup destination, tunnel credential, panel
+service Secret or other server's credential cannot supply this password.
 
 Removing the annotation blocks starts and pod-template updates that use the
 reference. An existing GameServer can still stop. Its ordinary scale-down
@@ -1912,6 +1971,12 @@ data:
   token: <base64-encoded-api-token>
 ```
 
+Use one independent namespace Secret per provider. It must have no owner
+references or RCON grants. Keep it separate from server environment inputs,
+tunnel and backup credentials, generated Secrets and panel infrastructure.
+A missing optional Secret permits an anonymous install. An existing Secret
+reserved for a different consumer prevents the workload from starting.
+
 The agent mounts the Secret read-only at `/etc/gameplane/mod-creds/factorio/`
 and transparently appends `username` and `token` query parameters to download
 URLs during install. Missing or unreadable credential files are handled
@@ -1942,9 +2007,26 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
 | `installMarkers` | Files relative to the data mount in which the image records a finished install without checking that the mods are still there (`.ftb-installed` for itzg FTBA). The mods live on their own volume per version and loader, so removing a pack or changing the server version leaves these files next to an empty mods folder and the image would skip the install. Before each start with the pack applied, the operator deletes the listed files when the mods mount is empty (`lost+found` and its own wipe markers do not count), and the image installs the pack again. Max 4 entries, each max 128 characters, no absolute path, no `..`. Omit for installers that check their files themselves (mc-image-helper for Modrinth and CurseForge). |
 
-Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID`, `installMarkers: [.ftb-installed]` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
+Use `modpacksOnly: true` for a provider such as FTB that offers packs
+through the game image. The dashboard lists it under Modpacks. The API
+rejects individual installs and updates for that provider. A provider
+declaring `modpacks` without `refEnv` still installs individual dependencies
+through the ordinary mod workflow. The FTB example below uses the itzg
+image and `installMarkers: [.ftb-installed]`.
 
 The operator strips every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from the merged env and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
+
+Reserve `idList.env`, `refEnv`, `versionEnv`, `apiKeyEnv` and pack
+`env[].name` for the corresponding content controls. This also applies to
+configuration keys mapped to those names through `envName`. The panel hides
+a provider key even when a legacy field has `type: string`. Leave credentials
+out of defaults and examples. Use the dedicated provider Secret.
+
+For an ID list in append mode, the exact format ` -mods={{ids}}` allows a
+separate, plain launch argument value. Keep mod flags, quoting, substitutions
+and escapes out of that value. Use Mods to change the IDs. Migrate old raw
+overrides before cloning or restoring a server. A copy must pass the
+destination's current content and placement checks.
 
 ```yaml
 - provider: curseforge

@@ -8,7 +8,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -545,61 +544,10 @@ func (r *GameServerReconciler) deleteSentinel(ctx context.Context, gs *gameplane
 // reconcileSentinelRBAC ensures the sentinel ServiceAccount and Roles exist,
 // granting permission to get and patch the GameServer's annotations.
 func (r *GameServerReconciler) reconcileSentinelRBAC(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
-	// ServiceAccount: <gs>-waker-sa
-	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      sentinelSAName(gs),
-			Namespace: gs.Namespace,
-		},
-	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		return controllerutil.SetControllerReference(gs, sa, r.Scheme)
-	})
-	if err != nil {
-		return fmt.Errorf("reconcile sentinel serviceaccount: %w", err)
-	}
-
-	// Role: <gs>-waker-role, granting get + patch on this GameServer (metadata/annotations).
-	role := &rbacv1.Role{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gs.Name + "-waker-role",
-			Namespace: gs.Namespace,
-		},
-	}
-	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
-		role.Rules = []rbacv1.PolicyRule{{
-			APIGroups:     []string{"gameplane.local"},
-			Resources:     []string{"gameservers"},
-			Verbs:         []string{"get", "patch"},
-			ResourceNames: []string{gs.Name},
-		}}
-		return controllerutil.SetControllerReference(gs, role, r.Scheme)
-	})
-	if err != nil {
-		return fmt.Errorf("reconcile sentinel role: %w", err)
-	}
-
-	// RoleBinding: <gs>-waker-rb, binding the SA to the role.
-	rb := &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gs.Name + "-waker-rb",
-			Namespace: gs.Namespace,
-		},
-	}
-	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, rb, func() error {
-		rb.RoleRef = rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "Role",
-			Name:     role.Name,
-		}
-		rb.Subjects = []rbacv1.Subject{{
-			Kind:      "ServiceAccount",
-			Name:      sa.Name,
-			Namespace: gs.Namespace,
-		}}
-		return controllerutil.SetControllerReference(gs, rb, r.Scheme)
-	})
-	return err
+	return r.reconcileServerRBAC(ctx, gs, serverRBAC{
+		account: sentinelSAName(gs), role: gs.Name + "-waker-role", binding: gs.Name + "-waker-rb",
+		resource: "gameservers", verbs: []string{"get", "patch"},
+	}, true)
 }
 
 // buildSentinelPortConfig constructs the comma-separated PORTS_CONFIG env var

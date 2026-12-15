@@ -11,7 +11,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 describe("SettingsNav groups", () => {
   it("lists Account (Theme, SFTP) before Server, with the admin sections under Server", () => {
-    render(<SettingsNav active="sftp" onSelect={() => undefined} showAdminSections />);
+    render(<SettingsNav active="sftp" onSelect={() => undefined} showAdminSections showModuleSources />);
     const account = screen.getByRole("group", { name: "Account" });
     const server = screen.getByRole("group", { name: "Server" });
     expect(account.compareDocumentPosition(server) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -24,6 +24,11 @@ describe("SettingsNav groups", () => {
     for (const label of ["General", "Authentication", "Module sources", "Mod registries", "Notifications", "Telemetry", "Updates", "About"]) {
       expect(within(server).getByRole("button", { name: label })).toBeInTheDocument();
     }
+  });
+
+  it("requires a workload source view for the Module sources link", () => {
+    render(<SettingsNav active="theme" onSelect={() => undefined} showAdminSections />);
+    expect(screen.queryByRole("button", {name:"Module sources"})).toBeNull();
   });
 
   it("shows only the Account group to users without admin sections", () => {

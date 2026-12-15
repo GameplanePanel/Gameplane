@@ -4,19 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
+	"reflect"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Provider key names as documented in docs/tunnels.md.
@@ -43,6 +47,28 @@ func MountTunnelCredentials(r chi.Router, reg *kube.Registry) {
 
 type tunnelCredsHandler struct {
 	reg *kube.Registry
+}
+
+func tunnelServer(w http.ResponseWriter, req *http.Request, k *kube.Client, ns, name string) (*unstructured.Unstructured, bool) {
+	obj, ok := authorizedServer(w, req, k, ns, name)
+	if !ok {
+		return nil, false
+	}
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "invalid credential identity", http.StatusBadRequest)
+		return nil, false
+	}
+	if obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil ||
+		query.Has("expectedUid") && (len(query["expectedUid"]) != 1 || query.Get("expectedUid") != string(obj.GetUID())) {
+		http.NotFound(w, req)
+		return nil, false
+	}
+	if rv := query.Get("resourceVersion"); query.Has("resourceVersion") && (len(query["resourceVersion"]) != 1 || rv == "" || rv != obj.GetResourceVersion()) {
+		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
+		return nil, false
+	}
+	return obj, true
 }
 
 // putReq is the request body for PUT /servers/{name}:tunnel-credentials.
@@ -73,7 +99,7 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 
 	var body putReq
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil {
+	if !strictJSONBody(w, req, &body, 1<<16) {
 		httperr.WriteMessage(w, req, messages.New("server.tunnel.invalid_request_body", nil))
 		return
 	}
@@ -92,13 +118,17 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Check the authorized GameServer before accessing its credentials.
-	gs, ok := authorizedServer(w, req, k, ns, name)
+	gs, ok := tunnelServer(w, req, k, ns, name)
 	if !ok {
 		return
 	}
 
 	// Create or update the Secret with the credential values.
 	secretName := name + "-tunnel-auth"
+	if !tunnelKeyAvailable(req.Context(), k, gs) || !tunnelActionCurrent(req.Context(), k, gs, false) {
+		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+		return
+	}
 	desired := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      secretName,
@@ -131,13 +161,13 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, getErr)
 			return
 		}
-		if !isServerOwnedSecretObject(existing, name, gs.GetUID()) {
+		if !isServerOwnedSecretObject(existing, name, gs.GetUID()) || !tunnelActionCurrent(req.Context(), k, gs, false) {
 			httperr.WriteMessage(w, req, messages.New("server.tunnel.secret_not_owned_conflict", nil))
 			return
 		}
 
-		// Patch it instead to preserve extra fields. The same patch removes
-		// the keys of every stale tunnel provider, so the Secret only ever
+		// Patch it instead to preserve extra fields. With removal authority
+		// the same patch removes stale provider keys, so the Secret only
 		// holds the credential of the provider just set plus the credential
 		// of the provider the GameServer spec still names as active — the
 		// dashboard saves credentials and spec.networking.tunnel.provider in
@@ -149,7 +179,11 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, apErr)
 			return
 		}
-		patchBytes, mErr := json.Marshal(conditionObjectPatch(tunnelCredentialPatch(body.Provider, activeProvider, body.Values), existing))
+		patch := map[string]any{"stringData": body.Values}
+		if mayRemoveTunnelCredential(req.Context()) && tunnelActionCurrent(req.Context(), k, gs, true) {
+			patch = tunnelCredentialPatch(body.Provider, activeProvider, body.Values)
+		}
+		patchBytes, mErr := json.Marshal(conditionObjectPatch(patch, existing))
 		if mErr != nil {
 			httperr.Write(w, req, mErr)
 			return
@@ -195,7 +229,7 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Check the authorized GameServer before reading its credential reference.
-	gs, ok := authorizedServer(w, req, k, ns, name)
+	gs, ok := tunnelServer(w, req, k, ns, name)
 	if !ok {
 		return
 	}
@@ -209,6 +243,10 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 
 	if !ok || secretRef == "" {
 		// Not configured.
+		if _, bound := access.ServerFrom(req.Context()); bound {
+			writeJSON(w, map[string]bool{"configured": false})
+			return
+		}
 		writeJSON(w, getResp{
 			Configured: false,
 			SecretName: "",
@@ -217,9 +255,19 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if _, bound := access.ServerFrom(req.Context()); bound {
+		// A reference alone does not identify a credential belonging to this UID.
+		configured := false
+		if secretRef == name+"-tunnel-auth" && tunnelKeyAvailable(req.Context(), k, gs) {
+			sec, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
+			configured = err == nil && isServerOwnedSecretObject(sec, name, gs.GetUID()) && tunnelActionCurrent(req.Context(), k, gs, false)
+		}
+		writeJSON(w, map[string]bool{"configured": configured})
+		return
+	}
 	// Check if the Secret exists and infer the provider from its keys.
 	secret, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
-	if err != nil {
+	if err != nil || secretRef != name+"-tunnel-auth" || !isServerOwnedSecretObject(secret, name, gs.GetUID()) {
 		// Secret referenced but doesn't exist (missing or deleted).
 		// Report as not configured.
 		writeJSON(w, getResp{
@@ -263,7 +311,7 @@ func (h *tunnelCredsHandler) delete(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Check the authorized GameServer before accessing its credentials.
-	gs, ok := authorizedServer(w, req, k, ns, name)
+	gs, ok := tunnelServer(w, req, k, ns, name)
 	if !ok {
 		return
 	}
@@ -290,6 +338,10 @@ func (h *tunnelCredsHandler) delete(w http.ResponseWriter, req *http.Request) {
 	// or another server's secret) and deleting it via this endpoint.
 	var checkedSecret *corev1.Secret
 	if ok && secretRef != "" {
+		if secretRef != name+"-tunnel-auth" || !tunnelKeyAvailable(req.Context(), k, gs) {
+			httperr.WriteMessage(w, req, messages.New("server.tunnel.secret_not_owned_forbidden", nil))
+			return
+		}
 		existing, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
 		if err == nil {
 			if !isServerOwnedSecretObject(existing, name, gs.GetUID()) {
@@ -305,6 +357,10 @@ func (h *tunnelCredsHandler) delete(w http.ResponseWriter, req *http.Request) {
 
 	// Patch the GameServer to clear the credentialsSecretRef first, before deleting the Secret.
 	// This ensures the spec stays valid according to the CEL rule.
+	if !tunnelActionCurrent(req.Context(), k, gs, true) {
+		httperr.WriteMessage(w, req, messages.New("server.tunnel.secret_not_owned_forbidden", nil))
+		return
+	}
 	if !patchAuthorizedServer(w, req, k, gs, map[string]any{
 		"spec": map[string]any{
 			"networking": map[string]any{
@@ -341,7 +397,7 @@ func validateTunnelValues(values map[string]string, expectedKeys []string) error
 	seen := make(map[string]bool)
 	for key, val := range values {
 		seen[key] = true
-		if val == "" {
+		if val == "" || val == configRedactedMarker {
 			return fmt.Errorf("empty value for key: %s", key)
 		}
 	}
@@ -424,6 +480,13 @@ func pruneStaleTunnelProviderKeys(ctx context.Context, k *kube.Client, ns, serve
 	if !isServerOwnedSecretObject(existing, serverName, gsUID) {
 		return nil
 	}
+	if prior, bound := access.ServerFrom(ctx); bound {
+		current, ok := refreshedServerBinding(ctx, k, prior)
+		if !ok || strAt(current.Server.Object, "spec", "networking", "tunnel", "provider") != newProvider ||
+			!tunnelKeyAvailable(ctx, k, current.Server.Object) || !mayRemoveTunnelCredential(access.WithBinding(ctx, current)) {
+			return nil
+		}
+	}
 
 	patch := tunnelCredentialPatch(newProvider, "", nil)
 	if data, _ := patch["data"].(map[string]any); len(data) == 0 {
@@ -505,19 +568,28 @@ func getNestedBool(obj map[string]any, path ...string) (bool, bool, error) {
 	return false, false, nil
 }
 
-// isServerOwnedSecretObject reports whether sec has an OwnerReference matching
-// the GameServer's Kind, Name, and UID. Canonical names or labels are not accepted as proof.
+// Replacement and removal have independent permissions. Obsolete credentials
+// survive a provider switch or key rotation if removal is unavailable.
+func mayRemoveTunnelCredential(ctx context.Context) bool {
+	b, ok := access.ServerFrom(ctx)
+	if !ok {
+		return access.RuntimeFrom(ctx) == nil
+	}
+	remove := access.Request{Action: "tunnelCredentials.remove", Operation: sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}:tunnel-credentials"}}
+	return b.Snapshot.Decide(remove, b.Server.Gates(ctx)).Status == access.Permitted
+}
+
 func isServerOwnedSecretObject(sec *corev1.Secret, serverName string, gsUID types.UID) bool {
-	if sec == nil || serverName == "" {
-		return false
+	return sec != nil && !sa.HasRCONGrant(sec.Annotations) && !serviceCredential(sec.Name, string(sec.Type), sec.Labels) && soleServerOwner(sec, serverName, gsUID)
+}
+
+func tunnelActionCurrent(ctx context.Context, k *kube.Client, gs *unstructured.Unstructured, remove bool) bool {
+	prior, bound := access.ServerFrom(ctx)
+	if !bound {
+		return access.RuntimeFrom(ctx) == nil
 	}
-	for _, ref := range sec.OwnerReferences {
-		if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
-			if ref.UID != "" && ref.UID != gsUID {
-				continue
-			}
-			return true
-		}
-	}
-	return false
+	current, ok := refreshedServerBinding(ctx, k, prior)
+	return ok && sameModInputs(gs, current.Server.Object) && prior.Server.Target.Template == current.Server.Target.Template &&
+		reflect.DeepEqual(prior.Server.ContentTemplate(), current.Server.ContentTemplate()) &&
+		(!remove || mayRemoveTunnelCredential(access.WithBinding(ctx, current)))
 }

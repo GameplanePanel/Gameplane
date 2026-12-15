@@ -1,10 +1,11 @@
-import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, CardContent, ListBox, ListBoxItem, Select } from "@heroui/react";
 import { Plus } from "lucide-react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { APIError } from "@/lib/api";
-import { can, useMe } from "@/lib/auth";
+import { accountAuthority, useMe } from "@/lib/auth";
+import { registrationUIDFor, useClusterOperations } from "@/lib/registration";
 import { Cluster, Clusters } from "@/lib/endpoints";
 import { useInstallation } from "@/lib/useInstallation";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -38,61 +39,85 @@ export function NodeEnrollment({ clusterId }: { clusterId?: string }) {
 
 function EnrollmentScope({ clusterId }: { clusterId: string }) {
   const intl = useOptionalIntl();
-  const { data: me, isPending: identityPending } = useMe();
+  const identity = useMe();
+  const me = identity.isSuccess ? identity.data : undefined;
   const installation = useInstallation();
-  const allowed = can(me, "cluster:manage");
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState(clusterId);
-  const registry = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list(), enabled: !clusterId && open && allowed });
-  const targets = (registry.data?.items ?? []).filter((cluster) => cluster.name !== "local" || installation.data?.localCluster === true);
+  const registry = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list(), refetchInterval:30_000 });
+  const targets = registry.isSuccess && installation.isSuccess ? registry.data.items.filter(
+    cluster => cluster.name !== "local" || installation.data.localCluster === true,
+  ) : [];
+  const local = targets.find(cluster => cluster.name === "local");
+  const uid = registrationUIDFor(me, local, "cluster:joinNode");
+  const ops = useClusterOperations(local, uid);
   const activeTarget = clusterId || target;
+  const reason = installation.isError ? messages.capabilities : registry.isError ? messages.clusters
+    : installation.isSuccess && !installation.data.localCluster ? messages.noLocal
+    : identity.isPending || installation.isPending || registry.isPending ? undefined
+    : !targets.length ? messages.empty : !uid ? messages.forbidden
+    : ops === false ? messages.disabled : ops === undefined ? messages.capabilities : undefined;
+  const allowed = !!uid && ops === true;
+  if (open && !allowed) { setOpen(false); setTarget(""); }
   return <div className="flex w-full min-w-0 flex-col items-start gap-2 sm:items-end">
-    {!clusterId && <Button isDisabled={identityPending || !allowed || installation.isPending || installation.isError} onPress={() => setOpen(!open)}><Plus className="h-4 w-4" />{intl.formatMessage(messages.add)}</Button>}
+    {!clusterId && <Button isDisabled={!allowed} onPress={() => setOpen(!open)}><Plus className="h-4 w-4" />{intl.formatMessage(messages.add)}</Button>}
     {!clusterId && open && <Card className="w-full max-w-md"><CardContent className="space-y-3 p-4">
       <p className="text-sm">{intl.formatMessage(messages.choose)}</p>
       <Select aria-label={intl.formatMessage(messages.target)} placeholder={intl.formatMessage(messages.target)} value={target || null} onChange={(value) => setTarget(String(value ?? ""))}>
         <Select.Trigger><Select.Value /><Select.Indicator className="ml-auto" /></Select.Trigger>
         <Select.Popover><ListBox>{targets.map((cluster) => <ListBoxItem id={cluster.name} key={cluster.name} textValue={cluster.displayName || cluster.name}>{cluster.displayName || cluster.name}</ListBoxItem>)}</ListBox></Select.Popover>
       </Select>
-      {registry.isError && <p role="alert" className="text-sm text-danger">{intl.formatMessage(messages.clusters)}</p>}
-      {registry.isSuccess && !targets.length && <p className="text-sm text-muted">{intl.formatMessage(messages.empty)}</p>}
       <Button size="sm" variant="outline" onPress={() => { setOpen(false); setTarget(""); }}>{intl.formatMessage(messages.dismiss)}</Button>
     </CardContent></Card>}
-    {(clusterId || open && activeTarget) && <EnrollmentTarget key={activeTarget} clusterId={activeTarget} choosing={!clusterId} registered={!!clusterId || targets.some((cluster) => cluster.name === activeTarget)} />}
-    {!clusterId && !allowed && !identityPending && <p className="text-xs text-muted">{intl.formatMessage(messages.forbidden)}</p>}
-    {!clusterId && installation.isError && <p role="alert" className="text-xs text-danger">{intl.formatMessage(messages.capabilities)}</p>}
+    {(clusterId || open && activeTarget) && <EnrollmentTarget key={activeTarget} clusterId={activeTarget}
+      choosing={!clusterId} uid={allowed && activeTarget === "local" ? uid : undefined}
+      authority={accountAuthority(me)} reason={activeTarget === "local" ? reason : messages.remote} />}
+    {!clusterId && reason && <p className="text-xs text-muted" role={registry.isError || installation.isError ? "alert" : undefined}>{intl.formatMessage(reason)}</p>}
   </div>;
 }
 
-function EnrollmentTarget({ clusterId, choosing, registered }: { clusterId: string; choosing: boolean; registered: boolean }) {
+function EnrollmentTarget({ clusterId, choosing, uid, authority, reason }: {
+  clusterId:string; choosing:boolean; uid?:string; authority:string; reason?:MessageDescriptor;
+}) {
   const intl = useOptionalIntl();
-  const { data: me, isPending: identityPending } = useMe();
-  const installation = useInstallation();
-  const allowed = can(me, "cluster:manage");
-  const local = clusterId === "local" && installation.data?.localCluster === true;
-  const info = useQuery({ queryKey: ["cluster-info", clusterId], queryFn: ({ signal }) => Cluster.info(clusterId, signal), enabled: local && allowed });
+  const client = useQueryClient();
   const [copyFailed, setCopyFailed] = useState(false);
-  const add = useMutation({ mutationFn: (capturedCluster: string) => Cluster.addNode(capturedCluster) });
-  const disabled = !registered || !allowed || !local || info.isPending || info.data?.clusterOps === false || add.isPending;
-  const reason = !identityPending && !allowed ? messages.forbidden : clusterId !== "local" ? messages.remote
-    : installation.isError ? messages.capabilities : installation.isSuccess && !local ? messages.noLocal
-      : info.data?.clusterOps === false ? messages.disabled : undefined;
+  const [result, setResult] = useState<{command:string; expiresAt:string; uid:string; authority:string}>();
+  const generation = useRef(0);
+  useEffect(() => () => { generation.current++; }, [uid, authority]);
+  if (result && (result.uid !== uid || result.authority !== authority)) setResult(undefined);
+  const add = useMutation({
+    gcTime: 0,
+    mutationFn: async (registration: string) => {
+      const current = generation.current;
+      const {command, expiresAt} = await Cluster.addNode(clusterId, registration);
+      // Keep only the displayed command in the open view. Neither the token
+      // nor command may survive in the client mutation cache.
+      if (current === generation.current) setResult({command, expiresAt, uid:registration, authority});
+    },
+    onError: (cause) => {
+      if (cause instanceof APIError && [401,403,404,409].includes(cause.status)) {
+        void client.invalidateQueries({queryKey:["clusters"],exact:true});
+      }
+    },
+  });
   const error = add.error instanceof APIError && add.error.status === 501 ? messages.notEnabled : add.error instanceof APIError && add.error.status === 403 ? messages.denied : messages.failed;
   async function copy() {
     try {
       if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(add.data?.command ?? "");
+      if (!result || !uid) return;
+      await navigator.clipboard.writeText(result.command);
       setCopyFailed(false);
     } catch { setCopyFailed(true); }
   }
   return <div className="w-full min-w-0 space-y-2 sm:text-right">
-    <Button isDisabled={disabled} onPress={() => { setCopyFailed(false); add.mutate(clusterId); }}><Plus className="h-4 w-4" />{intl.formatMessage(choosing ? messages.generate : messages.add)}</Button>
+    <Button isDisabled={!uid || add.isPending} onPress={() => { if (uid) { setResult(undefined); setCopyFailed(false); add.mutate(uid); } }}><Plus className="h-4 w-4" />{intl.formatMessage(choosing ? messages.generate : messages.add)}</Button>
     {reason && <p className="max-w-md text-xs text-muted">{intl.formatMessage(reason)}</p>}
     {add.error && <p role="alert" className="text-sm text-danger">{intl.formatMessage(error)}</p>}
-    {add.data && <Card className="w-full max-w-md text-left"><CardContent className="space-y-3 p-4">
-      <div className="flex items-start justify-between gap-3"><h2 className="break-all text-sm font-medium">{intl.formatMessage(messages.join, { cluster: clusterId })}</h2><Button size="sm" variant="outline" onPress={() => { add.reset(); setCopyFailed(false); }}>{intl.formatMessage(messages.dismiss)}</Button></div>
-      <p className="text-xs text-muted">{intl.formatMessage(messages.instruction, { expiresAt: add.data.expiresAt })}</p>
-      <code className="block max-h-40 overflow-auto break-all rounded bg-surface px-3 py-2 font-mono text-xs">{add.data.command}</code>
+    {result && <Card className="w-full max-w-md text-left"><CardContent className="space-y-3 p-4">
+      <div className="flex items-start justify-between gap-3"><h2 className="break-all text-sm font-medium">{intl.formatMessage(messages.join, { cluster: clusterId })}</h2><Button size="sm" variant="outline" onPress={() => { add.reset(); setResult(undefined); setCopyFailed(false); }}>{intl.formatMessage(messages.dismiss)}</Button></div>
+      <p className="text-xs text-muted">{intl.formatMessage(messages.instruction, { expiresAt: result.expiresAt })}</p>
+      <code className="block max-h-40 overflow-auto break-all rounded bg-surface px-3 py-2 font-mono text-xs">{result.command}</code>
       <Button size="sm" variant="outline" onPress={() => void copy()}>{intl.formatMessage(messages.copy)}</Button>
       {copyFailed && <p role="alert" className="text-xs text-danger">{intl.formatMessage(messages.copyFailed)}</p>}
     </CardContent></Card>}

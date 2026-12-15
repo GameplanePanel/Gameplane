@@ -29,7 +29,8 @@ import (
 //
 // It runs only when RestoreReconciler.PreRestoreRecoveryPoint is set (Helm
 // backups.preRestoreRecoveryPoint.enabled, default true):
-//   - restic restores store it in the source Backup's repository;
+//   - panel Restic restores require the admitted target repository. GitOps
+//     restores without panel pins retain the source repository behavior.
 //   - upload restores (spec 041) store it in the server's own backup
 //     repository (spec.backupPolicy.repoRef) when that Secret is complete,
 //     else in the namespace's backup destination, and run without one when
@@ -47,6 +48,11 @@ import (
 // without one (find it with restic snapshots --tag restore-uid-<uid>).
 
 const (
+	// Keep source reads and the target's pre-restore writes independent.
+	sourceDestinationUID = "restore.gameplane.local/source-destination-uid"
+	pointDestinationName = "gameplane.local/access-recovery-point-name"
+	pointDestinationUID  = "gameplane.local/access-recovery-point-uid"
+
 	// restoreRecoveryPointLabel marks the pods of a recovery-point Job.
 	restoreRecoveryPointLabel = "restore.gameplane.local/recovery-point"
 	// recoveryPointRepoAnnotation on the recovery-point Job names the
@@ -84,6 +90,8 @@ type recoveryPointSource struct {
 	// RepoSecretName is the repository Secret. Empty means the target has no
 	// usable repository: no recovery point is taken and SkipMessage says why.
 	RepoSecretName string
+	// Approval carries the destination UID through the worker and cleanup.
+	Approval map[string]string
 	// Volumes are the all-data roots to capture. Nil captures the primary
 	// data claim at /data, the legacy layout.
 	Volumes []gameplanev1alpha1.BackupVolumeCoverage
@@ -97,21 +105,43 @@ func restoreRecoveryPointJobName(rs *gameplanev1alpha1.Restore) string {
 	return "recovery-point-" + rs.Name
 }
 
-// resticRecoveryPointSource captures what a restic restore will overwrite,
-// into the source Backup's repository: the pinned recovery plan's volumes for
-// an all-data v2 restore, else the primary data claim.
-func resticRecoveryPointSource(rs *gameplanev1alpha1.Restore, src *gameplanev1alpha1.Backup) recoveryPointSource {
-	want := recoveryPointSource{
-		SkipReason:  "NoRepository",
-		SkipMessage: "source backup has no restic repository",
-	}
-	if src.Spec.RepoRef != nil {
-		want.RepoSecretName = src.Spec.RepoRef.Name
-	}
+// Preserve the data about to be overwritten, including all pinned v2 roots.
+// Only non-panel Restores may use the historical source repository default.
+func (r *RestoreReconciler) resticRecoveryPointSource(ctx context.Context, rs *gameplanev1alpha1.Restore, src *gameplanev1alpha1.Backup, gs *gameplanev1alpha1.GameServer) (recoveryPointSource, error) {
+	want := recoveryPointSource{SkipReason: "NoRepository", SkipMessage: "source backup has no restic repository"}
 	if rs.Status.RecoveryPlan != nil {
 		want.Volumes = rs.Status.RecoveryPlan.Volumes
 	}
-	return want
+	_, scoped := rs.Annotations[accessSourceServerUID]
+	_, bound := rs.Annotations[accessBackupUID]
+	if !scoped && !bound {
+		if src.Spec.RepoRef != nil {
+			want.RepoSecretName = src.Spec.RepoRef.Name
+		}
+		if uid, pinned := src.Annotations[accessDestinationUID]; pinned {
+			want.Approval = map[string]string{accessDestinationUID: uid}
+		}
+		return want, nil
+	}
+	name, uid := rs.Annotations[pointDestinationName], rs.Annotations[pointDestinationUID]
+	if name == "" || uid == "" || rs.Annotations[accessServerUID] == "" || !matchesAccessPin(rs.Annotations, accessServerUID, gs) {
+		return want, fmt.Errorf("target has no approved recovery point destination: %w", errRefNotOwned)
+	}
+	policy := gs.Spec.BackupPolicy
+	pin, pinned := gs.Annotations[accessDestinationUID]
+	if policy != nil && policy.RepoRef.Name != name || pinned && (policy == nil || pin != uid) {
+		return want, fmt.Errorf("target backup policy changed after review: %w", errRefNotOwned)
+	}
+	want.RepoSecretName = name
+	want.Approval = map[string]string{accessDestinationUID: uid}
+	ok, err := readApprovedDestination(ctx, r.apiReader(), rs.Namespace, &gameplanev1alpha1.SecretKeySelector{Name: name}, want.Approval)
+	if err != nil {
+		return want, err
+	}
+	if !ok {
+		return want, fmt.Errorf("target recovery point destination is no longer available: %w", errRefNotOwned)
+	}
+	return want, nil
 }
 
 // uploadRecoveryPointSource captures every target volume of an upload restore.
@@ -146,7 +176,13 @@ func (r *RestoreReconciler) uploadRecoveryPointSource(
 			Classification: "data",
 		})
 	}
-	return recoveryPointSource{RepoSecretName: repo, Volumes: coverage}, nil
+	want := recoveryPointSource{RepoSecretName: repo, Volumes: coverage}
+	if gs != nil {
+		if uid, pinned := gs.Annotations[accessDestinationUID]; pinned {
+			want.Approval = map[string]string{accessDestinationUID: uid}
+		}
+	}
+	return want, nil
 }
 
 // uploadSkipMessage explains why an upload restore runs without a recovery
@@ -175,7 +211,23 @@ func uploadSkipMessage(ownIncomplete string, incomplete []string) string {
 func (r *RestoreReconciler) ownBackupRepo(
 	ctx context.Context, namespace string, gs *gameplanev1alpha1.GameServer,
 ) (string, string, error) {
-	if gs == nil || gs.Spec.BackupPolicy == nil || gs.Spec.BackupPolicy.RepoRef.Name == "" {
+	if gs == nil {
+		return "", "", nil
+	}
+	if _, pinned := gs.Annotations[accessDestinationUID]; pinned {
+		if gs.Spec.BackupPolicy == nil {
+			return "", "", fmt.Errorf("missing target backup policy: %w", errRefNotOwned)
+		}
+		ok, err := readApprovedDestination(ctx, r.apiReader(), namespace, &gs.Spec.BackupPolicy.RepoRef, gs.Annotations)
+		if err != nil {
+			return "", "", err
+		}
+		if !ok {
+			return "", "", fmt.Errorf("target backup repository approval changed: %w", errRefNotOwned)
+		}
+		return gs.Spec.BackupPolicy.RepoRef.Name, "", nil
+	}
+	if gs.Spec.BackupPolicy == nil || gs.Spec.BackupPolicy.RepoRef.Name == "" {
 		return "", "", nil
 	}
 	name := gs.Spec.BackupPolicy.RepoRef.Name
@@ -186,7 +238,7 @@ func (r *RestoreReconciler) ownBackupRepo(
 		}
 		return "", "", fmt.Errorf("get backup repository %s/%s: %w", namespace, name, err)
 	}
-	if len(missingRepoSecretKeys(&secret)) > 0 {
+	if secret.DeletionTimestamp != nil || len(missingRepoSecretKeys(&secret)) > 0 {
 		return "", name, nil
 	}
 	return name, "", nil
@@ -207,6 +259,9 @@ func (r *RestoreReconciler) backupDestinationRepo(ctx context.Context, namespace
 	var incomplete []string
 	names := make([]string, 0, len(list.Items))
 	for i := range list.Items {
+		if list.Items[i].DeletionTimestamp != nil {
+			continue
+		}
 		if len(missingRepoSecretKeys(&list.Items[i])) == 0 {
 			names = append(names, list.Items[i].Name)
 		} else {
@@ -261,6 +316,12 @@ func restoreSourceFromStatus(rs *gameplanev1alpha1.Restore) *gameplanev1alpha1.B
 	}
 	if s.CaptureFormat != "" {
 		src.Annotations = map[string]string{captureFormatAnnotation: s.CaptureFormat}
+	}
+	if uid, pinned := rs.Annotations[sourceDestinationUID]; pinned {
+		if src.Annotations == nil {
+			src.Annotations = make(map[string]string)
+		}
+		src.Annotations[accessDestinationUID] = uid
 	}
 	return src
 }
@@ -324,6 +385,9 @@ func (r *RestoreReconciler) reconcileRecoveryPoint(
 	if !metav1.IsControlledBy(job, rs) || job.Annotations[restoreTargetAnnotation] != rs.Annotations[restoreTargetAnnotation] {
 		return r.failRecoveryPoint(ctx, rs, "recovery point Job does not belong to this Restore and target; no data was changed")
 	}
+	if !matchingPointApproval(job, want.RepoSecretName, want.Approval) {
+		return r.failRecoveryPoint(ctx, rs, "recovery point Job has a different destination")
+	}
 	switch {
 	case job.Status.Succeeded > 0:
 		id, err := r.recoveryPointSnapshotID(ctx, job)
@@ -340,7 +404,7 @@ func (r *RestoreReconciler) reconcileRecoveryPoint(
 		// The cleanup Job is the durable record that removes the recovery
 		// point later; it is created before the status write so a crash in
 		// between cannot leave a recorded recovery point without one.
-		if err := r.ensureRecoveryPointCleanupJob(ctx, rs, id, repo, now.Time); err != nil {
+		if err := r.ensureRecoveryPointCleanupJob(ctx, rs, id, repo, want.Approval, now.Time); err != nil {
 			return false, ctrl.Result{}, err
 		}
 		rs.Status.PreRestoreSnapshot = &gameplanev1alpha1.RestorePreRestoreSnapshot{
@@ -393,7 +457,7 @@ func (r *RestoreReconciler) createRecoveryPointJob(
 	}
 	podSpec := r.buildRecoveryPointPodSpec(rs, gs, tmpl, want, appliedFSGroup)
 	runAs.apply(&podSpec)
-	if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, want.RepoSecretName, &podSpec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+	if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, want.RepoSecretName, want.Approval, &podSpec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 		return false, ctrl.Result{}, err
 	}
 	policy := r.GameWorkloadPolicy
@@ -426,6 +490,9 @@ func (r *RestoreReconciler) createRecoveryPointJob(
 				Spec: podSpec,
 			},
 		},
+	}
+	if uid, pinned := want.Approval[accessDestinationUID]; pinned {
+		job.Annotations[accessDestinationUID] = uid
 	}
 	if err := controllerutil.SetControllerReference(rs, job, r.Scheme); err != nil {
 		return false, ctrl.Result{}, err
@@ -483,7 +550,8 @@ func (r *RestoreReconciler) recoveryPointSnapshotID(ctx context.Context, job *ba
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		owner := metav1.GetControllerOf(pod)
-		if owner == nil || owner.Kind != "Job" || owner.Name != job.Name {
+		if owner == nil || owner.APIVersion != batchv1.SchemeGroupVersion.String() || owner.Kind != "Job" || owner.Name != job.Name ||
+			job.UID == "" || owner.UID != job.UID || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodSucceeded {
 			continue
 		}
 		for _, status := range pod.Status.ContainerStatuses {

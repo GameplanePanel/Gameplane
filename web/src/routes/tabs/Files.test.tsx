@@ -71,7 +71,325 @@ function deferredResponse() {
 
 const TWO_FILES = [...ROOT_ENTRIES, { name: "config.yaml", path: "/config.yaml", size: 100, dir: false }];
 
+interface FileIntent {
+  action: string;
+  selector: { path: string; mode: string };
+  value: string;
+}
+
+function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: string[],
+  review?: (url: URL, init?: FetchInit) => Response) {
+  fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+    if (url.includes("/access/preview")) {
+      const { requests } = JSON.parse(String(init?.body)) as { requests: FileIntent[] };
+      return jsonRes(requests.map((request) => ({ status: allowed(request) ? "permitted" : "denied" })));
+    }
+    if (url.includes("/files/review") && review) return review(new URL(url, "http://localhost"), init);
+    if (url.includes("/files/list")) return jsonRes(TWO_FILES);
+    if (url.includes("/files/read")) return textRes("content");
+    writes.push(new URL(url, "http://localhost").pathname);
+    return new Response(null, { status: 204 });
+  });
+  return baseRenderWithQuery(
+    <ResourceTargetProvider target={{ name: "alpha", uid: "alpha-uid", namespace: "games", cluster: "remote" }}
+      access={{ availableActions: ["files.list"], canControl: false, canWrite: false, canConsole: false,
+        canDelete: false, isOwner: false, isCollaborator: false }}>
+      <FilesTab name="alpha" />
+    </ResourceTargetProvider>,
+  );
+}
+
 describe("FilesTab", () => {
+  it("reviews actual descendants only for a selected directory and withdraws mixed selections", async () => {
+    let blockedChild = false;
+    const review = vi.fn((url: URL, init?: FetchInit) => {
+      expect(url.searchParams.get("path")).toBe("/config");
+      expect(new Headers(init?.headers).get("X-Gameplane-Server-UID")).toBe("alpha-uid");
+      return jsonRes({policyTag: "policy", actions: {delete: !blockedChild, archiveDownload: !blockedChild, archiveCreate: false}});
+    });
+    const writes: string[] = [];
+    renderProjectedFiles(intent => intent.action === "files.list", writes, review);
+    const checkbox = await screen.findByRole("checkbox", {name: "Select /config"});
+    expect(review).not.toHaveBeenCalled();
+    fireEvent.click(checkbox);
+    const remove = await screen.findByRole("button", {name: "Delete selected"});
+    await waitFor(() => expect(remove).toBeEnabled());
+    expect(screen.getByRole("button", {name: "Download ZIP"})).toBeEnabled();
+    expect(screen.getByRole("button", {name: "Create ZIP"})).toBeDisabled();
+    blockedChild = true;
+    fireEvent.click(screen.getByRole("button", {name: "Refresh"}));
+    await waitFor(() => expect(remove).toBeDisabled());
+    expect(screen.getByRole("button", {name: "Download ZIP"})).toBeDisabled();
+    expect(writes).toEqual([]);
+  });
+
+  it("reuses a current directory review and stops offering its actions when the policy check fails", async () => {
+    let unavailable = false;
+    const seen: (string | null)[] = [];
+    const writes: string[] = [];
+    const { client } = renderProjectedFiles(intent => intent.action === "files.list", writes, url => {
+      const tag = url.searchParams.get("policyTag");
+      seen.push(tag);
+      if (unavailable) return textRes("server identity changed", 409);
+      return jsonRes(tag ? {policyTag: "current"} : {policyTag: "current", actions: {delete: true}});
+    });
+    fireEvent.click(await screen.findByRole("checkbox", {name: "Select /config"}));
+    const remove = await screen.findByRole("button", {name: "Delete selected"});
+    await waitFor(() => expect(remove).toBeEnabled());
+    const recheck = () => act(async () => {
+      await client.refetchQueries({predicate: query => query.queryKey.includes("directory-review")});
+    });
+    await recheck();
+    expect(seen).toContain("current");
+    expect(remove).toBeEnabled();
+    unavailable = true;
+    await recheck();
+    await waitFor(() => expect(remove).toBeDisabled());
+    expect(writes).toEqual([]);
+  });
+
+  it("flushes an authorized draft on exit while a second file is awaiting preview", async () => {
+    const pending = deferredResponse();
+    const writes: string[] = [];
+    let waiting = false;
+    const {unmount} = renderProjectedFiles(() => true, writes);
+    const first = await screen.findByRole("button", {name:"server.properties"});
+    await waitFor(() => expect(first).toBeEnabled());
+    fireEvent.click(first);
+    const editor = await screen.findByTestId("monaco");
+    fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+      if (url.includes("/access/preview")) {
+        const {requests} = JSON.parse(String(init?.body)) as {requests: FileIntent[]};
+        if (requests.some(r => r.action === "files.write" && r.selector.path === "config.yaml")) {
+          waiting = true;
+          return pending.promise;
+        }
+        return jsonRes(requests.map(() => ({status:"permitted"})));
+      }
+      if (url.includes("/files/write")) {
+        writes.push(String(init?.body));
+        return new Response(null, {status:204});
+      }
+      if (url.includes("/files/list")) return jsonRes(TWO_FILES);
+      throw new Error("unexpected request " + url);
+    });
+    fireEvent.change(editor, {target:{value:"pending edit"}});
+    fireEvent.click(screen.getByRole("button", {name:"config.yaml"}));
+    await waitFor(() => expect(waiting).toBe(true));
+    expect(writes).toEqual([]);
+    unmount();
+    await waitFor(() => expect(writes).toEqual(["pending edit"]));
+    pending.resolve(jsonRes([]));
+  });
+
+  it("withdraws cached file names, contents and pending saves after a path-specific Block", async () => {
+    let blocked = false;
+    const writes: string[] = [];
+    const { client, unmount } = renderProjectedFiles(({ action, selector }) => {
+      if (blocked && selector.path === "server.properties") return false;
+      return ["files.list", "files.read", "files.write"].includes(action);
+    }, writes);
+    const row = await screen.findByRole("button", { name: "server.properties" });
+    fireEvent.click(row);
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, { target: { value: "pending edit" } });
+    await waitFor(() => expect(screen.getByRole("button", {name:/Save/})).toBeEnabled());
+    blocked = true;
+    await act(async () => { await client.invalidateQueries({ predicate: (q) => q.queryKey.includes("decisions") }); });
+    await waitFor(() => expect(screen.queryByTestId("monaco")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", {name:"server.properties"})).not.toBeInTheDocument();
+    expect(screen.getByRole("button", {name:"config.yaml"})).toBeInTheDocument();
+    unmount();
+    expect(writes).toEqual([]);
+  });
+
+  it("preserves the active file and its unmount save through an unrelated permission change", async () => {
+    const writes: string[] = [];
+    const {client, rerender, unmount} = renderProjectedFiles(() => true, writes);
+    fireEvent.click(await screen.findByRole("button", {name:"server.properties"}));
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, {target: {value: "pending edit"}});
+    rerender(<QueryClientProvider client={client}>
+      <ResourceTargetProvider target={{ name: "alpha", uid: "alpha-uid", namespace: "games", cluster: "remote" }}
+        access={{ availableActions: ["files.list", "events.view"], canControl: false, canWrite: false,
+          canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+        <FilesTab name="alpha" />
+      </ResourceTargetProvider>
+    </QueryClientProvider>);
+    expect(screen.getByTestId("monaco")).toBe(editor);
+    expect(editor).toHaveValue("pending edit");
+    unmount();
+    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/write"]));
+  });
+
+  it("rechecks a failed upload at its original path before offering a retry", async () => {
+    let permitted = true;
+    const writes: string[] = [];
+    FakeXHR.instances = [];
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    const { client } = renderProjectedFiles(({action, selector, value}) =>
+      action === "files.list" || (action === "files.upload" && (value === "browse-targets" || (permitted && selector.path === "allowed.txt"))),
+    writes);
+    const upload = screen.getByRole("button", {name:"Upload"});
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.change(screen.getByTestId("files-upload-input"), {target:{files:[new File(["x"], "allowed.txt")]}});
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(1));
+    expect(FakeXHR.instances[0].headers["X-Gameplane-Server-UID"]).toBe("alpha-uid");
+    await act(async () => { FakeXHR.instances[0].finish(503, "offline"); });
+    const retry = await screen.findByRole("button", {name:/retry/i});
+    await waitFor(() => expect(retry).toBeEnabled());
+    permitted = false;
+    await act(async () => { await client.invalidateQueries({predicate:(q) => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(retry).toBeDisabled());
+    fireEvent.click(retry);
+    expect(FakeXHR.instances).toHaveLength(1);
+    permitted = true;
+    await act(async () => { await client.invalidateQueries({predicate:(q) => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(2));
+    await act(async () => { FakeXHR.instances[1].finish(200); });
+  });
+
+  it("never starts the next upload after leaving this server", async () => {
+    FakeXHR.instances = [];
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    const {unmount} = renderProjectedFiles(() => true, []);
+    await waitFor(() => expect(screen.getByRole("button", {name:"Upload"})).toBeEnabled());
+    fireEvent.change(screen.getByTestId("files-upload-input"), {target:{files:[
+      new File(["one"], "one.txt"), new File(["two"], "two.txt"),
+    ]}});
+    await waitFor(() => expect(FakeXHR.instances).toHaveLength(1));
+    await act(async () => { unmount(); });
+    expect(FakeXHR.instances[0].aborted).toBe(true);
+    expect(FakeXHR.instances).toHaveLength(1);
+  });
+
+  it("requires permission on every source while the ZIP destination dialog is open", async () => {
+    let revoked = false;
+    const writes: string[] = [];
+    const {client} = renderProjectedFiles(({action}) => !revoked || action !== "files.archiveCreate", writes);
+    fireEvent.click(await screen.findByRole("checkbox", {name: "Select /server.properties"}));
+    const zip = screen.getByRole("button", {name: "Create ZIP"});
+    await waitFor(() => expect(zip).toBeEnabled());
+    fireEvent.click(zip);
+    const dialog = within(await screen.findByRole("dialog"));
+    const input = dialog.getByRole("textbox");
+    fireEvent.change(input, {target: {value: "saves.zip"}});
+    const submit = dialog.getByRole("button", {name: "Create"});
+    await waitFor(() => expect(submit).toBeEnabled());
+    revoked = true;
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(submit).toBeDisabled());
+    fireEvent.submit(input.closest("form")!);
+    expect(writes).toEqual([]);
+  });
+
+  it("lets a read-only user explicitly discard edits made before losing write access", async () => {
+    let revoked = false;
+    const writes: string[] = [];
+    const {client} = renderProjectedFiles(({action}) => !revoked || action !== "files.write", writes);
+    fireEvent.click(await screen.findByRole("button", {name:"server.properties"}));
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, {target: {value:"unsaved"}});
+    const save = screen.getByRole("button", {name:/Save/});
+    expect(save).toBeEnabled();
+    revoked = true;
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("decisions")}); });
+    await waitFor(() => expect(save).toBeDisabled());
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("confirm", confirm);
+    const close = screen.getByRole("button", {name:"Close /server.properties"});
+    fireEvent.click(close);
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(editor).toHaveValue("unsaved");
+    fireEvent.click(close);
+    await waitFor(() => expect(close).not.toBeInTheDocument());
+    expect(writes).toEqual([]);
+  });
+
+  it("checks all selected files before offering bulk actions and uploads", async () => {
+    const writes: string[] = [];
+    const checked: FileIntent[] = [];
+    renderProjectedFiles((intent) => {
+      checked.push(intent);
+      if (["files.list", "files.read"].includes(intent.action)) return true;
+      if (intent.value === "browse-targets") return intent.action === "files.upload";
+      return intent.selector.path === "server.properties";
+    }, writes);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select /server.properties" }));
+    const zip = screen.getByRole("button", { name: "Download ZIP" });
+    await waitFor(() => expect(zip).toBeEnabled());
+    fireEvent.click(await screen.findByRole("checkbox", {name: "Select /config.yaml"}));
+    await waitFor(() => {
+      expect(zip).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Delete selected" })).toBeDisabled();
+    });
+    // Folder-level upload discovery remains available while the second selection is evaluated.
+    expect(screen.getByRole("button", {name: "Upload"})).toBeEnabled();
+    fireEvent.change(screen.getByTestId("files-upload-input"), { target: { files: [
+      new File(["one"], "server.properties"), new File(["new"], "other.txt"),
+    ] } });
+    await waitFor(() => expect(checked).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "files.upload", value: "file", selector: { path: "server.properties", mode: "exact" } }),
+      expect.objectContaining({ action: "files.upload", value: "new", selector: { path: "other.txt", mode: "exact" } }),
+    ])));
+    expect(await screen.findByText(/forbidden/i)).toBeInTheDocument();
+    expect(writes).toEqual([]);
+  });
+
+  it("checks the proposed folder name and creates only the permitted directory", async () => {
+    const writes: string[] = [];
+    renderProjectedFiles(({ action, selector, value }) =>
+      action === "files.list" || (action === "files.mkdir" && (value === "browse-targets" || selector.path === "saves")),
+    writes);
+    const button = await screen.findByRole("button", { name: "New folder" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const input = await screen.findByRole("textbox", { name: "Folder name" });
+    const submit = screen.getByRole("button", { name: "Create" });
+    fireEvent.change(input, { target: { value: "private" } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(input, { target: { value: "saves" } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/mkdir"]));
+  });
+
+  it("enables an exact file write without enabling download, deletion or a sibling edit", async () => {
+    const writes: string[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+      if (url.includes("/access/preview")) {
+        const body = JSON.parse(String(init?.body)) as {expectedUid:string;requests:{action:string;selector:{path:string}}[]};
+        expect(body.expectedUid).toBe("alpha-uid");
+        expect(url).toContain("cluster=remote");
+        return jsonRes(body.requests.map(({action,selector})=>({
+          status:action==="files.list" || action==="files.read" || (action==="files.write" && selector.path==="server.properties") ? "permitted" : "denied",
+        })));
+      }
+      if (url.includes("/files/list")) return jsonRes(TWO_FILES);
+      if (url.includes("/files/read")) return textRes("original");
+      if (url.includes("/files/write")) {writes.push(String(init?.body));return new Response(null,{status:204});}
+      throw new Error("unexpected request "+url);
+    });
+    baseRenderWithQuery(<ResourceTargetProvider target={{name:"alpha",uid:"alpha-uid",namespace:"games",cluster:"remote"}} access={{
+      availableActions:["files.list","files.read","files.write"],canControl:false,canWrite:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+    }}><FilesTab name="alpha" /></ResourceTargetProvider>);
+    const first = await screen.findByRole("button",{name:"server.properties"});
+    await waitFor(()=>expect(first).toBeEnabled());
+    fireEvent.click(first);
+    fireEvent.change(await screen.findByTestId("monaco"), {target:{value:"edited"}});
+    const save=screen.getByRole("button",{name:/Save/});
+    await waitFor(()=>expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(()=>expect(writes).toEqual(["edited"]));
+    expect(screen.getByRole("button",{name:/^Download$/})).toBeDisabled();
+    expect(screen.getByRole("button",{name:/^Delete$/})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"config.yaml"}));
+    fireEvent.change(await screen.findByTestId("monaco"), {target:{value:"denied"}});
+    expect(screen.getByRole("button",{name:/Save/})).toBeDisabled();
+  });
+
   it("clears the previous draft and cannot save until the newly selected file loads", async () => {
     const secondRead = deferredResponse();
     const writes: { url: string; body: string }[] = [];

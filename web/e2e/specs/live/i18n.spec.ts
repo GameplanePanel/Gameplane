@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { apiSend, loginIfNeeded } from "./_seed";
+import { expectNarrowUsersTabs } from "../../pages/usersTabs";
 
 // Live: spec 019 T037, language switching end to end on the real backend.
 // Covers:
@@ -113,6 +114,13 @@ test.describe("live: i18n", () => {
     await expect(page).toHaveURL(/\/servers$/);
     await expect(page.getByRole("main").getByRole("heading", { level: 1, name: "Serveurs", exact: true })).toBeVisible({ timeout: 15_000 });
     expect(await page.evaluate(() => (window as I18nWindow).__i18nMark)).toBe(1);
+  });
+
+  test("keeps the French Users tabs readable at 390px", async ({page}) => {
+    await page.setViewportSize({width:390, height:844});
+    await page.goto("/users");
+    await loginIfNeeded(page);
+    await expectNarrowUsersTabs(page, "fr");
   });
 
   test("reload and a new browser context keep French without an English flash", async ({ page, browser }) => {

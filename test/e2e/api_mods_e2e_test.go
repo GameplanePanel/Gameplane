@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,8 +20,8 @@ import (
 // its SSRF guard (the guard requires a PUBLIC dialed IP, so an in-cluster
 // fixture server can't stand in). raw.githubusercontent.com is already a
 // hard dependency of CI (actions, images), and the file is this repo's own
-// README (~25 KB, well under the 16 MB mods limit).
-const modDownloadURL = "https://raw.githubusercontent.com/GameplanePanel/Gameplane/main/README.md"
+// README pinned to the revision used by the upgrade and access review.
+const modDownloadURL = "https://raw.githubusercontent.com/GameplanePanel/Gameplane/6d94bff6b879fc61b9fed28256e2ed4196c9b02a/README.md"
 
 // applyModsTemplate is applyBusyboxTemplate plus a mods capability: a plain
 // "mods" directory with URL installs allowed from GitHub raw. No extension
@@ -43,9 +44,10 @@ func applyModsTemplate(t *testing.T, tmplName string) {
 			},
 			"capabilities": map[string]any{
 				"mods": map[string]any{
-					"path": "mods",
+					"path":     "mods",
+					"registry": map[string]any{"providers": []any{map[string]any{"provider": "modrinth"}}},
 					"install": map[string]any{
-						"allowedHosts": []any{"raw.githubusercontent.com"},
+						"allowedHosts": []any{"raw.githubusercontent.com", "cdn.modrinth.com"},
 						"maxSizeMB":    int64(16),
 					},
 				},
@@ -93,6 +95,62 @@ func listServerMods(t *testing.T, cli *APIClient, gs string) []modEntry {
 	return mods
 }
 
+func waitForMods(t *testing.T, cli *APIClient, gs string) {
+	t.Helper()
+	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
+		resp, body, err := cli.Get("/servers/" + gs + "/mods")
+		if err != nil {
+			return false, "GET /mods: " + err.Error()
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusOK, http.StatusText(resp.StatusCode) + " " + string(body)
+	})
+}
+
+// A direct URL has no catalog identity. The same download with forged
+// metadata must fail before any file or manifest entry is published.
+func checkDirectModInstall(t *testing.T, cli *APIClient, gs, dir, name string, reject int) {
+	t.Helper()
+	path := "/servers/" + gs + "/mods"
+	request := map[string]any{
+		"url": modDownloadURL, "name": name,
+		"meta": map[string]string{"provider": "custom", "projectId": "unverified", "versionId": "v1"},
+	}
+	post := func(want int) {
+		t.Helper()
+		res, body, err := cli.Post(path+"/install", request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("install %s: got %d, want %d: %s", name, res.StatusCode, want, body)
+		}
+	}
+	post(reject)
+	for _, m := range listServerMods(t, cli, gs) {
+		if m.Name == name {
+			t.Fatal("unverified provider claim installed a file")
+		}
+	}
+	delete(request, "meta")
+	post(http.StatusOK)
+	post(http.StatusConflict)
+	data, err := readDataFile(cli, gs, "/"+dir+"/"+name)
+	if err != nil || !strings.HasPrefix(data, "# Gameplane") {
+		t.Fatalf("missing direct install: %v", err)
+	}
+	for _, m := range listServerMods(t, cli, gs) {
+		if m.Name == name {
+			if m.Size != int64(len(data)) || m.Meta != nil {
+				t.Fatalf("direct installation gained metadata or lost content: %+v", m)
+			}
+			return
+		}
+	}
+	t.Fatalf("direct install %s missing from the mod list", name)
+}
+
 // TestAPI_ModManifestInstallUpgrade proves the mod install manifest
 // round-trips through the whole stack: dashboard-shaped install requests
 // with registry metadata land in the agent's per-volume manifest, listings
@@ -114,79 +172,71 @@ func TestAPI_ModManifestInstallUpgrade(t *testing.T) {
 	waitPVCBound(t, ns, gs+"-data", 90*time.Second)
 	requireAgentReady(t, ns, gs)
 
-	// The mods list is the cheapest mods-capable readiness signal.
-	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
-		resp, body, err := cli.Get("/servers/" + gs + "/mods")
+	waitForMods(t, cli, gs)
+
+	const project = "mOgUt4GM" // Mod Menu
+	base := "/servers/" + gs + "/mods"
+	resp, body, err := cli.Get(base + "/registry/projects/" + project + "/versions?provider=modrinth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	var versions []struct {
+		ID    string
+		Files []struct {
+			Filename, DownloadURL string
+			Primary               bool
+			Size                  int64
+		}
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &versions) != nil {
+		t.Fatalf("catalog versions: %d", resp.StatusCode)
+	}
+	type artifact struct{ id, name, url string }
+	var selected []artifact
+	for _, v := range versions {
+		for _, f := range v.Files {
+			if f.Primary && f.Size > 0 && f.Size < 16<<20 && (len(selected) == 0 || selected[0].name != f.Filename) {
+				selected = append(selected, artifact{v.ID, f.Filename, f.DownloadURL})
+				break
+			}
+		}
+		if len(selected) == 2 {
+			break
+		}
+	}
+	if len(selected) != 2 {
+		t.Fatal("expected two distinct public Mod Menu releases")
+	}
+	newer, older := selected[0], selected[1]
+	post := func(a artifact, replaces string, want int) {
+		t.Helper()
+		res, data, err := cli.Post(base+"/install", map[string]any{"url": a.url, "replaces": replaces, "meta": map[string]any{"provider": "modrinth", "projectId": project, "versionId": a.id}})
 		if err != nil {
-			return false, "GET /mods: " + err.Error()
+			t.Fatal(err)
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, "status=" + http.StatusText(resp.StatusCode) + " body=" + string(body)
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("catalog install %s: %d, %s", a.id, res.StatusCode, data)
 		}
-		return true, ""
-	})
-
-	// Install v1 with registry identity. The download host must be public
-	// (SSRF guard), so this leg needs egress — same dependency as image
-	// pulls in this job.
-	resp, body, err := cli.Post("/servers/"+gs+"/mods/install", map[string]any{
-		"url":  modDownloadURL,
-		"name": "e2e-mod-1.0.0.bin",
-		"meta": map[string]any{
-			"provider":      "modrinth",
-			"projectId":     "e2e-proj",
-			"versionId":     "v1",
-			"versionNumber": "1.0.0",
-		},
-	})
-	if err != nil {
-		t.Fatalf("POST /mods/install: %v", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("install expected 200, got %d body=%q", resp.StatusCode, string(body))
+	post(artifact{older.id, older.name, modDownloadURL}, "", http.StatusBadRequest)
+	if mods := listServerMods(t, cli, gs); len(mods) != 0 {
+		t.Fatal("unapproved artifact installed")
 	}
-
+	post(older, "", http.StatusOK)
 	mods := listServerMods(t, cli, gs)
-	if len(mods) != 1 || mods[0].Name != "e2e-mod-1.0.0.bin" {
-		t.Fatalf("mods after install = %+v", mods)
+	if len(mods) != 1 || mods[0].Name != older.name || mods[0].Meta == nil || mods[0].Meta.ProjectID != project || mods[0].Meta.VersionID != older.id || mods[0].Meta.SourceURL != "" || mods[0].Meta.InstalledAt == "" {
+		t.Fatalf("installed metadata = %+v", mods)
 	}
-	if m := mods[0].Meta; m == nil || m.Provider != "modrinth" || m.ProjectID != "e2e-proj" ||
-		m.VersionID != "v1" || m.InstalledAt == "" || m.SourceURL == "" {
-		t.Fatalf("manifest meta after install = %+v", mods[0].Meta)
-	}
-
-	// Upgrade in place: install v2 replacing v1.
-	resp, body, err = cli.Post("/servers/"+gs+"/mods/install", map[string]any{
-		"url":      modDownloadURL,
-		"name":     "e2e-mod-2.0.0.bin",
-		"replaces": "e2e-mod-1.0.0.bin",
-		"meta": map[string]any{
-			"provider":      "modrinth",
-			"projectId":     "e2e-proj",
-			"versionId":     "v2",
-			"versionNumber": "2.0.0",
-		},
-	})
-	if err != nil {
-		t.Fatalf("POST /mods/install (upgrade): %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("upgrade expected 200, got %d body=%q", resp.StatusCode, string(body))
-	}
-
+	post(newer, older.name, http.StatusOK)
 	mods = listServerMods(t, cli, gs)
-	if len(mods) != 1 || mods[0].Name != "e2e-mod-2.0.0.bin" {
-		t.Fatalf("mods after upgrade = %+v, want only e2e-mod-2.0.0.bin", mods)
-	}
-	if m := mods[0].Meta; m == nil || m.VersionID != "v2" {
-		t.Fatalf("manifest meta after upgrade = %+v, want versionId v2", mods[0].Meta)
+	if len(mods) != 1 || mods[0].Name != newer.name || mods[0].Meta == nil || mods[0].Meta.VersionID != newer.id {
+		t.Fatalf("updated metadata = %+v", mods)
 	}
 
 	// Remove prunes both the file and its manifest entry.
-	delResp, delBody, err := cli.Delete("/servers/" + gs + "/mods?name=" + url.QueryEscape("e2e-mod-2.0.0.bin"))
+	delResp, delBody, err := cli.Delete("/servers/" + gs + "/mods?name=" + url.QueryEscape(newer.name))
 	if err != nil {
 		t.Fatalf("DELETE /mods: %v", err)
 	}
@@ -197,4 +247,6 @@ func TestAPI_ModManifestInstallUpgrade(t *testing.T) {
 	if mods = listServerMods(t, cli, gs); len(mods) != 0 {
 		t.Fatalf("mods after remove = %+v, want empty", mods)
 	}
+
+	checkDirectModInstall(t, cli, gs, "mods", "direct-e2e.bin", http.StatusBadRequest)
 }

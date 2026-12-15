@@ -98,6 +98,7 @@ func (a *attachProxy) handle(w http.ResponseWriter, req *http.Request) {
 	// stream from the executor side. Either side closing collapses both.
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
+	go keepWebSocketAlive(ctx, wsConn, webSocketPingInterval)
 
 	url := a.k.Typed.CoreV1().RESTClient().Post().
 		Resource("pods").
@@ -120,6 +121,10 @@ func (a *attachProxy) handle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if !StreamAuthorized(ctx) {
+		_ = wsConn.Close(websocket.StatusPolicyViolation, "stream access changed")
+		return
+	}
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	sizes := newTermSizeQueue()

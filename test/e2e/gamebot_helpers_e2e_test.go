@@ -267,7 +267,7 @@ func runGameBotTest(t *testing.T, s gameBotSpec) (string, string) {
 	// Path A: drive the server THROUGH Gameplane if a control channel is declared.
 	// This proves the API, agent, and control protocol integration work end-to-end.
 	if s.Control.Mode != "" {
-		runGameBotPathA(t, gsName, ns, s.Control)
+		runGameBotPathA(t, gsName, ns, s.Template, s.Control)
 	}
 	return gsName, ns
 }
@@ -353,6 +353,9 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 	}
 	if s.Actions != nil {
 		capabilities["actions"] = s.Actions
+	}
+	if s.Control.Action != "" {
+		spec["serverAccess"] = fixtureCommandDeclaration(s.Control.Action)
 	}
 	if s.Quiesce != nil {
 		capabilities["quiesce"] = s.Quiesce
@@ -474,7 +477,7 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 // comment) — so declaring logPath was never going to fix it. Asserting
 // through each game's own declared control surface instead removes the
 // log-tail dependency entirely, for both games.
-func runGameBotPathA(t *testing.T, gsName, ns string, ctrl pathAControl) {
+func runGameBotPathA(t *testing.T, gsName, ns, templateName string, ctrl pathAControl) {
 	t.Helper()
 
 	// Log in once; reuse the same client for all Path A calls to stay
@@ -483,6 +486,7 @@ func runGameBotPathA(t *testing.T, gsName, ns string, ctrl pathAControl) {
 	cli := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer cli.Close()
 
+	approveFixtureCommand(t, cli, "local", ns, gsName, templateName)
 	switch ctrl.Mode {
 	case "rcon":
 		runControlActionRCON(t, cli, gsName, ns, ctrl)
@@ -490,6 +494,33 @@ func runGameBotPathA(t *testing.T, gsName, ns string, ctrl pathAControl) {
 		runControlActionStdinPTY(t, cli, gsName, ctrl)
 	default:
 		t.Fatalf("pathAControl for %s: unknown Mode %q", gsName, ctrl.Mode)
+	}
+}
+
+func fixtureCommandDeclaration(action string) map[string]any {
+	return map[string]any{"permissions": []any{map[string]any{"id": "fixture-control", "action": "actions.run", "selector": map[string]any{"actionId": action}}}}
+}
+
+func approveFixtureCommand(t *testing.T, cli *APIClient, cluster, ns, gsName, templateName string) {
+	t.Helper()
+	path := "/access/templates/" + templateName
+	query := "?namespace=" + ns + "&server=" + gsName + "&cluster=" + cluster
+	resp, data, err := cli.Post(path+"/preview"+query, map[string]string{"operation": "approve"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	var preview struct{ Preview string }
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(data, &preview) != nil || preview.Preview == "" {
+		t.Fatalf("preview fixture command: %d, %s", resp.StatusCode, data)
+	}
+	resp, data, err = cli.Do(http.MethodPut, path+query, map[string]string{"operation": "approve", "preview": preview.Preview})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("approve fixture command: %d, %s", resp.StatusCode, data)
 	}
 }
 

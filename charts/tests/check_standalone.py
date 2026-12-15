@@ -65,8 +65,75 @@ def check_packaged_crds(example):
                 assert not any("crd-apply" in obj["metadata"]["name"] for obj in objects), objects
 
 
+def check_maintenance_permissions(objects, active):
+    name = "gameplane-api-maintenance"
+    if not active:
+        assert not any(o["metadata"]["name"] == name for o in objects)
+        return
+    role = one(objects, "Role", name)
+    binding = one(objects, "RoleBinding", name)
+    assert role["metadata"]["namespace"] == binding["metadata"]["namespace"] == "gameplane-system"
+    assert role["rules"] == [{"apiGroups": ["apps"], "resources": ["deployments"],
+                              "resourceNames": ["gameplane-api"], "verbs": ["get"]}]
+    assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name}
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "gameplane-api", "namespace": "gameplane-system"}]
+
+
+
+def check_invitations():
+    """Pass a public origin and only the intended Secret keys to the API."""
+    origin = "https://panel.example.org:8443/"
+    relay = "mail.invites"
+    for standalone in (False, True):
+        def settings(invites):
+            objects = render({"operator": {"enabled": not standalone},
+                              "api": {"standalone": standalone, "invitations": invites}})
+            env = {}
+            for obj in objects:
+                for container in obj.get("spec", {}).get("template", {}).get("spec", {}).get("containers", []):
+                    for item in container.get("env", []):
+                        if item["name"].startswith("GAMEPLANE_INVITE_"):
+                            assert container["name"] == "api" and obj["metadata"]["name"] == "gameplane-api"
+                            assert item["name"] not in env
+                            env[item["name"]] = item
+            return env
+
+        assert settings({}) == {}
+        config = {"publicURL": origin}
+        expected = {"GAMEPLANE_INVITE_PUBLIC_URL": {"name": "GAMEPLANE_INVITE_PUBLIC_URL", "value": origin}}
+        assert settings(config) == expected
+        for key in ("host", "from", "port", "tls", "username", "password"):
+            name = "GAMEPLANE_INVITE_SMTP_" + key.upper()
+            ref = {"name": relay, "key": key, "optional": key not in ("host", "from")}
+            expected[name] = {"name": name, "valueFrom": {"secretKeyRef": ref}}
+        assert settings({**config, "smtpSecretName": relay}) == expected
+        assert settings({"publicURL": "https://[2001:db8::1]"})["GAMEPLANE_INVITE_PUBLIC_URL"]["value"] == "https://[2001:db8::1]"
+
+    for invalid in ("http://panel", "https://user@panel", "https://panel/login", "https://panel?",
+                    "https://panel#token", "https://panel:0", "https://panel:65536", "https://", True):
+        render({"api": {"invitations": {"publicURL": invalid}}}, failure="api.invitations.publicURL")
+    render({"api": {"invitations": {"smtpSecretName": relay}}}, failure="requires api.invitations.publicURL")
+    render({"api": {"invitations": {**config, "smtpSecretName": "other/secret"}}}, failure="api.invitations.smtpSecretName")
+    render({"api": {"invitations": {**config, "password": "ignored"}}}, failure="Store SMTP settings in a Secret")
+
+
+
 def check_api_availability():
     """Singleton upgrades and explicit native PostgreSQL HA."""
+    for upgrade in (False, True):
+        render({"api": {"accessResetCheckpoint": ""}}, upgrade=upgrade, failure="api.accessResetCheckpoint")
+        held = render({"api": {"accessMaintenance": True}}, upgrade=upgrade)
+        deployment = one(held, "Deployment", "gameplane-api")
+        assert deployment["spec"]["replicas"] == 0
+        check_maintenance_permissions(held, True)
+        assert deployment["metadata"]["annotations"]["gameplane.local/access-reset-protocol"] == "pending"
+        reopened = render({"api": {"accessResetCheckpoint": "f" * 64}}, upgrade=upgrade)
+        assert one(reopened, "Deployment", "gameplane-api")["spec"]["replicas"] == 1
+        check_maintenance_permissions(reopened, False)
+    render({"api": {"accessMaintenance": "false"}}, failure="api.accessMaintenance must be a boolean")
+    for digest in ("0" * 63, "0" * 65, "F" * 64, "z" * 64):
+        render({"api": {"accessResetCheckpoint": digest}}, failure="api.accessResetCheckpoint")
+    render({"api": {"accessResetCheckpoint": False}}, failure="api.accessResetCheckpoint must be a string")
     for standalone in (False, True):
         for driver in ("sqlite", "postgres"):
             values = {"operator": {"enabled": not standalone},
@@ -92,12 +159,19 @@ def check_api_availability():
                     # the API on an older operator-only release must skip the
                     # migration instead of PATCHing an absent resource.
                     assert not any(c["name"] == "migrate-api-strategy" for c in job["spec"]["template"]["spec"].get("initContainers", []))
+            held = render({"operator": values["operator"], "api": {**values["api"], "accessMaintenance": True}}, upgrade=True)
+            assert one(held, "Deployment", "gameplane-api")["spec"]["replicas"] == 0
+            assert one(held, "Deployment", "gameplane-api")["metadata"]["annotations"]["gameplane.local/access-reset-protocol"] == "pending"
+            check_maintenance_permissions(held, not standalone)
             for replicas in (0, 2, -1, 1.5):
                 values["api"]["replicas"] = replicas
                 render(values, failure="api requires api.replicas=1")
     # A remote installation with no API has no singleton requirement.
     render({"api": {"enabled": False, "replicas": 0}})
+    check_maintenance_permissions(render({"api": {"enabled": False, "accessMaintenance": True}}), False)
     ha = {"replicas": 2, "postgresHA": {"enabled": True}, "db": {"driver": "postgres", "existingSecret": "panel-dsn"}}
+    held = render({"api": {**ha, "accessMaintenance": True}}, upgrade=True)
+    assert one(held, "Deployment", "gameplane-api")["spec"]["replicas"] == 0
     for upgrade in (False, True):
         objects = render({"api": ha}, upgrade=upgrade)
         dep = one(objects, "Deployment", "gameplane-api")["spec"]
@@ -131,6 +205,10 @@ def check_native_permissions():
                                    "gameplane-operator-snapshot-reclaim"})
     games = [o for o in objects if o.get("kind") == "Role" and o["metadata"]["name"] == "gameplane-api-games"]
     assert {o["metadata"]["namespace"] for o in games} == {"gameplane-games", "tenant-b"}
+    namespace_rules = [rule for rule in one(objects, "ClusterRole", "gameplane-api-read")["rules"]
+                       if "namespaces" in rule["resources"]]
+    assert namespace_rules == [{"apiGroups": [""], "resources": ["namespaces"], "verbs": ["get"],
+                                "resourceNames": ["kube-system", "gameplane-games", "tenant-b"]}]
     # The API acts only in its allow-list, so the granted namespace must reach it too.
     api = next(c for c in one(objects, "Deployment", "gameplane-api")["spec"]["template"]["spec"]["containers"]
                if c["name"] == "api")
@@ -154,11 +232,25 @@ def check_native_permissions():
     render({"nativeRBAC": {"catalogadmin": False}}, failure="unknown nativeRBAC capability")
     render({"nativeRBAC": {"remoteClusters": False, "runtimeSecretNames": ["*"]}}, failure="explicit Kubernetes Secret names")
     render({"nativeRBAC": {"runtimeSecretNames": ["idp-a"]}}, failure="only restricts credential reads")
+    names = ["tenant.backups", "restic-b"]
+    limited = render({**restricted, "nativeRBAC": {**restricted["nativeRBAC"], "backupDestinationNames": names}})
+    secret_roles = [o for o in limited if o["kind"] == "Role" and o["metadata"]["name"] == "gameplane-api-games"]
+    assert {o["metadata"]["namespace"] for o in secret_roles} == {"gameplane-games", "tenant-b"}
+    for role in secret_roles:
+        secret_rules = [rule for rule in role["rules"] if "secrets" in rule["resources"]]
+        assert secret_rules == [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": names}]
+    render({"nativeRBAC": {"backupDestinationNames": names}}, failure="only restricts destination reads")
+    for invalid in ("*", "", "Secret", "../escape", "x" * 254, 7):
+        render({"nativeRBAC": {"gameSecretManagement": False, "backupDestinationNames": [invalid]}},
+               failure="explicit Kubernetes Secret names")
+    render({"nativeRBAC": {"gameSecretManagement": False, "backupDestinationNames": "repo"}},
+           failure="backupDestinationNames must be a list")
 
 
 def main():
     """Check deployment roles, standalone key custody, and source/archive CRDs."""
     check_api_availability()
+    check_invitations()
     check_native_permissions()
     defaults = render(include_crds=True)
     assert_hook_crds(defaults)

@@ -32,6 +32,7 @@ export interface SecurityAdvancedProps {
   status?: GameServerSecurityStatus;
   heldBack?: { running: boolean; message?: string };
   readOnly?: boolean;
+  editableFields?: readonly string[];
   defaultOpen?: boolean;
   onValidityChange?: (valid: boolean) => void;
 }
@@ -318,6 +319,7 @@ export function SecurityAdvanced({
   status,
   heldBack,
   readOnly = false,
+  editableFields,
   defaultOpen = false,
   onValidityChange,
 }: SecurityAdvancedProps) {
@@ -329,7 +331,9 @@ export function SecurityAdvanced({
   // Bumped on cancel so the numeric rows remount and drop their unsaved text.
   const [resetCount, setResetCount] = useState(0);
 
-  const valid = securityIsValid(value) && !ID_SETTINGS.some((s) => rowInvalid[s] === true);
+  const editable = (s: SecuritySetting) => !readOnly && (editableFields === undefined || editableFields.includes(s));
+  if (pending && !editable(pending.setting)) setPending(null);
+  const valid = securityIsValid(value) && !ID_SETTINGS.some((s) => editable(s) && rowInvalid[s] === true);
   useEffect(() => {
     onValidityChange?.(valid);
   }, [valid, onValidityChange]);
@@ -355,11 +359,12 @@ export function SecurityAdvanced({
   const imageDefaultText = intl.formatMessage({ id: "web.routes.server_settings.security_value_image_default", defaultMessage: "image default", description: "Advanced security: value shown when a security ID is the container image's default, not a number" });
 
   const apply = (setting: SecuritySetting, next: SettingValue) => {
-    onChange(withSetting(value, setting, next));
+    if (editable(setting)) onChange(withSetting(value, setting, next));
   };
 
   // Every change goes through here so a risky setting asks first (OD-6).
   const propose = (setting: SecuritySetting, next: SettingValue) => {
+    if (!editable(setting)) return;
     if (JSON.stringify(value?.[setting] ?? null) === JSON.stringify(next ?? null)) return;
     const note = next !== undefined ? risky?.[setting] : undefined;
     if (next !== undefined && note !== undefined) {
@@ -400,10 +405,11 @@ export function SecurityAdvanced({
         ) : undefined}
       >
         <IdControls
+          key={String(editable(s))}
           setting={s}
           label={labels[s]}
           override={override}
-          readOnly={readOnly}
+          readOnly={!editable(s)}
           onPropose={(next) => propose(s, next)}
           onValidity={reportRowValidity}
         />
@@ -444,7 +450,7 @@ export function SecurityAdvanced({
       <OwnershipControls
         label={labels.volumeOwnershipCheck}
         value={checkOverride}
-        readOnly={readOnly}
+        readOnly={!editable("volumeOwnershipCheck")}
         onPropose={(next) => propose("volumeOwnershipCheck", next)}
       />
     </SettingRow>

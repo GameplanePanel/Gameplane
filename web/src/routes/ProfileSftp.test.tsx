@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -58,6 +58,87 @@ afterEach(() => {
 });
 
 describe("ProfileSftpPage", () => {
+  it("discards an unsaved key and registers only the reviewed public key and name", async () => {
+    const user = userEvent.setup();
+    let keys: (typeof laptopKey)[] = [];
+    const requests: unknown[] = [];
+    server.use(
+      http.get("/users/me/sftp", () => HttpResponse.json(selfBody({ keys }))),
+      http.post("/users/me/sftp/keys", async ({ request }) => {
+        requests.push(await request.json());
+        keys = [{ ...laptopKey, name: "reviewed key" }];
+        return HttpResponse.json(keys[0], { status: 201 });
+      }),
+    );
+    renderWithQuery(<ProfileSftpPage />);
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: /Add key/ }));
+      return within(await screen.findByRole("dialog"));
+    };
+    const first = await open();
+    fireEvent.change(first.getByLabelText("Name"), { target: { value: "discarded" } });
+    await user.click(first.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const second = await open();
+    expect(second.getByLabelText("Name")).toHaveValue("");
+    fireEvent.change(second.getByLabelText("Name"), { target: { value: " reviewed key " } });
+    fireEvent.change(second.getByLabelText("Public key"), {
+      target: { value: " ssh-ed25519 fixture-public " },
+    });
+    await user.click(second.getByRole("button", { name: "Add key" }));
+    expect(await screen.findByText("reviewed key")).toBeVisible();
+    expect(requests).toEqual([{ name: "reviewed key", publicKey: "ssh-ed25519 fixture-public" }]);
+  });
+
+  it("copies connection details and keeps a regenerated password only until Done", async () => {
+    const user = userEvent.setup();
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    useSelf(selfBody());
+    let attempts = 0;
+    server.use(
+      http.post("/users/me/sftp/password", async ({ request }) => {
+        attempts++;
+        expect(await request.json()).toEqual({ length: 40 });
+        if (attempts === 1)
+          return HttpResponse.json(
+            { detail: "Temporarily unavailable" },
+            { status: 503, headers: { "Content-Type": "application/problem+json" } },
+          );
+        return HttpResponse.json({ length: 40, password: "example-generated-once" });
+      }),
+    );
+    renderWithQuery(<ProfileSftpPage />);
+    await user.click(await screen.findByRole("button", { name: "Copy host" }));
+    await user.click(screen.getByRole("button", { name: "Copy host key" }));
+    expect(copy).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: /Regenerate/ }));
+    let dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByRole("slider"), { target: { value: "40" } });
+    await user.click(dialog.getByRole("button", { name: "Generate" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Temporarily unavailable");
+    await user.click(dialog.getByRole("button", { name: "Generate" }));
+    expect(await screen.findByTestId("sftp-password-value")).toHaveTextContent("example-generated-once");
+    dialog = within(screen.getByRole("dialog", { name: "Your SFTP password" }));
+    await user.click(dialog.getByRole("button", { name: "Copy" }));
+    expect(await dialog.findByRole("button", { name: "Copied" })).toBeVisible();
+    expect(copy).toHaveBeenLastCalledWith("example-generated-once");
+    await user.click(dialog.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByText("example-generated-once")).toBeNull());
+  });
+
+  it("keeps the existing password when generation or revocation is cancelled", async () => {
+    useSelf(selfBody());
+    renderWithQuery(<ProfileSftpPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /Regenerate/ }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: /Revoke/ }));
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByRole("button", { name: /Regenerate/ })).toBeVisible();
+  });
   it("shows the address, the username forms, the keys and the password state", async () => {
     useSelf(selfBody());
     renderWithQuery(<ProfileSftpPage />);

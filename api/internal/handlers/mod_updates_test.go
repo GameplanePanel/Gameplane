@@ -402,3 +402,27 @@ func TestModUpdates_CacheExpiryRefetches(t *testing.T) {
 		t.Errorf("upstream calls = %d, want 2 (ttl expired)", fp.calls.Load())
 	}
 }
+
+func TestModUpdatesSeparatesCurseForgeGames(t *testing.T) {
+	fp := &fakeVersionsProvider{}
+	var cfg registry.Config
+	clients := modClusterClients(updatesFixtureKube(), updatesFixtureKube())
+	r := chi.NewRouter()
+	MountModUpdatesWithRegistry(r, clients, fakeSet{p: fp, cfgOut: &cfg}, &fakeModLister{mods: []installedMod{managedMod("a.jar", "curseforge", "123", "456")}})
+	for _, id := range []int64{432, 83374} {
+		k := fakeKubeClient(
+			newTemplateObj("game", map[string]any{"provider": "curseforge", "curseforgeGameID": id}, nil),
+			serverWithVersion("gameplane-games", "alpha", "game", ""),
+		)
+		clients.Set("local", k)
+		if rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil); rr.Code != 200 {
+			t.Fatalf("%d %s", rr.Code, rr.Body)
+		}
+		if int64(cfg.CurseForgeGameID) != id {
+			t.Fatalf("missing or reused game id: %#v", cfg)
+		}
+	}
+	if fp.calls.Load() != 2 {
+		t.Fatalf("got %d lookups", fp.calls.Load())
+	}
+}

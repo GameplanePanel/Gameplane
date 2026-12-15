@@ -132,19 +132,9 @@ func TestPanel_OfflineRecovery(t *testing.T) {
 	// decrypting this registration after recovery.
 	clusterID := "fixture-cluster"
 	f.request(bootstrapAdmin, http.MethodPost, "/clusters", map[string]any{"name": clusterID, "displayName": "Recovery fixture", "kubeconfig": recoveryKubeconfig(t)}, http.StatusCreated)
-	// Bootstrap grants control-plane administration through the local cluster,
-	// but remote server access requires an explicit target namespace binding.
-	// Discovery is safe before that grant; Healthy also proves the asynchronous
-	// registry has loaded the client needed to accept the binding.
+	// Registration gives the protected primary administrator immediate reach.
 	f.waitClusterHealthy(bootstrapAdmin, clusterID)
-	f.request(bootstrapAdmin, http.MethodPost, "/users/"+adminID+"/bindings", map[string]any{"roleName": "admin", "cluster": clusterID, "namespace": "gameplane-games"}, http.StatusCreated)
-	// A binding change keeps the affected user's session (only security
-	// events sign a user out). The new cookie, acquired after the grant,
-	// must remain live until the backup is taken.
-	f.request(bootstrapAdmin, http.MethodGet, "/users/me", nil, http.StatusOK)
-	bootstrapAdmin.Close()
-	admin := f.login("initial", "admin", password)
-	defer admin.Close()
+	admin := bootstrapAdmin
 	roleName := "recovery-reader"
 	f.request(admin, http.MethodPost, "/roles", map[string]any{"name": roleName, "description": "Recovery fixture read only", "permissions": []string{"servers:read"}}, http.StatusCreated)
 	userPassword := recoveryRandom(t)
@@ -153,19 +143,23 @@ func TestPanel_OfflineRecovery(t *testing.T) {
 	if userID == "" {
 		t.Fatal("created reader has no ID")
 	}
-	// Prove credential-backed dispatch with the scoped administrator, then
+	// Prove credential-backed dispatch with the primary administrator, then
 	// repeat it using only the reader's explicit target namespace grant.
 	gameName, gameUID := recoveryGame(t, suffix)
 	serversPath := "/servers?cluster=" + clusterID + "&namespace=gameplane-games"
 	f.waitServer(admin, serversPath, gameUID)
-	f.request(admin, http.MethodPost, "/users/"+userID+"/bindings", map[string]any{"roleName": roleName, "cluster": clusterID, "namespace": "gameplane-games"}, http.StatusCreated)
+	createE2EWorkloadRole(t, admin, "recovery-remote-reader", clusterID, "gameplane-games", nil, "viewer")
 	reader := f.login("initial", "reader", userPassword)
 	defer reader.Close()
+	assignE2EWorkloadRole(t, admin, userID, "recovery-remote-reader", clusterID, "gameplane-games")
+	// The binding change keeps the reader's existing session and the new
+	// grant applies to requests made with that same session.
+	f.request(reader, http.MethodGet, "/users/me", nil, http.StatusOK)
 	f.waitServer(reader, serversPath, gameUID)
 	sharePath := "/servers/" + gameName + ":shares?cluster=" + clusterID + "&namespace=gameplane-games"
 	shareRequest := map[string]any{"canStart": false, "neverExpires": true}
 	// The game was created directly in Kubernetes, without a panel owner.
-	// Shares remain owner-only even for scoped administrators. Claim this
+	// Shares remain owner-only even for the primary administrator. Claim this
 	// fixture through the authorized transfer endpoint before minting a share.
 	f.request(admin, http.MethodPost, sharePath, shareRequest, http.StatusForbidden)
 	f.request(admin, http.MethodPost, "/servers/"+gameName+":transfer?cluster="+clusterID+"&namespace=gameplane-games", map[string]any{"userId": adminUserID}, http.StatusNoContent)

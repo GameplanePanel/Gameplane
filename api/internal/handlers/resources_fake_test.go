@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,9 +70,14 @@ func TestResources_NamespacedCRUD(t *testing.T) {
 func TestResources_DecodeBadJSON(t *testing.T) {
 	k := fakeKubeClient()
 	r := mountResourcesRouter(k)
-	rr := doRaw(t, r, "POST", "/servers/", "not json")
-	if rr.Code == 200 {
-		t.Fatal("bad json should not create")
+	for _, body := range []string{"not json", "null", `[]`, `{}{}`, "{\"metadata\":{\"name\":\"\xff\"}}"} {
+		rr := doRaw(t, r, "POST", "/servers/", body)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("malformed resource = %d %s, want 400", rr.Code, rr.Body)
+		}
+	}
+	if kubeClientCalls(t, k) != 0 {
+		t.Fatal("malformed resource reached Kubernetes")
 	}
 }
 
@@ -85,13 +91,47 @@ func TestResources_ClusterScoped(t *testing.T) {
 	}
 	k := fakeKubeClient()
 	r := mountResourcesRouter(k)
-	rr := do(t, r, "POST", "/templates/", body)
+	rr := doWithUser(t, r, "POST", "/templates/", body, testAdminUser())
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s, want 201", rr.Code, rr.Body)
 	}
 	rr = do(t, r, "GET", "/templates/minecraft", nil)
 	if rr.Code != 200 {
 		t.Fatalf("get: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestTemplateAuthoringRequiresClusterAdminDuty(t *testing.T) {
+	editor := testOperatorUser()
+	editor.Perms["local"]["*"] = map[string]struct{}{"templates:write": {}, "templates:create": {}, "templates:edit": {}, "templates:read": {}}
+	editor.Perms["other"] = map[string]map[string]struct{}{"*": {"templates:admin": {}}}
+	live := templateObj("minecraft", nil)
+	live.Object["spec"] = map[string]any{"image": "trusted", "displayName": "old"}
+	r := mountResourcesRouter(fakeKubeClient(live))
+	if rr := doWithUser(t, r, "POST", "/templates/", live.Object, editor); rr.Code != http.StatusForbidden {
+		t.Fatalf("create without local authoring: %d %s", rr.Code, rr.Body)
+	}
+	for _, field := range []string{"image", "command", "args", "env", "versions", "agent", "modpack", "futureField", "omitted"} {
+		desired := live.DeepCopy()
+		spec := desired.Object["spec"].(map[string]any)
+		if field == "omitted" {
+			delete(spec, "image")
+		} else {
+			spec[field] = "changed"
+		}
+		if rr := doWithUser(t, r, "PUT", "/templates/minecraft", desired.Object, editor); rr.Code != http.StatusForbidden {
+			t.Fatalf("edit %s without local authoring: %d %s", field, rr.Code, rr.Body)
+		}
+	}
+	display := live.DeepCopy()
+	display.Object["spec"].(map[string]any)["displayName"] = "new"
+	if rr := doWithUser(t, r, "PUT", "/templates/minecraft", display.Object, editor); rr.Code != http.StatusOK {
+		t.Fatalf("display edit: %d %s", rr.Code, rr.Body)
+	}
+	editor.Perms["local"]["*"]["templates:admin"] = struct{}{}
+	display.Object["spec"].(map[string]any)["image"] = "new"
+	if rr := doWithUser(t, r, "PUT", "/templates/minecraft", display.Object, editor); rr.Code != http.StatusOK {
+		t.Fatalf("authorized image edit: %d %s", rr.Code, rr.Body)
 	}
 }
 
@@ -127,15 +167,38 @@ func TestResources_ManagedTemplateBlocked(t *testing.T) {
 	}
 }
 
+func TestResourceDecoderRejectsAmbiguousCredentialInputs(t *testing.T) {
+	for _, body := range []string{
+		`{"spec":{"env":[],"env":[{"name":"CF_API_KEY","value":"secondary"}]}}`,
+		`{"metadata":{"name":"first","n\u0061me":"second"}}`,
+		`{"spec":{}}{"spec":{}}`,
+		`null`,
+	} {
+		if _, err := decode(io.NopCloser(strings.NewReader(body))); err == nil {
+			t.Fatalf("accepted ambiguous request %s", body)
+		}
+	}
+	if _, err := decode(io.NopCloser(strings.NewReader(`{"spec":{"config":{"key":"one","KEY":"two"}}}`))); err != nil {
+		t.Fatalf("conflated case-sensitive configuration keys: %v", err)
+	}
+}
+
 func TestDecode_OversizeRejected(t *testing.T) {
-	// >1MiB body is rejected by io.LimitReader inside decode().
-	huge := strings.Repeat("a", (1<<20)+10)
-	body := `{"apiVersion":"gameplane.local/v1alpha1","kind":"GameServer","metadata":{"name":"x"},"spec":{"junk":"` + huge + `"}}`
+	// A valid JSON prefix followed only by whitespace still counts in full.
+	const payload = `{"apiVersion":"gameplane.local/v1alpha1","kind":"GameServer","metadata":{"name":"alpha"},"spec":{"templateRef":{"name":"minecraft"}}}`
+	body := payload + strings.Repeat(" ", maxBodyBytes-len(payload))
 	k := fakeKubeClient()
 	r := mountResourcesRouter(k)
-	rr := doRaw(t, r, "POST", "/servers/", body)
-	if rr.Code == 200 {
-		t.Fatal("oversize body should not create")
+	for _, oversized := range []string{body + " ", `{"spec":{"junk":"` + strings.Repeat("a", maxBodyBytes) + `"}}`} {
+		if rr := doRaw(t, r, "POST", "/servers/", oversized); rr.Code != http.StatusBadRequest {
+			t.Fatalf("oversize = %d, want 400", rr.Code)
+		}
+	}
+	if kubeClientCalls(t, k) != 0 {
+		t.Fatal("oversize body reached Kubernetes")
+	}
+	if rr := doRaw(t, r, "POST", "/servers/", body); rr.Code != http.StatusCreated {
+		t.Fatalf("exactly at the limit = %d %s, want 201", rr.Code, rr.Body)
 	}
 }
 

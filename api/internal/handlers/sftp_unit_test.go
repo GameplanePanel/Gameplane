@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -132,6 +133,66 @@ func TestSFTPLoginUnit_AuditFailureRefusesAndRevokes(t *testing.T) {
 	}
 }
 
+func TestSFTPLoginCanceledDuringAuditRevokesOnlyNewSession(t *testing.T) {
+	env := newSFTPLoginEnv(t)
+	name, uid := env.seedUser(t, "x")
+	pw, err := env.sessions.GenerateAndStoreSFTPPassword(t.Context(), uid, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := env.serverToken(t, uid)
+
+	// Hold the audit pool's only connection. WaitCount tells us the request
+	// has issued its token and is actually trying to persist the success row.
+	logs := newTestStore(t)
+	env.aud = audit.New(logs)
+	conn, err := logs.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	before := logs.DB.Stats().WaitCount
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if logs.DB.Stats().WaitCount > before {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	router := sftpLoginRouter(env)
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		router.ServeHTTP(w, req.WithContext(ctx))
+	})
+	rr := env.login(t, h, map[string]any{"username": name, "password": pw})
+	if ctx.Err() == nil || logs.DB.Stats().WaitCount == before {
+		t.Fatal("request was not canceled while waiting for audit")
+	}
+	<-done
+	if rr.Code != http.StatusServiceUnavailable || strings.Contains(rr.Body.String(), auth.SFTPSessionTokenPrefix) {
+		t.Fatalf("canceled audit released a token or wrong status: %d", rr.Code)
+	}
+	var total, revoked int
+	if err := env.store.DB.QueryRowContext(t.Context(), `SELECT COUNT(*), COUNT(revoked_at)
+		FROM sftp_sessions WHERE user_id = ?`, uid).Scan(&total, &revoked); err != nil || total != 2 || revoked != 1 {
+		t.Fatalf("sessions=%d revoked=%d err=%v", total, revoked, err)
+	}
+	if _, _, err := env.sessions.LookupSFTPSessionToken(t.Context(), prior); err != nil {
+		t.Fatalf("unrelated session revoked: %v", err)
+	}
+}
+
 func TestSFTPLoginUnit_CheckStoreFailure(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	deadStore := newTestStore(t)
@@ -196,18 +257,17 @@ func sftpUnitGet(t *testing.T, h http.Handler, path string) *httptest.ResponseRe
 }
 
 func TestSFTPServersUnit_List(t *testing.T) {
-	fake := &sftpFakeServers{items: []unstructured.Unstructured{
-		sftpFakeServer(scope.DefaultNamespace, "mine", 7),
-		sftpFakeServer(scope.DefaultNamespace, "theirs", 8),
-	}}
-	files := rbac.NewFileAccess(fake, fake)
-	user := &auth.User{ID: 7, Username: "seven", Role: "viewer"}
+	env := newSFTPLoginEnv(t)
+	name, id := env.seedUser(t, "x")
+	fake, files := env.fake, env.files
+	fake.items = []unstructured.Unstructured{
+		sftpFakeServer(scope.DefaultNamespace, "mine", id),
+		sftpFakeServer(scope.DefaultNamespace, "theirs", id+1),
+	}
+	user := &auth.User{ID: id, Username: name, Role: "viewer"}
 	caller := auth.SFTPCaller{Cluster: scope.DefaultCluster, SessionID: 3}
 
-	ok := sftpServersRouter(files, func(ctx context.Context) context.Context {
-		return auth.WithUser(auth.WithSFTPCaller(ctx, caller), user)
-	})
-	rr := sftpUnitGet(t, ok, "/sftp/v1/servers")
+	rr := env.listServers(t, env.serverToken(t, id))
 	var out struct {
 		Items []sftpServerItem `json:"items"`
 	}
@@ -231,6 +291,9 @@ func TestSFTPServersUnit_List(t *testing.T) {
 		}, http.StatusForbidden, "server.forbidden"},
 		"no user": {files, func(ctx context.Context) context.Context { return auth.WithSFTPCaller(ctx, caller) },
 			http.StatusUnauthorized, "server.common.unauthenticated"},
+		"unverified session": {files, func(ctx context.Context) context.Context {
+			return auth.WithUser(auth.WithSFTPCaller(ctx, caller), user)
+		}, http.StatusUnauthorized, "server.common.unauthenticated"},
 		"unknown cluster": {rbac.NewFileAccess(nil, nil), func(ctx context.Context) context.Context {
 			return auth.WithUser(auth.WithSFTPCaller(ctx, caller), user)
 		}, http.StatusBadRequest, ""},

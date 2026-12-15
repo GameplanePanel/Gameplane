@@ -1,20 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
-import type { User } from "@/types";
+import type { User, Role } from "@/types";
+
+// Only the server can evaluate the delegator's primary grants, selector
+// ceilings and protected duties. A missing projection cannot authorize a grant.
+export function canTransferPanelRole(me: User | undefined, role: Role) {
+  return !!me && role.transferable === true;
+}
+
+// Directory and role responses contain per-operator mutation hints. Avoid
+// reusing cached hints when the signed-in account or its grants change.
+export function accountAuthority(me: User | undefined) {
+  return JSON.stringify([me?.id, me?.role, me?.permissionsByCluster ?? me?.permissions]);
+}
 
 // Total attempts for /users/me before the route guards give up and show a
 // retry card. Three covers a rolling API restart without stalling the UI.
 const ME_ATTEMPTS = 3;
 
-export function useMe() {
+export function useMe(refetchInterval?: number) {
   return useQuery({
     queryKey: ["me"],
     queryFn: () => api<User>("/users/me"),
-    // A 401 is a definitive answer: retrying only delays the /login redirect.
+    refetchInterval,
+    // A 401 or 403 is a definitive denial. Do not retain a stale identity.
     // Anything else (API rollout, proxy hiccup, a stalled DB connection) is
     // transient, and must not be mistaken for "you are not allowed here".
     retry: (failureCount, err) =>
-      !(err instanceof APIError && err.status === 401) && failureCount < ME_ATTEMPTS,
+      !(err instanceof APIError && [401,403].includes(err.status)) && failureCount + 1 < ME_ATTEMPTS,
   });
 }
 
@@ -46,7 +59,7 @@ export function can(
     const has = (set: string[] | undefined) =>
       !!set && (set.includes("*") || set.includes(perm));
     if (has(perms["*"])) return true;
-    if (ns && ns !== "*" && has(perms[ns])) return true;
+    if (!clusterWidePermissions.has(perm) && ns && ns !== "*" && has(perms[ns])) return true;
     return false;
   }
 
@@ -61,18 +74,17 @@ export function can(
     return nsPerms.includes("*") || nsPerms.includes(perm);
   };
 
+  // These routes always use cluster-wide grants, even with no target in the URL.
+  if (clusterWidePermissions.has(perm)) return cwHolds(cluster || "local") || cwHolds("*");
+
   // A namespace or a cluster argument marks the check as namespaced (the
   // backend's namespaced flag); control-plane checks pass neither.
   const namespaced = ns !== undefined || cluster !== undefined;
   if (!namespaced) {
-    // Control-plane perm (no namespace): any cluster's cluster-wide binding
-    // grants it.
-    for (const ck of Object.keys(perms)) {
-      if (cwHolds(ck)) {
-        return true;
-      }
-    }
-    return false;
+    // Installation-wide decisions use the current primary assignment. Only
+    // the primary administrator receives the virtual all-cluster wildcard.
+    return !!perms["*"]?.["*"]?.includes("*") ||
+      (perm !== "*" && !!perms.local?.["*"]?.includes(perm));
   }
 
   // Namespaced perm: gated by target cluster (or "*" wildcard cluster).
@@ -91,4 +103,68 @@ export function can(
     }
   }
   return false;
+}
+
+const clusterWidePermissions = new Set([
+  "cluster:read", "cluster:health:read", "cluster:nodes:read", "cluster:storage:read", "cluster:usage:read",
+  "modules:read", "modules:manage", "templates:read", "templates:write", "templates:admin",
+]);
+
+export function canManageAccounts(me: User | undefined) {
+  return ["users:manage", "users:invite", "users:create", "users:list", "users:read", "users:profile:read",
+    "users:lookup", "userTokens:read", "userSftp:read"].some((key) => can(me, key));
+}
+
+export function canOpenUsers(me: User | undefined) {
+  return canManageAccounts(me) || (can(me, "roles:read") &&
+    ["roles:manage", "roles:create", "roles:edit", "roles:delete"].some((key) => can(me, key)));
+}
+
+const configSections = ["general", "auth", "notifications", "telemetry", "i18n", "modRegistries"] as const;
+type ConfigSection = typeof configSections[number];
+
+/** Keep direct links and section actions aligned with rbac.SectionAllowed. */
+export function canUseConfigSection(
+  me: User | undefined,
+  section: ConfigSection,
+  effect: "read" | "manage" | "test" | "replaceCredential" | "removeCredential" = "read",
+) {
+  if (!can(me, "config:read") && !can(me, `config:${section}:read`)) return false;
+  if (effect === "read") return true;
+  if (section === "auth") return can(me, "*");
+  return can(me, "config:manage") || can(me, `config:${section}:${effect}`);
+}
+
+export function canOpenAdminSettings(me: User | undefined) {
+  return configSections.some((section) => canUseConfigSection(me, section));
+}
+
+/** Navigation may lead to any granted workload cluster. The target page
+ * checks the particular registration before issuing a workload request. */
+export function hasWorkloadView(me: User | undefined, keys: string[], namespace = "*", cluster?: string) {
+  const clusters = cluster ? [cluster] : Object.keys(me?.permissionsByCluster ?? {local: {}});
+  return clusters.some(id => keys.some(key => can(me, key, namespace, id)));
+}
+
+export function canOpenModules(me: User | undefined, cluster?: string) {
+  return hasWorkloadView(me, ["modules:read", "modules:catalog:read", "modules:installed:read", "moduleSources:read"], "*", cluster);
+}
+
+export function adminSettingsNav(me: User | undefined) {
+  return {
+    showAdminSections: can(me, "config:read") && can(me, "config:manage"),
+    showDnsZones: can(me, "*"),
+    showModuleSources: hasWorkloadView(me, ["modules:read", "moduleSources:read"]),
+  };
+}
+
+/** Older registries omit accessScopes. Use the caller's declared scopes in
+ * that case, including grants attached to the wildcard cluster. */
+export function readableAccessScopes(me: User | undefined, cluster: string, registryScopes?: string[]) {
+  const candidates = registryScopes ?? [...new Set(["*",
+    ...Object.keys(me?.permissionsByCluster?.[cluster] ?? {}),
+    ...Object.keys(me?.permissionsByCluster?.["*"] ?? {}),
+    ...Object.keys(me?.permissionsByCluster ? {} : me?.permissions ?? {}),
+  ])];
+  return candidates.filter(ns => can(me, "scopeRoles:read", ns, cluster) || can(me, "bindings:read", ns, cluster));
 }

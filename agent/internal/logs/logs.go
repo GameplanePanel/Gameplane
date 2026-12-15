@@ -32,6 +32,10 @@ type handler struct {
 func Mount(r chi.Router, root, path string) {
 	h := newHandler(root, path)
 	r.Get("/logs/tail", h.tail)
+	r.Get("/logs/live", func(w http.ResponseWriter, req *http.Request) {
+		// This endpoint never accepts a starting point from the client.
+		h.follow(w, req, "live")
+	})
 	r.Get("/logs/download", h.download)
 	r.Get("/logs/history", h.history)
 }
@@ -68,6 +72,10 @@ func (h *handler) download(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) tail(w http.ResponseWriter, req *http.Request) {
+	h.follow(w, req, req.URL.Query().Get("from"))
+}
+
+func (h *handler) follow(w http.ResponseWriter, req *http.Request, from string) {
 	if h.path == "" {
 		http.Error(w, "log tailing not configured (set --game-log-path)", http.StatusServiceUnavailable)
 		return
@@ -78,19 +86,14 @@ func (h *handler) tail(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	ctx, cancel := context.WithCancel(req.Context())
-	defer cancel()
+	// Stop following even an idle file when the API revokes the stream.
+	ctx := conn.CloseRead(req.Context())
 
-	// Read any "follow from now" marker: ?from=end (default) vs ?from=start.
-	// Also read ?tail=N to replay the last N lines before following.
-	from := req.URL.Query().Get("from")
 	tailParam := req.URL.Query().Get("tail")
-	fromEnd := from != "start"
 	var tailLines int64
-	if tailParam != "" {
+	if from != "live" && tailParam != "" {
 		if n, err := strconv.ParseInt(tailParam, 10, 64); err == nil && n > 0 {
 			tailLines = min(n, maxTailLines)
-			fromEnd = false // Override fromEnd to false when requesting history
 		}
 	}
 
@@ -100,16 +103,15 @@ func (h *handler) tail(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer source.close()
-	if err := streamFile(ctx, conn, source, fromEnd, tailLines); err != nil && !errors.Is(err, context.Canceled) {
+	if err := streamFile(ctx, conn, source, from, tailLines); err != nil && !errors.Is(err, context.Canceled) {
 		_ = conn.Close(websocket.StatusInternalError, "log file unavailable")
 	}
 }
 
 // streamFile tails a confined source, delivering each full line as a text WS frame.
-// If tailLines > 0, replays the last tailLines lines before following.
-// Reopens the file on rotation (ENOENT or inode change) with a short
-// backoff so logrotate-style setups keep working.
-func streamFile(ctx context.Context, conn *websocket.Conn, source *logSource, fromEnd bool, tailLines int64) error {
+// Live-only streams must seek to EOF on every open. An existing log can
+// replace the current file during rotation, even after the first seek.
+func streamFile(ctx context.Context, conn *websocket.Conn, source *logSource, from string, tailLines int64) error {
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -125,18 +127,23 @@ func streamFile(ctx context.Context, conn *websocket.Conn, source *logSource, fr
 			return err
 		}
 		// Replay history: read all lines and send the last tailLines before following.
-		if tailLines > 0 {
+		if from != "live" && tailLines > 0 {
 			if err := replayTail(ctx, conn, f, tailLines); err != nil {
 				_ = f.Close()
 				return err
 			}
-		} else if fromEnd {
-			_, _ = f.Seek(0, io.SeekEnd)
+		} else if from != "start" {
+			if _, err := f.Seek(0, io.SeekEnd); err != nil {
+				_ = f.Close()
+				return fmt.Errorf("seek to live log: %w", err)
+			}
 		}
 		if err := tailLoop(ctx, conn, source, f); err != nil {
 			_ = f.Close()
 			if errors.Is(err, errRotated) {
-				fromEnd = false
+				if from != "live" {
+					from = "start"
+				}
 				tailLines = 0
 				continue
 			}

@@ -622,6 +622,9 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
 			want, err := r.uploadRecoveryPointSource(ctx, rs.Namespace, gs, target.volumes)
 			if err != nil {
+				if errors.Is(err, errRefNotOwned) {
+					return r.failUpload(ctx, rs, err.Error())
+				}
 				return ctrl.Result{}, err
 			}
 			proceed, res, err := r.reconcileRecoveryPoint(ctx, rs, gs, target.tmpl, want)
@@ -754,6 +757,9 @@ func (r *RestoreReconciler) loadUploadTarget(ctx context.Context, rs *gameplanev
 	}
 	if !gs.DeletionTimestamp.IsZero() {
 		return uploadTarget{}, "target server is being deleted", nil
+	}
+	if !matchesAccessPin(rs.Annotations, accessServerUID, &gs) {
+		return uploadTarget{}, "authorized destination server was replaced", nil
 	}
 	tmpl, err := effectiveGameTemplate(ctx, r.apiReader(), &gs)
 	if apierrors.IsNotFound(err) {

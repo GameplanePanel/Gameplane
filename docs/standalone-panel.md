@@ -59,6 +59,46 @@ the dashboard on an ordinary remote HTTP origin will not work.
 Run exactly one `gameplane-api` container. Do not scale it through Compose or
 start another API process against the same database, including PostgreSQL.
 
+### Account and server invitations
+
+Use **Users & RBAC → Invite user** to choose a primary panel role and optionally add server assignments. Select **Assigned servers only** (`@assigned-servers-only`) for a user who should receive access entirely through assignments. Choosing a different primary role also requires permission to read and assign that role.
+
+In a server's **Access** tab, **Invite member** looks for an existing username by default. Creating an account requires checking **Create account with Assigned servers only**. API clients must supply `newAccount.role` explicitly. A misspelled username cannot create an account on its own. Preview the impact, then confirm to save the account and the reviewed assignments together. Canceling a preview creates no account and sends no email.
+
+Inviting an existing account requires `users:lookup` or `users:read` and the server invitation permission. Creating a passwordless account also requires `users:invite` or `users:manage`. Inviting with a password requires `users:create` or `users:manage`. Password resets can only replace an existing password.
+
+#### Enabling setup links
+
+Enable local sign-in and configure the same public HTTPS dashboard origin on every API replica. The origin can include a port. Leave out the login path, user information, query and fragment. In Helm, use these values for both standalone and combined deployments.
+
+```yaml
+api:
+  invitations:
+    publicURL: "https://panel.example.org"
+    smtpSecretName: "gameplane-invitation-mail"
+```
+
+For manual setup links only, omit `smtpSecretName`. For email, create the Secret separately in the release namespace and restart the API after changing it. The chart references only the listed keys. Keep credentials out of Helm values and version control. For a deployment without Helm, use the equivalent environment variables.
+
+| Secret key | API environment variable | Purpose |
+| --- | --- | --- |
+| Configured separately | `GAMEPLANE_INVITE_PUBLIC_URL` | Public HTTPS origin, equivalent to `api.invitations.publicURL` |
+| `host` | `GAMEPLANE_INVITE_SMTP_HOST` | Required relay hostname or IP without port |
+| `from` | `GAMEPLANE_INVITE_SMTP_FROM` | Required sender email address |
+| `port` | `GAMEPLANE_INVITE_SMTP_PORT` | Port from 1 through 65535, default 587 |
+| `tls` | `GAMEPLANE_INVITE_SMTP_TLS` | `starttls` (default) or `implicit` |
+| `username`, `password` | `GAMEPLANE_INVITE_SMTP_USERNAME`, `GAMEPLANE_INVITE_SMTP_PASSWORD` | Optional relay credentials. Set both or neither. |
+
+A missing origin or disabled local provider leaves manual invitations pending. An invalid relay configuration disables email delivery. Check API startup warnings. With email configured, enter the recipient's address to send a one-time setup link after confirmation. The inviter never receives the emailed credential. For manual delivery, leave the email blank. An inviter with `users:create` or `users:manage` can copy a setup link and share it privately.
+
+#### Renewal and first sign-in
+
+Links expire after one hour. Use **Account setup** on the account or the originating server to retry a failed delivery or renew an expired link. A replacement invalidates the previous link. Renewal keeps the original delivery method and recipient. The original inviter or a primary administrator must still be allowed to grant the account's current access. Deleting the original inviter leaves the account pending for primary-administrator review.
+
+Activation checks the account, issuer and server assignments again. A suspended account, a replaced server or an extra assignment can prevent setup. Review those changes before renewing. Once the recipient sets a password, they sign in with their username.
+
+### First administrator
+
 Create the first administrator using the same database volume. This Bash example
 reads the password without including it in shell history or process arguments:
 
@@ -362,37 +402,33 @@ deleting and re-registering a cluster just to replace its kubeconfig.
 
 ## Grant workload access
 
-Registration does not grant workload access, including to the bootstrap admin.
-Its initial role administers the central panel. In **Users**, use the **Roles**
-tab to create a custom role containing the target permissions you need:
+The built-in primary panel administrator already covers new registrations.
+To delegate access, wait for the registration to connect and open the cluster's
+**Access** tab. Choose the whole cluster for inventory, modules and templates,
+or select a game namespace for narrower duties. Create or select a role with
+the permissions the person needs.
 
 - `cluster:read` for node inventory.
 - `modules:read` and `modules:manage` for the catalog, sources, and module installation.
-- `templates:read` and `templates:write` for game templates.
+- `templates:read` with `templates:create`, `templates:edit` or `templates:delete` for the corresponding template operations. The historical `templates:write` covers all three. Creation and edits beyond display name, description, categories, icon and accent color also require `templates:admin` on that cluster.
 - The server, backup, and other namespace permissions needed for your workloads.
 
-Open your user in the Users tab, then under **Cluster &
-namespace grants**, select the remote cluster and that role. Choose a game
-namespace for a namespace grant, or **All namespaces** for an allowed role that
-should apply across that remote cluster, and click **Add**. Inventory, module,
-and template permissions need an **All namespaces** grant on that target; a grant
-limited to one game namespace does not grant those cluster-wide operations.
-The grant applies to the user's next request and they stay signed in; if a page they already have open does not show the new access, they reload it. Grant other
-users access the same way. Do not remove the bootstrap user's primary role to
-add remote access.
-
-Remote grants cannot include central administration permissions or the built-in
-admin wildcard. Use a custom workload role rather than assigning the built-in
-admin role to all namespaces. Wait for the registration to connect before adding
-a target grant; registration metadata can appear before its client is loaded.
+Leave server-role inheritance empty for infrastructure-only work. Inherited
+server roles apply to current and future matching servers. Remote roles cannot
+include central administration permissions or the built-in admin wildcard.
+Choose **Assign role**, select the person, review the affected scope and
+confirm the assignment. The current session picks up the change on its next
+request. Reload any page that still shows the old permissions. Keep the
+bootstrap user's primary role when adding remote access.
+See [User access](multicluster-ui.md#user-access) for identity checks.
 
 On **Modules**, select the remote cluster before installing a module or opening
 **Manage sources**. Module managers can edit sources there without central
-`config:manage` permission. Under **Admin settings → Backup destinations**, select
-the workload cluster before adding a repository. Those credentials remain in
-that cluster's game namespace. Creating a destination also requires
-`destinations:manage` on the target namespace; the panel's primary admin role
-alone does not grant it. Switching clusters discards an open destination form.
+`config:manage` permission. In the cluster's **Configuration** tab, select
+the namespace under **Backup destinations** before adding a repository. Those credentials remain in
+that cluster's game namespace. Creating a destination requires
+`destinations:read` and either `destinations:create` or `destinations:manage`
+on that namespace. Switching clusters discards an open destination form.
 
 ## Configure remote agent access
 
@@ -419,6 +455,12 @@ network and certificate requirements; that document's central Kubernetes Secret
 instructions apply to combined mode, while standalone uses the API above.
 
 ## Upgrading
+
+If this is the first upgrade to per-server access, follow the
+[fenced upgrade procedure](upgrades/per-server-access.md) first. Run the
+reset command against the existing database with the original panel key.
+Keep the old and new API services stopped until activation succeeds.
+The routine restart below assumes a fresh or already activated database.
 
 Stop the Compose services and back up the database and key separately before upgrading.
 From the repository root, check out the new release or commit, then rebuild both

@@ -609,12 +609,12 @@ flowchart LR
 
 **RBAC and permissions:**
 
-Registering a cluster grants no implicit workload access. The central API stores
-user roles and grants by cluster and namespace in its database. Existing primary
-roles remain pinned to `local`; in standalone mode they grant panel administration
-without remote workload access. Add remote grants through **Users & RBAC** or the
-user bindings API. The registered kubeconfig separately needs Kubernetes RBAC on
-the target. See [registration and permissions](install.md#rbac-and-permissions).
+The built-in primary panel administrator covers current and future registrations,
+including in standalone mode. Registering a cluster creates no additional user
+assignments. The central API stores panel roles, cluster and namespace grants
+and direct server memberships in its database. Use the cluster's **Access** tab
+to grant workload access. The registered kubeconfig separately needs Kubernetes
+RBAC on the target. See [registration and permissions](install.md#rbac-and-permissions).
 
 ## Security boundaries
 

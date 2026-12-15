@@ -132,6 +132,7 @@ func TestMain(m *testing.M) {
 	// real sidecar, which envtest (apiserver+etcd only, no pods) can't
 	// provide anyway.
 	MountCapture(mountedR, reg, captureAuditor, CaptureConfig{
+		FeatureEnabled:          true,
 		DefaultRetentionSeconds: 86400,
 		MaxRetentionSeconds:     604800,
 		DefaultMaxDurationSecs:  300,

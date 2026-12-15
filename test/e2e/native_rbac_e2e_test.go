@@ -116,6 +116,7 @@ func checkNativeRBACUpgrade(t *testing.T, games, game, template string, legacyRe
 			helmUpgradeReuse(t.Context(), t, "nativeRBAC.remoteClusters=false", "nativeRBAC.catalogAdmin=false",
 				"nativeRBAC.podAttach=false", "nativeRBAC.operatorStopAttach=false", "nativeRBAC.gameSecretManagement=false",
 				"nativeRBAC.snapshotContentReclamation=false", "nativeRBAC.runtimeSecretNames[0]=idp-a",
+				"nativeRBAC.backupDestinationNames[0]=restic-prod",
 				"operator.gameNamespaces[0]="+extra, "nativeRBAC.additionalAPIGameNamespaces[0]="+extra)
 		}
 		verifyNativeGrants(t, []nativeGrant{
@@ -130,6 +131,9 @@ func checkNativeRBACUpgrade(t *testing.T, games, game, template string, legacyRe
 			{api, "update", "", "secrets", "", credentialsNS, "idp-a", full},
 			{api, "get", "", "secrets", "", panelNamespace, "gameplane-agent-ca", false},
 			{api, "list", "", "secrets", "", games, "", full},
+			{api, "get", "", "secrets", "", games, "restic-prod", true},
+			{api, "get", "", "secrets", "", games, "unrelated", full},
+			{api, "update", "", "secrets", "", games, "restic-prod", full},
 			{api, "get", "", "pods", "log", games, game + "-0", true},
 			{api, "create", "", "pods", "attach", games, game + "-0", full},
 			{api, "create", plane, "gameservers", "", extra, "", !full},

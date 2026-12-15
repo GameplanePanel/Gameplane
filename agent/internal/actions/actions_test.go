@@ -14,6 +14,8 @@ import (
 
 	"github.com/GameplanePanel/gameplane/agent/internal/caps"
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
+	"github.com/GameplanePanel/gameplane/agent/internal/target"
+	"github.com/GameplanePanel/gameplane/gameaction"
 )
 
 type fakeRcon struct {
@@ -91,6 +93,84 @@ func run(t *testing.T, srv *httptest.Server, body any) (int, []byte) {
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, out
+}
+
+func TestScopedRunVerifiesDeployedCommandBeforeUse(t *testing.T) {
+	for _, prefix := range []string{"", "/v1/targets/current"} {
+		t.Run("route"+prefix, func(t *testing.T) { checkScopedRun(t, prefix) })
+	}
+}
+
+func TestScopedRunRefusesAmbiguousDefinitionsAndPartialSequences(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		specs    []caps.ServerAction
+		trailing string
+	}{
+		{"changed transport", []caps.ServerAction{{ID: "act", Command: "save", Transport: "other"}}, ""},
+		{"ambiguous id", []caps.ServerAction{{ID: "act", Command: "old"}, {ID: "act", Command: "save"}}, ""},
+		{"trailing value", []caps.ServerAction{{ID: "act", Command: "save"}}, "{}"},
+		{"late render error", []caps.ServerAction{{ID: "act", Commands: []string{"save", "{{.Params.missing}}"}}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := &fakeRcon{}
+			r := chi.NewRouter()
+			Mount(r, rc, "game", tc.specs)
+			commands := tc.specs[0].Commands
+			if len(commands) == 0 {
+				commands = []string{"save"}
+			}
+			body, err := json.Marshal(runReq{ID: "act", Definition: gameaction.Definition(commands, nil)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/scoped/actions/run", bytes.NewReader(append(body, tc.trailing...)))
+			rr := httptest.NewRecorder()
+			r.ServeHTTP(rr, req)
+			if rr.Code < 400 || rc.last() != "" {
+				t.Fatalf("status %d calls %v", rr.Code, rc.calls)
+			}
+		})
+	}
+}
+
+func checkScopedRun(t *testing.T, prefix string) {
+	t.Helper()
+	rc := &fakeRcon{}
+	router := chi.NewRouter()
+	mount := func(r chi.Router) {
+		Mount(r, rc, "game", []caps.ServerAction{{ID: "save", Command: "save-all flush"}})
+	}
+	if prefix == "" {
+		mount(router)
+	} else {
+		router.Route("/v1/targets/{uid}", func(r chi.Router) {
+			r.Use(target.Guard("current"))
+			mount(r)
+		})
+	}
+	for _, tc := range []struct {
+		digest string
+		status int
+	}{
+		{"", http.StatusConflict},
+		{gameaction.Definition([]string{"save-all"}, nil), http.StatusConflict},
+		{gameaction.Definition([]string{"save-all flush"}, nil), http.StatusOK},
+	} {
+		body, err := json.Marshal(runReq{ID: "save", Definition: tc.digest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, prefix+"/scoped/actions/run", bytes.NewReader(body))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.status || w.Code != http.StatusOK && rc.last() != "" {
+			t.Fatalf("status %d calls %v", w.Code, rc.calls)
+		}
+	}
+	if rc.last() != "save-all flush" {
+		t.Fatalf("fresh mapping did not dispatch: %v", rc.calls)
+	}
 }
 
 func TestRun_NoParams(t *testing.T) {

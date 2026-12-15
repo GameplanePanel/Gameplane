@@ -220,7 +220,7 @@ func main() {
 		rconClient:     rconClient,
 		commands:       commands,
 		gameName:       gameName,
-		modsSpec:       modsSpec,
+		mountMods:      mods.Routes(dataRoot, modsSpec),
 		playerActions:  playerActions,
 		quiesceSpec:    quiesceSpec,
 		lifecycleSpec:  lifecycleSpec,
@@ -385,7 +385,7 @@ type protectedRoutes struct {
 	rconClient     rcon.Executor
 	commands       *rcon.Commands
 	gameName       string
-	modsSpec       *caps.Mods
+	mountMods      func(chi.Router)
 	playerActions  *caps.PlayerActions
 	quiesceSpec    *caps.Quiesce
 	lifecycleSpec  *caps.Lifecycle
@@ -411,7 +411,7 @@ func (p protectedRoutes) mount(protected chi.Router) {
 	}
 	logs.Mount(protected, p.dataRoot, p.gameLogPath)
 	console.Mount(protected, p.rconClient)
-	mods.Mount(protected, p.dataRoot, p.modsSpec)
+	p.mountMods(protected)
 
 	protected.Group(func(bounded chi.Router) {
 		bounded.Use(middleware.Timeout(30 * time.Second))

@@ -4,16 +4,29 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	kubejson "k8s.io/apimachinery/pkg/util/json"
+
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 )
 
 // EffectiveTemplateRevisionAnnotation records the template admitted by the
 // operator. Once set, consumers must not fall back to the current catalog.
 const EffectiveTemplateRevisionAnnotation = "gameplane.local/effective-template-revision"
+
+func immutableServerRecord(cm *corev1.ConfigMap, gs *unstructured.Unstructured, name string) bool {
+	if cm == nil || cm.Name != name || cm.Namespace != gs.GetNamespace() || cm.Immutable == nil || !*cm.Immutable || cm.DeletionTimestamp != nil || len(cm.OwnerReferences) != 1 {
+		return false
+	}
+	owner := metav1.GetControllerOf(cm)
+	return owner != nil && owner.Kind == "GameServer" && owner.APIVersion == "gameplane.local/v1alpha1" &&
+		owner.UID != "" && owner.UID == gs.GetUID() && owner.Name != "" && owner.Name == gs.GetName()
+}
 
 // EffectiveGameTemplate reads the schema used by this server, including an
 // OnRequest server that has not adopted the latest catalog revision. Snapshot
@@ -27,12 +40,22 @@ func (c *Client) EffectiveGameTemplate(ctx context.Context, gs *unstructured.Uns
 	if err != nil || name == "" {
 		return nil, fmt.Errorf("server template name is missing or malformed")
 	}
-	revision := gs.GetAnnotations()[EffectiveTemplateRevisionAnnotation]
-	if revision == "" {
+	revision, pinned, err := unstructured.NestedString(gs.Object, "metadata", "annotations", EffectiveTemplateRevisionAnnotation)
+	if err != nil {
+		return nil, fmt.Errorf("invalid effective template revision: %w", err)
+	}
+	if !pinned {
 		if c.Dynamic == nil {
 			return nil, fmt.Errorf("template client is missing")
 		}
-		return c.Dynamic.Resource(GVRs["templates"]).Get(ctx, name, metav1.GetOptions{})
+		tmpl, err := c.Dynamic.Resource(GVRs["templates"]).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		if tmpl == nil || tmpl.GetName() != name || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil {
+			return nil, fmt.Errorf("catalog template is foreign or deleting")
+		}
+		return tmpl, nil
 	}
 	decoded, err := hex.DecodeString(revision)
 	if err != nil || len(decoded) != sha256.Size || hex.EncodeToString(decoded) != revision {
@@ -47,10 +70,7 @@ func (c *Client) EffectiveGameTemplate(ctx context.Context, gs *unstructured.Uns
 	if err != nil {
 		return nil, fmt.Errorf("read pinned template snapshot: %w", err)
 	}
-	owner := metav1.GetControllerOf(cm)
-	if cm.Name != snapshotName || cm.Namespace != gs.GetNamespace() || owner == nil ||
-		owner.UID != gs.GetUID() || owner.Name != gs.GetName() || owner.Kind != "GameServer" || owner.APIVersion != "gameplane.local/v1alpha1" ||
-		cm.Immutable == nil || !*cm.Immutable || !cm.DeletionTimestamp.IsZero() {
+	if !immutableServerRecord(cm, gs, snapshotName) {
 		return nil, fmt.Errorf("template snapshot is foreign, mutable or deleting")
 	}
 	data := []byte(cm.Data["template.json"])
@@ -67,11 +87,30 @@ func (c *Client) EffectiveGameTemplate(ctx context.Context, gs *unstructured.Uns
 	var tmpl unstructured.Unstructured
 	// The stored snapshot deliberately omits kind/apiVersion. Decode its map
 	// directly rather than invoking Unstructured's GVK-requiring decoder.
-	if err := json.Unmarshal(data, &tmpl.Object); err != nil {
+	if err := kubejson.Unmarshal(data, &tmpl.Object); err != nil {
 		return nil, fmt.Errorf("decode template snapshot: %w", err)
 	}
-	if tmpl.GetName() != name {
+	if tmpl.GetName() != name || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil {
 		return nil, fmt.Errorf("template snapshot name does not match server")
+	}
+	// These values are written by the operator into this immutable, UID-bound
+	// snapshot. Never fill missing historical provenance from a reused name.
+	tmpl.SetUID(types.UID(cm.Data["access-template-uid"]))
+	tmpl.SetOwnerReferences(nil)
+	tmpl.SetAnnotations(nil)
+	if moduleUID := cm.Data["access-module-uid"]; moduleUID != "" {
+		moduleName := cm.Data["access-module-name"]
+		if moduleName == "" {
+			moduleName = name
+		}
+		controller := true
+		tmpl.SetOwnerReferences([]metav1.OwnerReference{{Kind: "Module", APIVersion: "gameplane.local/v1alpha1",
+			Name: moduleName, UID: types.UID(moduleUID), Controller: &controller}})
+	}
+	// Preserve a declared proof even if the owner data is incomplete.
+	// ResolveAccessTemplate must reject it, never treat it as unsigned.
+	if proof := cm.Data["access-proof"]; proof != "" {
+		tmpl.SetAnnotations(map[string]string{provenance.ProofAnnotation: proof})
 	}
 	return &tmpl, nil
 }

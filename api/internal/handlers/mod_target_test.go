@@ -15,6 +15,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	ktesting "k8s.io/client-go/testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -47,6 +49,14 @@ func TestClusterModWritesRetryOnlyUnchangedTarget(t *testing.T) {
 				annotations := gs.GetAnnotations()
 				delete(annotations, collaboratorsAnnotation)
 				gs.SetAnnotations(annotations)
+			}, http.StatusConflict},
+			{"pack selection changed", func(gs *unstructured.Unstructured) {
+				_ = unstructured.SetNestedField(gs.Object, "Applying", "status", "modpack", "phase")
+			}, http.StatusConflict},
+			{"backup approval changed", func(gs *unstructured.Unstructured) {
+				a := gs.GetAnnotations()
+				a[packDestinationUID] = "different-repository"
+				gs.SetAnnotations(a)
 			}, http.StatusConflict},
 			{"replacement", func(gs *unstructured.Unstructured) {
 				gs.SetUID("replacement-uid")
@@ -112,6 +122,34 @@ func TestClusterModWritesRetryOnlyUnchangedTarget(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUpdateModTargetRechecksRevokedAccessOnConflict(t *testing.T) {
+	rt, user, remote, obj := contentTestPlacement(t)
+	resource := kube.GVRs["servers"]
+	client := remote.Dynamic.(*dynamicfake.FakeDynamicClient)
+	binding, err := rt.RecoveryBinding(t.Context(), user.ID, "local", scope.DefaultNamespace, obj.GetName(), string(obj.GetUID()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates, checks := 0, 0
+	client.PrependReactor("update", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
+		updates++
+		return true, nil, apierrors.NewConflict(resource.GroupResource(), "alpha", errors.New("changed"))
+	})
+	binding.Revalidate = func(_ context.Context, id int64) bool {
+		checks++
+		if id != user.ID {
+			t.Fatalf("revalidated wrong user %d", id)
+		}
+		return checks == 1
+	}
+	ctx := access.WithBinding(access.WithRuntime(auth.WithUser(t.Context(), user), rt), binding)
+	target := &modTarget{cluster: "local", k: remote, namespace: scope.DefaultNamespace, server: obj, approve: func(context.Context, access.Binding) bool { return true }}
+	_, err = updateModTarget(ctx, target, func(*unstructured.Unstructured) {})
+	if !apierrors.IsConflict(err) || updates != 1 || checks != 2 {
+		t.Fatalf("updates=%d checks=%d, err=%v", updates, checks, err)
 	}
 }
 

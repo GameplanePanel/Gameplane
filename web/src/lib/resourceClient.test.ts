@@ -10,6 +10,20 @@ afterEach(() => { vi.unstubAllGlobals(); fetchMock.mockReset(); setCurrentCluste
 const path = (index = -1) => new URL(fetchMock.mock.calls.at(index)![0], "http://test");
 
 describe("immutable resource transport", () => {
+  it("pins server JSON and binary requests to the captured UID", async () => {
+    const client = createRequestClient({ cluster: "remote", namespace: "games", name: "alpha", uid: "uid-alpha" });
+    const uid = () => new Headers(fetchMock.mock.lastCall![1].headers).get("X-Gameplane-Server-UID");
+    await client.api("/servers/alpha:restart", {method: "POST"});
+    expect(uid()).toBe("uid-alpha");
+    await client.raw("/servers/alpha/files/download?path=logs");
+    expect(uid()).toBe("uid-alpha");
+    await client.api("/servers/alpha");
+    expect(uid()).toBe("uid-alpha");
+    for (const other of ["/servers/alpha-2", "/servers", "/fleet/servers"]) {
+      await client.api(other);
+      expect(uid()).toBeNull();
+    }
+  });
   it("pins same-name reads and writes to independent cluster/namespace clients", async () => {
     const scope = { cluster: "remote-a", namespace: "games-a" };
     const first = createResourceClient(scope);
@@ -78,6 +92,21 @@ describe("immutable resource transport", () => {
     expect(local.url("/modules/catalog")).toBe("/modules/catalog");
     await api("/modules/catalog");
     expect(fetchMock.mock.lastCall![0]).toBe("/modules/catalog");
+  });
+  it("pins log downloads and upgrades to one server UID and rejects conflicting pins", () => {
+    const target = { cluster: "east", namespace: "games", name: "same", uid: "new/id" };
+    const { Logs } = createResourceClient(target);
+    const request = createRequestClient(target);
+    for (const path of [Logs.downloadURL("same"), Logs.fileStreamPath("same"), Logs.podStreamPath("same")]) {
+      const url = new URL(path, "http://test");
+      expect(url.searchParams.get("namespace")).toBe("games");
+      expect(url.searchParams.get("cluster")).toBe("east");
+      expect(url.searchParams.getAll("expectedUID")).toEqual(["new/id"]);
+      expect(() => request.url(path + "&expectedUID=new%2Fid")).toThrow(/server UID/);
+      url.searchParams.set("expectedUID", "old");
+      expect(() => request.url(url.pathname + url.search)).toThrow(/server UID/);
+    }
+    expect(Logs.downloadURL("other")).not.toContain("expectedUID");
   });
   it("cancels JSON and raw reads and scopes stream/download paths", async () => {
     const controller = new AbortController();

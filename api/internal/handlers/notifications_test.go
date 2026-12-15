@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,6 +45,7 @@ func notifSinkSecret(name, url string) *corev1.Secret {
 
 func notifTestRouter(store *db.Store, secrets ...runtime.Object) chi.Router {
 	r := chi.NewRouter()
+	r.Use(settingsAdminFixture)
 	k := &kube.Client{Typed: kubefake.NewClientset(secrets...)}
 	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
 	return r
@@ -67,6 +69,19 @@ func TestNotificationTestSendUnknownSink(t *testing.T) {
 	rr := doNotifTest(t, notifTestRouter(store), "nope", "10.10.0.1")
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestNotificationTestSendRefusesUnavailableCredentialStore(t *testing.T) {
+	store := newTestStore(t)
+	seedNotifSinks(t, store, `{"sinks":[{"name":"ops","kind":"webhook","configRef":"ops-vault"}]}`)
+	k := &kube.Client{}
+	router := chi.NewRouter()
+	router.Use(settingsAdminFixture)
+	MountNotifications(router, notify.New(store, k, notifNS), k, notifNS)
+	rr := doNotifTest(t, router, "ops", "10.10.30.1")
+	if rr.Code != http.StatusBadGateway || strings.Contains(rr.Body.String(), "ops-vault") {
+		t.Fatalf("missing Secret store = %d %s", rr.Code, rr.Body)
 	}
 }
 
@@ -106,6 +121,7 @@ func TestNotificationTestSendDelivers(t *testing.T) {
 func TestNotificationTestSendFailureIs502(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "private upstream response")
 	}))
 	defer srv.Close()
 
@@ -114,8 +130,17 @@ func TestNotificationTestSendFailureIs502(t *testing.T) {
 	r := notifTestRouter(store, notifSinkSecret("hook-secret", srv.URL))
 
 	rr := doNotifTest(t, r, "hook", "10.10.0.4")
-	if rr.Code != http.StatusBadGateway {
+	if rr.Code != http.StatusBadGateway || strings.TrimSpace(rr.Body.String()) != "notification test delivery failed" {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestNotificationTestSendHidesCredentials(t *testing.T) {
+	store := newTestStore(t)
+	seedNotifSinks(t, store, `{"sinks":[{"name":"hook","kind":"webhook","configRef":"private-reference"}]}`)
+	rr := doNotifTest(t, notifTestRouter(store), "hook", "10.10.0.6")
+	if rr.Code != http.StatusBadGateway || strings.Contains(rr.Body.String(), "private-reference") || strings.Contains(rr.Body.String(), notifNS) {
+		t.Fatalf("failed delivery disclosed the reference, status %d: %s", rr.Code, rr.Body)
 	}
 }
 

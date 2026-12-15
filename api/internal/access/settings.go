@@ -1,0 +1,229 @@
+package access
+
+import (
+	"context"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// SettingsFields enumerates the static section or the effective, reviewed
+// schema. Environment edits use the declared key, never arbitrary pod env.
+func (s Server) SettingsFields(action string) []string {
+	section, _, _ := strings.Cut(strings.TrimPrefix(action, "settings."), ".")
+	if section != "game" && section != "environment" {
+		return sa.StaticFields(action)
+	}
+	if s.Target.Template == "" {
+		return nil
+	}
+	fields, _, _ := unstructured.NestedSlice(s.templateSpec, "configSchema")
+	var out []string
+	for _, raw := range fields {
+		v, _ := raw.(map[string]any)
+		id, _ := v["name"].(string)
+		if id == "" || s.configField(section, id) == nil {
+			continue
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s Server) configField(section, id string) map[string]any {
+	fields, _, _ := unstructured.NestedSlice(s.templateSpec, "configSchema")
+	var field map[string]any
+	for _, raw := range fields {
+		v, _ := raw.(map[string]any)
+		if v["name"] != id {
+			continue
+		}
+		if field != nil {
+			return nil
+		}
+		if section == "environment" && v["target"] == "file" {
+			return nil
+		}
+		field = v
+	}
+	return field
+}
+
+// ConfigInput describes the selected schema entry for an authorized settings
+// control. Defaults and other schema fields stay private.
+func (s Server) ConfigInput(section, id string) (kind, label string, choices []string) {
+	field := s.configField(section, id)
+	label, _ = field["displayName"].(string)
+	if field != nil && s.SecretSetting(id) {
+		return "password", label, nil
+	}
+	kind, _ = field["type"].(string)
+	choices, _, _ = unstructured.NestedStringSlice(field, "enum")
+	return kind, label, choices
+}
+
+// SecretSetting identifies write-only module keys for redacted projections.
+func (s Server) SecretSetting(id string) bool {
+	_, keys, valid := sa.TemplatePasswords(s.templateSpec)
+	return !valid || keys[id] || s.configField("game", id) == nil
+}
+
+// WithSettingResources validates a mixed update against the proposed memory
+// limit. All authorization and template inputs still come from the live UID.
+func (s Server) WithSettingResources(desired *unstructured.Unstructured) Server {
+	s.settingResources = desired
+	return s
+}
+
+// Match the operator's resource merge and autoMemoryValue. An omitted
+// override retains the template memory limit even when CPU was overridden.
+func (s Server) memorySetting(percent int64) string {
+	if percent < 1 || percent > 100 {
+		return ""
+	}
+	obj := s.settingResources
+	if obj == nil {
+		obj = s.Object
+	}
+	var value any
+	var found bool
+	var err error
+	if obj != nil {
+		value, found, err = unstructured.NestedFieldNoCopy(obj.Object, "spec", "resources", "limits", "memory")
+	}
+	if err == nil && !found {
+		value, _, err = unstructured.NestedFieldNoCopy(s.templateSpec, "resources", "limits", "memory")
+	}
+	if err != nil || value == nil {
+		return ""
+	}
+	text, _ := value.(string)
+	if n, ok := value.(int64); ok {
+		text = strconv.FormatInt(n, 10)
+	}
+	q, err := resource.ParseQuantity(text)
+	if err != nil || q.Sign() <= 0 {
+		return ""
+	}
+	limit := q.Value()
+	if limit <= 0 || limit > math.MaxInt64/percent {
+		return ""
+	}
+	mib := limit * percent / 100 / (1 << 20)
+	if mib == 0 {
+		return ""
+	}
+	return strconv.FormatInt(mib, 10) + "M"
+}
+
+// ValidSettingValue enforces the module's type, enum, inclusive bounds and
+// optionality at the same point for typed writes, generic writes and previews.
+func (s Server) ValidSettingValue(section, id string, val any) bool {
+	field := s.configField(section, id)
+	if field == nil || s.Target.Template == "" {
+		return false
+	}
+	if val == nil {
+		val = field["default"]
+		if val == nil {
+			val = ""
+		}
+	}
+	str, ok := val.(string)
+	if !ok {
+		return false
+	}
+	if str == "" && field["autoFromMemoryLimit"] != nil {
+		percent, _, _ := unstructured.NestedInt64(field, "autoFromMemoryLimit", "percent")
+		str = s.memorySetting(percent)
+	}
+	if str == "" {
+		return field["required"] != true
+	}
+	within := func(n int64, minKey, maxKey string) bool {
+		minimum, minOK, minErr := unstructured.NestedInt64(field, minKey)
+		maximum, maxOK, maxErr := unstructured.NestedInt64(field, maxKey)
+		return minErr == nil && maxErr == nil && (!minOK || n >= minimum) && (!maxOK || n <= maximum)
+	}
+	switch field["type"] {
+	case nil, "", "string", "password":
+		return within(int64(len(str)), "minLength", "maxLength")
+	case "int":
+		n, err := strconv.ParseInt(str, 10, 64)
+		return err == nil && within(n, "min", "max")
+	case "bool":
+		_, err := strconv.ParseBool(str)
+		return err == nil
+	case "enum":
+		choices, _, err := unstructured.NestedStringSlice(field, "enum")
+		return err == nil && slices.Contains(choices, str)
+	}
+	return false
+}
+
+// CanCopySetting checks a field that a server clone will persist under its new
+// owner. Legacy config without a verified definition retains broad source
+// read, subject to applicable holds on that exact key in either presentation.
+func (s Snapshot) CanCopySetting(ctx context.Context, srv Server, action, field string, requireView bool) bool {
+	gates := srv.Gates(ctx)
+	req := srv.Request(action, sa.Selector{Field: field}, Projection(action))
+	readable := func() bool {
+		if requireView {
+			return s.Decide(req, gates).Status == Permitted
+		}
+		return len(s.blockSources(req)) == 0
+	}
+	if action != "settings.game.view" {
+		return readable()
+	}
+	if s.SettingBlocked(srv, field, false) {
+		return false
+	}
+	if req.Selector.Definition != "" {
+		return readable()
+	}
+	if requireView && !s.HasFleet("servers:read") && !s.OwnerAuthority(gates) {
+		return false
+	}
+	for _, b := range s.blocks {
+		if (b.action != "settings.game.view" && b.action != "settings.environment.view") || (b.role != "" && !s.roles[b.role]) {
+			continue
+		}
+		if len(b.selectors) == 0 {
+			return false
+		}
+		for _, sel := range b.selectors {
+			if sel.Field == field && (b.stale || srv.Target.Template == "" || sel.Template == "" || sel.Template == srv.Target.Template) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// SettingBlocked detects a Block on another presentation of the same schema
+// key. Both panels ultimately change a single spec.config value.
+func (s Snapshot) SettingBlocked(srv Server, id string, edit bool) bool {
+	verb := "view"
+	if edit {
+		verb = "edit"
+	}
+	for _, section := range []string{"game", "environment"} {
+		if srv.configField(section, id) == nil {
+			continue
+		}
+		for _, action := range []string{"settings." + section + ".view", "settings." + section + "." + verb} {
+			req := srv.Request(action, sa.Selector{Field: id}, Projection(action))
+			if len(s.blockSources(req)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}

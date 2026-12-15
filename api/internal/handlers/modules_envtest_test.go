@@ -20,6 +20,10 @@ import (
 // no operator is needed for these tests.
 func seedModuleSource(t *testing.T, name string, modules []map[string]any) {
 	t.Helper()
+	refs := make([]any, 0, len(modules))
+	for _, module := range modules {
+		refs = append(refs, map[string]any{"name": module["name"]})
+	}
 	src := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "ModuleSource",
@@ -28,7 +32,7 @@ func seedModuleSource(t *testing.T, name string, modules []map[string]any) {
 			"type": "oci",
 			"oci": map[string]any{
 				"url":     "registry.example.com/" + name,
-				"modules": []map[string]any{{"name": "demo"}},
+				"modules": refs,
 			},
 		},
 	}}
@@ -42,6 +46,7 @@ func seedModuleSource(t *testing.T, name string, modules []map[string]any) {
 			context.Background(), name, metav1.DeleteOptions{})
 	})
 	_ = unstructured.SetNestedSlice(created.Object, asAnySlice(modules), "status", "modules")
+	_ = unstructured.SetNestedField(created.Object, created.GetGeneration(), "status", "observedGeneration")
 	if _, err := kubeC.Dynamic.Resource(kube.GVRModuleSource).
 		UpdateStatus(context.Background(), created, metav1.UpdateOptions{}); err != nil {
 		t.Fatalf("seed status: %v", err)

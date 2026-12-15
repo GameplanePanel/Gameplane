@@ -1,5 +1,18 @@
 # Install
 
+**Upgrading an existing panel to per-server access?** Follow the
+[fenced upgrade procedure](upgrades/per-server-access.md) before starting
+the new API. Back up the policy and workload metadata, enter maintenance,
+activate the reset and record the checkpoint before reopening the panel.
+
+When rendering the API offline with `helm template`, a client-side dry run
+or Argo CD, declare the database state explicitly. Use
+`--set-string api.accessResetCheckpoint=fresh` only for an empty database.
+For an activated database use the policy digest from `access-reset checkpoint`.
+During the cutover use `--set api.accessMaintenance=true` with no checkpoint.
+A live Helm install can inspect the cluster and needs no extra flag for a
+new installation.
+
 For a central dashboard/API on a host without Kubernetes, use the
 [standalone panel guide](standalone-panel.md), including Docker Compose and a
 panel-only Helm profile. The instructions below describe the default combined
@@ -1104,12 +1117,13 @@ default manager (`kubectl`). The hook takes those fields over with
 
 ### RBAC and permissions
 
-Registering a cluster grants no dashboard user access to its workloads. The
-central API stores user roles and cluster/namespace grants in its database.
-In **Users & RBAC**, create a custom workload role, then add a grant for the
-intended user and remote cluster. Use **All namespaces** for inventory, module,
-and template permissions, or a specific game namespace for namespaced access.
-A change to a user's grants keeps them signed in. It applies to new requests at once; an open stream (console, logs) is re-checked every 5 seconds and closed when its permissions changed.
+The built-in primary panel administrator can reach newly registered clusters.
+To grant someone else workload access, open the cluster's **Access** tab.
+Choose the whole cluster for inventory, module and template permissions or a
+game namespace for narrower access. Select a role, preview the assignment and
+confirm it. The user's current session picks up the change on its next request.
+The API periodically rechecks open console and log streams and closes them
+if the user loses access.
 
 Remote roles cannot contain central administration permissions or the built-in
 admin wildcard. Keep the user's primary panel role when adding remote grants.

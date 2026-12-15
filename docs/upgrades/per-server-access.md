@@ -1,0 +1,164 @@
+# Upgrade to per-server access
+
+This breaking 0.x cutover retires GameServer collaborator annotations and supplemental cluster and namespace role bindings across the installation. A registration can be offline throughout the window. Its old grants still expire. Ownership, the account's primary panel role, manual role overrides and their logical primary binding survive. The built-in primary panel administrator gains coverage across current and future registrations. A retained write can become unusable when its corresponding view is missing. Review template authors separately. Creating templates and changing workload configuration now require the additional whole-cluster `templates:admin` permission. Existing `templates:write` grants do not include it.
+
+## Before the window
+
+**Keep the old API serving until the maintenance window.** The new API refuses to start on an installation that still needs activation. A live Helm upgrade from a pre-cutover release requires `--set api.accessMaintenance=true`.
+
+Argo CD, `helm template` (with or without `--is-upgrade`) and client-side dry runs cannot inspect the installed Deployment. With the API enabled, they require an explicit choice. Set `api.accessMaintenance=true` for this cutover. For an already activated database, supply the `policy` digest from a successful `access-reset checkpoint` in `api.accessResetCheckpoint`. Use `api.accessResetCheckpoint=fresh` only for a verified empty database. Keep that option out of shared values files used for existing installations.
+
+Stage the reset-aware API and operator with the UID-aware SFTP daemon. Record each image digest with the upgrade checkpoint. This branch pins the daemon at `c87ea43e0fed60187776f43d3afa64b3e48374ea`. That revision checks each file operation but predates the [listing cache improvements](../sftp.md#listing-cache) in [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11). Use the merged daemon revision for release.
+
+Update game agents, capture sidecars and remote gateways before reopening the panel. Roll out the new images to existing game pods as well. Verify the following capabilities on each connected cluster, and repeat the checks before bringing an offline registration back into use.
+
+- Live-only log and console readers need the dedicated `/logs/live` stream. A reader without history starts at the end and cannot replay old output after rotation.
+- Kick and Ban, including named game actions, require an uncached roster from `/scoped/players`. A cached player list alone cannot authorize moderation.
+- Content listing, installation, upload and removal require the agent's `/scoped/content/v1/mods` routes. The API and gateway do not retry against legacy paths.
+- Local packet capture download and cleanup require a sidecar that verifies the capture UID in `/v1/targets/{serverUID}/captures/{name}/uids/{uid}/file`. Review any `fileCleanupUnconfirmed` result before retiring storage.
+
+New, cloned and CSI-restored servers start with capture off. Enable it on the target through its dedicated controls. Change a generated `<name>-auto` backup schedule in **Server Settings**. Direct edits and deletion through the schedules API are refused.
+
+The earlier `v0.7.0-beta.1` tag pins the daemon at `f16995e34` and the modules at `d33222bbe`, which contains CS2 1.1.0. Once the CS2 1.2.0 bundle is published, install it to review the proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
+Before upgrading clients, check these workflows.
+
+- Replace automation that sets collaborator annotations or calls the retired collaborator route. Use the membership preview and confirm the assignment against the current server UID.
+- For [account and server invitations](../standalone-panel.md#account-and-server-invitations), choose a panel role explicitly. The single-server form creates an account only when **Create account with Assigned servers only** is checked. Enable local sign-in and set `api.invitations.publicURL` for a setup link. Configure `api.invitations.smtpSecretName` for email delivery.
+- Check the [target repository](../disaster-recovery.md#restore-one-server) before using a panel Restic restore. A recovery point now requires a writable, approved destination on the target when `backups.preRestoreRecoveryPoint.enabled` is true. For installations using named Secret reads, include the destination in `nativeRBAC.backupDestinationNames` and select it in the target's backup policy.
+- Before cloning or restoring a server with mods, move legacy environment overrides to the server's mod list or pack selection. Check the selected provider, version and destination permissions. A new server starts with its own content request and no pending backup request from its source.
+- Update OIDC clients by adding a provider with a new name and a different Secret reference. Verify sign-in before retiring the old provider. Review module pull credentials as a primary administrator before linking them to a new source or recipient.
+- Review each [external RCON grant](../module-authoring.md#authorize-an-external-rcon-secret) against the live GameServer UID and exact key. Check for shared owners, service labels or reused credentials before rollout. A controller will refuse a conflicting generated Secret. Preserve the existing object while identifying its consumers and move each use to its own credential.
+- For [template changes](../../operator/specs.md#template-revision-admission), clear protected inputs before changing their environment target or provider. Re-enter fresh credentials on the new revision. A module update cannot turn a stored password into an ordinary field.
+- Inventory outstanding CSI restores and live input references before the window. When a plan references a replaced Secret, ConfigMap or server, review the current sources and submit a fresh restore. Do not edit a controller's copy plan or identity annotations to force a retry.
+
+### Prepare the inventory
+
+
+1. Notify users when dashboard, REST, MCP, Files and SFTP access will stop. Running games can stay online. Notify automation owners that manual invites require an explicit primary role. Choose **Assigned servers only** for an account whose workload access comes entirely from assignments. Send its API role ID `@assigned-servers-only`.
+2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Authenticate with a current browser session for a built-in primary administrator or the local recovery credential described below. The session examples use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep credentials out of command arguments, logs and shell history.
+3. Use the release namespace for `--namespace` and the API's `GAMEPLANE_CREDENTIALS_NAMESPACE` and `GAMEPLANE_EXTRA_NAMESPACES` values. For `nativeRBAC.remoteClusters=false`, pass `--remote-clusters=false` on **every** reset command to inventory local namespaces without listing registrations.
+4. Mount a private, writable `TMPDIR` with space for a full copy of the backup. For PostgreSQL, run the new API binary in a maintenance environment with a compatible [pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html) on `PATH`. The distroless API image does not include PostgreSQL client tools. Verify that the database contains a hashed audit event and retain its ID and hash independently.
+5. Collect the report. It identifies accounts, logical primary bindings, registered scopes, owners, revoked direct and supplemental access, missing views and incomplete inventory. The digest covers the inputs used by activation. Keep the report private.
+
+```sh
+/api access-reset dry-run < /run/secrets/panel-session > preflight.json
+```
+
+**Verify recovery after session expiry before taking the cutover backup.** The backup must contain an enabled local login provider, a working password for a built-in primary administrator, and that account's `local/*` primary binding. For an OIDC-only installation, use the **currently deployed release** to prepare a local recovery account before the fence. Its `bootstrap-admin` command supports `--enable-local-login`, `--username` and `--password-stdin`. Record the credential in the operator's protected recovery store. On an existing pre-reset database, the upgraded bootstrap command is fenced until activation. [Local administrator recovery](../security.md#lockout-guard-and-break-glass)
+
+Prove the credential with the **new** binary. This dry run reads the same database without creating a browser session.
+
+```sh
+/api access-reset dry-run --local-admin recovery-admin \
+  < /run/secrets/recovery-admin-password > recovery-preflight.json
+```
+
+Resolve accounts whose reported `hasPrimaryBinding` is false against the authoritative primary assignment and administrative records. An OIDC account with a manual override keeps the stored override. OIDC sign-ins using group-controlled assignments continue to synchronize the primary role. If group changes demote the last primary administrator, recover a dedicated local account with `/api bootstrap-admin --enable-local-login --username recovery-admin --force --password-stdin` using a protected password on stdin. Run the deployed version before migration or the upgraded version after activation. Correct the group mapping before relying on SSO again.
+
+Choose a recovery username that has no pending invitation. Even with `--force`, the upgraded command refuses pending names. A failed recovery rolls back the local sign-in change and the administrator update together.
+
+Read each supplemental assignment's `priorPermissions` alongside the primary role's `retainedPrimaryPermissions` and `missingViews`. The collaborator entries list `priorRouteKeys` for the old single-server fallback. Those keys covered reads, console access and supported subresource writes on that server. They never conferred a namespace role, full-object updates or owner-only operations. A missing namespace UID on an offline registration means its identity still needs verification.
+
+## Fence and activate
+
+1. Close ingress to all panel replicas and gateways. Drain live WebSockets, MCP, Files and SFTP transfers. Stop old API replicas, bootstrap jobs, sign-ins, GitOps jobs and out-of-band writers that could change authorization or ownership. Isolate old database credentials and routes so an old binary cannot return after activation. Retain this fence until verification is complete. Before activation clears collaborator access, export the GameServer objects with their annotations and UIDs, registration and namespace identities, immutable template and permission-history ConfigMaps, and module provenance records. Store this workload backup securely alongside the matching SQL recovery point. Record any offline inventories and keep them fenced until their metadata can be verified.
+2. Take a consistent SQL backup. Use SQLite's online backup facility or `VACUUM INTO` on a quiescent installation. For PostgreSQL, use `pg_dump -Fc` with its default text COPY data for the panel schema. A PITR recovery point also needs a matching verification dump. Record the SHA-256 and independent audit head. Test restoration in an isolated destination and close other client connections to the panel database, including connection pools, before activation.
+3. Rerun `access-reset dry-run` under the fence and save `fenced.json`. Compare registration and namespace UIDs, known-empty scopes, unavailable scopes, owners, both retired sources and the expected independent access. Verify the last audit event ID and hash against the independent record. Create a private `fence.json` for the window.
+
+```json
+{
+  "window": "change-ticket-or-maintenance-window-id",
+  "oldReadersDrained": true,
+  "writersIsolated": true,
+  "digest": "<digest from fenced.json>",
+  "backupSha256": "<SHA-256 of the verified backup>",
+  "auditId": 1234,
+  "auditHash": "<independently retained event hash>",
+  "confirmPrimary": []
+}
+```
+
+The drain and isolation fields cover external processes and writers. Verify them against your process inventory and database access controls. Activation also checks that the native API Deployment has reached zero replicas and no API pods remain. It requires an exclusive SQLite lock or a drained PostgreSQL database and locks the legacy access tables through commit. Keep the external fence in place to prevent reconnects. Add an account ID to `confirmPrimary` only after checking which primary role belongs to it. Activation recreates only that logical binding from the current authoritative primary role. Every supplemental row goes through the reset.
+
+For Helm, scale the published API Deployment to zero while ingress and external writers are fenced. Upgrade with your existing release values and `--set api.accessMaintenance=true`. Clear any previous `api.accessResetCheckpoint` value. For Argo CD, pause automated sync and self-healing, then sync the maintenance revision manually using the [Argo CD upgrade procedure](../argocd.md#upgrades-and-rollback). This installs the new service account permissions and holds the API Deployment at zero on SQLite and PostgreSQL. Keep your usual `api.replicas` setting. Confirm the Deployment shows `gameplane.local/access-reset-protocol: pending` and check that every previous API pod has exited before opening the database from the maintenance job.
+
+```sh
+/api access-reset activate --fence-file fence.json --backup-file panel.backup \
+  < /run/secrets/panel-session
+/api access-reset checkpoint < /run/secrets/panel-session > activated.json
+```
+
+The command checks the SHA-256 of a private backup copy before opening the database for writes. SQLite checks the copy read-only for integrity. PostgreSQL reads the custom archive without executing its SQL. Both compare the accounts, authentication settings, durable credentials, OIDC identities, roles, permissions and bindings against the fenced installation. A matching audit head alone is insufficient. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence.
+
+The command reruns the live report and commits schema migrations, the review queue, the reset boundary and the audit event in one transaction. After an interruption, restart the same command with the original fenced inputs, including the audit position and primary binding confirmations. An inactive upgraded database still requires a matching backup. A successful retry for the same boundary returns `active: true` and `activated: false`. It preserves decisions made since activation.
+
+## Verify and reopen
+
+After activation and a successful checkpoint, reopen the Deployment with `--set api.accessMaintenance=false --set-string api.accessResetCheckpoint="$(jq -er .policy activated.json)"` or the equivalent values in Argo CD. Only the 64-character policy digest belongs in the chart. Keep the full checkpoint private. This value records operator acknowledgment. The chart checks its format and the API independently checks the active database boundary at startup. Keep the digest in offline render settings for later syncs. Subsequent live Helm upgrades can use the running Deployment's protocol marker.
+
+Start reset-aware replicas behind the fence. Check the primary administrator, an owner, a collaborator-only account and a supplemental-only provisioner against the fenced report. Check the original and a same-named replacement server by UID. An authorized call to `PUT /servers/{name}:collaborators` returns HTTP 410 with a successor link. Hidden targets retain their hidden response. Move clients to `/servers/{name}/access/members` and obtain a current preview before writing.
+
+Review the outstanding assignments in the dashboard or through `GET /access/review`. A primary admin can select **Keep access removed**, choose an explicit direct role or custom grant on the verified UID, or assign an infrastructure role with optional inherited server roles on a verified scope. The direct and scope editors accept `reviewId` when replacing a matching pending assignment. Use a separate preview for a replacement UID. Keep offline or uncertain inventories open for investigation. There is no default replacement grant.
+
+For a replaced server, an existing Block can still hold a matching restriction for review. Check the original and new UIDs before removing or rebinding that Block. To review a template change, open **Users → Server Role Library → Game Template Roles**, then choose the cluster and game. Select **Use a running server’s template revision** when the deployed workload still uses another revision. Review the affected people and all matching installations. Select a replaced server again before confirming.
+
+When automating a scope-role or binding change, confirm with the same account and the token from that preview within 15 minutes. A verified new server can join under the reviewed inheritance rule. A changed namespace or server identity, a change in the reviewed rights, or an expired token requires a fresh preview. Treat an unknown inventory count as unresolved. The role library reports stored direct assignments separately from the current workloads it could verify.
+
+**Re-enroll each remote SFTP endpoint before reopening.** Only the local chart-seeded token is rebound automatically. Existing remote tokens and endpoint records lack a registration UID. Upgrading the daemon alone leaves those credentials unusable.
+
+1. Verify the current registration UID. In **Clusters**, open that cluster's SFTP drawer and select **Create service token**. Keep the one-time value private.
+2. Replace the `token` key in the remote cluster's `sftp.serviceTokenSecret` Secret. Roll out the UID-aware daemon with the updated Secret and verify its HTTPS connection to the central API.
+3. Save the endpoint address and independently verified SSH host key fingerprint again. Verify an SFTP login and the expected server list using a scoped account, then retire superseded credentials. Keep offline endpoints closed until they pass these checks. [Remote SFTP setup](../sftp.md#remote-clusters)
+
+Open ingress only after verifying the deployment is using the reset-aware API, authorization projections and UID-aware SFTP daemon. Retain an independently protected decision checkpoint and audit trail with each policy backup. Refresh the independent evidence after later assignments, revocations, ownership transfers, Blocks, role edits and template decisions.
+
+Update archive automation to stage uploads and confirm the reviewed Restore separately. Confirmation sends the Restore UID and generation. Operators can delegate staging and overwrite to different accounts. [Archive procedure](../operator-operations.md#backup-archives-download-and-upload)
+
+Panel role changes that alter credential issuance require a matching issuance preview. Removing an issuance permission stops future issuance. A previously issued node bootstrap token expires after 24 hours unless revoked earlier. The read kubeconfig requests a one-hour client certificate and the cluster controls its actual expiry and access. Revoke outstanding SFTP service tokens separately on their registration.
+
+## Reviewing a returning cluster
+
+In **Users → Review assignments**, expand the outstanding inventory for the cluster and select **Inspect returning inventory**. Compare the registration and namespace UIDs from activation with the observed UIDs. A changed registration or namespace stays in the queue for an explicit decision. A partial list shows how many servers the panel could inspect. An empty complete list describes the present inventory only.
+
+The preview lists previously unrecorded collaborator annotations on the observed server UIDs. Each entry identifies whether the former namespace or server UID was unknown, the server was replaced, or the former relationship could not be verified. Select **Record observations for review** to retain those findings. This writes review evidence only. The original marker stays pending until a primary administrator selects **Keep access removed**. Repeating the inspection skips recorded or decided observations.
+
+The API accepts `POST /access/review/{inventoryItemId}/returning/preview` with `{}`. Confirm using `PUT /access/review/{inventoryItemId}/returning` with the returned `preview` token. Confirmation checks the live inventory again. If it changed, inspect it again before saving. For a replacement, unknown former UID, or newly observed relationship, use the ordinary access editor and preview a fresh grant on the current identity.
+
+## Refresh the recovery checkpoint
+
+Recovery requires a **version 2 checkpoint**. Earlier beta checkpoints omit credential and revocation data. Before relying on a backup, run the current binary against the trusted, activated installation with writers fenced, take a matching SQL and workload backup, and verify the checkpoint while the installation is still trusted.
+
+```sh
+umask 077
+/api access-reset checkpoint < /run/secrets/panel-session > checkpoint-v2.json
+jq -e '.version == 2' checkpoint-v2.json
+/api access-reset verify-recovery --checkpoint-file checkpoint-v2.json < /run/secrets/panel-session
+```
+
+Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, the identity provider and mod registry credential histories, MCP and SFTP credentials, endpoint identities and share links. For account setup it includes the token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
+
+If the trusted installation is unavailable and you have only an older checkpoint, keep traffic fenced. Recover a matching independently verified backup or reconcile the missing decisions and credential revocations against trusted external evidence before establishing a new recovery point. Generating a checkpoint from an unverified restore cannot prove that revocations survived.
+
+## Restore under a fence
+
+Restore the SQL backup and corresponding workload authorization metadata with all readers, sign-ins and writers fenced. For a pre-reset backup, repeat the fenced dry run and activation before starting an API. For a post-reset backup, verify the boundary, policy fingerprint, workload identities and audit position against independently retained evidence.
+
+Include the GameServer annotations, server-owned immutable template and permission-history ConfigMaps, and operator-managed module provenance records in the workload backup. The checkpoint covers each observed server’s history reference, the SQL approval and reapproval records, exact role selections, and the subject, target and disposition of each reset review. A restored server needs its history pages to verify previously changed controls. After an offline rollout or rollback, review each suspended permission before granting it again.
+
+Malformed sign-in settings prevent local authentication. [Bootstrap recovery](../security.md#lockout-guard-and-break-glass) explains the explicit archive option on an activated installation. Do not replace sign-in settings or bootstrap an account on an unverified restore to make it pass. A recovery change on the trusted installation requires a new backup and checkpoint.
+
+If the backup's session has expired, use the existing password of a built-in primary administrator with local login enabled in that backup. All four reset commands accept `--local-admin USERNAME` and read the password from standard input. The command verifies the stored account, logical primary binding, provider and password inside the recovered database without creating a session. The following example reads a private recovery secret.
+
+```sh
+/api access-reset verify-recovery --local-admin recovery-admin \
+  --checkpoint-file independently-retained.json < /run/secrets/recovery-admin-password
+```
+
+With an unexpired primary session, read the session from the protected file.
+
+```sh
+/api access-reset verify-recovery --checkpoint-file independently-retained.json \
+  < /run/secrets/panel-session
+```
+
+A mismatch keeps the recovery unverified. Restore later records or use PITR to the independently recorded decision point. Reconcile every intervening grant, removal, role change, ownership change, Block and template approval or withdrawal before reopening. Keep workloads with uncertain authorization isolated until the primary admin has reviewed the fresh decisions and the operator has recorded a new verified recovery point. Old annotations, installation names and an old copy of a role are insufficient evidence for restoring a permission.

@@ -1,7 +1,8 @@
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { ResourceTargetProvider, resourceKey } from "@/lib/resourceTarget";
+import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ModpacksTab } from "./Modpacks";
 import type {
@@ -57,7 +58,7 @@ function baseView(over: Partial<ModpackView> = {}): ModpackView {
     missingFiles: [],
     missingFilesUnknown: false,
     downloadsPath: "/data/mods-downloads",
-    backupAvailable: true,
+    backupAvailable: true, backupDestination: "daily", backupDestinationUid: "daily-uid",
     ...over,
   };
 }
@@ -81,6 +82,12 @@ function route(o: Opts) {
   scopedControl = !o.asViewer;
   fetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
     const method = init?.method ?? "GET";
+    if (url.includes("/access/preview")) {
+      const { requests } = JSON.parse(init!.body!) as { requests: { value: { backupFirst: boolean } }[] };
+      return Promise.resolve(jsonRes(requests.map(({ value }) => ({
+        status: value.backupFirst && o.view?.backupAvailable === false ? "denied" : "permitted",
+      }))));
+    }
     if (url.endsWith("/users/me")) return Promise.resolve(jsonRes(o.asViewer ? viewer : operator));
     if (url.includes("/mods/registry/providers")) return Promise.resolve(jsonRes(o.providers ?? [curseforge]));
     if (url.includes("/mods/registry/search")) return Promise.resolve(jsonRes([pack]));
@@ -108,7 +115,7 @@ function curseforgeTmpl(): GameTemplate {
       capabilities: {
         mods: {
           loaders: { l: { path: "mods" } },
-          registry: { providers: [{ provider: "curseforge" as "modrinth", modpacks: { refEnv: "CF_MODPACK" } }] },
+            registry: { providers: [{ provider: "curseforge", modpacks: { mode: "env" } }] },
         },
       },
     },
@@ -122,8 +129,9 @@ function renderTab() {
 function renderWithQuery(ui: ReactElement) {
   return baseRenderWithQuery(
     <ResourceTargetProvider
-      target={{ cluster: "local", name: "s1", namespace: undefined }}
+      target={{ cluster: "local", name: "s1", namespace: "games", uid: "server-uid" }}
       access={{
+        availableActions: ["content.view", "content.browse", ...(scopedControl ? ["content.packInstall", "content.packReplace", "content.packRemove"] : [])],
         canWrite: scopedControl, canControl: scopedControl, canConsole: scopedControl, canDelete: false,
         isOwner: false, isCollaborator: false,
         permissions: scopedControl ? ["servers:read", "servers:write"] : ["servers:read"],
@@ -135,6 +143,87 @@ function renderWithQuery(ui: ReactElement) {
 }
 
 describe("Modpacks install flow (env-mode)", () => {
+  it("allows removing a stale active pack after its original provider was dropped", async () => {
+    route({ view: baseView({ active: installed }) });
+    const tmpl = curseforgeTmpl();
+    tmpl.spec.capabilities!.mods!.registry!.providers = [{ provider: "thunderstore", modpacks: { mode: "deps" } }];
+    baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "west", namespace: "games", name: "s1", uid: "uid" }}
+      access={{ availableActions: ["content.view", "content.packRemove"], canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+      <ModpacksTab name="s1" tmpl={tmpl} />
+    </ResourceTargetProvider>);
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeEnabled();
+    expect(screen.getByText(pack.title)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Change version" })).toBeNull();
+  });
+
+  it("requires an action projection even if legacy control and write are true", () => {
+    route({ view: baseView({ active: installed }) });
+    baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", namespace: "games", name: "s1", uid: "uid" }}
+      access={{ canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+      <ModpacksTab name="s1" tmpl={curseforgeTmpl()} />
+    </ResourceTargetProvider>);
+    expect(screen.queryByText(pack.title)).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/servers/s1/mod"))).toBe(false);
+    expect(screen.queryByRole("button", { name: /Install|Change version|Remove/ })).toBeNull();
+  });
+
+  it("drops an approved removal when a refresh replaces the active pack", async () => {
+    const deletes: string[] = [];
+    route({ deletes, view: baseView({ active: installed }) });
+    const { client } = renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove modpack" })).toBeEnabled());
+    const key = resourceKey({ cluster: "local", name: "s1", namespace: "games", uid: "server-uid" }, "modpack", "s1", undefined);
+    await act(async () => { client.setQueryData(key, baseView({ active: { ...installed, project: "other", title: "Another pack" } })); });
+    await screen.findByText("Another pack");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(deletes).toEqual([]);
+  });
+
+  it("preserves browsing without fetching the installed pack or treating legacy control as install permission", async () => {
+    route({ view: baseView({ active: installed }) });
+    baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "west", namespace: "games", name: "s1", uid: "uid" }}
+      access={{ availableActions: ["content.browse", "content.packInstall"], canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+      <ModpacksTab name="s1" tmpl={curseforgeTmpl()} />
+    </ResourceTargetProvider>);
+    expect(await screen.findByText(pack.title)).toBeVisible();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/servers/s1/modpack"))).toBe(false);
+    expect(screen.queryByRole("button", { name: /Install|Remove/ })).toBeNull();
+  });
+
+  it("allows removal without replacement and omits the backup effect when it is not approved", async () => {
+    const deletes:string[]=[];
+    route({deletes,view:baseView({active:installed,phase:"Applied",backupAvailable:true})});
+    const original=fetchMock.getMockImplementation()!;
+    const values:unknown[]=[];
+    fetchMock.mockImplementation((url:string,opts?:{method?:string;body?:string})=>{
+      if(!url.includes("/access/preview")) return original(url,opts);
+      const body=JSON.parse(opts!.body!) as {expectedUid:string;requests:{action:string;operation:{name:string};value:{backupFirst:boolean}}[]};
+      expect(body.expectedUid).toBe("server-uid");
+      return Promise.resolve(jsonRes(body.requests.map(req=>{
+        values.push(req.value);
+        const permitted=req.action==="content.packRemove" && req.operation.name==="DELETE /servers/{name}/modpack" && !req.value.backupFirst;
+        return {status:permitted?"permitted":"denied"};
+      })));
+    });
+    baseRenderWithQuery(<ResourceTargetProvider target={{cluster:"west",namespace:"games",name:"s1",uid:"server-uid"}} access={{
+      availableActions:["content.view","content.packRemove"],canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+    }}><ModpacksTab name="s1" ns="games" tmpl={curseforgeTmpl()}/></ResourceTargetProvider>);
+    const remove = await screen.findByRole("button",{name:"Remove"});
+    expect(screen.queryByRole("button",{name:"Change version"})).not.toBeInTheDocument();
+    expect(screen.queryByText("Browse modpacks")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/mods/registry/"))).toBe(false);
+    fireEvent.click(remove);
+    const confirm=await screen.findByRole("button",{name:"Remove modpack"});
+    await waitFor(()=>expect(confirm).toBeEnabled());
+    expect(values).toEqual(expect.arrayContaining([{backupFirst:false},{backupFirst:true}]));
+    fireEvent.click(confirm);
+    await waitFor(()=>expect(deletes).toHaveLength(1));
+    expect(deletes[0]).toContain("backupFirst=false");
+    const request = fetchMock.mock.calls.find(([,init])=>init?.method==="DELETE");
+    expect(new Headers(request?.[1].headers).get("X-Gameplane-Destination-UID")).toBeNull();
+  });
+
   it("installs a CurseForge pack: Install, picker, confirm, then POST with backup", async () => {
     const posts: unknown[] = [];
     route({ posts, versions: [version("3", "3.0.0"), version("2", "2.0.0")] });
@@ -145,7 +234,8 @@ describe("Modpacks install flow (env-mode)", () => {
     await screen.findByText("3.0.0");
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Install and restart" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install and restart" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
     await waitFor(() =>
       expect(posts).toEqual([
         {
@@ -158,6 +248,8 @@ describe("Modpacks install flow (env-mode)", () => {
         },
       ]),
     );
+    const request = fetchMock.mock.calls.find(([url,init])=>url.includes("/servers/s1/modpack") && init?.method==="POST");
+    expect(new Headers(request?.[1].headers).get("X-Gameplane-Destination-UID")).toBe("daily-uid");
     expect(await screen.findByText("Set modpack All The Mods 9. The server is restarting to install it.")).toBeInTheDocument();
   });
 
@@ -180,7 +272,8 @@ describe("Modpacks install flow (env-mode)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
     await screen.findByText("3.0.0");
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Install and restart" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install and restart" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
 
     expect(
       await screen.findByText("a modpack change is already in progress; wait for it to finish"),
@@ -217,13 +310,51 @@ describe("Modpacks install flow (env-mode)", () => {
     expect(await screen.findByRole("button", { name: "Downgrade and restart" })).toBeInTheDocument();
   });
 
+  it("requires a fresh confirmation if a backup destination is replaced under the same name", async()=>{
+    const deletes:string[]=[];
+    const options = {deletes,view:baseView({active:installed,phase:"Applied"})};
+    route(options);
+    const {client}=renderTab();
+    fireEvent.click(await screen.findByRole("button",{name:"Remove"}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Remove modpack"})).toBeEnabled());
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    options.view = {...options.view,backupDestinationUid:"other-uid"};
+    await act(()=>client.invalidateQueries({queryKey:resourceKey({
+      cluster:"local",namespace:"games",name:"s1",uid:"server-uid",
+    },"modpack")}));
+    await waitFor(()=>expect(screen.queryByRole("button",{name:"Remove modpack"})).toBeNull());
+    expect(deletes).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button",{name:"Remove"}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Remove modpack"})).toBeEnabled());
+    fireEvent.click(screen.getByRole("button",{name:"Remove modpack"}));
+    await waitFor(()=>expect(deletes).toHaveLength(1));
+    const request = fetchMock.mock.calls.find(([,init])=>init?.method==="DELETE");
+    expect(deletes[0]).toContain("backupFirst=true");
+    expect(new Headers(request?.[1].headers).get("X-Gameplane-Destination-UID")).toBe("other-uid");
+  });
+
+  it("offers no backup without a verifiable destination even with an allowed preview",async()=>{
+    const deletes:string[]=[];
+    route({deletes,view:baseView({active:installed,phase:"Applied",backupDestinationUid:undefined})});
+    renderTab();
+    fireEvent.click(await screen.findByRole("button",{name:"Remove"}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Remove modpack"})).toBeEnabled());
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.getByText("A backup is unavailable for this change.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"Remove modpack"}));
+    await waitFor(()=>expect(deletes).toHaveLength(1));
+    expect(deletes[0]).toContain("backupFirst=false");
+  });
+
   it("removes the pack with backupFirst=false when no backup destination is set", async () => {
     const deletes: string[] = [];
     route({ deletes, view: baseView({ active: installed, phase: "Applied", backupAvailable: false }) });
     renderTab();
 
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Remove modpack" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove modpack" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Remove modpack" }));
 
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0]).toContain("/servers/s1/modpack");
@@ -240,12 +371,39 @@ describe("Modpacks install flow (env-mode)", () => {
     expect(screen.queryByRole("button", { name: "Install…" })).not.toBeInTheDocument();
   });
 
-  it("disables Install and the card actions for a read-only viewer", async () => {
+  it("shows the installed pack and browser without actions for a read-only viewer", async () => {
     route({ asViewer: true, view: baseView({ active: installed, phase: "Applied" }) });
     renderTab();
 
-    expect(await screen.findByRole("button", { name: "Install…" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Change version" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Remove" })).toBeDisabled();
+    await waitFor(() => expect(screen.getAllByText(pack.title)).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: /Install|Change version|Remove/ })).not.toBeInTheDocument();
+  });
+
+  it.each(["picker", "confirmation"])("drops the %s if browse is withdrawn and never reuses it after restoration", async (step) => {
+    const posts: unknown[] = [];
+    route({ posts, view: baseView({ active: installed }), versions: [version("3", "3.0.0")] });
+    const tab = (actions: string[]) => (
+      <ResourceTargetProvider target={{ cluster: "west", namespace: "games", name: "s1", uid: "uid" }}
+        access={{ availableActions: actions, canWrite: true, canControl: true, canConsole: true, canDelete: false, isOwner: false, isCollaborator: false }}>
+        <ModpacksTab name="s1" tmpl={curseforgeTmpl()} />
+      </ResourceTargetProvider>
+    );
+    const grants = ["content.view", "content.packReplace", "content.packRemove"];
+    const full = [...grants, "content.browse"];
+    const { client, rerender } = baseRenderWithQuery(tab(full));
+    fireEvent.click(await screen.findByRole("button", { name: "Change version" }));
+    await screen.findByText("3.0.0");
+    if (step === "confirmation") {
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Change version and restart" })).toBeEnabled());
+    }
+    rerender(<QueryClientProvider client={client}>{tab(grants)}</QueryClientProvider>);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change version" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+    rerender(<QueryClientProvider client={client}>{tab(full)}</QueryClientProvider>);
+    expect(screen.getByRole("button", { name: "Change version" })).toBeEnabled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(posts).toEqual([]);
   });
 });

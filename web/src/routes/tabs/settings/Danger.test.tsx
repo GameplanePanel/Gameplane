@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery as renderQuery } from "@/test/render";
@@ -15,7 +16,7 @@ vi.mock("@tanstack/react-router", () => ({
 import { DangerSection } from "./Danger";
 
 function renderWithQuery(children: ReactNode, owner = true) {
-  return renderQuery(<ResourceTargetProvider target={{ cluster: "remote", namespace: "gameplane-games", name: "alpha" }} access={{ canWrite: false, canControl: owner, canConsole: owner, canDelete: owner, isOwner: owner, isCollaborator: false, permissions: [] }}>{children}</ResourceTargetProvider>);
+  return renderQuery(<ResourceTargetProvider target={{ cluster: "remote", namespace: "gameplane-games", name: "alpha", uid:"verified" }} access={{ canWrite: false, canControl: owner, canConsole: owner, canDelete: owner, isOwner: owner, isCollaborator: false, permissions: [] }}>{children}</ResourceTargetProvider>);
 }
 
 describe("DangerSection", () => {
@@ -27,6 +28,7 @@ describe("DangerSection", () => {
     renderWithQuery(<DangerSection name="alpha" />);
     expect(screen.getByText("Wipe world data")).toBeInTheDocument();
     expect(screen.getByText("Transfer ownership")).toBeInTheDocument();
+    expect(screen.getByText("After transfer, your other permissions determine your access.")).toBeVisible();
     expect(screen.getByText("Delete server")).toBeInTheDocument();
   });
 
@@ -34,6 +36,21 @@ describe("DangerSection", () => {
     renderWithQuery(<DangerSection name="alpha" />);
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(await screen.findByText(/Delete alpha\?/)).toBeInTheDocument();
+  });
+
+  it.each(["uid","owner"])("abandons an open deletion confirmation after a %s change",async reason=>{
+    const danger=(uid:string,canDelete:boolean)=><ResourceTargetProvider target={{cluster:"remote",namespace:"gameplane-games",name:"alpha",uid}} access={{
+      canDelete,canControl:false,canConsole:false,canWrite:false,isOwner:canDelete,isCollaborator:false,
+    }}><DangerSection name="alpha"/></ResourceTargetProvider>;
+    const client=new QueryClient();
+    const {rerender}=render(danger("original",true),{wrapper:({children})=>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>});
+    await userEvent.click(screen.getByRole("button",{name:"Delete"}));
+    await userEvent.type(await screen.findByRole("textbox"),"alpha");
+    rerender(reason==="uid"?danger("replacement",true):danger("original",false));
+    await waitFor(()=>expect(screen.queryByRole("textbox")).toBeNull());
+    rerender(danger("original",true));
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("happy-path delete navigates back to /servers", async () => {
@@ -73,10 +90,11 @@ describe("DangerSection", () => {
     server.use(
       http.get("/servers/alpha", () =>
         HttpResponse.json({
-          metadata: { name: "alpha", annotations: { "gameplane.local/owner": "root" } },
+          metadata: { name: "alpha", uid:"verified", namespace:"gameplane-games", annotations: { "gameplane.local/owner": "root" } },
           spec: { templateRef: { name: "mc" } },
         }),
       ),
+      http.get("/users/me",()=>HttpResponse.json({id:77,permissions:{"*":["users:read"]}})),
       http.get("/users", () =>
         HttpResponse.json([
           { id: 1, username: "root", displayName: "Root", email: "", role: "admin", provider: "local" },
@@ -84,6 +102,8 @@ describe("DangerSection", () => {
         ]),
       ),
       http.post("/servers/alpha:transfer", async ({ request }) => {
+        expect(request.headers.get("X-Gameplane-Server-UID")).toBe("verified");
+        expect(new URL(request.url).searchParams.get("cluster")).toBe("remote");
         body = await request.json();
         return new HttpResponse(null, { status: 204 });
       }),
@@ -94,6 +114,7 @@ describe("DangerSection", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Select a user/i }));
     const bobOption = await screen.findByRole("option", { name: /bob/i });
     await userEvent.click(bobOption);
+    expect(screen.getByText("Transfer this server to bob (#2)?")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /^Transfer$/i }));
     await waitFor(() => expect(body).toEqual({ userId: 2 }));
   });

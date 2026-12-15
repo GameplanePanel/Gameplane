@@ -220,7 +220,7 @@ func TestSFTPLogin_PasswordSuccessAndAudit(t *testing.T) {
 	}
 
 	rr := env.login(t, h, map[string]any{"username": name, "password": pw})
-	if rr.Code != http.StatusOK {
+	if rr.Code != http.StatusOK || rr.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("login status %d: %s", rr.Code, rr.Body.String())
 	}
 	var resp struct {
@@ -243,6 +243,39 @@ func TestSFTPLogin_PasswordSuccessAndAudit(t *testing.T) {
 	}
 	if source.String != "sftp" {
 		t.Fatalf("audit source %q, want sftp", source.String)
+	}
+}
+
+func TestSFTPLoginTaggedPanelEmailAndTargets(t *testing.T) {
+	env := newSFTPLoginEnv(t)
+	h := sftpLoginRouter(env)
+	const email = "alex+game+ops@example.org"
+	uid, pw := insertSFTPUser(t, env, email, "Alex Ops")
+	env.fake.items = []unstructured.Unstructured{sftpFakeServer(scope.DefaultNamespace, "survival", uid)}
+	for _, suffix := range []string{"", "+survival", "+" + scope.DefaultNamespace + "/survival"} {
+		rr := env.login(t, h, map[string]any{"username": email + suffix, "password": pw})
+		var result sftpLoginResp
+		if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || rr.Code != 200 || result.User != email || result.SessionToken == "" {
+			t.Fatalf("tagged panel name with suffix %q: %d %v", suffix, rr.Code, err)
+		}
+		if suffix == "" {
+			if result.Target != nil {
+				t.Fatal("bare tagged address treated as a target login")
+			}
+		} else if result.Target == nil || result.Target.Namespace != scope.DefaultNamespace || result.Target.Server != "survival" {
+			t.Fatalf("wrong target for suffix %q: %+v", suffix, result.Target)
+		}
+	}
+	for _, suffix := range []string{"+", "+bad@target", "+missing"} {
+		rr := env.login(t, h, map[string]any{"username": email + suffix, "password": pw})
+		if rr.Code != http.StatusUnauthorized || sftpProblemID(t, rr) != "server.sftp.login_failed" {
+			t.Fatalf("malformed or missing target %q: %d", suffix, rr.Code)
+		}
+	}
+	for _, malformed := range []string{"name+tag@@example.org", "name+tag@example.org (guest)", "name+tag@bad..domain", "name+tag@"} {
+		if _, _, target := splitSFTPUsername(malformed); !target {
+			t.Fatalf("accepted malformed tagged email %q", malformed)
+		}
 	}
 }
 
@@ -286,6 +319,178 @@ func TestSFTPLogin_KeyMustBelongToNamedUser(t *testing.T) {
 	}
 	if rr := env.login(t, h, map[string]any{"username": bob, "publicKey": line}); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("bob with alice's key: status %d", rr.Code)
+	}
+}
+
+type changingSFTPInventory struct {
+	*sftpFakeServers
+	change func()
+}
+
+func (f *changingSFTPInventory) ListServers(ctx context.Context, cluster, namespace string) ([]unstructured.Unstructured, error) {
+	if f.change != nil {
+		f.change()
+		f.change = nil
+	}
+	return f.sftpFakeServers.ListServers(ctx, cluster, namespace)
+}
+
+func (env sftpLoginEnv) listServers(t *testing.T, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := chi.NewRouter()
+	r.Use(env.sessions.Authenticate, env.sessions.SFTPSessionGuard)
+	MountSFTPServers(r, env.files)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sftp/v1/servers", nil)
+	req.Header.Set("Accept", "application/problem+json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	return rr
+}
+
+func (env sftpLoginEnv) serverToken(t *testing.T, id int64) string {
+	t.Helper()
+	token, _, err := env.sessions.IssueSFTPSessionForToken(t.Context(), id, scope.DefaultCluster, "password", 0, env.svcID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+type sftpListingRegistration struct {
+	uid    string
+	probes int
+}
+
+func (reg *sftpListingRegistration) ResolveWorkloadScope(_ context.Context, cluster, namespace string) (scope.WorkloadIdentity, error) {
+	reg.probes++
+	return scope.WorkloadIdentity{Cluster: cluster, Namespace: namespace, RegistrationUID: reg.uid}, nil
+}
+
+func TestSFTPListingRechecksSessionAfterEnumeration(t *testing.T) {
+	for _, mode := range []string{"session", "service", "epoch", "suspended", "role", "expired", "digest", "replacement", "enabled"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			env := newSFTPLoginEnv(t)
+			_, id := env.seedUser(t, "x")
+			reg := &sftpListingRegistration{uid: "first"}
+			env.sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+			service, _, err := env.sessions.CreateSFTPServiceToken(ctx, scope.DefaultCluster)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.svcID = service.ID
+			token := env.serverToken(t, id)
+			reg.probes = 0
+			for i := range 20 {
+				env.fake.items = append(env.fake.items, sftpFakeServer(scope.DefaultNamespace, fmt.Sprintf("private-world-%d", i), id))
+			}
+			inventory := &changingSFTPInventory{sftpFakeServers: env.fake, change: func() {
+				switch mode {
+				case "session":
+					err = env.sessions.RevokeSFTPSessionToken(ctx, token)
+				case "service":
+					// A concurrent revocation must verify the registration itself.
+					// Measure it independently of the listing's two lookups.
+					other := auth.NewSessionStore(env.store)
+					revocation := &sftpListingRegistration{uid: reg.uid}
+					other.SetWorkloadPolicy(revocation, rbac.WorkloadPermissionAllowed)
+					err = other.RevokeSFTPServiceToken(ctx, scope.DefaultCluster, env.svcID)
+					if revocation.probes != 1 {
+						t.Fatalf("service revocation registration lookups=%d, want 1", revocation.probes)
+					}
+				case "epoch":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", id)
+				case "suspended":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", id)
+				case "role":
+					pgBindContext(ctx, t, env.store, id, assignedServersOnly)
+				case "expired":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE sftp_sessions SET expires_at='2000-01-01T00:00:00Z' WHERE user_id=?", id)
+				case "digest":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE sftp_sessions SET digest=? WHERE user_id=?", auth.SFTPTokenDigest("replacement"), id)
+				case "replacement":
+					reg.uid = "second"
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}}
+			env.files = rbac.NewFileAccess(env.fake, inventory)
+			rr := env.listServers(t, token)
+			if inventory.change != nil || reg.probes != 2 {
+				t.Fatalf("expected one registration lookup each at admission and handoff, got %d", reg.probes)
+			}
+			visible := strings.Contains(rr.Body.String(), "private-world")
+			if mode == "enabled" {
+				if rr.Code != http.StatusOK || !visible || rr.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("active session response %d, visible=%v", rr.Code, visible)
+				}
+			} else if rr.Code != http.StatusUnauthorized || visible || sftpProblemID(t, rr) != "server.common.unauthenticated" {
+				t.Fatalf("stale session response %d, visible=%v", rr.Code, visible)
+			}
+		})
+	}
+}
+
+// Target discovery sits between the credential check and session issuance.
+// Change the actual SQL state there to exercise that precise interleaving.
+func TestSFTPLoginRechecksCredentialsAfterTargetDiscovery(t *testing.T) {
+	for _, mode := range []string{"key", "password", "replace", "epoch", "suspended", "service token", "service digest"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			env := newSFTPLoginEnv(t)
+			name, id := env.seedUser(t, "x")
+			env.fake.items = []unstructured.Unstructured{sftpFakeServer(scope.DefaultNamespace, "survival", id)}
+			line := sftpTestEd25519Line(t)
+			key, err := env.sessions.AddSFTPKey(ctx, id, "key", line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			password, err := env.sessions.GenerateAndStoreSFTPPassword(ctx, id, 24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := map[string]any{"username": name + "+survival", "password": password}
+			if mode == "key" {
+				delete(body, "password")
+				body["publicKey"] = line
+			}
+			inventory := &changingSFTPInventory{sftpFakeServers: env.fake, change: func() {
+				var err error
+				switch mode {
+				case "key":
+					err = env.sessions.DeleteSFTPKey(ctx, id, key.ID)
+				case "password":
+					err = env.sessions.DeleteSFTPPassword(ctx, id)
+				case "replace":
+					_, err = env.sessions.GenerateAndStoreSFTPPassword(ctx, id, 24)
+				case "epoch":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", id)
+				case "suspended":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", id)
+				case "service token":
+					err = env.sessions.RevokeSFTPServiceToken(ctx, scope.DefaultCluster, env.svcID)
+				case "service digest":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE sftp_service_tokens SET digest=? WHERE id=?", auth.SFTPTokenDigest("replacement"), env.svcID)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}}
+			env.files = rbac.NewFileAccess(env.fake, inventory)
+			rr := env.login(t, sftpLoginRouter(env), body)
+			if inventory.change != nil {
+				t.Fatal("test did not reach target discovery")
+			}
+			if rr.Code != http.StatusUnauthorized || sftpProblemID(t, rr) != "server.sftp.login_failed" {
+				t.Fatalf("expected generic failure, status=%d", rr.Code)
+			}
+			var count int
+			if err := env.store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM sftp_sessions WHERE user_id=?", id).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("sessions after invalidation=%d err=%v", count, err)
+			}
+		})
 	}
 }
 

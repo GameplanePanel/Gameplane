@@ -178,6 +178,12 @@ func (n *Notifier) fanOut(ctx context.Context, e Event) {
 // outcome. It returns ErrUnknownSink or ErrSinkNotConfigured for the two
 // misconfiguration cases the handler distinguishes.
 func (n *Notifier) DeliverTest(ctx context.Context, sinkName string) error {
+	return n.DeliverTestWhen(ctx, sinkName, nil)
+}
+
+// DeliverTestWhen repeats the recipient and authorization checks after
+// loading the credential, immediately before sending the synthetic event.
+func (n *Notifier) DeliverTestWhen(ctx context.Context, sinkName string, authorize func(context.Context) error) error {
 	sinks, err := n.loadSinks(ctx)
 	if err != nil {
 		return fmt.Errorf("load sinks: %w", err)
@@ -200,6 +206,27 @@ func (n *Notifier) DeliverTest(ctx context.Context, sinkName string) error {
 			Test:     true,
 		}
 		e.lang = resolveLanguage(s.Language, n.defaultLanguage(ctx))
+		live, err := n.loadSinks(ctx)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, current := range live {
+			if current.Name == sinkName {
+				if found || current.Kind != s.Kind || current.ConfigRef != s.ConfigRef {
+					return ErrUnknownSink
+				}
+				found = true
+			}
+		}
+		if !found {
+			return ErrUnknownSink
+		}
+		if authorize != nil {
+			if err := authorize(ctx); err != nil {
+				return err
+			}
+		}
 		if err := n.deliver(ctx, s, secret, e); err != nil {
 			deliveries.WithLabelValues(s.Kind, "failed").Inc()
 			return fmt.Errorf("deliver test to %q: %w", sinkName, err)

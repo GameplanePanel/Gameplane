@@ -12,11 +12,13 @@ POLICY = ADMISSION + "ValidatingAdmissionPolicy"
 BINDING = ADMISSION + "ValidatingAdmissionPolicyBinding"
 
 
-def render(*flags, capabilities=(POLICY, BINDING), failure=None):
+def render(*flags, capabilities=(POLICY, BINDING), failure=None, checkpoint="fresh"):
     cmd = ["helm", "template", "gameplane", str(CHART), "--namespace", "gameplane-system",
            "--kube-version", "1.34.0", "--set-string", "image.tag=dev", "--values", str(PROFILE)]
     for capability in capabilities:
         cmd.extend(["--api-versions", capability])
+    if checkpoint is not None:
+        cmd.extend(["--set-string", f"api.accessResetCheckpoint={checkpoint}"])
     result = subprocess.run(cmd + list(flags), capture_output=True, check=False)
     if failure:
         assert result.returncode and failure.encode() in result.stderr, result.stderr.decode()
@@ -42,6 +44,15 @@ def check_trust(resources, ca, client):
 
 
 def main():
+    for flags in ((), ("--is-upgrade",)):
+        render(*flags, checkpoint=None, failure="api.accessResetCheckpoint")
+        render(*flags, checkpoint="invalid", failure="api.accessResetCheckpoint")
+    held = objects(render("--set", "api.accessMaintenance=true", checkpoint=None))
+    deployment = one(held, "Deployment", "gameplane-api")
+    assert deployment["spec"]["replicas"] == 0
+    assert deployment["metadata"]["annotations"]["gameplane.local/access-reset-protocol"] == "pending"
+    render("--set", "api.accessMaintenance=true", failure="Clear api.accessResetCheckpoint")
+    render("--set", "api.enabled=false", checkpoint=None)
     output = render()
     assert output == render() == render("--is-upgrade"), "render depends on time, randomness or release state"
     resources = objects(output)
@@ -70,9 +81,12 @@ def main():
         ("crds.autoApply.enabled", "true", "one external CRD owner"),
     ):
         render("--set", f"{path}={value}", failure=reason)
-    handoff = objects(render("--is-upgrade", "--set", "api.storage.existingClaim=gameplane-api-data"))
+    handoff = objects(render("--is-upgrade", "--set", "api.storage.existingClaim=gameplane-api-data",
+                             checkpoint="ab" * 32))
     assert not any(obj["kind"] == "PersistentVolumeClaim" and obj["metadata"]["name"] == "gameplane-api-data" for obj in handoff)
     api = one(handoff, "Deployment", "gameplane-api")
+    assert api["spec"]["replicas"] == 1
+    assert api["metadata"]["annotations"]["gameplane.local/access-reset-protocol"] == "1"
     claims = [vol["persistentVolumeClaim"]["claimName"] for vol in api["spec"]["template"]["spec"]["volumes"]
               if "persistentVolumeClaim" in vol]
     assert "gameplane-api-data" in claims

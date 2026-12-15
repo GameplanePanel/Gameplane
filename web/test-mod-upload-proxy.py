@@ -49,13 +49,20 @@ class UploadSink(BaseHTTPRequestHandler):
 
 def main():
     template = (ROOT / "web/nginx.conf.template").read_text()
-    api = (ROOT / "api/internal/ws/dialer.go").read_text()
+    api = (ROOT / "api/internal/ws/content_access.go").read_text()
     agent = (ROOT / "agent/internal/mods/mods.go").read_text()
-    request_mib = int(re.search(r'agentHTTPLimit\("/mods/upload",\s*(\d+)\s*<<\s*20\)', api)[1])
+    gateway = (ROOT / "api/internal/gatewayprotocol/protocol.go").read_text()
+    scoped = re.search(r'const ScopedMods\s*=\s*"([^"]+)"', gateway)[1]
+    assert scoped == "/scoped/content/v1/mods"
+    assert f'const scoped = "{scoped}"' in agent
+    gateway_mib = int(re.search(r'ScopedMods\s*\+\s*"/upload":\s*return (\d+)\s*<<\s*20, true', gateway)[1])
+    request_mib = int(re.search(r'const modUploadBodyLimit\s*=\s*(\d+)\s*<<\s*20', api)[1])
+    for target in ('path', 'gatewayprotocol.ScopedMods+"/upload"'):
+        assert f"httpProxyLimit({target}, modUploadBodyLimit)" in api, target
     file_mib = int(re.search(r'defaultMaxBytes\s*=\s*(\d+)\s*<<\s*20', agent)[1])
     nginx_mib = int(re.search(r'client_max_body_size\s+(\d+)m;', template)[1])
     ingress_mib = int(re.search(r'proxy-body-size:\s*"(\d+)m"', (ROOT / "charts/gameplane/values.yaml").read_text())[1])
-    assert nginx_mib == ingress_mib == request_mib, (nginx_mib, ingress_mib, request_mib)
+    assert nginx_mib == ingress_mib == request_mib == gateway_mib, (nginx_mib, ingress_mib, request_mib, gateway_mib)
     assert file_mib < request_mib, "default file needs room for multipart framing"
     image = re.findall(r'^FROM (nginxinc/\S+)', (ROOT / "web/Dockerfile").read_text(), re.M)[0]
     sink = ThreadingHTTPServer(("127.0.0.1", 0), UploadSink)

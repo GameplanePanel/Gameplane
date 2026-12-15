@@ -205,7 +205,7 @@ Resource usage env vars (set by the operator):
 | `/files/list` | GET | List directory entries; query param `path` (default `/`) |
 | `/files/read` | GET | Read file inline (small files only); query param `path` |
 | `/files/download` | GET | Download file as attachment; query param `path` |
-| `/files/write` | POST | Overwrite or create file; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without changing an existing file or leaving a new file. |
+| `/files/write` | POST | Save an editor change at query parameter `path` within 30 seconds. The raw body is capped at 64 MiB. An oversized request returns 413. A failed body read leaves the previous file intact. Use `/files/upload` for longer transfers. |
 | `/files/create` | POST | Create only; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without publishing the file. Atomically refuses any existing final entry with 409 `file already exists`, including directories, symlinks and concurrent creators. Shares rooted traversal and 0644/no inherited access-ACL new-file policy; cleans temporary files on failure and fails closed if atomic no-replace is unsupported. Older agents return 404; clients must never fall back to `/files/write`. |
 | `/files/upload` | POST | Upload one or more files to a directory; query param `path`; body is `multipart/form-data` with `files[]`; returns HTTP 400 if the destination directory or a destination file name is, or is reached through, a symlink |
 | `/files/stat` | GET | One `Entry` (`name, path, size, mode, dir, modTime`) for query param `path`; a symlink is reported as itself, never followed; 404 when missing; dotfiles 400. 30 s bounded group. |
@@ -213,7 +213,8 @@ Resource usage env vars (set by the operator):
 | `/files/stream` | PUT | Raw body to query param `path`, optional `offset=N` (resume): the first N bytes of the existing file (N ≤ its size, else 416) are copied into a temp file in the target directory, then the body is appended; fsync and `renameat` commit on success; any error or client cancel removes the temp file and leaves an existing file unchanged. Limit `--max-upload-bytes` (default 20 GiB) counts offset + body (413); every upload must leave 64 MiB (`streamHeadroomBytes`) free beyond the bytes other in-flight uploads have reserved. With a Content-Length it reserves offset + Content-Length and is refused with 507 before writing when that does not fit above the floor; the reservation shrinks by each byte written and the rest is released when the upload finishes. Without a Content-Length (chunked, as SFTP writes are) it reserves the resume offset plus one 8 MiB chunk (`streamRecheckBytes`) under the same rule, then claims each further 8 MiB chunk before copying it, and is aborted with 507 mid-copy when a chunk does not fit. The floor is best-effort: the game and other writers are not counted and quotas are not visible. No request timeout (transfer route). Spec 040. |
 | `/files/mkdir` | POST | Create directory (recursive); query param `path` |
 | `/files/delete` | DELETE | Delete file or directory; query param `path`, optional `recursive` (boolean), optional `type` (`file` or `dir`, not with `recursive`): `type=file` refuses a directory and `type=dir` refuses anything else with 409, checked by the one `unlinkat` call that removes the entry, so the type cannot change between check and delete (SFTP `rm` and `rmdir` send it); any other `type` is 400 |
-| `/logs/tail` | GET | Tail game log over WebSocket; query params `from` (enum: `start`, `end`, default `end`) and `tail` (optional positive integer, capped at 20000 lines and 4 MiB bytes; replays last N lines before following; no replay after rotation) |
+| `/logs/tail` | GET | Follow the game log over WebSocket. `from=start` begins at the first line and `from=end` (default) begins at EOF. A positive `tail` replays the last N lines once, capped at 20,000 lines and 4 MiB. |
+| `/logs/live` | GET | Follow new game log lines only. Ignore replay parameters and seek to EOF on every open, including after rotation. |
 | `/console` | GET | Duplex console over WebSocket; client sends `{ kind: "cmd", body: "<command>" }` (JSON), server replies `{ kind: "out"\|"err", body: "<response>" }` |
 | `/players` | GET | Current online player count and names; response: `{ online, max, players[], asOf, capabilities }`. `online`/`max` are `-1` when unknown (RCON disabled, or no recognized player-list format) — the sole "unknown" representation, never `0`. |
 | `/players/kick` | POST | Kick a player; request: `{ name, reason? }`; response: `{ ok, raw? }`; 501 if unsupported; reason is validated with the gameaction input policy (no control characters, no ``; & \| $ ` \ " '``), max 256 bytes (excess truncated); 400 on violation |
@@ -365,6 +366,15 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 
 
 ## Versioned gateway targets
+
+Panel file requests use `/v1/targets/{uid}/scoped/files/{operation}`. The
+panel sends the effective path selectors for that server over mTLS. The agent
+filters listings, returns minimal ancestor directory entries, and checks the
+source, destination and file type at the descriptor that performs the I/O.
+Uploads validate all multipart destinations before writing the selected files.
+Each recursive deletion and archive checks the entries it visits. Directory
+moves also require subtree rights covering new children that a running game
+could create before the rename. Older agents return 404 on the scoped route.
 
 The optional private cluster gateway uses `/v1/targets/{uid}` followed by an
 existing protected agent route. These endpoints apply the same authentication,

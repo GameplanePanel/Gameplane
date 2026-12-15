@@ -45,6 +45,29 @@ func (n *Notifier) loadSinks(ctx context.Context) ([]Sink, error) {
 	return c.Sinks, nil
 }
 
+// CanManageSinkSecret checks the persisted sink, including aliases of its
+// managed name. Only a sink editor can stage a new sink or clean up a deleted one.
+func (n *Notifier) CanManageSinkSecret(ctx context.Context, name, managedRef, kind string, editor, unusedOnly bool) (bool, error) {
+	sinks, err := n.loadSinks(ctx)
+	if err != nil {
+		return false, fmt.Errorf("check sink credential reference: %w", err)
+	}
+	var found bool
+	for _, s := range sinks {
+		if s.Name != name {
+			if s.ConfigRef == managedRef {
+				return false, nil
+			}
+			continue
+		}
+		if found || unusedOnly || s.ConfigRef != managedRef || kind != "" && s.Kind != kind {
+			return false, nil
+		}
+		found = true
+	}
+	return found || editor, nil
+}
+
 // sinkMatches reports whether an event of type t should go to s: disabled
 // sinks never match, an explicit events list is authoritative, and an empty
 // list falls back to the DefaultOn set.
@@ -66,11 +89,15 @@ func sinkMatches(s Sink, t EventType) bool {
 // sinkSecret fetches the sink's credential Secret from the credentials
 // namespace, refusing any Secret not labelled SinkSecretLabel=true.
 func (n *Notifier) sinkSecret(ctx context.Context, name string) (map[string][]byte, error) {
-	sec, err := n.k.Secrets(n.controlNS).Get(ctx, name, metav1.GetOptions{})
+	vault := n.k.Secrets(n.controlNS)
+	if vault == nil || n.controlNS == "" {
+		return nil, fmt.Errorf("notification credential store is unavailable")
+	}
+	sec, err := vault.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("get sink secret %s/%s: %w", n.controlNS, name, err)
 	}
-	if sec.Labels[SinkSecretLabel] != "true" {
+	if sec == nil || sec.Name != name || sec.Namespace != n.controlNS || sec.DeletionTimestamp != nil || sec.Labels[SinkSecretLabel] != "true" {
 		return nil, fmt.Errorf("secret %s/%s is not labelled %s=true", n.controlNS, name, SinkSecretLabel)
 	}
 	return sec.Data, nil

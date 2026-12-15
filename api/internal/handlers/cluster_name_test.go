@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -26,7 +27,7 @@ func clusterInfoName(t *testing.T, generalJSON string) string {
 	r := chi.NewRouter()
 	MountCluster(r, clusterTestRegistry(k), store, "v1", false, "")
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cluster/info", nil))
+	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/info", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rr.Code, rr.Body.String())
 	}

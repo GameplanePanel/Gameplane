@@ -16,6 +16,7 @@ func TestConfig_GetAll_DBError(t *testing.T) {
 		t.Fatalf("drop: %v", err)
 	}
 	r := chi.NewRouter()
+	r.Use(settingsAdminFixture)
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
 	r.ServeHTTP(rr, httpReq("GET", "/admin/config/", ""))
@@ -34,6 +35,7 @@ func TestConfig_GetAll_SkipsUnknownKeys(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 	r := chi.NewRouter()
+	r.Use(settingsAdminFixture)
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
 	r.ServeHTTP(rr, httpReq("GET", "/admin/config/", ""))
@@ -50,6 +52,7 @@ func TestConfig_Put_DBError(t *testing.T) {
 		t.Fatalf("drop: %v", err)
 	}
 	r := chi.NewRouter()
+	r.Use(settingsAdminFixture)
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
 	r.ServeHTTP(rr, httpReq("PUT", "/admin/config/general", `{"instanceName":"k","defaultNamespace":"n"}`))

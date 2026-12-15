@@ -97,13 +97,14 @@ describe("unified fleet pages", () => {
   });
   it("keeps schedule mutations in the originating scope and disables read-only rows", async () => {
     const requests: URL[] = [];
-    const schedule = makeSchedule({ metadata: { name: "same-schedule", namespace: "games" } });
+    const schedule = (cluster:string) => makeSchedule({metadata:{name:"same-schedule", namespace:"games",uid:cluster+"-schedule"},
+      accessTarget:{name:"alpha",uid:cluster+"/games/alpha"}, canToggle:cluster==="remote"});
     server.use(
       http.get("/fleet/schedules", () => HttpResponse.json(result(["local", "remote"].map((cluster) => ({
-        target: { cluster, namespace: "games", name: "same-schedule", uid: `${cluster}-schedule` }, resource: schedule,
+        target: { cluster, namespace: "games", name: "same-schedule", uid: `${cluster}-schedule` }, resource: schedule(cluster),
         permissions: cluster === "remote" ? ["schedules:read", "schedules:write"] : ["schedules:read"],
       }))))),
-      http.get("/schedules/same-schedule", ({ request }) => { requests.push(new URL(request.url)); return HttpResponse.json(schedule); }),
+      http.get("/schedules/same-schedule", ({ request }) => { requests.push(new URL(request.url)); return HttpResponse.json(schedule("remote")); }),
       http.put("/schedules/same-schedule", async ({ request }) => { requests.push(new URL(request.url)); return HttpResponse.json(await request.json()); }),
     );
     renderWithQuery(<BackupsPage />);
@@ -112,7 +113,8 @@ describe("unified fleet pages", () => {
     const rows = screen.getAllByRole("row");
     const local = rows.find((row) => row.textContent?.includes("local / games"))!;
     const remote = rows.find((row) => row.textContent?.includes("remote / games"))!;
-    expect(within(local).getByRole("switch", { name: "Schedule active" })).toBeDisabled();
+    expect(within(local).queryByRole("switch", { name: "Schedule active" })).toBeNull();
+    expect(within(local).getByText("Active")).toBeVisible();
     await userEvent.click(within(remote).getByRole("switch", { name: "Schedule active" }));
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests.every((url) => url.searchParams.get("cluster") === "remote" && url.searchParams.get("namespace") === "games")).toBe(true);

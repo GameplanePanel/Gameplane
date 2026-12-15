@@ -119,7 +119,8 @@ export function RegistryBrowser({
     queryKey: resourceKey(target, "registry-providers"),
     queryFn: ({ signal }) => client.withSignal(signal).Servers.registryProviders(name, ns),
   });
-  const available = (providersQ.data ?? []).filter(
+  const providers = providersQ.isSuccess ? providersQ.data : [];
+  const available = providers.filter(
     (p) =>
       p.available &&
       (type === "modpack" ? p.modpacks && !p.modpacksBlockedReason : p.modsBrowse !== false),
@@ -127,7 +128,7 @@ export function RegistryBrowser({
   // CurseForge is hidden from the Modpacks switch until an admin shares the key.
   const curseForgeNeedsSharedKey =
     type === "modpack" &&
-    (providersQ.data ?? []).some(
+    providers.some(
       (p) =>
         p.available && p.modpacks && p.modpacksBlockedReason === "curseforge_key_not_shared",
     );
@@ -338,6 +339,14 @@ function errText(err: unknown, intl: IntlShape): string {
 // compactNum formats large download counts (e.g. 1.2M).
 export function compactNum(n: number): string {
   return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
+}
+
+export function registryDownloads(intl: IntlShape, downloads: number) {
+  return intl.formatMessage({
+    id: "web.components.registry_browser.download_count",
+    defaultMessage: "{count, plural, one {{amount} download} other {{amount} downloads}}",
+    description: "Downloads of a mod or modpack, with the number formatted in compact notation",
+  }, { count: downloads, amount: intl.formatNumber(downloads, { notation: "compact", maximumFractionDigits: 1 }) });
 }
 
 // RegistryIcon shows a registry icon with a graceful fallback when it's

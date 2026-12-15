@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,11 @@ import (
 
 func doWithUser(t *testing.T, h http.Handler, method, path string, body any, user *auth.User) *httptest.ResponseRecorder {
 	t.Helper()
+	return doWithUserContext(t.Context(), t, h, method, path, body, user)
+}
+
+func doWithUserContext(ctx context.Context, t *testing.T, h http.Handler, method, path string, body any, user *auth.User) *httptest.ResponseRecorder {
+	t.Helper()
 	var r *bytes.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -25,12 +31,12 @@ func doWithUser(t *testing.T, h http.Handler, method, path string, body any, use
 	} else {
 		r = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequestWithContext(t.Context(), method, path, r)
+	req := httptest.NewRequestWithContext(ctx, method, path, r)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if user != nil {
-		req = req.WithContext(auth.WithUser(req.Context(), user))
+		req = req.WithContext(auth.WithUser(ctx, user))
 	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -88,10 +94,16 @@ func TestResources_Security_CaptureBypassBlocked(t *testing.T) {
 		t.Fatalf("operator PUT with capture: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
-	// Admin is allowed to configure capture
+	// The dedicated action also checks the feature flag and audits the change.
+	// Even an administrator cannot bypass it using generic CRUD.
 	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, testAdminUser())
-	if rr.Code != http.StatusOK {
-		t.Fatalf("admin PUT with capture: got %d %s, want 200", rr.Code, rr.Body)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("admin PUT with capture: got %d %s, want 403", rr.Code, rr.Body)
+	}
+	body["metadata"].(map[string]any)["name"] = "beta"
+	rr = doWithUser(t, r, "POST", "/servers", body, testAdminUser())
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("admin POST with capture: got %d %s, want 403", rr.Code, rr.Body)
 	}
 }
 

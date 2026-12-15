@@ -86,7 +86,7 @@ func TestResources_Update_ClusterUnmanagedSuccess(t *testing.T) {
 		"metadata":   map[string]any{"name": "minecraft"},
 		"spec":       map[string]any{"image": "y", "game": "minecraft", "version": "2"},
 	}
-	rr := do(t, r, "PUT", "/templates/minecraft", body)
+	rr := doWithUser(t, r, "PUT", "/templates/minecraft", body, testAdminUser())
 	if rr.Code != http.StatusOK {
 		t.Fatalf("put cluster unmanaged: got %d %s, want 200", rr.Code, rr.Body)
 	}
@@ -96,8 +96,8 @@ func TestResources_Update_BadJSON(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
 	r := mountResourcesRouter(k)
 	rr := doRaw(t, r, "PUT", "/servers/alpha", "not json")
-	if rr.Code < 400 {
-		t.Fatalf("put bad json: got %d, want a client/server error", rr.Code)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("put bad json: got %d, want 400", rr.Code)
 	}
 }
 

@@ -31,4 +31,6 @@ var (
 	ValidateDirectory = internalval.ValidateDirectory
 	// ValidateFiles validates in-memory module files.
 	ValidateFiles = internalval.ValidateFiles
+	// ValidateAccessSpec checks the declaration collections on an effective GameTemplate.
+	ValidateAccessSpec = internalval.ValidateAccessSpec
 )

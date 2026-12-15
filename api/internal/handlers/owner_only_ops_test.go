@@ -67,7 +67,7 @@ func serverAnnotations(t *testing.T, k *kube.Client, name string) map[string]str
 
 func TestOwnership_TransferRequiresOwnerOrAdmin(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "dave", "viewer", "")
+	target := seedUser(t, store, "dave", "viewer", "recipient-password")
 	k := fakeKubeClient(ownedServerObj("alpha", nil))
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
@@ -165,13 +165,13 @@ func TestOwnership_SetCollaboratorsRequiresOwnerOrAdmin(t *testing.T) {
 		{"cluster-wide admin", testAdminUser()},
 		{"admin of the target namespace", namespaceAdminUser()},
 	} {
-		t.Run(tc.name+" may edit collaborators", func(t *testing.T) {
+		t.Run(tc.name+" can discover the retired route", func(t *testing.T) {
 			rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", body, tc.user)
-			if rr.Code != http.StatusNoContent {
+			if rr.Code != http.StatusGone {
 				t.Fatalf("got %d %s", rr.Code, rr.Body)
 			}
-			if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != strconv.FormatInt(erin, 10) {
-				t.Fatalf("collaborators = %q, want %d", got, erin)
+			if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != "2" {
+				t.Fatalf("retired route changed collaborators to %q", got)
 			}
 		})
 	}
@@ -343,7 +343,7 @@ const otherOwnerID int64 = 99
 
 func TestOwnerOnlyOps_OwnershipLostBeforePatchIsRefused(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "frank", "viewer", "")
+	target := seedUser(t, store, "frank", "viewer", "recipient-password")
 	other := strconv.FormatInt(otherOwnerID, 10)
 
 	for _, tc := range []struct {
@@ -362,16 +362,6 @@ func TestOwnerOnlyOps_OwnershipLostBeforePatchIsRefused(t *testing.T) {
 			unchanged: func(t *testing.T, obj *unstructured.Unstructured) {
 				if got := obj.GetAnnotations()[ownerIDAnnotation]; got != other {
 					t.Fatalf("owner = %q, want the concurrent owner %s", got, other)
-				}
-			},
-		},
-		{
-			name: "collaborator edit", method: "PUT", path: "/servers/alpha:collaborators",
-			body:  map[string]any{"userIds": []int64{target}},
-			mount: func(r chi.Router, reg *kube.Registry) { MountOwnership(r, reg, store) },
-			unchanged: func(t *testing.T, obj *unstructured.Unstructured) {
-				if got := obj.GetAnnotations()[collaboratorsAnnotation]; got != "" {
-					t.Fatalf("collaborators = %q, want none", got)
 				}
 			},
 		},
@@ -417,7 +407,7 @@ func TestOwnerOnlyOps_OwnershipLostBeforePatchIsRefused(t *testing.T) {
 
 func TestOwnerOnlyOps_AdminRetriesAfterConcurrentChange(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "gina", "viewer", "")
+	target := seedUser(t, store, "gina", "viewer", "recipient-password")
 	k := fakeKubeClient(versionedOwnedServerObj("alpha", nil))
 	enforcePatchResourceVersion(t, k)
 	patches := changeOwnerBeforePatches(t, k, "alpha", otherOwnerID, 1)
@@ -440,7 +430,7 @@ func TestOwnerOnlyOps_AdminRetriesAfterConcurrentChange(t *testing.T) {
 
 func TestOwnerOnlyOps_PersistentConflictReturns409(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "hank", "viewer", "")
+	target := seedUser(t, store, "hank", "viewer", "recipient-password")
 	k := fakeKubeClient(versionedOwnedServerObj("alpha", nil))
 	enforcePatchResourceVersion(t, k)
 	// The admin stays authorized on every re-check, but the server changes
@@ -465,7 +455,7 @@ func TestOwnerOnlyOps_PersistentConflictReturns409(t *testing.T) {
 
 func TestOwnerOnlyOps_UnchangedServerPatchesWithResourceVersion(t *testing.T) {
 	store := newTestStore(t)
-	target := seedUser(t, store, "ivy", "viewer", "")
+	target := seedUser(t, store, "ivy", "viewer", "recipient-password")
 	k := fakeKubeClient(versionedOwnedServerObj("alpha", nil), versionedOwnedServerObj("beta", nil))
 	enforcePatchResourceVersion(t, k)
 	reg := kube.NewRegistry(scope.DefaultCluster)
@@ -475,11 +465,11 @@ func TestOwnerOnlyOps_UnchangedServerPatchesWithResourceVersion(t *testing.T) {
 	MountLifecycle(r, reg)
 
 	rr := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", map[string]any{"userIds": []int64{target}}, serverOwnerUser())
-	if rr.Code != http.StatusNoContent {
+	if rr.Code != http.StatusGone {
 		t.Fatalf("collaborators: got %d %s", rr.Code, rr.Body)
 	}
-	if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != strconv.FormatInt(target, 10) {
-		t.Fatalf("collaborators = %q, want %d", got, target)
+	if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != "" {
+		t.Fatalf("retired route changed collaborators to %q", got)
 	}
 
 	rr = doWithUser(t, r, "POST", "/servers/beta:wipe-data", map[string]any{"confirm": "beta"}, serverOwnerUser())

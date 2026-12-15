@@ -1,0 +1,115 @@
+package rbac
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// CaptureDuty carries the backends allowed by the current operation and target.
+type CaptureDuty struct {
+	Server, Node bool
+	// The handler performs a second read. Downloads cannot follow a
+	// replacement between the initial permission check and that read.
+	captureUID types.UID
+}
+type captureKey struct{}
+
+// CaptureOperation resolves backend-specific authority including its metadata view.
+func CaptureOperation(u *auth.User, cluster, namespace, op string) CaptureDuty {
+	return CaptureDuty{
+		Server: InfrastructureAllowed(u, cluster, namespace, "captures:server:"+op, "captures:manage"),
+		Node:   InfrastructureAllowed(u, cluster, namespace, "captures:node:"+op, "captures:manage"),
+	}
+}
+
+func recordCaptureDenial(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, name, reason string, status int) bool {
+	target := name
+	if id := r.URL.Query().Get("id"); id != "" {
+		target += ":" + id
+	}
+	if auditor == nil || auditor.WriteSync(r.Context(), r.Method, r.URL.Path, target, reason, status) != nil {
+		http.Error(w, "audit write failed", http.StatusInternalServerError)
+		return false
+	}
+	audit.MarkRecorded(r.Context())
+	return true
+}
+
+func captureDuty(req *http.Request, u *auth.User, name, cl, ns string) (CaptureDuty, bool) {
+	path := strings.TrimPrefix(req.URL.Path, "/servers/"+name)
+	var op string
+	switch req.Method + " " + path {
+	case "GET :capture", "GET :captures":
+		op = "read"
+	case "GET :capture-file":
+		op = "download"
+	case "POST :capture-enable", "POST :capture-node-enable":
+		op = "enable"
+	case "POST :capture-disable", "POST :capture-node-disable":
+		op = "disable"
+	case "POST :capture-start":
+		op = "start"
+	case "POST :capture-stop":
+		op = "stop"
+	case "DELETE :capture":
+		op = "delete"
+	default:
+		return CaptureDuty{}, false
+	}
+	d := CaptureOperation(u, cl, ns, op)
+	if path == ":capture-node-enable" || path == ":capture-node-disable" {
+		d.Server = false
+	}
+	return d, true
+}
+
+// CaptureFrom returns the authorized capture backend set for a bound request.
+func CaptureFrom(ctx context.Context) (CaptureDuty, bool) {
+	d, ok := ctx.Value(captureKey{}).(CaptureDuty)
+	return d, ok
+}
+
+// Allows checks the capture's persisted backend and its trusted server owner.
+func (d CaptureDuty) Allows(t access.Target, nc *kube.NetworkCapture) bool {
+	if !kube.CaptureOwnedBy(nc, t.Namespace, t.Name, types.UID(t.UID)) || d.captureUID != "" && d.captureUID != nc.UID {
+		return false
+	}
+	switch kube.CaptureBackend(nc) {
+	case "node":
+		return d.Node
+	case "server":
+		return d.Server
+	default:
+		return d.Node && d.Server
+	}
+}
+
+func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runtime, k *kube.Client, d *CaptureDuty, ids []string) (access.Binding, bool) {
+	t := b.Server.Target
+	if !currentTransferClient(rt, t.Cluster, k) || len(ids) != 1 || ids[0] == "" || b.Revalidate == nil {
+		return b, false
+	}
+	id := ids[0]
+	nc, err := k.GetNetworkCapture(ctx, t.Namespace, id)
+	if err != nil || !currentTransferClient(rt, t.Cluster, k) || nc == nil || nc.Name != id || nc.UID == "" || !d.Allows(t, nc) {
+		return b, false
+	}
+	d.captureUID = nc.UID
+	revalidate := b.Revalidate
+	b.Revalidate = func(check context.Context, person int64) bool {
+		if !revalidate(check, person) || !currentTransferClient(rt, t.Cluster, k) {
+			return false
+		}
+		live, err := k.GetNetworkCapture(check, t.Namespace, id)
+		return err == nil && currentTransferClient(rt, t.Cluster, k) && live != nil && live.Name == id &&
+			live.Status.Phase == kube.CapturePhaseCompleted && d.Allows(t, live)
+	}
+	return b, true
+}

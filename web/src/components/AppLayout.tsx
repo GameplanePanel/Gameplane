@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { Clusters, Auth } from "@/lib/endpoints";
-import { useMe, can } from "@/lib/auth";
+import { canRegisterCluster, registrationUIDFor } from "@/lib/registration";
+import { useMe, can, canOpenAdminSettings, canOpenModules, canOpenUsers, canUseConfigSection } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
 import type { User } from "@/types";
 import { useEffect, useState } from "react";
@@ -25,6 +26,7 @@ import { dnsZoneQuery } from "@/components/dns/model";
 import { GlobalSearch } from "@/components/ui/GlobalSearch";
 import { NotificationsPanel } from "@/components/ui/NotificationsPanel";
 import { AppLoadingSkeleton } from "@/components/ui/AppLoadingSkeleton";
+import { IdentityUnavailable } from "@/components/RequireRole";
 import type { AppearanceMode } from "@/components/ui/AppearanceToggle";
 import { useDelayedLoading } from "@/lib/useDelayedLoading";
 import {
@@ -97,13 +99,38 @@ function useAppearance(
   return [theme, setTheme, isCustomColorsActive];
 }
 
+function AccessResetNotice({account}: {account:number}) {
+  const intl = useOptionalIntl();
+  const key = "gameplane-access-notice:" + account;
+  const [dismissed,setDismissed] = useState(() => {
+    try { return window.sessionStorage.getItem(key) === "dismissed"; }
+    catch { return false; }
+  });
+  if (dismissed) return null;
+  return <div role="note" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">
+    <span>{intl.formatMessage({
+      id:"web.components.app_layout.access_reset_notice",
+      defaultMessage:"Your access changed during the upgrade. Contact a panel administrator if you need access restored.",
+      description:"Generic upgrade notice for an affected account without identifying other people or hidden resources",
+    })}</span>
+    <button type="button" className="font-medium text-accent hover:underline" onClick={() => {
+      setDismissed(true);
+      try { window.sessionStorage.setItem(key,"dismissed"); }
+      catch { /* Dismiss for the mounted session when storage is unavailable. */ }
+    }}>{intl.formatMessage({
+      id:"web.components.app_layout.dismiss_access_reset",defaultMessage:"Dismiss",description:"Hide the access-change notice for this account in the current tab",
+    })}</button>
+  </div>;
+}
+
 export function AppLayout() {
   const intl = useOptionalIntl();
-  const { data: me, error, isLoading } = useMe();
+  const { data: me, error, isLoading, refetch } = useMe(10_000);
   const installation = useInstallation();
-  const { data: registry } = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list() });
-  const canViewInventory = registry?.items.some((item) => item.canViewInventory === true) === true;
-  const canManageInfrastructure = can(me, "cluster:manage") || (registry?.items.length ?? 0) > 0;
+  const registryQuery = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list(), refetchInterval: 30_000 });
+  const registry = registryQuery.isError ? undefined : registryQuery.data;
+  const canViewInventory = registry?.items.some((item) => item.canViewInventory === true || !!registrationUIDFor(me, item, "cluster:joinNode")) === true;
+  const canManageInfrastructure = canRegisterCluster(me, registry?.canRegister) || (registry?.items.length ?? 0) > 0;
   const { pathname, search } = useLocation();
   // DNS zone detail (/admin/dns-zones/<object>): the leaf crumb is the zone's
   // domain (design 440032010-9551), not the object name in the URL. The page
@@ -168,7 +195,9 @@ export function AppLayout() {
   // on logout. The stored stylesheet itself is never deleted.
   useEffect(() => () => unmountCustomCssOverlay(), []);
 
-  if (showSkeleton) return <AppLoadingSkeleton />;
+  if (isLoading || showSkeleton || (error instanceof APIError && error.status === 401)) return <AppLoadingSkeleton />;
+  if (!me || (error instanceof APIError && error.status === 403))
+    return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
 
   const onLogout = async () => {
     unmountCustomCssOverlay();
@@ -192,7 +221,9 @@ export function AppLayout() {
       items: [
         { to: "/", label: intl.formatMessage({ id: "web.components.app_layout.dashboard", defaultMessage: "Dashboard", description: "Sidebar: navigation link to the dashboard" }), icon: LayoutDashboard },
         { to: "/servers", label: intl.formatMessage({ id: "web.components.app_layout.servers", defaultMessage: "Servers", description: "Sidebar: navigation link to the servers list" }), icon: Server },
-        { to: "/modules", label: intl.formatMessage({ id: "web.components.app_layout.modules", defaultMessage: "Modules", description: "Sidebar: navigation link to modules" }), icon: Package },
+        ...(canOpenModules(me, installation.data?.standalone === false ? "local" : undefined)
+          ? [{ to: "/modules", label: intl.formatMessage({ id: "web.components.app_layout.modules", defaultMessage: "Modules", description: "Sidebar: navigation link to modules" }), icon: Package }]
+          : []),
         { to: "/backups", label: intl.formatMessage({ id: "web.components.app_layout.backups", defaultMessage: "Backups", description: "Sidebar: navigation link to backups" }), icon: Archive },
       ],
     },
@@ -203,7 +234,7 @@ export function AppLayout() {
         ...(canViewInventory
           ? [{ to: "/nodes", label: intl.formatMessage({ id: "web.components.app_layout.nodes", defaultMessage: "Nodes", description: "Sidebar: navigation link to nodes across all authorized clusters" }), icon: Server }]
           : []),
-        ...(can(me, "users:manage")
+        ...(canOpenUsers(me)
           ? [{ to: "/users", label: intl.formatMessage({ id: "web.components.app_layout.users_rbac", defaultMessage: "Users & RBAC", description: "Sidebar: navigation link to users and roles" }), icon: Users }]
           : []),
         ...(can(me, "audit:read")
@@ -214,7 +245,7 @@ export function AppLayout() {
         ...(can(me, "*")
           ? [{ to: "/admin/logs", label: intl.formatMessage({ id: "web.components.app_layout.system_logs", defaultMessage: "System logs", description: "Sidebar: navigation link to system logs" }), icon: Terminal }]
           : []),
-        ...(can(me, "config:manage")
+        ...(canOpenAdminSettings(me)
           ? [{ to: "/admin", label: intl.formatMessage({ id: "web.components.app_layout.settings", defaultMessage: "Settings", description: "Sidebar: navigation link to admin settings" }), icon: Settings }]
           : []),
       ],
@@ -276,9 +307,10 @@ export function AppLayout() {
           />
         }
       >
-        {/* First-login telemetry notice (spec 022 FR-004): admins only; the
-            API also answers {pending:false} to callers without config:manage. */}
-        {can(me, "config:manage") && <TelemetryNotice onOpenSettings={openTelemetrySettings} />}
+        {/* The notice changes consent, which requires the telemetry section's read and manage duties. */}
+        {canUseConfigSection(me, "telemetry", "manage") &&
+          <TelemetryNotice key={me.id} accountId={me.id} onOpenSettings={openTelemetrySettings} />}
+        {me.accessResetNotice && <AccessResetNotice key={me.id} account={me.id} />}
         {centralManagement && (
           <div role="note" className="border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">
             <strong className="font-medium text-foreground">{intl.formatMessage({ id: "web.components.app_layout.central_management_lead", defaultMessage: "Central management.", description: "Bold lead-in of the central-management note shown above page content" })}</strong> {intl.formatMessage({ id: "web.components.app_layout.this_catalog_account_or_installation", defaultMessage: "This catalog, account or installation setting belongs to the central Gameplane installation. Server actions use each server’s cluster.", description: "App layout: note shown when central management applies; catalog, account or installation settings belong to the central installation, while server actions use each server's cluster" })}</div>

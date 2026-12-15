@@ -15,10 +15,7 @@ const EventDot = React.memo(function EventDot({ kind }: { kind: NormalizedServer
   return <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${color}`} />;
 });
 
-// ⚡ Bolt: Memoize EventList to prevent entire list re-rendering when parent polls.
-// Expected impact: Events Tab and Overview Tab poll for events every 5-30s. This
-// optimization completely skips rendering the often 50+ item long event list when
-// the API returns unchanged events.
+// Skip rendering the event rows when a poll returns unchanged data.
 export const EventList = React.memo(function EventList({
   events,
   emptyMessage,

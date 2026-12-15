@@ -87,6 +87,8 @@ type registryVerifier struct {
 	registry string
 }
 
+func (v *registryVerifier) Publisher() string { return bfverify.Publisher(v.Verifier) }
+
 func (v *registryVerifier) Verify(ctx context.Context, ref, digest string) error {
 	repository, err := name.NewRepository(ref)
 	if err != nil {

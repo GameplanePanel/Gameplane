@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { archiveFormatFromName, canDownloadBackups, canUploadBackups, isDownloadableBackup, isSnapshotBackup, restoreSourceName } from "./backupArchives";
+import { archiveFormatFromName, backupReady, boundBackup, sameBackup, isDownloadableBackup, isSnapshotBackup, restoreSourceName } from "./backupArchives";
 import { makeBackup, makeRestore } from "@/test/factories";
 
 describe("backup archive helpers", () => {
@@ -20,12 +20,17 @@ describe("backup archive helpers", () => {
     expect(isDownloadableBackup(makeBackup({ spec: { serverRef: { name: "a" }, strategy: "volume-snapshot" } }))).toBe(false);
   });
 
-  it("maps permissions", () => {
-    expect(canDownloadBackups(["backups:read"])).toBe(true);
-    expect(canDownloadBackups(["backups:restore"])).toBe(false);
-    expect(canUploadBackups(["backups:restore"])).toBe(true);
-    expect(canUploadBackups(["*"])).toBe(true);
-    expect(canUploadBackups(["backups:read"])).toBe(false);
+  it("needs the exact approved source and rejects a replacement under the same name", () => {
+    const original = makeBackup();
+    const target = {...original.accessTarget!,cluster:"local",namespace:original.metadata.namespace};
+    expect(boundBackup(original, target)).toBe(true);
+    expect(boundBackup(original, {...target,uid:"other"})).toBe(false);
+    expect(boundBackup(makeBackup({accessTarget:undefined}))).toBe(false);
+    expect(sameBackup(original,makeBackup({metadata:{...original.metadata,resourceVersion:"new"}}))).toBe(true);
+    expect(sameBackup(original,makeBackup({metadata:{...original.metadata,uid:"new"}}))).toBe(false);
+    expect(sameBackup(original,makeBackup({metadata:{...original.metadata,generation:3}}))).toBe(false);
+    expect(backupReady(makeBackup({spec:{serverRef:{name:"alpha"},strategy:"volume-snapshot"},status:{phase:"Succeeded",snapshotReady:false}}))).toBe(true);
+    expect(backupReady(makeBackup({status:{phase:"Succeeded",snapshotReady:false}}))).toBe(false);
   });
 
   it("names a restore's source", () => {

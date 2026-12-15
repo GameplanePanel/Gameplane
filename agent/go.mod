@@ -10,8 +10,15 @@ replace github.com/GameplanePanel/gameplane/netguard => ../netguard
 // both inside the workspace (go.work) and in standalone module/Docker builds.
 replace github.com/GameplanePanel/gameplane/gameaction => ../gameaction
 
+replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
+
+replace github.com/GameplanePanel/gameplane/i18n => ../i18n
+
+replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
+
 require (
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
+	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
 	github.com/coder/websocket v1.8.16
 	github.com/go-chi/chi/v5 v5.5.0
@@ -20,6 +27,7 @@ require (
 	golang.org/x/sys v0.51.0
 	k8s.io/apimachinery v0.37.4
 	k8s.io/client-go v0.37.4
+	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730
 )
 
 require (
@@ -65,7 +73,6 @@ require (
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad // indirect
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3 // indirect
-	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect

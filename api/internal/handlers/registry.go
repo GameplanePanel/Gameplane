@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -14,12 +12,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // errNoRegistry signals that a server's template declares no browsable mod
@@ -126,13 +126,15 @@ func (h *registryHandler) providers(w http.ResponseWriter, req *http.Request) {
 	for _, p := range declared {
 		out = append(out, providerInfo{
 			Provider:              p.provider,
-			Available:             h.reg.Available(req.Context(), p.provider),
+			Available:             h.reg != nil && h.reg.Available(req.Context(), p.provider),
 			Modpacks:              p.modpacks != nil,
 			ModsBrowse:            !p.modpacksOnly,
 			ModpacksBlockedReason: h.modpacksBlockedReason(req.Context(), target, p),
 		})
 	}
-	writeJSON(w, out)
+	if target.stillReadable(w, req) {
+		writeJSON(w, out)
+	}
 }
 
 func (h *registryHandler) search(w http.ResponseWriter, req *http.Request) {
@@ -172,10 +174,12 @@ func (h *registryHandler) search(w http.ResponseWriter, req *http.Request) {
 		Offset:      offset,
 	})
 	if err != nil {
-		httperr.WriteCode(w, req, http.StatusBadGateway, fmt.Errorf("mod registry search failed: %w", err))
+		httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("mod registry search failed"))
 		return
 	}
-	writeJSON(w, res)
+	if target.stillReadable(w, req) {
+		writeJSON(w, res)
+	}
 }
 
 func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
@@ -201,7 +205,7 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 	}
 	res, err := p.Versions(req.Context(), project, filter)
 	if err != nil {
-		httperr.WriteCode(w, req, http.StatusBadGateway, fmt.Errorf("mod registry versions failed: %w", err))
+		httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("mod registry versions failed"))
 		return
 	}
 	if allLoaders {
@@ -222,7 +226,9 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 		allowed := func(entry map[string]any) bool { return unblocked[entryID(entry)] }
 		res = matchServerVersionsAllowed(target.template, selected, res, allowed)
 	}
-	writeJSON(w, res)
+	if target.stillReadable(w, req) {
+		writeJSON(w, res)
+	}
 }
 
 // modpackDeps resolves a modpack into the dependency files the dashboard
@@ -245,10 +251,12 @@ func (h *registryHandler) modpackDeps(w http.ResponseWriter, req *http.Request) 
 	}
 	files, err := p.ModpackDeps(req.Context(), project)
 	if err != nil {
-		httperr.WriteCode(w, req, http.StatusBadGateway, fmt.Errorf("resolve modpack: %w", err))
+		httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("resolve modpack failed"))
 		return
 	}
-	writeJSON(w, files)
+	if target.stillReadable(w, req) {
+		writeJSON(w, files)
+	}
 }
 
 // installModpack records an env-mode modpack (e.g. Modrinth, CurseForge, FTB
@@ -266,7 +274,11 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	var body modpackInstallBody
-	if err := decodeBody(req, &body); err != nil {
+	req.Body = http.MaxBytesReader(w, req.Body, 4<<10)
+	if !decodeAccessRequest(w, req, &body) {
+		return
+	}
+	if body.Provider != "" && req.URL.Query().Has("provider") && body.Provider != req.URL.Query().Get("provider") {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errModpackProject)
 		return
 	}
@@ -285,14 +297,26 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	legacy := strings.TrimSpace(body.Project) == "" && strings.TrimSpace(body.Ref) != ""
-	if !normalizeModpackBody(w, req, &body) {
+	if err := normalizeModpackBody(&body); err != nil {
+		httperr.WriteCode(w, req, http.StatusBadRequest, err)
 		return
 	}
 	if !legacy && body.Version == "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.version_required", nil))
 		return
 	}
-	if body.BackupFirst && h.backupDestinationName(req, target) == "" {
+	b, scoped := access.ServerFrom(req.Context())
+	id := "content.packInstall"
+	if currentModpack(target.server) != nil {
+		id = "content.packReplace"
+	}
+	op := sa.Operation{Transport: "HTTP", Name: "POST /servers/{name}/modpack"}
+	destination, admitted := h.admitPack(req, target, id, body.BackupFirst, op)
+	if !admitted || !destinationIdentityMatches(req, destination.uid) {
+		http.Error(w, "modpack change forbidden", http.StatusForbidden)
+		return
+	}
+	if !scoped && body.BackupFirst && h.backupDestinationName(req, target) == "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.backup_unavailable", nil))
 		return
 	}
@@ -302,9 +326,12 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 	runEntry := activeVersionEntry(target.template, currentID)
 	var serverSwitch string
 	if body.ServerVersion != "" && body.ServerVersion != currentID {
-		// Changing a server's version needs servers:write in its namespace,
-		// as in Settings; an owner or collaborator grant is not enough.
-		if !auth.UserFromContext(req.Context()).Can("servers:write", true, target.cluster, target.namespace) {
+		permitted := auth.UserFromContext(req.Context()).Can("servers:write", true, target.cluster, target.namespace)
+		if scoped {
+			rq := b.Server.Request("settings.version.edit", sa.Selector{Field: "version"}, access.Projection("settings.version.edit"))
+			permitted = settingDecision(req, b, rq, body.ServerVersion).Status == access.Permitted
+		}
+		if !permitted {
 			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_forbidden", nil))
 			return
 		}
@@ -318,7 +345,7 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 			return
 		}
 		if err != nil {
-			httperr.WriteCode(w, req, http.StatusBadGateway, err)
+			httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("modpack version unavailable"))
 			return
 		}
 		runEntry = entry
@@ -326,6 +353,10 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 	}
 	if h.blockedReasonFor(req.Context(), target, prov, runEntry) != "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.key_required", nil))
+		return
+	}
+	if !h.admitPackVersion(req, prov, &body, runEntry) {
+		http.Error(w, "modpack version unavailable", http.StatusBadRequest)
 		return
 	}
 	if modpackChangeInProgress(target.server) {
@@ -346,7 +377,15 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	spec["requestId"] = requestID
+	changeVersion := ""
+	if serverSwitch != "" {
+		changeVersion = body.ServerVersion
+	}
+	h.pinPack(req, target, id, body.BackupFirst, op, destination, changeVersion)
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
+		if scoped {
+			destination.stamp(current)
+		}
 		// SetNestedMap only fails on a non-map parent; spec is always a map here.
 		_ = unstructured.SetNestedMap(current.Object, spec, "spec", "modpack")
 		if serverSwitch != "" {
@@ -373,14 +412,21 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 // providerFor returns the central engine for a template's declared provider,
 // or false when the engine is not configured.
 func (h *registryHandler) providerFor(ctx context.Context, prov providerCfg) (registry.Provider, bool) {
-	return h.reg.For(ctx, registry.Config{
+	if h.reg == nil {
+		return nil, false
+	}
+	return h.reg.For(ctx, prov.config())
+}
+
+func (prov providerCfg) config() registry.Config {
+	return registry.Config{
 		Provider:         prov.provider,
 		Community:        prov.community,
 		SteamAppID:       prov.steamAppID,
 		CurseForgeGameID: prov.curseforgeGameID,
 		GitHubOwner:      prov.githubOwner,
 		GitHubRepo:       prov.githubRepo,
-	})
+	}
 }
 
 // resolve picks the requested provider from the selected server's template,
@@ -445,6 +491,7 @@ func registryProviders(tmpl *unstructured.Unstructured) []providerCfg {
 		return nil
 	}
 	out := make([]providerCfg, 0, len(list))
+	seen := make(map[string]bool, len(list))
 	for _, raw := range list {
 		m, ok := raw.(map[string]any)
 		if !ok {
@@ -454,6 +501,10 @@ func registryProviders(tmpl *unstructured.Unstructured) []providerCfg {
 		if name == "" {
 			continue
 		}
+		if seen[name] {
+			return nil
+		}
+		seen[name] = true
 		cfg := providerCfg{provider: name}
 		cfg.community, _ = m["community"].(string)
 		cfg.steamAppID = nestedInt32(m["steamAppID"])
@@ -519,7 +570,7 @@ func nestedInt32(v any) int32 {
 			return int32(n)
 		}
 	case float64:
-		if n >= math.MinInt32 && n <= math.MaxInt32 {
+		if n >= math.MinInt32 && n <= math.MaxInt32 && math.Trunc(n) == n {
 			return int32(n)
 		}
 	case json.Number:
@@ -642,11 +693,5 @@ func setEnvVars(gs *unstructured.Unstructured, apply []envKV) {
 // validProjectID rejects the dot segments "." and "..", which url.PathEscape
 // leaves as they are and which would walk up a provider's API path.
 func validProjectID(id string) bool {
-	return id != "" && id != "." && id != ".."
-}
-
-// decodeBody reads a small JSON request body into v.
-func decodeBody(req *http.Request, v any) error {
-	defer func() { _ = req.Body.Close() }()
-	return json.NewDecoder(io.LimitReader(req.Body, 4<<10)).Decode(v)
+	return id != "" && id != "." && id != ".." && strings.TrimSpace(id) == id && !strings.ContainsAny(id, "/\\\x00\r\n")
 }

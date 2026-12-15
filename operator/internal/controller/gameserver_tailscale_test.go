@@ -59,6 +59,7 @@ func TestInvalidTailscaleTagsExposeConditionAndRemoveOldDeployment(t *testing.T)
 	s := wipeScheme(t)
 	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "games", UID: "game-uid"}, Spec: gameplanev1alpha1.GameServerSpec{Networking: gameplanev1alpha1.GameServerNetworking{Tunnel: &gameplanev1alpha1.GameServerTunnel{Enabled: true, Provider: "tailscale", Tailscale: &gameplanev1alpha1.TailscaleTunnelSpec{Tags: []string{"tag:bad tag"}}}}}}
 	old := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "game-tunnel", Namespace: "games"}}
+	old.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, old).Build()
 	r := &GameServerReconciler{Client: c, Scheme: s}
 	tmpl := singlePortTemplate(true, "minecraft")

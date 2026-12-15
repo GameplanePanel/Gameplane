@@ -17,6 +17,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Config restricts a gateway to one cluster and an explicit namespace allowlist.
@@ -89,12 +90,34 @@ type handler struct {
 	transport func(TLSFiles) (*http.Transport, error)
 }
 
+// Match the entire header set. Header.Get only sees the first line, while
+// protocol handlers can combine all Connection tokens and Upgrade values.
+func validUpgrade(headers http.Header, stream bool) bool {
+	upgrades := headers.Values("Upgrade")
+	connections := 0
+	for _, value := range headers.Values("Connection") {
+		for token := range strings.SplitSeq(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				connections++
+			}
+		}
+	}
+	if !stream {
+		return connections == 0 && len(upgrades) == 0
+	}
+	return connections == 1 && len(upgrades) == 1 && strings.EqualFold(upgrades[0], "websocket")
+}
+
 func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if req.TLS == nil || checkPeer(*req.TLS, h.cfg.TLS.CA, h.cfg.PeerURI) != nil {
 		http.Error(w, "central peer not authorized", http.StatusUnauthorized)
 		return
 	}
 	if req.URL.Path == "/v1/capabilities" && req.Method == http.MethodGet {
+		if !validUpgrade(req.Header, false) {
+			http.Error(w, "unsupported upgrade", http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"protocol":"v1","targetUID":true,"captureFiles":true,"captureEnabled":%t,"defaultRetentionSeconds":%d,"maxRetentionSeconds":%d,"defaultMaxDurationSeconds":%d,"defaultMaxSizeBytes":%d}`, h.cfg.CaptureEnabled, h.cfg.CaptureDefaultRetentionSeconds, h.cfg.CaptureMaxRetentionSeconds, h.cfg.CaptureDefaultMaxDurationSecs, h.cfg.CaptureDefaultMaxSizeBytes)
 		return
@@ -121,13 +144,20 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	if agentPath == "/files/stream" {
+	if agentPath == "/files/stream" || agentPath == "/scoped/files/stream" {
 		maxBody = h.cfg.FilesMaxUploadBytes
 	}
-	upgrade := req.Header.Get("Upgrade")
-	if gatewayprotocol.Streaming(agentPath) != strings.EqualFold(upgrade, "websocket") || (upgrade != "" && !strings.EqualFold(upgrade, "websocket")) {
+	stream := gatewayprotocol.Streaming(agentPath)
+	if !validUpgrade(req.Header, stream) || stream && req.ContentLength != 0 {
 		http.Error(w, "unsupported upgrade", http.StatusBadRequest)
 		return
+	}
+	if strings.HasPrefix(agentPath, "/scoped/files/") {
+		policies := req.Header.Values(sa.FilePolicyHeader)
+		if len(policies) != 1 || strings.TrimSpace(policies[0]) == "" {
+			http.Error(w, "expected one file policy", http.StatusBadRequest)
+			return
+		}
 	}
 	if req.ContentLength > maxBody {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
@@ -162,6 +192,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = host
 			clean := make(http.Header)
+			if strings.HasPrefix(agentPath, "/scoped/files/") {
+				clean.Set(sa.FilePolicyHeader, pr.In.Header.Get(sa.FilePolicyHeader))
+			}
 			for _, key := range []string{"Accept", "Accept-Encoding", "Content-Type", "Content-Encoding", "Content-Disposition", "Range", "If-None-Match", "If-Modified-Since", "Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Protocol"} {
 				if values := pr.Out.Header.Values(key); len(values) > 0 {
 					clean[key] = values
@@ -170,6 +203,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			pr.Out.Header = clean
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusSwitchingProtocols && (!stream || !validUpgrade(resp.Header, true)) {
+				return errors.New("unexpected agent upgrade")
+			}
 			if (resp.StatusCode >= 300 && resp.StatusCode <= 303) || resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusPermanentRedirect {
 				return errors.New("agent redirects are not supported")
 			}

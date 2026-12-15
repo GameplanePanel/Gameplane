@@ -100,7 +100,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	}
 	if chart := os.Getenv("GAMEPLANE_PUBLISHED_CHART"); chart != "" {
 		checkPublishedRuntime(t, os.Getenv("GAMEPLANE_PREVIOUS_RELEASE_DIGESTS"), "api", "operator", "agent")
-		upgradePublishedChart(t, chart)
+		upgradePublishedChart(t, chart, adminUser, adminPass, gs)
 		verifyPopulatedUpgrade(t, ns, gs, marker, adminUser, adminPass, claim.UID, seedPod)
 		checkPublishedRuntime(t, os.Getenv("GAMEPLANE_RELEASE_DIGESTS"), "api", "operator", "web", "agent")
 		return
@@ -180,11 +180,13 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	// the release namespace, so only that baseline has anything to migrate.
 	// CI keeps one upgrade job on v0.3.0 for these checks.
 	if from := upgradeFromVersion(); isPre040Release(from) {
-		verifyUpgradeMigration(ctx, t, upgradeArgs)
+		verifyUpgradeMigration(ctx, t, append(upgradeArgs, "--set", "api.accessMaintenance=true"))
 	} else {
 		t.Logf("skipping the credentials-namespace migration checks: %s already keeps API credentials in %s", from, credentialsNS)
 	}
-	upgrade := exec.CommandContext(ctx, "helm", upgradeArgs...)
+	migrationDryRun(ctx, t, upgradeArgs, "unfenced legacy access upgrade", "api.accessMaintenance=true")
+	checkpoint := rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUser, adminPass, gs)
+	upgrade := exec.CommandContext(ctx, "helm", append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)...)
 	upgrade.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("helm upgrade to the working-tree chart failed: %v\n%s", err, out)
@@ -258,7 +260,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 
 	if os.Getenv("GAMEPLANE_E2E_ARGOCD") == "1" {
 		t.Run("ArgoCD", func(t *testing.T) {
-			checkArgoUpgrade(t, ns, gs, marker, adminUser, adminPass, credentialsNS)
+			checkArgoUpgrade(t, ns, gs, marker, adminUser, adminPass, credentialsNS, checkpoint)
 			checkNativeCatalogAccess(t, tmpl, false)
 		})
 	}
@@ -772,7 +774,7 @@ func verifyDeferredStartupUpgrade(t *testing.T, ns, gs, tmpl string) {
 // defaultUpgradeFromVersion mirrors FROM_VERSION in deploy/kind/upgrade.sh:
 // the published chart the upgrade cluster was installed from. CI sets
 // GAMEPLANE_UPGRADE_FROM for both.
-const defaultUpgradeFromVersion = "0.5.0"
+const defaultUpgradeFromVersion = "0.6.2"
 
 // upgradeFromChartRefFor mirrors CHART_REF in deploy/kind/upgrade.sh.
 // Releases from v0.4.0 on are published under the GameplanePanel GHCR org;

@@ -26,13 +26,7 @@ import (
 // real rbac middleware. Every request is made as a user holding perms on the default cluster.
 func sftpEnvtestServer(t *testing.T, store *db.Store, sessions *auth.SessionStore, perms ...string) *httptest.Server {
 	t.Helper()
-	set := map[string]struct{}{}
-	for _, p := range perms {
-		set[p] = struct{}{}
-	}
-	caller := &auth.User{ID: 1, Username: "admin", Role: "admin", Perms: map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"*": set},
-	}}
+	caller := sftpDutyActor(t, store, perms...)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -98,6 +92,7 @@ func TestSFTPEnvtest_AdminListAndRevokeEndLiveSessions(t *testing.T) {
 	sessions := auth.NewSessionStore(store)
 	srv := sftpEnvtestServer(t, store, sessions, "users:read", "users:manage")
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 
 	key, err := sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
 	if err != nil {
@@ -158,6 +153,7 @@ func TestSFTPEnvtest_AdminRoutesNeedUsersManage(t *testing.T) {
 	store := newTestStore(t)
 	sessions := auth.NewSessionStore(store)
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 	key, err := sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
 	if err != nil {
 		t.Fatalf("add key: %v", err)
@@ -179,6 +175,12 @@ func TestSFTPEnvtest_AdminRoutesNeedUsersManage(t *testing.T) {
 	if code, _ := sftpEnvtestCall(t, manager, http.MethodGet, fmt.Sprintf("/users/%d/sftp", uid)); code != http.StatusOK {
 		t.Errorf("users:manage GET admin view: status %d, want 200", code)
 	}
+	// The viewer role includes fleet reads this manager cannot confer.
+	pgBind(t, store, uid, "viewer")
+	if code, _ := sftpEnvtestCall(t, manager, http.MethodDelete, fmt.Sprintf("/users/%d/sftp/keys/%d", uid, key.ID)); code != http.StatusForbidden {
+		t.Fatalf("revoking a key above the manager's ceiling: status %d, want 403", code)
+	}
+	pgBind(t, store, uid, assignedServersOnly)
 	if code, _ := sftpEnvtestCall(t, manager, http.MethodDelete, fmt.Sprintf("/users/%d/sftp/keys/%d", uid, key.ID)); code != http.StatusNoContent {
 		t.Errorf("users:manage revokes a key: status %d, want 204", code)
 	}
@@ -189,6 +191,7 @@ func TestSFTPEnvtest_AdminUnknownUserAndKey(t *testing.T) {
 	sessions := auth.NewSessionStore(store)
 	srv := sftpEnvtestServer(t, store, sessions, "users:read", "users:manage")
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 
 	if code, _ := sftpEnvtestCall(t, srv, http.MethodGet, fmt.Sprintf("/users/%d/sftp", sftpAdminMissingUser)); code != http.StatusNotFound {
 		t.Errorf("unknown user GET: status %d, want 404", code)
@@ -375,6 +378,7 @@ func TestSFTPEnvtest_PasswordResetAndUserDeleteRevokeSessions(t *testing.T) {
 
 	// Password reset: an SFTP session opened before it stops resolving, because the reset bumps session_epoch.
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 	raw, _, err := sessions.IssueSFTPSession(t.Context(), uid, scope.DefaultCluster, "password", sftpEnvtestEpoch(t, store, uid))
 	if err != nil {
 		t.Fatalf("issue session: %v", err)
@@ -389,8 +393,9 @@ func TestSFTPEnvtest_PasswordResetAndUserDeleteRevokeSessions(t *testing.T) {
 		t.Error("SFTP session still resolves after the password reset")
 	}
 
-	// User removal (the account is the only "disable" the user table has): every SFTP session row goes.
+	// Deleting the account removes every SFTP session row.
 	gone := sftpEnvtestUser(t, store)
+	pgBind(t, store, gone, assignedServersOnly)
 	rawGone, _, err := sessions.IssueSFTPSession(t.Context(), gone, scope.DefaultCluster, "password", sftpEnvtestEpoch(t, store, gone))
 	if err != nil {
 		t.Fatalf("issue session for removal: %v", err)

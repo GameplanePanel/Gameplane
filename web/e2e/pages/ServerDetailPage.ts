@@ -30,7 +30,7 @@ export class ServerDetailPage {
     await this.page.goto(url);
   }
 
-  // Navigate to a tab by label (Overview, Events, Console, Logs, Files, Mods, Modpacks, Players, Backups, Capture, Settings)
+  // Navigate to a visible tab by label.
   async clickTab(label: string): Promise<void> {
     await this.tablist.getByRole("tab", { name: new RegExp(`^${label}$`, "i") }).click();
   }

@@ -25,8 +25,11 @@ func backupExportFixture(t *testing.T, h *handler, phase, serviceName, backupSer
 	bk := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
-		"metadata":   map[string]any{"name": "bk-one", "namespace": "games", "uid": "backup-uid"},
-		"spec":       map[string]any{"serverRef": map[string]any{"name": backupServer}, "strategy": "restic"},
+		"metadata": map[string]any{
+			"name": "bk-one", "namespace": "games", "uid": "backup-uid",
+			"annotations": map[string]any{"gameplane.local/access-server-uid": "original-uid"},
+		},
+		"spec": map[string]any{"serverRef": map[string]any{"name": backupServer}, "strategy": "restic"},
 	}}
 	if _, err := h.client.Dynamic.Resource(kube.GVRBackup).Namespace("games").Create(t.Context(), bk, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

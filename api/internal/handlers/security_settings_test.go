@@ -40,7 +40,7 @@ func secSetRegistry(objs ...runtime.Object) (*kube.Registry, *k8sfake.Clientset)
 // secSetConfigMap is the switch ConfigMap with the given value.
 func secSetConfigMap(value string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secSetNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secSetNamespace, UID: "settings-uid", ResourceVersion: "7"},
 		Data:       map[string]string{securitySettingsKey: value},
 	}
 }
@@ -54,7 +54,7 @@ func secSetRouter(reg *kube.Registry) http.Handler {
 
 // secSetDo sends method with body to /security-settings and returns the response.
 func secSetDo(h http.Handler, method, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequestWithContext(context.Background(), method, "/security-settings", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(settingsAdminContext(context.Background()), method, "/security-settings", strings.NewReader(body))
 	req.Header.Set("Accept", "application/problem+json")
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -104,7 +104,6 @@ func TestSecuritySettingsDecode(t *testing.T) {
 	}{
 		{"true", `{"allowRootOverrides":true}`, true},
 		{"false", `{"allowRootOverrides":false}`, false},
-		{"unknown members dropped", `{"allowRootOverrides":true,"other":1}`, true},
 	}
 	for _, tc := range ok {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,6 +118,12 @@ func TestSecuritySettingsDecode(t *testing.T) {
 	}
 
 	bad := []string{
+		`{"allowRootOverrides":true,"other":1}`,
+		`{"allowRootOverrides":false,"allowRootOverrides":true}`,
+		`{"allowRootOverrides":false,"allowRoot\u004fverrides":true}`,
+		`{"allowRootOverrides":false,"AllowRootOverrides":true}`,
+		`{"AllowRootOverrides":true}`,
+		`{"allowRootOverrides":true} {}`,
 		`{"allowRootOverrides":"true"}`,
 		`{"allowRootOverrides":1}`,
 		`{"allowRootOverrides":null}`,
@@ -145,7 +150,7 @@ func TestSecuritySettingsPUT_EmptyBody400(t *testing.T) {
 }
 
 func TestSecuritySettingsPUT_InvalidBody422(t *testing.T) {
-	for _, body := range []string{`{"allowRootOverrides":"yes"}`, `{}`, `not json`} {
+	for _, body := range []string{`{"allowRootOverrides":"yes"}`, `{}`, `not json`, `{"allowRootOverrides":false,"allowRootOverrides":true}`} {
 		reg, cs := secSetRegistry(secSetConfigMap("false"))
 		rr := secSetDo(secSetRouter(reg), http.MethodPut, body)
 		if rr.Code != http.StatusUnprocessableEntity {
@@ -154,6 +159,15 @@ func TestSecuritySettingsPUT_InvalidBody422(t *testing.T) {
 		if secSetWrites(cs) {
 			t.Errorf("PUT %s wrote the ConfigMap", body)
 		}
+	}
+}
+
+func TestSecuritySettingsPUT_OversizedBody(t *testing.T) {
+	reg, cs := secSetRegistry(secSetConfigMap("false"))
+	body := `{"allowRootOverrides":true}` + strings.Repeat(" ", 1<<20)
+	rr := secSetDo(secSetRouter(reg), http.MethodPut, body)
+	if rr.Code < 400 || rr.Code >= 500 || secSetWrites(cs) {
+		t.Fatalf("oversized policy accepted: %d", rr.Code)
 	}
 }
 

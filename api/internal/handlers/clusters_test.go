@@ -2,11 +2,11 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -14,9 +14,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
+	ktesting "k8s.io/client-go/testing"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -24,7 +26,30 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestRegisteredClusterAccessScopesFollowReadDuties(t *testing.T) {
+	home := fakeKubeClientWithClusters(newCluster("east", nil, nil), newCluster("west", nil, nil))
+	reg := kube.NewRegistry("local")
+	reg.Set("local", home)
+	r := mountClustersRouter(home, reg)
+	u := inventoryUser("east", scope.DefaultNamespace, "bindings:read")
+	u.Perms["west"] = map[string]map[string]struct{}{"*": {"cluster:read": {}}}
+	rr := inventoryRequest(t, r, u, http.MethodGet, "/clusters/")
+	var result clustersListResp
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); rr.Code != http.StatusOK || err != nil || len(result.Items) != 2 {
+		t.Fatalf("expected both visible registrations: %d %s", rr.Code, rr.Body)
+	}
+	if scopes := result.Items[0].AccessScopes; len(scopes) != 1 || scopes[0] != scope.DefaultNamespace || len(result.Items[1].AccessScopes) != 0 {
+		t.Fatalf("unexpected scopes for exact grant: %+v", result.Items)
+	}
+	u.Perms["east"]["*"] = map[string]struct{}{"scopeRoles:read": {}}
+	rr = inventoryRequest(t, r, u, http.MethodGet, "/clusters/")
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); rr.Code != http.StatusOK || err != nil || len(result.Items) != 2 || len(result.Items[0].AccessScopes) != 1+len(scope.AllowedNamespaces) || result.Items[0].AccessScopes[0] != "*" {
+		t.Fatalf("missing whole cluster or managed namespaces: %s", rr.Body)
+	}
+}
 
 // fakeKubeClientWithClusters builds a kube.Client with custom GVR mappings
 // for both dynamic and typed surfaces, including cluster CRDs.
@@ -36,7 +61,21 @@ func fakeKubeClientWithClusters(objs ...runtime.Object) *kube.Client {
 		kube.GVRCluster: "ClusterList",
 	}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, objs...)
-	return &kube.Client{Dynamic: dyn, Typed: kubefake.NewClientset()}
+	client := kubefake.NewClientset()
+	// The fake tracker does not generate the identity used by conditional deletes.
+	sequence := 0
+	client.PrependReactor("create", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		secret := action.(ktesting.CreateAction).GetObject().(*corev1.Secret)
+		sequence++
+		if secret.UID == "" {
+			secret.UID = types.UID("secret-" + strconv.Itoa(sequence))
+		}
+		if secret.ResourceVersion == "" {
+			secret.ResourceVersion = strconv.Itoa(sequence)
+		}
+		return false, nil, nil
+	})
+	return &kube.Client{Dynamic: dyn, Typed: client}
 }
 
 func newCluster(name string, spec, status map[string]any) *unstructured.Unstructured {
@@ -309,7 +348,9 @@ func TestMountClusters_DeleteSuccess(t *testing.T) {
 			"kubeconfig": []byte("fake"),
 		},
 	}
-	_, _ = k.Typed.CoreV1().Secrets("gameplane-system").Create(context.Background(), secret, metav1.CreateOptions{})
+	if _, err := k.Typed.CoreV1().Secrets("gameplane-system").Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 
 	r := mountClustersRouter(k, reg)
 
@@ -317,6 +358,9 @@ func TestMountClusters_DeleteSuccess(t *testing.T) {
 
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("delete remote: expected 204, got %d %s", rr.Code, rr.Body)
+	}
+	if _, err := k.Typed.CoreV1().Secrets("gameplane-system").Get(t.Context(), secret.Name, metav1.GetOptions{}); err != nil {
+		t.Fatal("removal touched an unmarked Secret", err)
 	}
 }
 

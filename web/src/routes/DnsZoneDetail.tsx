@@ -6,7 +6,7 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsNav } from "@/components/ui/SettingsNav";
 import { ZoneDetail } from "@/components/dns/ZoneDetail";
-import { can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 
@@ -26,7 +26,7 @@ export function DnsZoneDetailPage() {
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <SettingsNav
           active="dnsZones"
-          showAdminSections={can(me, "config:manage")}
+          {...adminSettingsNav(me)}
           showThemeSources={can(me, THEMES_MANAGE_PERM)}
           onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
         />

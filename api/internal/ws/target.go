@@ -4,18 +4,37 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+// StreamAuthorized rechecks a stream's session and original resource binding.
+// A dial or a wait for the next container can outlast the policy that
+// admitted the request. Recheck before forwarding either direction, in
+// addition to the session middleware's periodic checks on open streams.
+func StreamAuthorized(ctx context.Context) bool {
+	binding, bound := access.ServerFrom(ctx)
+	if !bound {
+		return access.RuntimeFrom(ctx) == nil && ctx.Err() == nil
+	}
+	user := auth.UserFromContext(ctx)
+	if user == nil || binding.Revalidate == nil {
+		return false
+	}
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return binding.Revalidate(check, user.ID) && auth.RevalidateStreamSession(check) && check.Err() == nil
+}
 
 // streamClient resolves the same selector RBAC authorizes, then pins a client
 // to this connection. Removed, unknown, or unavailable clusters never fall
@@ -66,10 +85,12 @@ func localAgentTarget(ctx context.Context, k *kube.Client, target agentTarget) (
 	if err != nil {
 		return agentTarget{}, err
 	}
-	if err := rbac.ValidateServerIdentity(ctx, scope.DefaultCluster, target.namespace, target.name, string(server.GetUID())); err != nil || server.GetUID() == "" {
+	uid := string(server.GetUID())
+	err = rbac.ValidateServerIdentity(ctx, scope.DefaultCluster, target.namespace, target.name, uid)
+	if err != nil || uid == "" || server.GetDeletionTimestamp() != nil || target.uid != "" && target.uid != uid {
 		return agentTarget{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), target.name)
 	}
-	target.uid = string(server.GetUID())
+	target.uid = uid
 	return target, nil
 }
 
@@ -89,23 +110,5 @@ func serverPodForUID(ctx context.Context, k *kube.Client, ns, name, expectedUID 
 	if expectedUID != "" && string(gs.GetUID()) != expectedUID {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Group: "gameplane.local", Resource: "gameservers"}, name)
 	}
-	ss, err := k.Typed.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("get stream statefulset: %w", err)
-	}
-	pod, err := k.Typed.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("get stream pod: %w", err)
-	}
-	if !controlledBy(ss, "gameplane.local/v1alpha1", "GameServer", name, gs.GetUID()) ||
-		!controlledBy(pod, "apps/v1", "StatefulSet", name, ss.UID) || pod.UID == "" {
-		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name+"-0")
-	}
-	return pod, nil
-}
-
-func controlledBy(obj metav1.Object, apiVersion, kind, name string, uid types.UID) bool {
-	owner := metav1.GetControllerOf(obj)
-	return uid != "" && owner != nil && owner.APIVersion == apiVersion &&
-		owner.Kind == kind && owner.Name == name && owner.UID == uid
+	return k.ServerPod(ctx, ns, name, gs.GetUID())
 }

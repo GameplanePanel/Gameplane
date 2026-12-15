@@ -35,6 +35,31 @@ describe("screenshot dataset fleet adapters", () => {
     }
   });
 
+  it("binds backup and schedule actions to each screenshot server's actual namespace and UID", async () => {
+    const primary = { name: "mc-survival", uid: "c61f171c-6304-4e0c-a2aa-20983fb2bfe2" };
+    const [backups, schedules] = await Promise.all([Fleet.backups(), Fleet.schedules()]);
+    expect(backups.items[0]).toMatchObject({
+      target: { namespace: "gameplane-games", name: "mc-survival-nightly-0713", uid: "mc-survival-nightly-0713-uid" },
+      resource: { accessTarget: primary, canDownload: true, canRestore: true },
+    });
+    expect(schedules.items).toMatchObject([
+      { target: { namespace: "gameplane-games" }, resource: { accessTarget: primary } },
+      { target: { namespace: "default" }, resource: { accessTarget: { name: "test-server-02", uid: "test-server-02-uid" } } },
+    ]);
+
+    document.cookie = "e2e_server_schedule_actions=1; path=/";
+    try {
+      const response = await fetch("/schedules?namespace=gameplane-games");
+      expect(response.ok).toBe(true);
+      expect((await response.json()).items).toMatchObject([
+        { metadata: { namespace: "gameplane-games", uid: "daily-schedule", generation: 1, resourceVersion: "1" }, accessTarget: primary },
+        { metadata: { namespace: "gameplane-games", ownerReferences: [{ kind: "GameServer", ...primary }] }, accessTarget: primary, serverManaged: true },
+      ]);
+    } finally {
+      document.cookie = "e2e_server_schedule_actions=; Max-Age=0; path=/";
+    }
+  });
+
   it("registers inventory discovery, placement and exact server access", async () => {
     const data = getScreenshotData();
     const [inventory, placements, accessResponse] = await Promise.all([

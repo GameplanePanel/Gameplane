@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
+import { expectNarrowUsersTabs } from "../pages/usersTabs";
+import { pseudoLiteral } from "../../scripts/i18n-pseudo-lib.mjs";
 
 // Users / RBAC / Audit-log flows. Covers:
 //   - The Users page list rendering from /users.
@@ -43,6 +45,29 @@ test.describe("users page", () => {
     await expect(page.getByText("viewer-carol")).toBeVisible();
   });
 
+  test("wraps whole tabs at 390px and confines an overlong translation to the tab list", async ({page}) => {
+    await page.setViewportSize({width:390, height:844});
+    await page.goto("/users");
+    await expectNarrowUsersTabs(page, "en");
+
+    // A single translation may exceed the entire viewport. Exercise that
+    // case separately from the ordinary en-XA run in the screenshot suite.
+    const track = page.locator(".users-rbac-tabs");
+    const label = "[" + pseudoLiteral("Server Role Library ".repeat(5)) + "]";
+    await track.getByRole("tab").last().evaluate((tab, text) => {
+      const node = document.createTreeWalker(tab, NodeFilter.SHOW_TEXT).nextNode();
+      if (!node) throw new Error("Missing tab label");
+      node.textContent = text;
+    }, label);
+    const widths = await track.evaluate(list => {
+      const main = list.closest("main")!;
+      list.scrollLeft = list.scrollWidth;
+      return {moved: list.scrollLeft, overflow: main.scrollWidth - main.clientWidth};
+    });
+    expect(widths.moved).toBeGreaterThan(0);
+    expect(widths.overflow).toBeLessThanOrEqual(1);
+  });
+
   test("invite dialog submits POST /users", async ({ page }) => {
     await page.goto("/users");
     await page.waitForLoadState("domcontentloaded");
@@ -56,8 +81,10 @@ test.describe("users page", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await dialog.getByPlaceholder(/^alice$/i).fill("e2e-invitee");
-    // Password field: needs ≥12 chars to pass client-side validation.
+    // Password field: the API and client enforce a 12-byte minimum in UTF-8.
     await dialog.locator('input[type="password"]').fill("e2e-mock-pw-1234");
+    await dialog.locator("#invite-role").click();
+    await page.getByRole("option",{name:"viewer",exact:true}).click();
 
     const created = page.waitForRequest(
       (req) => req.url().endsWith("/users") && req.method() === "POST",
@@ -74,7 +101,7 @@ test.describe("users page", () => {
 
     // HeroUI Tabs render each sub-tab with role="tab"; click "Roles" and
     // verify the role cards render.
-    await page.getByRole("tab", { name: /^roles/i }).first().click();
+    await page.getByRole("tab", { name: /^panel roles/i }).first().click();
     await expect(page.getByText(/full access to all resources/i)).toBeVisible();
 
     // Back to Users.

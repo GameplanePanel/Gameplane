@@ -2,9 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
-import { renderWithQuery } from "@/test/render";
+import { makeClient, renderWithQuery } from "@/test/render";
 import { makeServer, makeUser } from "@/test/factories";
 import { setCurrentCluster } from "@/lib/cluster";
 import {
@@ -65,6 +66,82 @@ async function sidebarRoot() {
 }
 
 describe("AppLayout", () => {
+  it.each([
+    [403, 1],
+    [503, 3],
+  ])("limits failed identity reads to the expected attempts after HTTP %i, then retries without flashing an error", async (status, attempts) => {
+    const client = makeClient();
+    // React Query pauses retries when the test document is unfocused.
+    focusManager.setFocused(true);
+    client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
+    // GlobalSearch passes enabled explicitly, so a query default cannot
+    // suppress its fetch. Answer it here to avoid the general fleet mock's
+    // nested /users/me request escaping into the following test.
+    const search = vi.fn();
+    const calls = vi.fn();
+    let retrying = false;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    server.use(http.get("/fleet/servers", () => {
+      search();
+      return HttpResponse.json(fleetServers([]));
+    }), http.get("/users/me", async () => {
+      calls();
+      // Keep all automatic attempts in the failure phase. Otherwise a
+      // retry-count regression waits forever on the manual retry promise.
+      if (!retrying) return new HttpResponse(null, { status });
+      await pending;
+      return HttpResponse.json(makeUser());
+    }));
+    const view = renderWithQuery(<AppLayout />, { client });
+    try {
+      const retry = await screen.findByRole("button", { name: "Try again" }, {timeout: 2_000});
+      expect(calls).toHaveBeenCalledTimes(attempts);
+      expect(client.getQueryState(["me"])?.fetchFailureCount).toBe(attempts);
+      expect(screen.queryByTestId("outlet")).toBeNull();
+      expect(search).not.toHaveBeenCalled();
+      retrying = true;
+      fireEvent.click(retry);
+      await waitFor(() => {
+        expect(calls).toHaveBeenCalledTimes(attempts + 1);
+        expect(screen.getByLabelText("Loading")).toHaveAttribute("aria-busy", "true");
+      }, {timeout: 1_000});
+      expect(screen.queryByText("Can't reach the control plane")).toBeNull();
+      release();
+      await screen.findByTestId("outlet");
+      await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+      expect(calls).toHaveBeenCalledTimes(attempts + 1);
+    } finally {
+      release();
+      view.unmount();
+      client.clear();
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("shows only a generic upgrade notice and dismisses it locally for the affected person", async () => {
+    const member = makeUser({id:802,role:"viewer",accessResetNotice:true});
+    const writes = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(member)),
+      http.put("/access/review/:id", () => {writes(); return new HttpResponse(null,{status:204});}),
+    );
+    const {client} = renderWithQuery(<AppLayout/>);
+    const message = "Your access changed during the upgrade. Contact a panel administrator if you need access restored.";
+    const notice = (await screen.findByText(message)).closest('[role="note"]')!;
+    expect(notice).toHaveTextContent(message);
+    expect(within(notice as HTMLElement).queryByRole("link")).toBeNull();
+    await userEvent.click(within(notice as HTMLElement).getByRole("button",{name:"Dismiss"}));
+    expect(screen.queryByText(message)).toBeNull();
+    await act(() => client.setQueryData(["me"], {...member,id:803,accessResetNotice:false}));
+    expect(screen.queryByText(message)).toBeNull();
+    await act(() => client.setQueryData(["me"], {...member,id:803}));
+    await screen.findByText(message);
+    await act(() => client.setQueryData(["me"], member));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("shares the saved instance name with desktop and mobile navigation and refreshes it", async () => {
     server.use(http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true, instanceName: "  Baylem's 世界  " })));
     const view = renderWithQuery(<AppLayout />);
@@ -700,7 +777,17 @@ describe("AppLayout", () => {
       expect(navigateMock).toHaveBeenCalledWith({ to: "/admin", search: { section: "telemetry" } });
     });
 
-    it("does not mount the notice for users without config:manage", async () => {
+    it("offers the notice to a section-only telemetry manager", async () => {
+      const posts = pendingNotice();
+      server.use(http.get("/users/me", () => HttpResponse.json(makeUser({
+        role: "telemetry", permissions: { "*": ["config:telemetry:read", "config:telemetry:manage"] },
+      }))));
+      renderWithQuery(<AppLayout />);
+      expect(await screen.findByText("Anonymous usage metrics are on for this install.")).toBeInTheDocument();
+      await waitFor(() => expect(posts).toEqual([{ action: "seen" }]));
+    });
+
+    it("does not mount the notice for users without telemetry management", async () => {
       const posts = pendingNotice();
       server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer" }))));
       renderWithQuery(<AppLayout />);

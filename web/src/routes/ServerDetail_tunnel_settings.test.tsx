@@ -33,7 +33,7 @@ describe("NetworkingSection tunnel configuration", () => {
   beforeEach(() => {
     server.use(
       http.get("/servers/tunnel-server", () =>
-        HttpResponse.json(makeServer({ metadata: { name: "tunnel-server" } })),
+        HttpResponse.json(makeServer({ metadata: { name: "tunnel-server", uid: "tunnel-uid" } })),
       ),
       http.get("/templates", () =>
         HttpResponse.json({ items: [makeTemplate()] }),

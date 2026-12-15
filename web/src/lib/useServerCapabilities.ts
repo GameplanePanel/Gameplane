@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { defineMessages } from "react-intl";
+import { defineMessages, type IntlShape } from "react-intl";
 import { createRequestClient } from "./api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { resourceKey, type ResourceTarget } from "./resourceTarget";
@@ -58,4 +58,12 @@ export function useServerCapabilities(target: ResourceTarget, enabled: boolean) 
     retry: false,
     refetchInterval: 30_000,
   });
+}
+
+export function captureAvailability(intl: IntlShape, capabilities: ReturnType<typeof useServerCapabilities>) {
+  return capabilities.isPending ? intl.formatMessage({ id: "web.components.capture_widget.checking_capture_support", defaultMessage: "Checking capture support…", description: "Capture widget: status line while capture support loads" })
+    : capabilities.isError || capabilities.data?.state === "unavailable" ? intl.formatMessage({ id: "web.components.capture_widget.capture_access_unavailable", defaultMessage: "Capture access is temporarily unavailable at this location.", description: "Capture widget: status line when capture access is unavailable at this cluster" })
+    : capabilities.data?.state === "unsupported" ? intl.formatMessage({ id: "web.components.capture_widget.gateway_update_needed", defaultMessage: "This location needs a gateway update before captures can be managed here.", description: "Capture widget: status line when the cluster's gateway is too old for captures" })
+    : !capabilities.data?.enabled ? intl.formatMessage({ id: "web.components.capture_widget.captures_disabled_at_location", defaultMessage: "New captures are disabled at this location. Existing capture files remain available.", description: "Capture widget: status line when new captures are disabled at this cluster" })
+    : null;
 }

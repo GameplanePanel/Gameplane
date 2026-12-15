@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -100,5 +101,27 @@ func TestClusterActions_KubeconfigCSRCreateError(t *testing.T) {
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/kubeconfig", nil))
 	if rr.Code == http.StatusOK {
 		t.Fatalf("expected an error status when CSR creation fails, got 200: %s", rr.Body.String())
+	}
+}
+
+func TestKubeconfigRefusesBadConfiguredCABeforeIssuance(t *testing.T) {
+	for _, scenario := range []string{"unreadable-file", "malformed-certificate"} {
+		t.Run(scenario, func(t *testing.T) {
+			client := clusterActionsClient(t)
+			client.Config.CAData = []byte("malformed")
+			if scenario == "unreadable-file" {
+				client.Config.CAData = nil
+				client.Config.CAFile = filepath.Join(t.TempDir(), "not-mounted.pem")
+			}
+			cs := client.Typed.(*fake.Clientset)
+			cs.PrependReactor("get", "certificatesigningrequests", signedCSRReactor)
+			router := chi.NewRouter()
+			MountClusterActions(router, client, true, "")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/kubeconfig", nil))
+			if rec.Code < 400 || len(cs.Actions()) != 0 || strings.Contains(rec.Body.String(), "client-key-data") || rec.Header().Get("Content-Disposition") != "" {
+				t.Fatalf("invalid CA produced status %d and %d client actions", rec.Code, len(cs.Actions()))
+			}
+		})
 	}
 }

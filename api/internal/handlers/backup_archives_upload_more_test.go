@@ -384,6 +384,19 @@ func TestRestoreUploadRemoteOverlongWithOKReplyIs400(t *testing.T) {
 	expectBackupRefusal(t, rr, http.StatusBadRequest, "server.restore.upload.bad_request")
 }
 
+func TestRestoreUploadRemoteShortBodyWithOKReplyFails(t *testing.T) {
+	store := backupMoreStore(t)
+	remote := uploadMoreRemoteClient()
+	h := uploadMoreRemoteHandler(t, store, remote, uploadMoreGateway{status: http.StatusOK})
+	rr := httptest.NewRecorder()
+	req := uploadRequest(t, "/restores:upload?"+validUploadQuery+"&cluster=remote", []byte("x"), int64(len(testUploadBody)))
+	newUploadTestRouter(h).ServeHTTP(rr, req)
+	expectBackupRefusal(t, rr, http.StatusBadGateway, "server.restore.upload.failed")
+	if uploadRestoreExists(t, remote, testRestoreName) {
+		t.Fatal("receiver accepted a truncated upload")
+	}
+}
+
 func TestRestoreUploadRemoteGatewayFailuresMapStatus(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -416,8 +429,8 @@ func TestUploadBodyReaderYieldsDeclaredBytesOnly(t *testing.T) {
 	if !errors.Is(err, errUploadOverflow) {
 		t.Fatalf("err %v, want errUploadOverflow", err)
 	}
-	if string(got) != "0123" || !body.overflowed {
-		t.Fatalf("read %q overflowed %v, want 0123 and overflow", got, body.overflowed)
+	if string(got) != "0123" || !body.overflowed.Load() {
+		t.Fatalf("read %q overflowed %v, want 0123 and overflow", got, body.overflowed.Load())
 	}
 }
 
@@ -425,8 +438,8 @@ func TestUploadBodyReaderExactLengthIsEOF(t *testing.T) {
 	t.Parallel()
 	body := &uploadBodyReader{r: strings.NewReader("0123"), remaining: 4}
 	got, err := io.ReadAll(body)
-	if err != nil || string(got) != "0123" || body.overflowed {
-		t.Fatalf("read %q err %v overflowed %v, want 0123 and no error", got, err, body.overflowed)
+	if err != nil || string(got) != "0123" || body.overflowed.Load() {
+		t.Fatalf("read %q err %v overflowed %v, want 0123 and no error", got, err, body.overflowed.Load())
 	}
 }
 
@@ -464,6 +477,25 @@ func TestRestoreConfirmBadJSONIs400(t *testing.T) {
 	rows := readBackupAuditRows(t, store)
 	if len(rows) != 1 || rows[0].Status != http.StatusBadRequest {
 		t.Fatalf("audit rows %+v, want one 400 refusal", rows)
+	}
+}
+
+func TestRestoreConfirmationRejectsAmbiguousBodies(t *testing.T) {
+	for _, body := range []string{
+		`{"generation":2,"Generation":3}`,
+		`{"generation":3}{}`,
+		`{"generation":3,"dropTopFolder":false,"dropTopFolder":true}`,
+		`{"generation":3}` + strings.Repeat(" ", 1024),
+		`{"generation":3,"unexpected":true}`,
+	} {
+		store := backupMoreStore(t)
+		k := newConfirmFixtureClient("AwaitingConfirmation", 3)
+		h := newUploadTestHandler(t, store, k)
+		rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", body)
+		expectBackupRefusal(t, rr, http.StatusBadRequest, "server.restore.confirm.bad_request")
+		if rows := readBackupAuditRows(t, store); len(rows) != 1 || rows[0].Status != http.StatusBadRequest {
+			t.Errorf("missing audit: %+v", rows)
+		}
 	}
 }
 

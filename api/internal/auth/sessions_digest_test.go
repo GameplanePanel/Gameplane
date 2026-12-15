@@ -299,9 +299,9 @@ func TestSessions_LoginCookieIsRawValue(t *testing.T) {
 	// LoginUserLimiter and LoginLimiter are package singletons keyed by
 	// username and client IP; TestLogin_PerUserRateLimit drains "alice", so
 	// this test logs in with its own username and address.
-	seedUser(t, s, "digest-alice", "hunter2", "admin")
+	seedUser(t, s, "digest-alice", "hunter2", "viewer")
 	if _, err := s.DB.ExecContext(context.Background(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (1, 'viewer', 'local', '*')`,
+		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind) VALUES (1, 'viewer', 'local', '*', 'primary')`,
 	); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}

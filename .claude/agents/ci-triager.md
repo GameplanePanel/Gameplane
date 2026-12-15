@@ -55,16 +55,15 @@ gh pr view <pr-number>
 **Workflow metadata**:
 - `workflow-lint` → actionlint + zizmor (SHA-pin gate, deferred rules in `.github/zizmor.yml`)
 - `go-e2e-unit` → probe protocol unit tests in test/e2e (untagged, no coverage gate)
-- `api-postgres` (`api (postgres)`) → builds/vets api with `-tags postgres` and runs api/internal/db tests against a PostgreSQL service container (no coverage gate)
+- `api-postgres` (`api (postgres)`) builds and vets the API with `-tags postgres` and runs database, control-plane, command and PostgreSQL handler tests against a PostgreSQL service container.
 
 **E2E integration** (all boot kind cluster, load e2e-images artifact, install chart):
 - `e2e-buckets` → verifies test/e2e/buckets.sh is disjoint + exhaustive (fails if any test is unbucketed)
-- `e2e-go` (matrix: 6 buckets × 2 archs)
-  - Buckets: `operator`, `api-auth`, `api-roles`, `api-rbac`, `api-agent`, `api-mods` (each has parallel budget and per-login budget)
+- `e2e-go` and `e2e-go-arm64` define separate bucket matrices in `.github/workflows/ci.yaml`. Each bucket has its own concurrency and login budget.
   - `api-auth` tails `ratelimit` bucket (deliberately last to drain login limiter)
   - All run with `t.Parallel()` and `-parallel N` per bucket config
 - `e2e-multicluster` (matrix: 2 archs) → dual kind clusters (A + B), tests cross-cluster RBAC + dispatch
-- `e2e-upgrade` (matrix: 2 archs) → installs a previous release (`GAMEPLANE_UPGRADE_FROM`: amd64 0.3.0, arm64 0.5.0), upgrades to HEAD
+- `e2e-upgrade` and `e2e-upgrade-arm64` install the release selected by each job’s `GAMEPLANE_UPGRADE_FROM` (amd64 0.3.0, arm64 0.6.2) and upgrade it to HEAD.
 - `e2e-web-live` (matrix: 2 archs) → Playwright on live Vite + kind cluster
 - `e2e-game-bot` (amd64 only) → real Minecraft + Terraria servers, bot joins (blocks: no parallel)
 

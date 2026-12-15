@@ -39,7 +39,7 @@ import {
   type McpToken,
   type McpTokenLifetimeDays,
 } from "@/lib/api";
-import { can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, useMe } from "@/lib/auth";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { errorTextIntl } from "@/lib/errors";
 import { useFormat, useOptionalIntl } from "@/lib/i18n/format";
@@ -215,7 +215,7 @@ export function McpTokensPage() {
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <SettingsNav
           active="mcp"
-          showAdminSections={can(me, "config:manage")}
+          {...adminSettingsNav(me)}
           showThemeSources={can(me, THEMES_MANAGE_PERM)}
           onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
         />

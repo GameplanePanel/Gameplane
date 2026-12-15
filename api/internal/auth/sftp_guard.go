@@ -10,8 +10,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // SFTPCaller identifies a request made on behalf of the SFTP endpoint. SessionID is 0 for service-token requests.
@@ -22,6 +24,8 @@ type SFTPCaller struct {
 }
 
 type sftpCallerKey struct{}
+type sftpServiceDigestKey struct{}
+type sftpDiscoveryKey struct{}
 
 // WithSFTPCaller returns a context carrying the SFTP caller that made the request.
 func WithSFTPCaller(ctx context.Context, c SFTPCaller) context.Context {
@@ -131,11 +135,81 @@ func (s *SessionStore) serveSFTPSession(w http.ResponseWriter, req *http.Request
 	}
 	ctx := WithUser(req.Context(), u)
 	ctx = WithSFTPCaller(ctx, SFTPCaller{Cluster: sess.Cluster, SessionID: sess.ID})
+	if req.Method == http.MethodGet && req.URL.Path == "/sftp/v1/servers" {
+		digest := sessionDigest(raw)
+		ctx = context.WithValue(ctx, sftpDiscoveryKey{}, func(check context.Context, policy SFTPPolicyCheck) error {
+			return s.checkSFTPDiscovery(check, sess, digest, policy)
+		})
+	}
 	SetActor(req.Context(), u.Username)
 	SetSource(req.Context(), "sftp")
 	s.TouchSFTPCredential(ctx, sess.UserID, sess.Credential)
 	s.slideSFTPSession(ctx, sess.ID)
 	next.ServeHTTP(w, req.WithContext(ctx))
+}
+
+// SFTPPolicyCheck validates the exact discovery or login target against the
+// credential transaction. It must use the supplied reader and perform no I/O
+// against the workload, whose registration can itself reside in this database.
+type SFTPPolicyCheck func(ctx context.Context, q db.Reader, userID int64, cluster, registrationUID string) error
+
+// ReadSFTPDiscovery uses one snapshot for all previously visible targets.
+func ReadSFTPDiscovery(ctx context.Context, store *db.Store, read func(context.Context, db.Reader) error) error {
+	opts := &sql.TxOptions{ReadOnly: true}
+	if store.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := store.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return fmt.Errorf("begin sftp discovery: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := read(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("finish sftp discovery: %w", err)
+	}
+	return nil
+}
+
+// RevalidateSFTPDiscovery checks the original session and all visible policy
+// in one read. A caller identifier alone cannot authenticate a request.
+func RevalidateSFTPDiscovery(ctx context.Context, policy SFTPPolicyCheck) error {
+	check, ok := ctx.Value(sftpDiscoveryKey{}).(func(context.Context, SFTPPolicyCheck) error)
+	if !ok || ctx.Err() != nil {
+		return ErrCredentialSessionChanged
+	}
+	return check(ctx, policy)
+}
+
+func (s *SessionStore) checkSFTPDiscovery(ctx context.Context, session SFTPSession, digest string, policy SFTPPolicyCheck) error {
+	user := UserFromContext(ctx)
+	caller, ok := SFTPCallerFromContext(ctx)
+	if !ok || user == nil || user.ID != session.UserID || caller.Cluster != session.Cluster || caller.SessionID != session.ID {
+		return ErrCredentialSessionChanged
+	}
+	// Resolve the registration first. Read session, service and account
+	// validity together after all Kubernetes work, once for the whole list.
+	uid, err := s.sftpGeneration(ctx, session.Cluster)
+	if err != nil {
+		return ErrCredentialSessionChanged
+	}
+	return ReadSFTPDiscovery(ctx, s.db, func(ctx context.Context, q db.Reader) error {
+		// Check expiration last, so even a long policy read cannot return
+		// inventory to a token whose lifetime ended during that read.
+		if policy != nil {
+			if err := policy(ctx, q, user.ID, caller.Cluster, uid); err != nil {
+				return err
+			}
+		}
+		row := q.QueryRowContext(ctx, `SELECT s.expires_at
+			FROM sftp_sessions s JOIN users u ON u.id=s.user_id
+			WHERE s.id=? AND s.digest=? AND s.user_id=? AND s.credential=? AND s.session_epoch=?
+			AND s.cluster=? AND s.registration_uid=? AND u.role=? AND `+sftpLiveSessionSQL,
+			session.ID, digest, user.ID, session.Credential, session.SessionEpoch, session.Cluster, uid, user.Role)
+		return checkCredentialExpiration(row)
+	})
 }
 
 // SFTPSessionGuard limits SFTP session-token requests to sftpSessionRoutes and pins them to the
@@ -147,7 +221,9 @@ func (s *SessionStore) SFTPSessionGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, req)
 			return
 		}
-		if req.Header.Get("Upgrade") != "" || !sftpRouteAllowed(req.Method, req.URL.Path) {
+		// Check the original query before rewriting its cluster. Query().Encode()
+		// otherwise drops malformed selectors or paths before RBAC sees them.
+		if len(req.Header.Values("Upgrade")) != 0 || !sftpRouteAllowed(req.Method, req.URL.Path) || !scope.ValidTargetQuery(req) {
 			s.sftpAudit(req.Context(), req, "sftp-refused", http.StatusForbidden)
 			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return
@@ -169,7 +245,8 @@ func (s *SessionStore) SFTPServiceAuth(next http.Handler) http.Handler {
 			cluster string
 			err     error
 		)
-		if raw, ok := bearerSFTPService(req); ok {
+		raw, ok := bearerSFTPService(req)
+		if ok {
 			id, cluster, err = s.AuthenticateSFTPService(req.Context(), raw)
 		} else {
 			err = sql.ErrNoRows
@@ -189,10 +266,39 @@ func (s *SessionStore) SFTPServiceAuth(next http.Handler) http.Handler {
 			return
 		}
 		ctx := WithSFTPCaller(req.Context(), SFTPCaller{Cluster: cluster, ServiceTokenID: id})
+		ctx = context.WithValue(ctx, sftpServiceDigestKey{}, sessionDigest(raw))
 		SetSource(req.Context(), "sftp")
 		s.TouchSFTPServiceToken(ctx, id)
 		next.ServeHTTP(w, req.WithContext(ctx))
 	})
+}
+
+// verifySFTPService checks the credential that admitted the request under the
+// same writer lock as revocation. During rotation, either current service may
+// check or end sessions on this generation, regardless of which one issued them.
+func verifySFTPService(ctx context.Context, tx *sql.Tx, cluster, uid string) error {
+	caller, ok := SFTPCallerFromContext(ctx)
+	if _, mcp := MCPTokenFromContext(ctx); mcp || UserFromContext(ctx) != nil {
+		return ErrCredentialSessionChanged
+	}
+	if !ok {
+		// Direct store operations have no request principal.
+		return nil
+	}
+	digest, _ := ctx.Value(sftpServiceDigestKey{}).(string)
+	if digest == "" || caller.Cluster != cluster || caller.ServiceTokenID <= 0 || caller.SessionID != 0 {
+		return ErrCredentialSessionChanged
+	}
+	var one int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM sftp_service_tokens WHERE id=? AND digest=?
+		AND cluster=? AND registration_uid=? AND revoked_at IS NULL`, caller.ServiceTokenID, digest, cluster, uid).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCredentialSessionChanged
+	}
+	if err != nil {
+		return fmt.Errorf("recheck sftp service credential: %w", err)
+	}
+	return nil
 }
 
 // SFTPSessionStream narrows isStream to requests made with an SFTP session token, for

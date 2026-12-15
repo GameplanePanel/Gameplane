@@ -39,15 +39,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-interface FetchInit {
-  method?: string;
-  body?: BodyInit;
-}
-
-function last(): { url: string; init: FetchInit } {
+function last(): { url: string; init: RequestInit } {
   const c = fetchMock.mock.calls.at(-1);
   expect(c).toBeDefined();
-  return { url: c![0] as string, init: (c![1] ?? {}) as FetchInit };
+  return { url: c![0] as string, init: (c![1] ?? {}) as RequestInit };
 }
 
 // Asserts the most recent fetch hit `url` with `method` (GET when omitted).
@@ -89,11 +84,13 @@ describe("Templates / Cluster", () => {
     await expectCall(Cluster.info(), "/cluster/info");
     await expectCall(Cluster.stats(), "/cluster/stats");
     await expectCall(Cluster.view(), "/cluster");
-    await expectCall(Cluster.addNode(), "/cluster/nodes:join", "POST");
+    await expectCall(Cluster.addNode("local","uid-a"), "/cluster/nodes:join", "POST");
+    expect(new Headers(last().init.headers).get("X-Gameplane-Registration-UID")).toBe("uid-a");
   });
   it("Cluster.kubeconfig POSTs and returns a blob", async () => {
     fetchMock.mockImplementation(async () => new Response("kubeconfig-bytes", { status: 200 }));
-    const blob = await Cluster.kubeconfig();
+    const blob = await Cluster.kubeconfig("local","uid-b");
+    expect(new Headers(last().init.headers).get("X-Gameplane-Registration-UID")).toBe("uid-b");
     // (instanceof Blob is unreliable across the undici/jsdom realm boundary;
     // assert on the content instead.)
     expect(await blob.text()).toBe("kubeconfig-bytes");
@@ -107,7 +104,7 @@ describe("Backups / Schedules / Restores / Destinations", () => {
     await expectCall(Backups.list(), "/backups");
     await expectCall(Backups.get("b1"), "/backups/b1");
     await expectCall(Backups.create({ serverRef: { name: "s1" } }), "/backups", "POST");
-    await expectCall(Backups.remove("b1"), "/backups/b1", "DELETE");
+    await expectCall(Backups.remove("b1","games",{name:"b1",uid:"backup-uid",resourceVersion:"31"}), "/backups/b1?expectedUID=backup-uid&expectedResourceVersion=31&namespace=games", "DELETE");
   });
   it("Schedules list/create/remove and patchSpec read-modify-write", async () => {
     await expectCall(Schedules.list(), "/schedules");
@@ -135,7 +132,12 @@ describe("Backups / Schedules / Restores / Destinations", () => {
       "/backup-destinations",
       "POST",
     );
-    await expectCall(BackupDestinations.remove("d1"), "/backup-destinations/d1", "DELETE");
+    expect(new Headers(last().init.headers).get("If-None-Match")).toBe("*");
+    await expectCall(BackupDestinations.upsert({ name: "d1", password: "pw2" }, '"old"'), "/backup-destinations", "POST");
+    expect(new Headers(last().init.headers).get("If-Match")).toBe('"old"');
+    expect(new Headers(last().init.headers).has("If-None-Match")).toBe(false);
+    await expectCall(BackupDestinations.remove("d1", '"new"'), "/backup-destinations/d1", "DELETE");
+    expect(new Headers(last().init.headers).get("If-Match")).toBe('"new"');
   });
 });
 
@@ -199,6 +201,8 @@ describe("Modules / ModuleSources / Logs", () => {
   it("Logs stream paths are server-encoded", () => {
     expect(Logs.fileStreamPath("a b")).toBe("/ws/servers/a%20b/logs?tail=500");
     expect(Logs.podStreamPath("a b")).toBe("/ws/servers/a%20b/logs/pod?from=start");
+    expect(Logs.fileStreamPath("a b", "games", "live")).toBe("/ws/servers/a%20b/logs?from=end&namespace=games");
+    expect(Logs.podStreamPath("a b", "games", "live")).toBe("/ws/servers/a%20b/logs/pod?from=end&namespace=games");
   });
 });
 
@@ -261,10 +265,8 @@ describe("Servers mods endpoints (uncovered branches)", () => {
     await expectCall(Servers.getMyServers(), "/users/me/servers");
   });
 
-  it("setCollaborators PUTs to the collaborators endpoint with ns", async () => {
-    await Servers.setCollaborators("s1", "games", { userIds: [1, 2] });
-    expect(last().url).toBe("/servers/s1:collaborators?namespace=games");
-    expect(last().init.method).toBe("PUT");
+  it("does not offer the retired collaborator collection replacement", () => {
+    expect(Servers).not.toHaveProperty("setCollaborators");
   });
 
   it("events GETs the server events", async () => {
@@ -439,9 +441,10 @@ describe("AuthProviders and Notifications secrets", () => {
     expect(last().init.method).toBe("PUT");
   });
 
-  it("AuthProviders.deleteSecret encodes provider name", async () => {
-    await AuthProviders.deleteSecret("oidc@example");
-    expect(last().url).toContain("/admin/auth/providers/oidc%40example/secret");
+  it("AuthProviders.deleteSecret encodes the provider and sends a conditional cleanup", async () => {
+    await AuthProviders.deleteSecret("oidc@example", '"version-1"');
+    expect(last().url).toContain("/admin/auth/providers/oidc%40example/secret?unreferenced=true");
+    expect(new Headers(last().init.headers).get("If-Match")).toBe('"version-1"');
     expect(last().init.method).toBe("DELETE");
   });
 
@@ -453,7 +456,8 @@ describe("AuthProviders and Notifications secrets", () => {
 
   it("Notifications.deleteSecret encodes sink name", async () => {
     await Notifications.deleteSecret("discord-alerts");
-    expect(last().url).toContain("/admin/notifications/sinks/discord-alerts/secret");
+    expect(last().url).toBe("/admin/notifications/sinks/discord-alerts/secret");
+    expect(new Headers(last().init.headers).has("If-Match")).toBe(false);
     expect(last().init.method).toBe("DELETE");
   });
 

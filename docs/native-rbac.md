@@ -10,11 +10,14 @@ nativeRBAC:
   remoteClusters: false
   runtimeSecretNames: [oidc-production]
   gameSecretManagement: false
+  backupDestinationNames: [restic-prod]
   podAttach: false
   operatorStopAttach: true
   snapshotContentReclamation: false
   additionalAPIGameNamespaces: [tenant-b]
 ```
+
+With Secret management disabled, set `backupDestinationNames` to the names of pre-provisioned Restic Secrets labelled `gameplane.local/backup-destination=true`. The API can get each named Secret, including credentials, in every configured API game namespace. It cannot list or change them. Leave this list empty for no Secret access. Set the server's `spec.backupPolicy.repoRef.name` to the approved destination so a delegated operator can resume schedules using it. The API verifies the destination UID and pins it on admission. No implicit first destination is chosen without list access.
 
 | Kubernetes identity | Resources and allowed actions | Boundary |
 | --- | --- | --- |

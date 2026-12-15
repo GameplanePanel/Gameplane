@@ -2,8 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
 import { ServerDetailPage } from "../pages/ServerDetailPage";
 
-// Players tab e2e. Renders /players + /players/banned and posts to the
-// kick / ban / unban endpoints when the matching action is taken.
+// A roster and Kick grant on one server, with no adjacent moderation rights.
 
 async function loginIfNeeded(page: Page): Promise<void> {
   await page.goto("/");
@@ -26,6 +25,7 @@ test.describe("players tab", () => {
   );
 
   test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("gameplane-e2e-dataset", "moderation"));
     await loginIfNeeded(page);
   });
 
@@ -37,15 +37,9 @@ test.describe("players tab", () => {
     const tabNav = page.getByRole("tablist", { name: /Server detail tabs/i });
     await tabNav.getByRole("tab", { name: /^players$/i }).click();
 
-    // The MSW makePlayers() seed has at least one player. The tab
-    // renders a list/table — wait for any content to mount before
-    // asserting deeper.
-    await page.waitForTimeout(500);
-    // Any role=button under the players panel proves the action menu
-    // rendered for at least one player. We don't assert a specific name
-    // (mock factory may evolve).
-    const actionButtons = page.getByRole("button", { name: /kick|ban|unban/i });
-    await expect(actionButtons.first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Alice", {exact:true})).toBeVisible();
+    await expect(page.getByRole("button", {name:"Kick"})).toBeEnabled();
+    await expect(page.getByRole("button", {name:/ban|unban/i})).toHaveCount(0);
   });
 
   test("Kick action POSTs to /players/kick", async ({ page }) => {
@@ -70,7 +64,10 @@ test.describe("players tab", () => {
     // visible text "Kick" — the trigger above is icon-only. Clicking it
     // fires the POST.
     await page.getByRole("button").filter({ hasText: /^Kick$/ }).click();
-    const requestURL = new URL((await kicked).url());
+    const request = await kicked;
+    expect(request.postDataJSON()).toEqual({target:"kick-alice"});
+    expect(await request.headerValue("X-Gameplane-Server-UID")).toBe("alpha-id");
+    const requestURL = new URL(request.url());
     expect(requestURL.searchParams.get("cluster") ?? "local").toBe("local");
     expect(requestURL.searchParams.get("namespace")).toBe("gameplane-games");
   });

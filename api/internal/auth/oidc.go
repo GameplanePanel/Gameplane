@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -47,6 +49,8 @@ const (
 	resultGuardLastManager = "guard_last_manager"
 	resultRefusedDeny      = "refused_deny"
 	resultRefusedMissing   = "refused_missing_role"
+	resultSuspended        = "refused_suspended"
+	resultPendingSetup     = "refused_pending"
 )
 
 // sourceNew is the audit source= value for a user this sign-in creates.
@@ -86,7 +90,7 @@ type RoleAssignmentOutcome = RoleDecisionOutcome
 
 // Refused reports whether the sign-in must be refused with the generic 403.
 func (o *RoleDecisionOutcome) Refused() bool {
-	return o != nil && (o.Result == resultRefusedDeny || o.Result == resultRefusedMissing)
+	return o != nil && (o.Result == resultRefusedDeny || o.Result == resultRefusedMissing || o.Result == resultSuspended || o.Result == resultPendingSetup)
 }
 
 // ProviderPolicy carries a provider's group→role mapping configuration
@@ -135,9 +139,11 @@ type OIDC struct {
 	policy               *ProviderPolicy
 	db                   *db.Store
 	auditWriteSync       func(ctx context.Context, method, path, target, reason string, status int) error
+	commitRoleDecision   RoleDecisionCommitter
 	providerName         string
 	getHelmRoleOverrides func(context.Context) (*RoleMappings, error)
 	getHelmOverride      func(context.Context) (*HelmOverride, error)
+	validatePolicy       func(context.Context, *sql.Tx, *ProviderPolicy) error
 }
 
 // NewOIDCWithPolicy is NewOIDC carrying a group→role mapping policy. The
@@ -154,7 +160,7 @@ func NewOIDCWithPolicy(
 	}
 	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, oidcHTTPClient), issuer)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("discover OIDC provider: %w", err)
 	}
 	// The browser is sent to the authorization endpoint and the client secret
 	// to the token endpoint: both come from the discovery document, so check
@@ -413,11 +419,11 @@ func decideRole(groups []string, pol *ProviderPolicy) Decision {
 // Refusals are recorded with status 403, every other result with 200. An
 // outcome without a Result has nothing to explain and writes nothing, and a
 // nil auditWriteSync func is a safe no-op. user is nil for a refused new
-// user; the event's actor is then anonymous. An audit write failure is
-// logged by the auditor and never fails the sign-in.
-func (o *OIDC) emitRoleDecisionAudit(ctx context.Context, user *User, path, target string, outcome *RoleDecisionOutcome) {
-	if o.auditWriteSync == nil || outcome == nil || outcome.Result == "" {
-		return
+// user; the event's actor is then anonymous. The configured committer persists
+// the decision and the primary role in one transaction before session creation.
+func (o *OIDC) emitRoleDecisionAudit(ctx context.Context, user *User, path, target string, outcome *RoleDecisionOutcome, tx *sql.Tx) error {
+	if outcome == nil || outcome.Result == "" {
+		return nil
 	}
 	providerName := o.providerName
 	if providerName == "" {
@@ -449,7 +455,45 @@ func (o *OIDC) emitRoleDecisionAudit(ctx context.Context, user *User, path, targ
 	if user != nil {
 		ctx = WithUser(ctx, user)
 	}
-	_ = o.auditWriteSync(ctx, http.MethodPost, path, target, reason, status)
+	receipt := RoleAuditProvenance{OperationID: rand.Text(), BeforeRole: outcome.PreviousRole, AfterRole: outcome.PreviousRole}
+	if user != nil {
+		receipt.SubjectID = user.ID
+		receipt.AfterRole = user.Role
+	} else if outcome.PreviousRole == "new_user" {
+		receipt.AfterRole = ""
+	}
+	ctx = context.WithValue(ctx, roleAuditKey{}, receipt)
+	if tx != nil {
+		return o.commitRoleDecision(ctx, tx, http.MethodPost, path, target, reason, status)
+	}
+	if o.auditWriteSync != nil {
+		return o.auditWriteSync(ctx, http.MethodPost, path, target, reason, status)
+	}
+	return nil
+}
+
+// RoleDecisionCommitter records the provider decision and commits the supplied
+// user-management transaction. Delivery to sinks follows a successful commit.
+type RoleDecisionCommitter func(context.Context, *sql.Tx, string, string, string, string, int) error
+
+// AttachRoleDecisionCommitter installs the atomic role and audit writer.
+func (o *OIDC) AttachRoleDecisionCommitter(fn RoleDecisionCommitter) { o.commitRoleDecision = fn }
+
+type roleAuditKey struct{}
+
+// RoleAuditProvenance identifies the account and effective roles involved in
+// the sign-in decision. An account refused before creation has no subject ID.
+type RoleAuditProvenance struct {
+	OperationID string `json:"operationId"`
+	SubjectID   int64  `json:"subjectId,omitempty"`
+	BeforeRole  string `json:"beforeRole"`
+	AfterRole   string `json:"afterRole"`
+}
+
+// RoleAuditFromContext returns provenance only during the role audit write.
+func RoleAuditFromContext(ctx context.Context) (RoleAuditProvenance, bool) {
+	p, ok := ctx.Value(roleAuditKey{}).(RoleAuditProvenance)
+	return p, ok
 }
 
 // AttachStore attaches a database store to the OIDC handler.
@@ -488,7 +532,7 @@ func (o *OIDC) AttachHelmOverrideFunc(fn func(context.Context) *HelmOverride) {
 
 // attachHelmOverrideReader is AttachHelmOverrideFunc for a reader that can
 // fail. A read error aborts the sign-in with 503, so an unavailable or
-// malformed PostgreSQL auth row never drops the dashboard's restrictions.
+// malformed authentication row never drops the dashboard's restrictions.
 func (o *OIDC) attachHelmOverrideReader(fn func(context.Context) (*HelmOverride, error)) {
 	o.getHelmOverride = fn
 }
@@ -568,7 +612,7 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 		}
 		clearCookieAt(w, oidcNonceCookie, cookiePath)
 		var claims oidcProfile
-		if err := idt.Claims(&claims); err != nil {
+		if err := idt.Claims(&claims); err != nil || claims.Sub == "" || claims.Sub != idt.Subject || idt.Issuer == "" {
 			slog.Warn("oidc claim parse", "err", err)
 			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid id_token claims"))
 			return
@@ -610,23 +654,25 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 		// Look up the linked user and its role source before acting on the
 		// decision (research R-7): a hand-set user is admitted even when the
 		// decision is deny or names a missing role (OD-5).
-		user, outcome, err := o.applySignIn(req.Context(), idt.Issuer, claims, decision, policy.MappingOn())
+		callback := oidcCallback{
+			path: req.URL.Path,
+			check: func(ctx context.Context, tx *sql.Tx) error {
+				if o.validatePolicy == nil {
+					return nil
+				}
+				return o.validatePolicy(ctx, tx, policy)
+			},
+		}
+		user, outcome, err := o.applySignIn(req.Context(), idt.Issuer, claims, decision, policy.MappingOn(), callback)
+		if errors.Is(err, errSignInPolicyChanged) {
+			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
+			return
+		}
 		if err != nil {
 			slog.Error("oidc sign-in", "err", err)
 			http.Error(w, "login failed", http.StatusInternalServerError)
 			return
 		}
-
-		// Audit the decision (FR-016). The target is the user's email
-		// (preferred), username, or subject identifier, in that order.
-		auditTarget := claims.Email
-		if auditTarget == "" && user != nil {
-			auditTarget = user.Username
-		}
-		if auditTarget == "" {
-			auditTarget = claims.Sub
-		}
-		o.emitRoleDecisionAudit(req.Context(), user, req.URL.Path, auditTarget, outcome)
 
 		if outcome.Refused() {
 			// Log the identity and result, never the tokens. The response
@@ -636,7 +682,11 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 			return
 		}
 
-		sess, csrf, err := sessions.Create(req.Context(), user.ID)
+		sess, csrf, err := sessions.createAtEpoch(req.Context(), user.ID, user.sessionEpoch, callback.check)
+		if errors.Is(err, errSessionInvalid) || errors.Is(err, errSignInPolicyChanged) {
+			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
+			return
+		}
 		if err != nil {
 			slog.Error("oidc session create", "err", err)
 			http.Error(w, "login failed", http.StatusInternalServerError)
@@ -664,6 +714,11 @@ func ruleLabel(d Decision, mappingOn bool) string {
 	}
 }
 
+type oidcCallback struct {
+	path  string
+	check signInCheck
+}
+
 // applySignIn applies one SSO sign-in's rule decision d to the user linked to
 // (issuer, p.Sub), following the data-model.md "Sign-in decision" table:
 //
@@ -686,7 +741,7 @@ func ruleLabel(d Decision, mappingOn bool) string {
 // A missing role is never skipped in favour of a later rule (OD-2). The
 // returned user is nil only for a refused new user; the caller answers the
 // generic 403 when the outcome is Refused.
-func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d Decision, mappingOn bool) (*User, *RoleDecisionOutcome, error) {
+func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d Decision, mappingOn bool, callback ...oidcCallback) (*User, *RoleDecisionOutcome, error) {
 	if o.db == nil {
 		return nil, nil, errors.New("oidc: no store attached")
 	}
@@ -696,6 +751,45 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if len(callback) > 0 {
+		if err := callback[0].check(ctx, tx); err != nil {
+			return nil, nil, fmt.Errorf("verify OIDC role policy: %w", err)
+		}
+	}
+	user, out, err := o.evaluateSignIn(ctx, tx, issuer, p, d, mappingOn)
+	if err != nil {
+		return nil, nil, err
+	}
+	needsAudit := len(callback) == 1 && out.Result != ""
+	target := p.Email
+	if target == "" && user != nil {
+		target = user.Username
+	}
+	if target == "" {
+		target = p.Sub
+	}
+	if needsAudit && o.commitRoleDecision != nil {
+		err = o.emitRoleDecisionAudit(ctx, user, callback[0].path, target, out, tx)
+		changesAuthority := out.Result == resultApplied || out.Result == resultUnchanged && out.Source == db.RoleSourceSSOPending
+		if err != nil && !changesAuthority {
+			// A failed decision-only audit can discard a profile refresh, but
+			// must not prevent an existing account from signing in unchanged.
+			slog.WarnContext(ctx, "could not audit unchanged OIDC authority", "err", err)
+			return user, out, nil
+		}
+	} else {
+		err = tx.Commit()
+		if err == nil && needsAudit {
+			err = o.emitRoleDecisionAudit(ctx, user, callback[0].path, target, out, nil)
+		}
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("commit sign-in: %w", err)
+	}
+	return user, out, nil
+}
+
+func (o *OIDC) evaluateSignIn(ctx context.Context, tx *sql.Tx, issuer string, p oidcProfile, d Decision, mappingOn bool) (*User, *RoleDecisionOutcome, error) {
 	out := &RoleDecisionOutcome{
 		NewRole:      d.Role,
 		MatchedGroup: d.MatchedGroup(),
@@ -705,7 +799,7 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	// The decision is usable only when it names an existing role.
 	usable := !d.Deny
 	if usable && mappingOn {
-		ok, err := (db.Roles{Reader: tx}).RoleExists(ctx, d.Role)
+		ok, err := (db.Roles{Reader: tx}).PanelRoleExists(ctx, d.Role)
 		if err != nil {
 			return nil, nil, fmt.Errorf("check role %q: %w", d.Role, err)
 		}
@@ -728,9 +822,6 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := tx.Commit(); err != nil {
-			return nil, nil, fmt.Errorf("commit: %w", err)
-		}
 		out.Applied = true
 		out.Result = resultApplied
 		return nu, out, nil
@@ -742,6 +833,12 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	out.PreviousRole = u.Role
 	out.Source = source
 	switch {
+	case u.suspended:
+		out.Result = resultSuspended
+		return u, out, nil
+	case u.pendingSetup:
+		out.Result = resultPendingSetup
+		return u, out, nil
 	case !mappingOn:
 		// Mapping off: the stored role and source are never touched.
 		out.NewRole = u.Role
@@ -763,9 +860,6 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 		if err != nil {
 			return nil, nil, fmt.Errorf("sync role for user %d: %w", u.ID, err)
 		}
-		if err := tx.Commit(); err != nil {
-			return nil, nil, fmt.Errorf("commit: %w", err)
-		}
 		synced.MatchedGroup = out.MatchedGroup
 		synced.Rule = out.Rule
 		if synced.Applied {
@@ -774,9 +868,6 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 		return u, synced, nil
 	}
 	refreshProfileOrWarn(ctx, tx, u, issuer, p)
-	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("commit: %w", err)
-	}
 	return u, out, nil
 }
 
@@ -785,14 +876,17 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 func lookupLinkedUser(ctx context.Context, tx *sql.Tx, issuer, sub string) (*User, string, error) {
 	var u User
 	var source string
+	var suspended int
 	err := tx.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source
+		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.session_epoch, u.suspended,
+			EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
 		FROM users u JOIN oidc_links l ON l.user_id = u.id
 		WHERE l.issuer = ? AND l.subject = ?`, issuer, sub,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &source)
+	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &source, &u.sessionEpoch, &suspended, &u.pendingSetup)
 	if err != nil {
 		return nil, "", fmt.Errorf("read OIDC identity: %w", err)
 	}
+	u.suspended = suspended != 0
 	return &u, source, nil
 }
 
@@ -826,15 +920,16 @@ func createLinkedUser(ctx context.Context, tx *sql.Tx, issuer string, p oidcProf
 		return nil, fmt.Errorf("insert user: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO oidc_links(user_id, issuer, subject, email) VALUES (?, ?, ?, ?)`,
-		uid, issuer, p.Sub, p.Email,
+		`INSERT INTO oidc_links(user_id, issuer, subject, email, given_name, family_name, picture_url, profile_updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		uid, issuer, p.Sub, p.Email, p.GivenName, p.FamilyName, TrustedProfilePicture(issuer, p.Picture), db.NowTimestamp(),
 	); err != nil {
 		return nil, fmt.Errorf("insert oidc link: %w", err)
 	}
 	// Mirror the role into a cluster-wide role binding so RBAC resolves
 	// the new SSO user's permissions.
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO user_role_bindings(user_id, role_name, namespace) VALUES (?, ?, '*')`,
+		`INSERT INTO user_role_bindings(user_id, role_name, binding_kind, cluster, namespace) VALUES (?, ?, 'primary', 'local', '*')`,
 		uid, role,
 	); err != nil {
 		return nil, fmt.Errorf("insert role binding: %w", err)
@@ -886,6 +981,12 @@ func (o *OIDC) resolveOrLinkUserProfile(
 
 	u, _, err := lookupLinkedUser(ctx, tx, issuer, p.Sub)
 	if err == nil {
+		if u.suspended {
+			return u, &RoleAssignmentOutcome{PreviousRole: u.Role, NewRole: role, Result: resultSuspended}, nil
+		}
+		if u.pendingSetup {
+			return u, &RoleAssignmentOutcome{PreviousRole: u.Role, NewRole: role, Result: resultPendingSetup}, nil
+		}
 		refreshProfileOrWarn(ctx, tx, u, issuer, p)
 		outcome := &RoleAssignmentOutcome{
 			PreviousRole: u.Role, NewRole: u.Role, Applied: true, MatchedGroup: "none",
@@ -943,10 +1044,9 @@ func (o *OIDC) syncUserRole(ctx context.Context, tx *sql.Tx, userID int64, newRo
 //   - applied: the role changed;
 //   - unchanged: the role already matched and the source moved from sso_pending to sso (OD-6);
 //     an sso user whose role already matches gets no Result (nothing to audit);
-//   - guard_last_manager: the demotion would strip the install's LAST user who can manage
-//     users, so it is skipped (Applied false, no error) and the sign-in still succeeds.
-//     Otherwise a group-mapping mistake at the IdP could have the sole admin demote themselves
-//     by logging in, locking everyone out of user administration;
+//   - guard_last_manager: a delegated manager keeps the role if the demotion
+//     would remove the last assigned or last usable manager. A verified
+//     primary admin demotion remains authoritative even for the final admin.
 //   - kept_manual: with honorManual, a user an admin set by hand keeps the role.
 //
 // Namespace-scoped bindings are deliberately left alone — the IdP owns the primary role, not
@@ -982,7 +1082,9 @@ func (o *OIDC) syncSSORole(ctx context.Context, tx *sql.Tx, userID int64, newRol
 	if err != nil {
 		return out, fmt.Errorf("check target role: %w", err)
 	}
-	if !newGrantsManage {
+	// A verified IdP decision is authoritative for an SSO-managed primary
+	// admin, even when removing its wildcard leaves no administrator.
+	if currentRole != "admin" && !newGrantsManage {
 		managesNow, err := roles.UserManagesUsers(ctx, userID)
 		if err != nil {
 			return out, fmt.Errorf("check current role: %w", err)
@@ -992,7 +1094,11 @@ func (o *OIDC) syncSSORole(ctx context.Context, tx *sql.Tx, userID int64, newRol
 			if err != nil {
 				return out, fmt.Errorf("count user managers: %w", err)
 			}
-			if count <= 1 {
+			state, err := o.db.ManagementState(ctx, tx)
+			if err != nil {
+				return out, fmt.Errorf("read management access before role resync: %w", err)
+			}
+			if count <= 1 || state.OnlyManager(userID) {
 				slog.Warn("oidc role resync skipped: would remove last user-manager", "user", userID)
 				out.Result = resultGuardLastManager
 				return out, nil // Applied false, no error
@@ -1043,7 +1149,30 @@ type oidcProfile struct {
 	Sub               string `json:"sub"`
 	Email             string `json:"email"`
 	Name              string `json:"name"`
+	GivenName         string `json:"given_name"`
+	FamilyName        string `json:"family_name"`
+	Picture           string `json:"picture"`
 	PreferredUsername string `json:"preferred_username"`
+}
+
+// Optional presentation claims cannot make a previously valid sign-in fail
+// when a provider represents them using a non-string extension.
+func (p *oidcProfile) UnmarshalJSON(data []byte) error {
+	type claims oidcProfile
+	var source struct {
+		claims
+		GivenName  any `json:"given_name"`
+		FamilyName any `json:"family_name"`
+		Picture    any `json:"picture"`
+	}
+	if err := json.Unmarshal(data, &source); err != nil {
+		return err
+	}
+	*p = oidcProfile(source.claims)
+	p.GivenName, _ = source.GivenName.(string)
+	p.FamilyName, _ = source.FamilyName.(string)
+	p.Picture, _ = source.Picture.(string)
+	return nil
 }
 
 // missingProfile reports whether any profile claim is absent.
@@ -1098,6 +1227,15 @@ func (o *OIDC) fillFromUserInfo(ctx context.Context, tok *oauth2.Token, p *oidcP
 	if p.Name == "" {
 		p.Name = extra.Name
 	}
+	if p.GivenName == "" {
+		p.GivenName = extra.GivenName
+	}
+	if p.FamilyName == "" {
+		p.FamilyName = extra.FamilyName
+	}
+	if p.Picture == "" {
+		p.Picture = extra.Picture
+	}
 	if p.PreferredUsername == "" {
 		p.PreferredUsername = extra.PreferredUsername
 	}
@@ -1115,7 +1253,9 @@ func refreshProfile(ctx context.Context, tx *sql.Tx, u *User, issuer string, p o
 		newName = p.Name
 	}
 	renaming := u.Username == p.Sub && p.baseUsername() != p.Sub
-	if newEmail == u.Email && newName == u.DisplayName && !renaming {
+	updateUser := newEmail != u.Email || newName != u.DisplayName || renaming
+	updateLink := newEmail != u.Email || p.GivenName != "" || p.FamilyName != "" || p.Picture != ""
+	if !updateUser && !updateLink {
 		return nil
 	}
 	// A profile failure must not abort role synchronization on PostgreSQL or
@@ -1135,16 +1275,20 @@ func refreshProfile(ctx context.Context, tx *sql.Tx, u *User, issuer string, p o
 			return fmt.Errorf("pick username: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET username = ?, email = ?, display_name = ?, updated_at = ? WHERE id = ?`,
-		newUsername, newEmail, newName, db.NowTimestamp(), u.ID,
-	); err != nil {
-		return fmt.Errorf("update user: %w", err)
-	}
-	if newEmail != u.Email {
+	if updateUser {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE oidc_links SET email = ? WHERE issuer = ? AND subject = ?`,
-			newEmail, issuer, p.Sub,
+			`UPDATE users SET username = ?, email = ?, display_name = ?, updated_at = ? WHERE id = ?`,
+			newUsername, newEmail, newName, db.NowTimestamp(), u.ID,
+		); err != nil {
+			return fmt.Errorf("update user: %w", err)
+		}
+	}
+	if updateLink {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE oidc_links SET email = ?, given_name = COALESCE(NULLIF(?, ''), given_name),
+			 family_name = COALESCE(NULLIF(?, ''), family_name), picture_url = CASE WHEN ? = '' THEN picture_url ELSE ? END,
+			 profile_updated_at = ? WHERE issuer = ? AND subject = ?`,
+			newEmail, p.GivenName, p.FamilyName, p.Picture, TrustedProfilePicture(issuer, p.Picture), db.NowTimestamp(), issuer, p.Sub,
 		); err != nil {
 			return fmt.Errorf("update oidc link: %w", err)
 		}

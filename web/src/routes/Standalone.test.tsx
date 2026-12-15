@@ -21,7 +21,7 @@ vi.mock("@tanstack/react-router", () => ({
 function standalone(clusters: Array<{ name: string; displayName?: string; canViewInventory?: boolean }> = []) {
   server.use(
     http.get("/admin/installation", () => HttpResponse.json({ standalone: true, localCluster: false })),
-    http.get("/clusters", () => HttpResponse.json({ items: clusters })),
+    http.get("/clusters", () => HttpResponse.json({ canRegister:true, items: clusters })),
   );
 }
 
@@ -33,6 +33,7 @@ describe("standalone panel", () => {
     { resource: "clusters", status: 503, retained: true },
     { resource: "installation", status: 503, retained: true },
     { resource: "me", status: 401, retained: false },
+    { resource: "me", status: 403, retained: false },
   ])("handles a cached $resource failure ($status) without assuming another target", async ({ resource, status, retained }) => {
     standalone([{ name: "east" }]);
     setCurrentCluster("east");
@@ -74,7 +75,7 @@ describe("standalone panel", () => {
     unavailable = true;
     const queryKey = [kind === "catalog" ? "modules-catalog" : "module-sources", "east"];
     await act(async () => { await client.refetchQueries({ queryKey }); });
-    expect(client.getQueryState(queryKey)?.status).toBe("error");
+    expect(client.getQueryCache().find({queryKey, exact:false})?.state.status).toBe("error");
     await waitFor(() => {
       expect(screen.getByText(`Failed to load module ${kind}.`)).toBeInTheDocument();
       expect(field).toHaveValue("my-draft");
@@ -82,7 +83,7 @@ describe("standalone panel", () => {
     });
     unavailable = false;
     await act(async () => { await client.refetchQueries({ queryKey }); });
-    expect(client.getQueryState(queryKey)?.status).toBe("success");
+    expect(client.getQueryCache().find({queryKey, exact:false})?.state.status).toBe("success");
     await waitFor(() => {
       expect(screen.queryByText(`Failed to load module ${kind}.`)).not.toBeInTheDocument();
       expect(field).toHaveValue("my-draft");
@@ -181,13 +182,15 @@ describe("standalone panel", () => {
     http.get("/modules/catalog", () => HttpResponse.json({ items: [makeCatalog({ installed: false })] })),
     http.get("/modules/sources", () => HttpResponse.json({ items: [makeModuleSource({ metadata: { name: "upstream" } })] })));
     const catalog = renderWithQuery(<ModulesPage />);
-    expect(await screen.findByRole("button", { name: "Create module" })).toBeDisabled();
-    expect(await screen.findByRole("button", { name: "Install" })).toBeDisabled();
+    await screen.findByRole("heading", { name: "Modules" });
+    expect(screen.queryByRole("button", { name: "Create module" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
     catalog.unmount();
     renderWithQuery(<ModuleSourcesPanel />);
-    expect(await screen.findByRole("button", { name: "Add source" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Edit upstream" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Delete upstream" })).toBeDisabled();
+    await screen.findByText("upstream");
+    expect(screen.queryByRole("button", { name: "Add source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit upstream" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete upstream" })).toBeNull();
   });
 
   it("does not request module data without read permission on the selected target", async () => {
@@ -256,7 +259,7 @@ describe("standalone panel", () => {
     standalone();
     let registered = false;
     const body = vi.fn();
-    server.use(http.get("/clusters", () => HttpResponse.json({ items: registered ? [{ name: "east", displayName: "East", phase: "Unknown" }] : [] })),
+    server.use(http.get("/clusters", () => HttpResponse.json({ canRegister:true, items: registered ? [{ name: "east", displayName: "East", phase: "Unknown" }] : [] })),
       http.post("/clusters", async ({ request }) => {
         body(await request.json()); registered = true;
         return HttpResponse.json({ name: "east" }, { status: 201 });

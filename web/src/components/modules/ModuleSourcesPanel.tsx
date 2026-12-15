@@ -1,6 +1,7 @@
+import type { ModulePermissions } from "@/lib/modulePermissions";
 import { ModuleTarget } from "@/components/ModuleTarget";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -20,6 +21,7 @@ import { formatRelative } from "@/lib/utils";
 import { verifyMode } from "@/lib/verify";
 import type { ModuleSource, ModuleSourceSpec } from "@/types";
 import { SourceDialog } from "./SourceDialog";
+import { ModuleUploadActions, useRefreshUploads } from "./ModuleUploadActions";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { englishIntl, useOptionalIntl } from "@/lib/i18n/format";
@@ -30,16 +32,20 @@ import type { IntlShape } from "react-intl";
 // Helm values or `kubectl apply` — the dashboard just writes the CRs.
 export function ModuleSourcesPanel() {
   const intl = useOptionalIntl();
-  return <ModuleTarget loadingMessage={intl.formatMessage({ id: "web.components.modules.module_sources_panel.loading_sources", defaultMessage: "Loading module sources\u2026", description: "Module sources panel: loading message while module sources load" })}>
-    {(cluster, canManage, _displayName, selector) => <>{selector}<ClusterModuleSources key={cluster} cluster={cluster} canManage={canManage} /></>}
+  return <ModuleTarget sourcesOnly loadingMessage={intl.formatMessage({ id: "web.components.modules.module_sources_panel.loading_sources", defaultMessage: "Loading module sources\u2026", description: "Module sources panel: loading message while module sources load" })}>
+    {(cluster, access, _displayName, selector, unavailable) => <>{selector}<ClusterModuleSources cluster={cluster} access={access} unavailable={unavailable} /></>}
   </ModuleTarget>;
 }
 
-export function ClusterModuleSources({ cluster, canManage }: { cluster: string; canManage: boolean }) {
+export function ClusterModuleSources({ cluster, access, unavailable }: {
+  cluster: string; access: ModulePermissions; unavailable: boolean;
+}) {
   const intl = useOptionalIntl();
-  const qc = useQueryClient();
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["module-sources", cluster],
+  const refresh = useRefreshUploads(cluster);
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["module-sources", cluster, access.actor],
+    enabled: access.sources,
+    retry: false,
     queryFn: () => ModuleSources.list(cluster),
     refetchInterval: 10_000,
   });
@@ -50,8 +56,7 @@ export function ClusterModuleSources({ cluster, canManage }: { cluster: string; 
 
   const invalidate = async () => {
     setPanelError(null);
-    await qc.invalidateQueries({ queryKey: ["module-sources", cluster] });
-    await qc.invalidateQueries({ queryKey: ["modules-catalog", cluster] });
+    await refresh();
   };
 
   const saveMutation = useMutation({
@@ -70,14 +75,24 @@ export function ClusterModuleSources({ cluster, canManage }: { cluster: string; 
       setPanelError(err instanceof APIError ? err.body || err.message : err.message),
   });
 
+  const sources = access.sources && (!isError || !(error instanceof APIError && [401, 403].includes(error.status))) ? data?.items : undefined;
+  const canLinkCredential = data?.canLinkCredential === true;
+  const staleEdit = editTarget && !sources?.some(item => item.metadata.name === editTarget.metadata.name &&
+    item.urlRedacted === editTarget.urlRedacted &&
+    item.metadata.uid === editTarget.metadata.uid && JSON.stringify(item.spec) === JSON.stringify(editTarget.spec));
+  if (dialogOpen && (!sources || staleEdit || !(editTarget ? access.edit : access.create))) {
+    setDialogOpen(false);
+    setEditTarget(null);
+  }
+  if (!access.sources) return null;
   if (isLoading) {
     return <LoadingCard message={intl.formatMessage({ id: "web.components.modules.module_sources_panel.loading_module_sources", defaultMessage: "Loading module sources…", description: "Module sources panel: loading text shown while the list of module sources is being fetched" })} />;
   }
-  if (isError && !data) {
+  if (!sources) {
     return <ErrorCard message={intl.formatMessage({ id: "web.components.modules.module_sources_panel.failed_to_load_module_sources", defaultMessage: "Failed to load module sources.", description: "Module sources panel: error card message shown when the module sources cannot be loaded; the card has a retry button" })} onRetry={() => void refetch()} />;
   }
 
-  const sources = data?.items ?? [];
+  const disabled = unavailable || isError;
 
   return (
     <Card className="p-5 space-y-3">
@@ -87,16 +102,16 @@ export function ClusterModuleSources({ cluster, canManage }: { cluster: string; 
           <div className="font-medium">{intl.formatMessage({ id: "web.components.modules.module_sources_panel.module_sources", defaultMessage: "Module sources", description: "Module sources panel: heading of the panel that lists the sources module bundles are pulled from" })}</div>
           <div className="pt-0.5 text-xs text-muted">{intl.formatMessage({ id: "web.components.modules.module_sources_panel.intro", defaultMessage: "Registries, git repositories, archives, and uploads the operator pulls module bundles from. Equivalent to applying <b>ModuleSource</b> resources directly.", description: "Module sources panel: explanation under the heading saying sources are registries, git repositories, archives or uploads, the same as applying ModuleSource resources directly; the <b> tag wraps the resource name ModuleSource, a technical term usually left untranslated, and must be kept around it" }, { b: (chunks) => <code className="font-mono">{chunks}</code> })}</div>
         </div>
-        <Button
+        {access.create && <Button
           size="sm"
-          isDisabled={!canManage}
+          isDisabled={disabled}
           variant="primary"
           onPress={() => {
             setEditTarget(null);
             setDialogOpen(true);
           }}
         >
-          <Plus className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.components.modules.module_sources_panel.add_source", defaultMessage: "Add source", description: "Module sources panel: button that opens the dialog to add a new module source; keep it short" })}</Button>
+          <Plus className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.components.modules.module_sources_panel.add_source", defaultMessage: "Add source", description: "Module sources panel: button that opens the dialog to add a new module source; keep it short" })}</Button>}
       </div>
 
       {panelError && (
@@ -111,8 +126,10 @@ export function ClusterModuleSources({ cluster, canManage }: { cluster: string; 
         <ul className="divide-y divide-border">
           {sources.map((s) => (
             <SourceRow
-              canManage={canManage}
-              key={s.metadata.name}
+              cluster={cluster}
+              access={access}
+              disabled={disabled}
+              key={JSON.stringify([s.metadata.name, s.metadata.uid])}
               source={s}
               onEdit={() => {
                 setEditTarget(s);
@@ -126,6 +143,8 @@ export function ClusterModuleSources({ cluster, canManage }: { cluster: string; 
       )}
 
       <SourceDialog
+        key={String(canLinkCredential)}
+        canLinkCredential={canLinkCredential}
         open={dialogOpen}
         onOpenChange={(open) => {
           setDialogOpen(open);
@@ -134,6 +153,7 @@ export function ClusterModuleSources({ cluster, canManage }: { cluster: string; 
         source={editTarget}
         onConfirm={(args) => saveMutation.mutateAsync(args).then(() => undefined)}
         busy={saveMutation.isPending}
+        disabled={disabled}
       />
     </Card>
   );
@@ -157,13 +177,17 @@ export function sourceLocation(spec: ModuleSource["spec"], intl: IntlShape = eng
 }
 
 function SourceRow({
-  canManage,
+  cluster,
+  access,
+  disabled,
   source,
   onEdit,
   onDelete,
   deleting,
 }: {
-  canManage: boolean;
+  cluster: string;
+  access: ModulePermissions;
+  disabled: boolean;
   source: ModuleSource;
   onEdit: () => void;
   onDelete: () => void;
@@ -185,10 +209,10 @@ function SourceRow({
   const refresh = source.spec.refreshInterval ?? "1h";
   const insecure = source.spec.oci?.insecure ?? source.spec.http?.insecure ?? false;
   const moduleCount =
-    source.status?.modules?.length ?? source.spec.oci?.modules.length ?? 0;
+    source.status?.modules?.length ?? source.spec.oci?.modules?.length ?? 0;
 
   return (
-    <li className="flex items-center gap-3 py-3">
+    <li className="flex flex-wrap items-center gap-3 py-3">
       <Icon className={`h-4 w-4 ${tone}`} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="font-medium text-sm text-fg">
@@ -223,19 +247,21 @@ function SourceRow({
         {stale && <div className="text-warning">{intl.formatMessage({ id: "web.components.modules.module_sources_panel.serving_stale_catalog", defaultMessage: "serving stale catalog", description: "Module sources panel: warning text on a source row shown when the source is still serving an old catalog of modules" })}</div>}
       </div>
       <div className="flex items-center gap-1">
-        <Button size="sm" variant="ghost" isDisabled={!canManage} onPress={onEdit} aria-label={intl.formatMessage({ id: "web.components.modules.module_sources_panel.edit_source_aria", defaultMessage: "Edit {name}", description: "Module sources panel: aria-label of the edit button; {name} is the source name" }, { name: source.metadata.name })}>
+        {access.edit && <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onEdit} aria-label={intl.formatMessage({ id: "web.components.modules.module_sources_panel.edit_source_aria", defaultMessage: "Edit {name}", description: "Module sources panel: aria-label of the edit button; {name} is the source name" }, { name: source.metadata.name })}>
           <Pencil className="h-3.5 w-3.5" />
-        </Button>
-        <Button
+        </Button>}
+        {access.remove && <Button
           size="sm"
           variant="ghost"
           onPress={onDelete}
-          isDisabled={deleting || !canManage}
+          isDisabled={deleting || disabled}
           aria-label={intl.formatMessage({ id: "web.components.modules.module_sources_panel.delete_source_aria", defaultMessage: "Delete {name}", description: "Module sources panel: aria-label of the delete button; {name} is the source name" }, { name: source.metadata.name })}
         >
           <Trash2 className="h-3.5 w-3.5 text-danger" />
-        </Button>
+        </Button>}
       </div>
+      {source.spec.type === "upload" && (access.upload || access.removeUpload) &&
+        <ModuleUploadActions cluster={cluster} source={source} access={access} disabled={disabled} />}
     </li>
   );
 }

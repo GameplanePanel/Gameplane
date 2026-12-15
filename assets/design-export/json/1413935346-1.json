@@ -1,0 +1,520 @@
+{
+  "file": "1413935346-1",
+  "name": "Gameplane/Credentials — Server tunnel and notification delivery",
+  "type": "FRAME",
+  "x": 180,
+  "y": 136160,
+  "width": 960,
+  "height": 666,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Tunnel credentials",
+      "type": "FRAME",
+      "x": 24,
+      "y": 22,
+      "width": 34,
+      "height": 34,
+      "fills": [{"type": "SOLID", "color": "#33222C"}],
+      "cornerRadius": 9,
+      "children": [
+        {
+          "name": "Tunnel credentials",
+          "type": "VECTOR",
+          "x": 9,
+          "y": 9,
+          "width": 14,
+          "height": 16,
+          "strokes": [{"type": "SOLID", "color": "#F78ABD"}],
+          "strokeWeight": 1.6
+        }
+      ]
+    },
+    {
+      "name": "Tunnel credentials",
+      "type": "TEXT",
+      "x": 72,
+      "y": 15,
+      "width": 820,
+      "height": 30,
+      "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "Tunnel credentials",
+      "font": ["Geist", 600, 20],
+      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "mc-survival  /  Settings  /  Networking",
+      "type": "TEXT",
+      "x": 72,
+      "y": 44,
+      "width": 830,
+      "height": 21,
+      "fills": [{"type": "SOLID", "color": "#B9B1BD"}],
+      "layoutAlignSelf": "STRETCH",
+      "text": "mc-survival  /  Settings  /  Networking",
+      "font": ["Geist", 400, 14],
+      "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+      "variables": {"fontFamily": "typography/font-sans"}
+    },
+    {
+      "name": "Tunnel credentials",
+      "type": "FRAME",
+      "x": 24,
+      "y": 84,
+      "width": 912,
+      "height": 194,
+      "fills": [{"type": "SOLID", "color": "#1D1B22"}],
+      "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "children": [
+        {
+          "name": "Tunnel credentials",
+          "type": "TEXT",
+          "x": 16,
+          "y": 13,
+          "width": 880,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Tunnel credentials",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Configured",
+          "type": "FRAME",
+          "x": 182,
+          "y": 13,
+          "width": 99,
+          "height": 23,
+          "fills": [{"type": "SOLID", "color": "#253B31"}],
+          "cornerRadius": 11,
+          "children": [
+            {
+              "name": "Configured",
+              "type": "TEXT",
+              "x": 9,
+              "y": 3,
+              "width": 85,
+              "height": 18,
+              "fills": [{"type": "SOLID", "color": "#A4E2BA"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Configured",
+              "font": ["Geist", 600, 12],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Provider",
+          "type": "TEXT",
+          "x": 16,
+          "y": 54,
+          "width": 224,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Provider",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Provider input",
+          "type": "FRAME",
+          "x": 16,
+          "y": 79,
+          "width": 224,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#26222A"}],
+          "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+          "strokeWeight": 1,
+          "cornerRadius": 7,
+          "children": [
+            {
+              "name": "Select a provider",
+              "type": "TEXT",
+              "x": 12,
+              "y": 7,
+              "width": 200,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Select a provider",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Choose provider",
+          "type": "VECTOR",
+          "x": 210,
+          "y": 95,
+          "width": 10,
+          "height": 5,
+          "strokes": [{"type": "SOLID", "color": "#B9B1BD"}],
+          "strokeWeight": 1.6
+        },
+        {
+          "name": "Tunnel credentials",
+          "type": "TEXT",
+          "x": 252,
+          "y": 54,
+          "width": 366,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Tunnel credentials",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Tunnel credentials input",
+          "type": "FRAME",
+          "x": 252,
+          "y": 79,
+          "width": 366,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#26222A"}],
+          "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+          "strokeWeight": 1,
+          "cornerRadius": 7,
+          "children": [
+            {
+              "name": "",
+              "type": "TEXT",
+              "x": 12,
+              "y": 7,
+              "width": 342,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Save credential",
+          "type": "FRAME",
+          "x": 630,
+          "y": 80,
+          "width": 150,
+          "height": 34,
+          "opacity": 0.48,
+          "fills": [{"type": "SOLID", "color": "#FF68AB"}],
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Save credential",
+              "type": "TEXT",
+              "x": 7,
+              "y": 6,
+              "width": 136,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#321525"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Save credential",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Remove tunnel credentials",
+          "type": "TEXT",
+          "x": 16,
+          "y": 144,
+          "width": 320,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F78ABD"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Remove tunnel credentials",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "alerts",
+      "type": "FRAME",
+      "x": 24,
+      "y": 296,
+      "width": 912,
+      "height": 110,
+      "fills": [{"type": "SOLID", "color": "#1D1B22"}],
+      "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "children": [
+        {
+          "name": "alerts",
+          "type": "TEXT",
+          "x": 16,
+          "y": 13,
+          "width": 880,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "alerts",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Test delivery",
+          "type": "FRAME",
+          "x": 16,
+          "y": 54,
+          "width": 122,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#26222A"}],
+          "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Test delivery",
+              "type": "TEXT",
+              "x": 7,
+              "y": 6,
+              "width": 108,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Test delivery",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Replace credential",
+          "type": "FRAME",
+          "x": 150,
+          "y": 54,
+          "width": 169,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#26222A"}],
+          "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Replace credential",
+              "type": "TEXT",
+              "x": 7,
+              "y": 6,
+              "width": 155,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Replace credential",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Remove credential",
+          "type": "TEXT",
+          "x": 338,
+          "y": 61,
+          "width": 225,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Remove credential",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    },
+    {
+      "name": "alerts",
+      "type": "FRAME",
+      "x": 24,
+      "y": 424,
+      "width": 912,
+      "height": 218,
+      "fills": [{"type": "SOLID", "color": "#1D1B22"}],
+      "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "children": [
+        {
+          "name": "alerts",
+          "type": "TEXT",
+          "x": 16,
+          "y": 13,
+          "width": 880,
+          "height": 24,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "alerts",
+          "font": ["Geist", 600, 16],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Endpoint URL",
+          "type": "TEXT",
+          "x": 16,
+          "y": 55,
+          "width": 426,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Endpoint URL",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Endpoint URL input",
+          "type": "FRAME",
+          "x": 16,
+          "y": 80,
+          "width": 426,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#26222A"}],
+          "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+          "strokeWeight": 1,
+          "cornerRadius": 7,
+          "children": [
+            {
+              "name": "••••••••••••••••",
+              "type": "TEXT",
+              "x": 12,
+              "y": 7,
+              "width": 402,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "••••••••••••••••",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Authorization header",
+          "type": "TEXT",
+          "x": 460,
+          "y": 55,
+          "width": 432,
+          "height": 21,
+          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Authorization header",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Authorization header input",
+          "type": "FRAME",
+          "x": 460,
+          "y": 80,
+          "width": 432,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#26222A"}],
+          "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+          "strokeWeight": 1,
+          "cornerRadius": 7,
+          "children": [
+            {
+              "name": "••••••••••••",
+              "type": "TEXT",
+              "x": 12,
+              "y": 7,
+              "width": 408,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "••••••••••••",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Cancel",
+          "type": "FRAME",
+          "x": 16,
+          "y": 158,
+          "width": 92,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#26222A"}],
+          "strokes": [{"type": "SOLID", "color": "#3C3741"}],
+          "strokeWeight": 1,
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Cancel",
+              "type": "TEXT",
+              "x": 7,
+              "y": 6,
+              "width": 78,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Cancel",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Replace credential",
+          "type": "FRAME",
+          "x": 120,
+          "y": 158,
+          "width": 168,
+          "height": 34,
+          "fills": [{"type": "SOLID", "color": "#FF68AB"}],
+          "cornerRadius": 8,
+          "children": [
+            {
+              "name": "Replace credential",
+              "type": "TEXT",
+              "x": 7,
+              "y": 6,
+              "width": 154,
+              "height": 21,
+              "fills": [{"type": "SOLID", "color": "#321525"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Replace credential",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

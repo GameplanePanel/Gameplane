@@ -57,6 +57,52 @@ func TestLogin_RejectsNonJSONContentType(t *testing.T) {
 	}
 }
 
+func TestLoginRequiresOneJSONMediaType(t *testing.T) {
+	s := newAuthDB(t)
+	seedUser(t, s, "media-review", "right-password", "viewer")
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind)
+		VALUES (1, 'viewer', 'local', '*', 'primary')`); err != nil {
+		t.Fatal(err)
+	}
+	login := NewLocal(s).HandleLogin(NewSessionStore(s), nil)
+	call := func(user string, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := `{"username":"` + user + `","password":"right-password"}`
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/login", strings.NewReader(body))
+		for _, v := range headers {
+			req.Header.Add("Content-Type", v)
+		}
+		rr := httptest.NewRecorder()
+		login.ServeHTTP(rr, req)
+		return rr
+	}
+	want := call("unknown", "text/plain")
+	for _, headers := range [][]string{
+		nil, {""}, {"application/jsonp"}, {"application/json-patch+json"},
+		{"application/json", "text/plain"}, {"text/plain", "application/json"},
+		{"application/json", "application/json"}, {"application/json, text/plain"},
+		{"application/json; charset"}, {`application/json; charset="`},
+		{`application/json; charset=""`}, {"application/json; charset=iso-8859-1"},
+		{"application/json; charset=utf-8; CHARSET=utf-16"},
+	} {
+		for _, user := range []string{"media-review", "unknown"} {
+			got := call(user, headers...)
+			if got.Code != http.StatusUnsupportedMediaType || got.Body.String() != want.Body.String() || len(got.Header().Values("Set-Cookie")) != 0 {
+				t.Fatalf("headers %q did not produce the generic media-type error: %d", headers, got.Code)
+			}
+		}
+	}
+	var count int
+	if err := s.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("sessions persisted for unsupported content types: %d, err=%v", count, err)
+	}
+	for _, header := range []string{"APPLICATION/JSON", `application/JSON; CHARSET="UTF-8"`, "application/json; charset=utf8", `application/json; profile="a;b"; charset=utf-8`} {
+		if got := call("media-review", header); got.Code != http.StatusOK || len(got.Header().Values("Set-Cookie")) == 0 {
+			t.Fatalf("valid login headers %q: %d", header, got.Code)
+		}
+	}
+}
+
 func TestLogin_BadJSON(t *testing.T) {
 	s := newAuthDB(t)
 	rr := httptest.NewRecorder()
@@ -65,6 +111,48 @@ func TestLogin_BadJSON(t *testing.T) {
 	NewLocal(s).HandleLogin(NewSessionStore(s), nil).ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("code=%d", rr.Code)
+	}
+}
+
+func TestLoginRejectsAmbiguousCredentialsBeforeIssuingSession(t *testing.T) {
+	s := newAuthDB(t)
+	seedUser(t, s, "body-review", "right-password", "viewer")
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind)
+		VALUES (1, 'viewer', 'local', '*', 'primary')`); err != nil {
+		t.Fatal(err)
+	}
+	login := NewLocal(s).HandleLogin(NewSessionStore(s), nil)
+	call := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		rr := httptest.NewRecorder()
+		login.ServeHTTP(rr, req)
+		return rr
+	}
+	const valid = `{"username":"body-review","password":"right-password"}`
+	atLimit := valid + strings.Repeat(" ", (1<<20)-len(valid))
+	want := call("{")
+	for _, body := range []string{
+		`{"username":"unknown","username":"body-review","password":"right-password"}`,
+		`{"username":"body-review","password":"wrong","Pass\u0077ord":"right-password"}`,
+		`{"username":"body-review","password":null}`,
+		`{"username":"unknown","password":null}`,
+		`{"username":null,"password":"right-password"}`,
+		`{"username":"body-review","password":"right-password","extra":true}`,
+		"null", valid + " {}", valid + "!", atLimit + " ",
+	} {
+		got := call(body)
+		if got.Code != http.StatusBadRequest || got.Body.String() != want.Body.String() || len(got.Header().Values("Set-Cookie")) != 0 {
+			t.Fatalf("malformed body did not produce the generic login error: %d", got.Code)
+		}
+	}
+	var sessions int
+	if err := s.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("sessions persisted for ambiguous requests: %d, err=%v", sessions, err)
+	}
+	if rr := call(atLimit); rr.Code != http.StatusOK || len(rr.Header().Values("Set-Cookie")) == 0 {
+		t.Fatalf("valid login at the body limit: %d", rr.Code)
 	}
 }
 
@@ -95,10 +183,10 @@ func TestLogin_WrongPassword(t *testing.T) {
 
 func TestLogin_Success_SetsCookies(t *testing.T) {
 	s := newAuthDB(t)
-	seedUser(t, s, "alice", "hunter2", "admin")
+	seedUser(t, s, "alice", "hunter2", "viewer")
 	// Seed a cluster-wide viewer role binding so perms actually load.
 	if _, err := s.DB.ExecContext(context.Background(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (1, 'viewer', 'local', '*')`,
+		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind) VALUES (1, 'viewer', 'local', '*', 'primary')`,
 	); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}
@@ -147,6 +235,9 @@ func TestLogin_Success_SetsCookies(t *testing.T) {
 	if !hasServersRead {
 		t.Fatalf("cluster-wide permissions missing 'servers:read': %+v", got.User.Permissions["*"])
 	}
+	if len(got.User.PermissionsByCluster["local"]["*"]) != len(got.User.Permissions["*"]) || got.User.AccessResetNotice {
+		t.Fatalf("login lost cluster scope or showed unrelated reset notice: %+v", got.User)
+	}
 	cookies := rr.Result().Cookies()
 	var session, csrf bool
 	for _, c := range cookies {
@@ -159,6 +250,19 @@ func TestLogin_Success_SetsCookies(t *testing.T) {
 	}
 	if !session || !csrf {
 		t.Fatalf("cookies not set: %+v", cookies)
+	}
+}
+
+func TestLoginEmbedsOnlyPersonalResetNotice(t *testing.T) {
+	store := newAuthDB(t)
+	seedUser(t, store, "reset-affected", "passphrase", "viewer")
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_reset_review(id,subject_id,source,cluster,namespace,disposition)
+		VALUES ('secret-review-id',1,'supplemental','secret-review-cluster','*','keep-removed')`); err != nil {
+		t.Fatal(err)
+	}
+	rr := loginWithAccept(t, NewLocal(store), NewSessionStore(store), `{"username":"reset-affected","password":"passphrase"}`, problemAccept)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"accessResetNotice":true`) || strings.Contains(rr.Body.String(), "secret-review") {
+		t.Fatalf("unexpected login notice, status %d", rr.Code)
 	}
 }
 

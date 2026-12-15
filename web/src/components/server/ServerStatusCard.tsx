@@ -1,4 +1,4 @@
-import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
+import { hasServerAction, useResourceAccess, useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { useQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
 import { Card } from "@heroui/react";
@@ -36,11 +36,12 @@ export function ServerStatusCard({
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
+  const access = useResourceAccess();
   const metrics = tmpl?.spec.capabilities?.status?.metrics ?? [];
-  const show = metrics.length > 0 && rconAvailable(tmpl);
+  const show = hasServerAction(access,"metrics.view",true) && metrics.length > 0 && rconAvailable(tmpl);
 
   const { data: readings } = useQuery({
-    queryKey: resourceKey(resourceTarget, "server-status", name, ns),
+    queryKey: resourceKey(resourceTarget, "server-status", name, ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.status(name, ns),
     enabled: show && running,
     refetchInterval: 10_000,

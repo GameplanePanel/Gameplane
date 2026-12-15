@@ -213,6 +213,7 @@ export interface CaptureStartBody {
 export interface CaptureDeleteResponse {
   deleted: boolean;
   captureId: string;
+  fileCleanupUnconfirmed?: boolean;
 }
 
 function makeCaptures(request: typeof api, scopedURL: (path: string) => string, raw: (path: string, init?: RequestInit) => Promise<Response> = (path, init) => fetch(path, init)) {
@@ -277,6 +278,8 @@ export const Captures = makeCaptures(api, (path) => withClusterParam(path));
 export interface ConfigUpdateResponse {
   section: string;
   value: Record<string, unknown>;
+  /** Opaque, quoted entity tags for managed credentials orphaned by this exact update. */
+  cleanupVersions?: Record<string, string>;
 }
 
 export const Config = {
@@ -469,8 +472,14 @@ export interface ResourceScope {
 }
 
 /** Immutable request scope for a resource, independent of list filters and storage. */
-export function createRequestClient(input: ResourceScope, signal?: AbortSignal) {
+export function createRequestClient(input: ResourceScope & { name?: string; uid?: string }, signal?: AbortSignal) {
   const scope = Object.freeze({ cluster: input.cluster, namespace: input.namespace });
+  const prefix = input.name && input.uid ? "/servers/" + encodeURIComponent(input.name) : undefined;
+  const expectedUid = input.uid;
+  const serverUid = (path: string) => {
+    const base = path.split("?", 1)[0];
+    return prefix && (base === prefix || base.startsWith(prefix + "/") || base.startsWith(prefix + ":")) ? expectedUid : undefined;
+  };
   if (!scope.cluster) throw new Error("A resource cluster is required.");
   const url = (path: string): string => {
     if (!path.startsWith("/") || path.startsWith("//")) throw new Error("Expected an API path.");
@@ -490,6 +499,14 @@ export function createRequestClient(input: ResourceScope, signal?: AbortSignal) 
       }
       parsed.searchParams.set("namespace", scope.namespace);
     }
+    if (prefix && expectedUid && (parsed.pathname.startsWith(`/ws${prefix}/`) || parsed.pathname === `${prefix}/logs/download`)) {
+      // Browser upgrades and download navigations cannot send the UID header.
+      const requested = parsed.searchParams.getAll("expectedUID");
+      if (requested.length > 1 || (requested.length === 1 && requested[0] !== expectedUid)) {
+        throw new Error("The request server UID does not match its resource.");
+      }
+      parsed.searchParams.set("expectedUID", expectedUid);
+    }
     if (scope.cluster !== "local") parsed.searchParams.set("cluster", scope.cluster);
     return parsed.pathname + parsed.search;
   };
@@ -498,11 +515,16 @@ export function createRequestClient(input: ResourceScope, signal?: AbortSignal) 
       throw new Error("The request cluster does not match its resource.");
     }
     const requestSignal = signal && options.signal ? AbortSignal.any([signal, options.signal]) : options.signal ?? signal;
-    return api<T>(url(path), { ...options, cluster: scope.cluster, signal: requestSignal });
+    const uid = serverUid(path);
+    const headers = uid ? { ...options.headers, "X-Gameplane-Server-UID": uid } : options.headers;
+    return api<T>(url(path), { ...options, headers, cluster: scope.cluster, signal: requestSignal });
   };
   const raw = (path: string, init: RequestInit = {}): Promise<Response> => {
     const requestSignal = signal && init.signal ? AbortSignal.any([signal, init.signal]) : init.signal ?? signal;
-    return fetch(url(path), { credentials: "include", cache: "no-store", ...init, signal: requestSignal });
+    const headers = new Headers(init.headers);
+    const uid = serverUid(path);
+    if (uid) headers.set("X-Gameplane-Server-UID", uid);
+    return fetch(url(path), { credentials: "include", cache: "no-store", ...init, headers, signal: requestSignal });
   };
   return { scope, api: request, url, raw, Captures: makeCaptures(request, url, raw), Shares: makeShares(request) };
 }
@@ -544,7 +566,7 @@ export const revokeMcpToken = (id: number) =>
 
 // GET /users/{id}/mcp-tokens (users:read) — another user's tokens.
 export const listUserMcpTokens = (userId: number) =>
-  api<{ items: McpToken[] }>(`/users/${encodeURIComponent(String(userId))}/mcp-tokens`);
+  api<{ items: McpToken[]; editable?: boolean }>(`/users/${encodeURIComponent(String(userId))}/mcp-tokens`);
 
 // DELETE /users/{id}/mcp-tokens/{tokenId} (users:manage) — 204.
 export const revokeUserMcpToken = (userId: number, tokenId: number) =>
@@ -594,6 +616,7 @@ export interface SftpSelf {
 
 // GET /users/{id}/sftp (users:manage) — another user's keys and password metadata.
 export interface SftpAdminView {
+  editable?: boolean;
   userId: number;
   username: string;
   keys: Array<Omit<SftpKey, "publicKey"> & { type: string }>;
@@ -664,11 +687,20 @@ export interface ClusterSftpToken {
 }
 
 export interface ClusterSftpView {
+  registrationVersion?: string;
+  endpointVersion?: string;
   cluster: string;
   local: boolean;
-  address: string | null;
-  hostKeyFingerprint: string | null;
-  tokens: ClusterSftpToken[];
+  address?: string | null;
+  hostKeyFingerprint?: string | null;
+  tokens?: ClusterSftpToken[];
+  capabilities: {
+    viewEndpoint: boolean;
+    editEndpoint: boolean;
+    viewTokens: boolean;
+    issueToken: boolean;
+    revokeToken: boolean;
+  };
 }
 
 export interface ClusterSftpEndpoint {
@@ -687,20 +719,26 @@ export const CLUSTER_SFTP_TOKEN_LIMIT = 2;
 
 const clusterSftpPath = (cluster: string) => `/clusters/${encodeURIComponent(cluster)}/sftp`;
 
-// GET /clusters/{name}/sftp (cluster:manage) — endpoint and active tokens.
+// Endpoint and token visibility are independent. All writes carry the
+// registration version, including credential issuance and revocation.
 export const getClusterSftp = (cluster: string) => api<ClusterSftpView>(clusterSftpPath(cluster));
 
-// PUT /clusters/{name}/sftp (cluster:manage) — refused for the panel's own cluster.
-export const putClusterSftp = (cluster: string, body: { address: string; hostKeyFingerprint: string }) =>
-  api<ClusterSftpEndpoint>(clusterSftpPath(cluster), { method: "PUT", body });
+export const putClusterSftp = (cluster: string, registrationVersion: string, endpointVersion: string,
+  body: { address: string; hostKeyFingerprint: string }) =>
+  api<ClusterSftpEndpoint>(clusterSftpPath(cluster), { method: "PUT", body, headers: {
+    "X-Gameplane-Registration-Version": registrationVersion, "X-Gameplane-Endpoint-Version": endpointVersion,
+  } });
 
-// POST /clusters/{name}/sftp-token (cluster:manage) — 201; the only response that carries the token.
-export const createClusterSftpToken = (cluster: string) =>
-  api<ClusterSftpTokenCreated>(`${clusterSftpPath(cluster)}-token`, { method: "POST" });
+// Only the create response carries the plaintext token.
+export const createClusterSftpToken = (cluster: string, registrationVersion: string) =>
+  api<ClusterSftpTokenCreated>(clusterSftpPath(cluster) + "-token", {
+    method: "POST", headers: {"X-Gameplane-Registration-Version": registrationVersion},
+  });
 
-// DELETE /clusters/{name}/sftp-token/{id} (cluster:manage) — 204.
-export const revokeClusterSftpToken = (cluster: string, tokenId: number) =>
-  api<void>(`${clusterSftpPath(cluster)}-token/${encodeURIComponent(String(tokenId))}`, { method: "DELETE" });
+export const revokeClusterSftpToken = (cluster: string, registrationVersion: string, tokenId: number) =>
+  api<void>(clusterSftpPath(cluster) + "-token/" + encodeURIComponent(String(tokenId)), {
+    method: "DELETE", headers: {"X-Gameplane-Registration-Version": registrationVersion},
+  });
 
 // ---------------------------------------------------------------------
 // DNS zones and hosted records (spec 046, contracts/rest-api.md). Admin only.
@@ -784,11 +822,14 @@ export async function importDNSZone(
 // backupDownloadURL is the link target for a browser download. Authentication
 // is the session cookie, so a plain navigation works and the browser streams
 // the archive to disk without the page holding it in memory.
-export function backupDownloadURL(cluster: string, ns: string | undefined, name: string, format: ArchiveFormat): string {
-  return withClusterParam(withNS(`/backups/${encodeURIComponent(name)}:download?format=${format}`, ns), cluster);
+export function backupDownloadURL(cluster: string, ns: string | undefined, name: string, format: ArchiveFormat, expectedUID?: string): string {
+  const params = new URLSearchParams({format});
+  if (expectedUID) params.set("expectedUID",expectedUID);
+  return withClusterParam(withNS(`/backups/${encodeURIComponent(name)}:download?${params}`, ns), cluster);
 }
 
 export interface UploadRestoreOptions {
+  serverUid?: string;
   format: ArchiveFormat;
   /** GameTemplate the user says a plain archive is for; omitted for Gameplane archives. */
   template?: string;
@@ -798,6 +839,7 @@ export interface UploadRestoreOptions {
 
 export interface UploadRestoreResult {
   restore: string;
+  restoreUid?: string;
 }
 
 // uploadRestore sends the raw file as the body of POST /restores:upload with
@@ -825,6 +867,7 @@ export function uploadRestore(
     xhr.withCredentials = true;
     xhr.setRequestHeader("Accept", "application/json, application/problem+json");
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (opts.serverUid) xhr.setRequestHeader("X-Gameplane-Server-UID", opts.serverUid);
     for (const [key, value] of Object.entries(csrfHeaders())) xhr.setRequestHeader(key, value);
     xhr.upload.onprogress = (e: ProgressEvent) => {
       if (e.lengthComputable) onProgress?.(e.loaded, e.total);
@@ -841,7 +884,7 @@ export function uploadRestore(
       try {
         const parsed: unknown = JSON.parse(xhr.responseText);
         if (isRecord(parsed) && typeof parsed.restore === "string" && parsed.restore !== "") {
-          resolve({ restore: parsed.restore });
+          resolve({ restore: parsed.restore, restoreUid: typeof parsed.restoreUid === "string" ? parsed.restoreUid : undefined });
           return;
         }
       } catch {
@@ -871,7 +914,7 @@ export function uploadRestore(
 // stale value so a changed restore cannot be confirmed by accident.
 // `dropTopFolder` is the user's choice for an archive whose files all sit in
 // one top folder (status.upload.topFolder); the API requires it there.
-export function confirmRestore(cluster: string, ns: string | undefined, name: string, generation: number, dropTopFolder?: boolean): Promise<void> {
-  const body = dropTopFolder === undefined ? { generation } : { generation, dropTopFolder };
+export function confirmRestore(cluster: string, ns: string | undefined, name: string, uid: string, generation: number, dropTopFolder?: boolean): Promise<void> {
+  const body = { generation, dropTopFolder, uid };
   return api<void>(withNS(`/restores/${encodeURIComponent(name)}:confirm`, ns), { method: "POST", body, cluster });
 }

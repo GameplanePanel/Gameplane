@@ -15,7 +15,7 @@ const WS_OPEN = 1; // WebSocket.OPEN
 // only want to react to transitions (e.g. the console) de-dup themselves.
 export type WSStatus = "connecting" | "open" | "reconnecting" | "closed";
 export interface WSStatusInfo {
-  // Failed connection attempts since the last successful open. 0 while open.
+  // Consecutive failed or short-lived connections. 0 while open.
   attempt: number;
   // Backoff delay before the next attempt, set only on "reconnecting".
   nextRetryMs?: number;
@@ -56,6 +56,7 @@ export function openWS(path: string, opts: WSOptions) {
     // A reconnect scheduled before close() was called must not open a
     // new socket once the caller has torn down (F-121).
     if (closedByUser) return;
+    let openedAt: number | undefined;
     opts.onStatus?.("connecting", { attempt });
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     sock = new WebSocket(`${proto}//${location.host}${boundPath}`);
@@ -64,7 +65,9 @@ export function openWS(path: string, opts: WSOptions) {
         sock?.close();
         return;
       }
-      attempt = 0;
+      // The API upgrades the browser before dialing the game agent. A
+      // successful handshake alone can be followed by an immediate close.
+      openedAt = Date.now();
 
       // Flush queued messages only on the first successful open.
       // On reconnects, pending commands are dropped to avoid silent
@@ -93,6 +96,7 @@ export function openWS(path: string, opts: WSOptions) {
         opts.onStatus?.("closed", { attempt });
         return;
       }
+      if (openedAt !== undefined && Date.now() - openedAt >= 5_000) attempt = 0;
       attempt++;
       const delayMs = Math.min(30_000, 500 * 2 ** Math.min(attempt, 6));
       opts.onStatus?.("reconnecting", { attempt, nextRetryMs: delayMs });

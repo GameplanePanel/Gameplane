@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 )
 
 // captureFileResponse is the sidecar's answer to a capture file download.
@@ -39,7 +41,7 @@ func TestGetCaptureFileRetriesRefusedDial(t *testing.T) {
 	req.Header.Set("Cookie", "session=secret")
 	req.Header.Set("Authorization", "Bearer secret")
 
-	resp, err := h.getCaptureFile(req, "https://mc-agent.games.svc.cluster.local:9091/captures/cap-1/file")
+	resp, err := h.getCaptureFile(req, "https://mc-agent.games.svc.cluster.local:9091/v1/targets/server-uid/captures/cap-1/uids/capture-uid/file")
 	if err != nil {
 		t.Fatalf("getCaptureFile: %v", err)
 	}
@@ -47,8 +49,8 @@ func TestGetCaptureFileRetriesRefusedDial(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("calls = %d, want 2 (one refused dial, one retry)", calls)
 	}
-	if got.Method != http.MethodGet || got.URL.Path != "/captures/cap-1/file" {
-		t.Fatalf("upstream request = %s %s, want GET /captures/cap-1/file", got.Method, got.URL.Path)
+	if got.Method != http.MethodGet || got.URL.Path != "/v1/targets/server-uid/captures/cap-1/uids/capture-uid/file" {
+		t.Fatalf("upstream request lost selected UID pair: %s %s", got.Method, got.URL.Path)
 	}
 	if got.Header.Get("Range") != "bytes=0-3" {
 		t.Fatalf("Range = %q, want it forwarded", got.Header.Get("Range"))
@@ -106,12 +108,13 @@ func TestProxyFileDownloadStreamsSidecarFile(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
-	status := h.proxyFileDownload(rr, req, host, "cap-1")
+	target := gatewayprotocol.CaptureTarget{Target: gatewayprotocol.Target{Cluster: "local", Name: "mc", Namespace: "games", UID: "server-uid"}, Capture: "cap-1", CaptureUID: "capture-uid"}
+	status := h.proxyFileDownload(rr, req, host, target)
 
 	if status != http.StatusOK || rr.Code != http.StatusOK {
 		t.Fatalf("returned %d and wrote %d, want 200", status, rr.Code)
 	}
-	if want := "https://mc-agent.games.svc.cluster.local:9091/captures/cap-1/file"; gotURL != want {
+	if want := "https://mc-agent.games.svc.cluster.local:9091/v1/targets/server-uid/captures/cap-1/uids/capture-uid/file"; gotURL != want {
 		t.Fatalf("upstream URL = %q, want %q", gotURL, want)
 	}
 	if rr.Body.String() != "pcap-bytes" {

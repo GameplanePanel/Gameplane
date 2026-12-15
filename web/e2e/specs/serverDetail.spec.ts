@@ -54,9 +54,10 @@ test.describe("server detail tabs", () => {
     // Visit each tab in sequence. Console and Files lazy-load via
     // React.Suspense; allow time for the chunk to settle.
     // Slice 2b adds Mods and Modpacks tabs; both depend on template capabilities.
-    // Events and Capture are always present; Console, Mods, Modpacks are optional.
-    const labels = ["Overview", "Events", "Console", "Logs", "Files", "Players", "Mods", "Modpacks", "Backups", "Capture", "Settings"];
-    const optionalTabs = ["Console", "Mods", "Modpacks"];
+    const labels = ["Overview", "Console", "Logs", "Files", "Players", "Mods", "Modpacks", "Backups", "Capture", "Settings"];
+    const optionalTabs = ["Console", "Mods", "Modpacks", "Capture"];
+    await expect(page.getByRole("heading", {name: "Recent events"})).toBeVisible();
+    await expect(tabNav.getByRole("tab", {name: "Events", exact: true})).toHaveCount(0);
     for (const label of labels) {
       const tab = tabNav.getByRole("tab", { name: new RegExp(`^${label}$`) });
       if (optionalTabs.includes(label)) {
@@ -93,9 +94,9 @@ test.describe("server detail tabs", () => {
     // styling but are also <button> elements. Match by their text and
     // require visibility before clicking. Slice 2b adds Version, Scheduled backups,
     // Network capture, and Placement tabs.
-    const subTabs = ["General", "Version", "Resources", "Networking", "Environment", "Lifecycle", "Scheduled backups", "Network capture", "Placement", "RBAC & access", "Danger zone"];
+    const subTabs = ["General", "Version", "Resources", "Networking", "Environment", "Lifecycle", "Scheduled Backups", "Network Capture", "Placement", "Security", "Share Links", "Danger Zone"];
     for (const t of subTabs) {
-      const btn = page.getByRole("button", { name: new RegExp(`^${t}$`, "i") }).first();
+      const btn = page.getByRole("tab", { name: t, exact: true });
       // Some sub-tabs may not be present depending on settings module
       // shape; tolerate that gracefully — but if visible, clicking
       // must not throw.

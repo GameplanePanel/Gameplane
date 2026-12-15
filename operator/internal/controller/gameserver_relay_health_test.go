@@ -103,6 +103,7 @@ func TestExistingFrpDeploymentGainsUIDDuringReconciliation(t *testing.T) {
 	s := wipeScheme(t)
 	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: "games", UID: "legacy-uid"}, Spec: gameplanev1alpha1.GameServerSpec{Networking: gameplanev1alpha1.GameServerNetworking{Tunnel: &gameplanev1alpha1.GameServerTunnel{Enabled: true, Provider: "frp", Frp: &gameplanev1alpha1.FrpTunnelSpec{ServerAddr: "relay"}}}}}
 	old := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "legacy-tunnel", Namespace: "games", UID: "deployment-uid"}, Spec: appsv1.DeploymentSpec{Strategy: appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType, RollingUpdate: &appsv1.RollingUpdateDeployment{}}, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "tunnel", Image: "old", Env: []corev1.EnvVar{{Name: "TUNNEL_TYPE", Value: "frp"}}}}}}}}
+	old.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, old).Build()
 	r := &GameServerReconciler{Client: c, Scheme: s}
 	for i := 0; i < 2; i++ {

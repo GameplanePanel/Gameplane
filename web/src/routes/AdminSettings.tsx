@@ -1,7 +1,10 @@
+import { useSectionForm } from "@/lib/useSectionForm";
+import { SectionCredentialActions } from "@/components/access/SectionCredentialActions";
+import { IdentityUnavailable } from "@/components/RequireRole";
 import { useModRegistrySave, type RegistryChange } from "@/lib/useModRegistrySave";
 import { ZoneList } from "@/components/dns/ZoneList";
 import { useInstallation } from "@/lib/useInstallation";
-import { Fragment, useState, useEffect, useRef, type ChangeEvent, type ComponentType, type ReactNode, type SetStateAction } from "react";
+import { Fragment, useState, useEffect, useRef, type ChangeEvent, type ComponentType, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
@@ -44,7 +47,10 @@ import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import {
   RolePill,
   RoleRuleList,
-  addedOverrideAdminGroups,
+  adminChanges,
+  adminGroups,
+  authReview,
+  authRulesInvalid,
   RoleRulesEditor,
   effectiveOverrideFallback,
   effectiveOverrideRules,
@@ -52,6 +58,7 @@ import {
   fallbackRoleLabel,
   helmRules,
   isOverrideActive,
+  needsRoleLookup,
   normalizeAuthForSave,
   rulesInvalid,
   useRoleNames,
@@ -60,17 +67,22 @@ import { SlackIcon } from "@/components/ui/SlackIcon";
 import { SettingsNav, type SettingsSectionKey } from "@/components/ui/SettingsNav";
 import { cn } from "@/lib/utils";
 import { errorTextIntl } from "@/lib/errors";
-import { Telemetry, type TelemetryInfo } from "@/lib/api";
+import { APIError, Telemetry, type TelemetryInfo } from "@/lib/api";
 import { TELEMETRY_STATEMENT_URL } from "@/lib/links";
 import { Auth, AuthProviders, Cluster, ModRegistries, Notifications, type SinkSecretBody } from "@/lib/endpoints";
 import { LegacyBackupSettings } from "@/components/clusters/LegacyBackupSettings";
-import { can, useMe } from "@/lib/auth";
-import type { ClusterInfo } from "@/types";
+import { adminSettingsNav, can, canOpenAdminSettings, canUseConfigSection, hasWorkloadView, useMe } from "@/lib/auth";
+import { DESTINATION_NAMESPACE } from "@/lib/destinations";
+import type { ClusterInfo, User } from "@/types";
 import {
+  hasManagedRegistryReference,
+  hasManagedSinkReference,
+  isCredentialURL,
+  reservedSecretNames,
+  sinkSecretPrefix,
   useConfig,
-  useUpdateConfigSection,
-  type AllConfig,
   type AuthCfg,
+  type AllConfig,
   type AuthKind,
   type AuthProvider,
   type AuthRoleRule,
@@ -112,10 +124,51 @@ function initialSection(): Section {
 }
 
 export function AdminSettingsPage() {
-  const { data: me } = useMe();
+  const { data: me, error, isLoading, refetch } = useMe();
+  if (isLoading) return <LoadingSettings />;
+  if (!me || error) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
+  if (!canOpenAdminSettings(me)) return null; // The route guard renders the denial.
+  // Never carry a credential draft across identity or configuration grant changes.
+  const grants = me.permissionsByCluster ? me.permissionsByCluster.local?.["*"] : me.permissions?.["*"];
+  const access = JSON.stringify([me.id, can(me, "*"), grants?.filter(k => k.startsWith("config:")).sort()]);
+  return <AuthorizedSettings key={access} me={me} />;
+}
+
+function LoadingSettings() {
+  const intl = useOptionalIntl();
+  return (
+    <Card>
+      <Card.Content className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.loading_configuration", defaultMessage: "Loading configuration…", description: "Admin settings: loading text shown in a card while the configuration is fetched" })}</Card.Content>
+    </Card>
+  );
+}
+
+function ConfigurationError() {
+  const intl = useOptionalIntl();
+  return (
+    <Card>
+      <Card.Content className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.admin_settings.failed_to_load_configuration_refresh_to", defaultMessage: "Failed to load configuration. Refresh to retry.", description: "Admin settings: error text in a card when the configuration cannot be fetched; asks the user to refresh the page" })}</Card.Content>
+    </Card>
+  );
+}
+
+function AuthorizedSettings({ me }: { me: User }) {
   const intl = useOptionalIntl();
   const [section, setSection] = useState<Section>(initialSection);
+  const client = useQueryClient();
+  const [previousReads] = useState(() => client.getQueryState(["config"])?.dataUpdateCount ?? 0);
   const cfg = useConfig();
+  const authorizedRead = cfg.isFetchedAfterMount && (client.getQueryState(["config"])?.dataUpdateCount ?? 0) > previousReads;
+  const denied = cfg.error instanceof APIError && [401, 403].includes(cfg.error.status);
+  const data = authorizedRead && !denied ? cfg.data : undefined;
+  const status = cfg.isError ? <ConfigurationError /> : !data ? <LoadingSettings /> : null;
+  const navigation = adminSettingsNav(me);
+  const authProviders = data?.auth && (
+    <section>
+      <h2 className="font-semibold">{intl.formatMessage({id:"web.access.auth_providers",defaultMessage:"Authentication providers",description:"Readable sign-in providers for a panel settings reviewer"})}</h2>
+      <ul>{data.auth.providers?.map(p => <li key={p.name}>{[p.name, p.kind].join(" · ")}</li>)}</ul>
+    </section>
+  );
 
   const selectSection = (key: SettingsSectionKey) => {
     setSection(key);
@@ -129,6 +182,27 @@ export function AdminSettingsPage() {
     void cfg.refetch();
   };
 
+  // The API returns only readable sections. A section-only editor must not
+  // mount controls or issue auxiliary reads for any other section.
+  if (!navigation.showAdminSections) {
+    const view = (key: Parameters<typeof canUseConfigSection>[1]) => canUseConfigSection(me, key);
+    const writable = (key: Parameters<typeof canUseConfigSection>[1]) => canUseConfigSection(me, key, "manage");
+    return <div className="space-y-4 p-6"><PageHeader title={intl.formatMessage({id:"web.routes.admin_settings.admin_settings",defaultMessage:"Admin settings",description:"Admin settings: page title at the top of the admin settings screen; keep it short"})}/>
+      {status}
+      {data && <>
+        {view("general") && <GeneralSection initial={data.general} writable={writable("general")} />}
+        {view("auth") && authProviders}
+        {view("i18n") && <LanguageSection initial={data.i18n} writable={writable("i18n")} />}
+        {view("notifications") && <NotificationsSection initial={data.notifications} />}
+        {view("modRegistries") && <>
+          <ModRegistriesSection initial={data.modRegistries} />
+          {!writable("modRegistries") && <SectionCredentialActions registries={data.modRegistries} />}
+        </>}
+        {view("telemetry") && <TelemetrySection initial={data.telemetry} me={me} />}
+      </>}
+    </div>;
+  }
+
   return (
     <div className="space-y-4 p-6">
       <PageHeader
@@ -137,35 +211,26 @@ export function AdminSettingsPage() {
       />
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
-        {/* /admin is gated on config:manage, so every section is reachable. */}
         <SettingsNav
           active={section === "backups" ? undefined : section}
           onSelect={selectSection}
-          showAdminSections
+          {...navigation}
           showThemeSources={can(me, THEMES_MANAGE_PERM)}
-          showDnsZones={can(me, "*")}
         />
 
         <div className="space-y-6">
-          {cfg.isLoading && (
-            <Card>
-              <Card.Content className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.loading_configuration", defaultMessage: "Loading configuration…", description: "Admin settings: loading text shown in a card while the configuration is fetched" })}</Card.Content>
-            </Card>
-          )}
-          {cfg.isError && (
-            <Card>
-              <Card.Content className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.admin_settings.failed_to_load_configuration_refresh_to", defaultMessage: "Failed to load configuration. Refresh to retry.", description: "Admin settings: error text in a card when the configuration cannot be fetched; asks the user to refresh the page" })}</Card.Content>
-            </Card>
-          )}
-          {cfg.data && section === "general"       && <GeneralSection       initial={cfg.data.general} />}
-          {cfg.data && section === "general"       && <LanguageSection      initial={cfg.data.i18n} />}
-          {cfg.data && section === "auth"          && <AuthSection          initial={cfg.data.auth} general={cfg.data.general} installTimeSettings={cfg.data.installTimeSettings} />}
-          {section === "backups"                   && <LegacyBackupSettings />}
-          {section === "modules"                   && <ModuleSourcesPanel />}
-          {cfg.data && section === "modRegistries" && <ModRegistriesSection initial={cfg.data.modRegistries} />}
-          {section === "dnsZones"                  && <ZoneList />}
-          {cfg.data && section === "notifications" && <NotificationsSection initial={cfg.data.notifications} />}
-          {cfg.data && section === "telemetry"     && <TelemetrySection     initial={cfg.data.telemetry} />}
+          {status}
+          {data && section === "general" && <GeneralSection initial={data.general} writable />}
+          {data && section === "general" && <LanguageSection initial={data.i18n} writable />}
+          {data && section === "auth" && (canUseConfigSection(me, "auth", "manage")
+            ? <AuthSection initial={data.auth} general={data.general} installTimeSettings={data.installTimeSettings} />
+            : authProviders)}
+          {section === "backups" && hasWorkloadView(me, ["destinations:read"], DESTINATION_NAMESPACE) && <LegacyBackupSettings me={me} />}
+          {section === "modules" && navigation.showModuleSources && <ModuleSourcesPanel />}
+          {data && section === "modRegistries" && <ModRegistriesSection initial={data.modRegistries} />}
+          {section === "dnsZones" && navigation.showDnsZones && <ZoneList />}
+          {data && section === "notifications" && <NotificationsSection initial={data.notifications} />}
+          {data && section === "telemetry" && <TelemetrySection initial={data.telemetry} me={me} />}
           {section === "updates"                   && <UpdatesSection />}
           {section === "about"                     && <AboutSection />}
         </div>
@@ -239,174 +304,20 @@ function SaveStatus({
   return null;
 }
 
-// A change to an API-managed Secret, staged alongside a section draft.
-// Save runs writes before the config PUT (the saved rows reference them)
-// and removals only after the PUT succeeds. Leaving the section without
-// saving discards every staged change.
-type StagedSecret = { kind: "write" | "remove"; run: () => Promise<unknown> };
-
-// useSectionForm wires the common pattern: hold a draft of the section
-// payload, submit on Save, surface server validation errors as the
-// rendered SaveStatus, and reset the "Saved" indicator on next edit.
-// Managed-Secret changes are staged with the draft (stageSecret) and
-// applied only by Save, so the stored config and its Secrets change
-// together. prepare, when given, turns the draft into the body Save sends
-// (the auth section writes old-form role mappings as roleRules).
-function useSectionForm<T>(
-  initial: T,
-  section: Parameters<typeof useUpdateConfigSection>[0],
-  prepare?: (value: T) => T,
-) {
-  const [draft, setDraft] = useState<T>(initial);
-  const [base, setBase] = useState<T>(initial);
-  const [dirty, setDirty] = useState(false);
-  const revision = useRef(0);
-  // A successful PUT must not be undone by the cache from before that write.
-  const [committedAfter, setCommittedAfter] = useState<number | null>(null);
-  const qc = useQueryClient();
-  const configState = qc.getQueryState<AllConfig>(["config"]);
-  const [syncedSource, setSyncedSource] = useState({ initial, count: configState?.dataUpdateCount });
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [writing, setWriting] = useState(false);
-  const [checking, setChecking] = useState(false);
-  // Keyed per Secret (for example "sink:<name>"): a later change to the
-  // same Secret replaces the earlier one.
-  const [staged, setStaged] = useState<Record<string, StagedSecret>>({});
-  const mut = useUpdateConfigSection(section);
-  const intl = useOptionalIntl();
-
-  // Adjust this component's state before rendering children for a new source.
-  // Remember its identity and successful-read count so this converges on the
-  // next render, including when a refetch returns structurally identical data.
-  if (!dirty && !writing && !mut.isPending && configState?.status === "success"
-    && (committedAfter === null || configState.dataUpdateCount > committedAfter)
-    && (syncedSource.initial !== initial || syncedSource.count !== configState.dataUpdateCount)) {
-    setSyncedSource({ initial, count: configState.dataUpdateCount });
-    setDraft(initial);
-    setBase(initial);
-  }
-
-  const markEdited = () => {
-    revision.current++;
-    setDirty(true);
-    setError(null);
-    setSaved(false);
-  };
-
-  const update = (patch: Partial<T>) => {
-    markEdited();
-    setDraft((d) => ({ ...d, ...patch }));
-  };
-
-  const replace = (next: SetStateAction<T>) => {
-    markEdited();
-    setDraft(next);
-  };
-
-  // A successful dedicated reset changes both the stored baseline and draft.
-  const acceptReset = (transform: (value: T) => T) => {
-    markEdited();
-    setBase(transform);
-    setDraft(transform);
-  };
-
-  const stageSecret = (key: string, change: StagedSecret) => {
-    markEdited();
-    setStaged((s) => ({ ...s, [key]: change }));
-  };
-
-  const fail = (message: string) => {
-    setSaved(false);
-    setError(message);
-  };
-
-  const run = async () => {
-    setSaved(false);
-    setError(null);
-    const submittedRevision = revision.current;
-    // A navigation refresh may still be in flight. Await that same request
-    // before checking the baseline or performing any staged Secret writes.
-    if (qc.isFetching({ queryKey: ["config"] })) {
-      setChecking(true);
-      try {
-        await qc.refetchQueries({ queryKey: ["config"] }, { cancelRefetch: false });
-      } finally {
-        setChecking(false);
-      }
-    }
-    const verified = qc.getQueryState<AllConfig>(["config"]);
-    if (verified?.status !== "success"
-      || (committedAfter !== null && verified.dataUpdateCount <= committedAfter)) {
-      setError(intl.formatMessage({ id: "web.routes.admin_settings.could_not_refresh_configuration", defaultMessage: "Could not refresh configuration. Retry the refresh before saving.", description: "Admin settings: error shown when the config could not be re-fetched before a save" }));
-      return;
-    }
-    const latest = verified.data?.[section] ?? initial;
-    if (JSON.stringify(latest) !== JSON.stringify(base)) {
-      setError(intl.formatMessage({ id: "web.routes.admin_settings.configuration_changed", defaultMessage: "Configuration changed. Copy your edits and reopen this section before saving.", description: "Admin settings: error shown when the saved config changed under an open edit form" }));
-      return;
-    }
-    const changes = staged;
-    const list = Object.values(changes);
-    setWriting(true);
-    try {
-      await Promise.all(list.filter((c) => c.kind === "write").map((c) => c.run()));
-    } catch (e) {
-      setError(errorTextIntl(intl, e, intl.formatMessage({ id: "web.routes.admin_settings.failed_to_store_a_secret", defaultMessage: "Failed to store a secret", description: "Admin settings: fallback error when a Secret write fails" })));
-      return;
-    } finally {
-      setWriting(false);
-    }
-    const beforeSave = qc.getQueryState(["config"])?.dataUpdateCount ?? 0;
-    const body = prepare ? prepare(draft) : draft;
-    mut.mutate(body as never, {
-      onSuccess: () => {
-        for (const c of list) {
-          if (c.kind === "remove") void c.run().catch(() => undefined);
-        }
-        setStaged((s) =>
-          Object.fromEntries(Object.entries(s).filter(([key, c]) => changes[key] !== c)),
-        );
-        // Invalidation awaits the GET but swallows its errors. Only a new,
-        // successful response supersedes the value that the PUT committed.
-        setCommittedAfter(beforeSave);
-        const refreshedState = qc.getQueryState<AllConfig>(["config"]);
-        const refreshed = refreshedState?.status === "success" && refreshedState.dataUpdateCount > beforeSave
-          ? (refreshedState.data?.[section] ?? body) as T
-          : body;
-        setBase(refreshed);
-        const unchanged = revision.current === submittedRevision;
-        if (unchanged) {
-          setDraft(refreshed);
-          setDirty(false);
-        }
-        setSaved(unchanged);
-      },
-      onError: (e) => setError(errorTextIntl(intl, e, intl.formatMessage({ id: "web.routes.admin_settings.save_failed", defaultMessage: "Save failed", description: "Admin settings: fallback error when saving a section fails" }))),
-    });
-  };
-
-  const save = () => {
-    void run();
-  };
-
-  return { draft, update, replace, acceptReset, save, stageSecret, fail, pending: mut.isPending || writing || checking, error, saved };
-}
-
 const defaultGeneral: GeneralCfg = {
   instanceName: "",
   externalURL: "",
   defaultNamespace: "gameplane-games",
 };
 
-function GeneralSection({ initial }: { initial?: GeneralCfg }) {
+function GeneralSection({ initial, writable }: { initial?: GeneralCfg; writable: boolean }) {
   const intl = useOptionalIntl();
   const f = useSectionForm<GeneralCfg>(initial ?? defaultGeneral, "general");
   return (
     <SectionCard
       title={intl.formatMessage({ id: "web.routes.admin_settings.general", defaultMessage: "General", description: "Admin settings: title of the General section card that holds the instance identity fields; keep it short" })}
       subtitle={intl.formatMessage({ id: "web.routes.admin_settings.basic_identity_for_this_gameplane", defaultMessage: "Basic identity for this Gameplane instance.", description: "Admin settings: subtitle under the General title describing the basic identity of this Gameplane instance" })}
-      footer={
+      footer={writable &&
         <>
           <SaveStatus pending={f.pending} error={f.error} saved={f.saved} />
           <Button variant="primary" onPress={f.save} isDisabled={f.pending}>{intl.formatMessage({ id: "web.routes.admin_settings.save_changes", defaultMessage: "Save changes", description: "Admin settings: button that saves the changes in this section; keep it short" })}</Button>
@@ -415,18 +326,21 @@ function GeneralSection({ initial }: { initial?: GeneralCfg }) {
     >
       <Field label={intl.formatMessage({ id: "web.routes.admin_settings.instance_name", defaultMessage: "Instance name", description: "Admin settings: label of the text field for the instance name, which shows on the Cluster page and in notifications" })} hint={intl.formatMessage({ id: "web.routes.admin_settings.optional_names_this_install_on_the", defaultMessage: "Optional. Names this install on the Cluster page and in notifications.", description: "Admin settings: hint under the instance name field saying the name is optional and where it appears" })}>
         <HeroInput
+          readOnly={!writable}
           value={f.draft.instanceName}
           onChange={(e) => f.update({ instanceName: e.target.value })}
         />
       </Field>
       <Field label={intl.formatMessage({ id: "web.routes.admin_settings.external_url", defaultMessage: "External URL", description: "Admin settings: label of the field for the public base URL of this instance" })} hint={intl.formatMessage({ id: "web.routes.admin_settings.canonical_base_url_used_in_emails", defaultMessage: "Canonical base URL, used in emails, webhooks, OIDC callbacks.", description: "Admin settings: hint under the external URL field: the canonical base URL used in emails, webhooks and OIDC callbacks (OIDC: technical term, usually left untranslated)" })}>
         <HeroInput
+          readOnly={!writable}
           value={f.draft.externalURL}
           onChange={(e) => f.update({ externalURL: e.target.value })}
         />
       </Field>
       <Field label={intl.formatMessage({ id: "web.routes.admin_settings.default_namespace", defaultMessage: "Default namespace", description: "Admin settings: label of the field for the Kubernetes namespace where new game servers are created by default" })} hint={intl.formatMessage({ id: "web.routes.admin_settings.where_new_gameservers_land_by_default", defaultMessage: "Where new GameServers land by default.", description: "Admin settings: hint under the default namespace field saying new GameServers are created in that namespace by default" })}>
         <HeroInput
+          readOnly={!writable}
           value={f.draft.defaultNamespace}
           onChange={(e) => f.update({ defaultNamespace: e.target.value })}
         />
@@ -439,7 +353,7 @@ const defaultI18n: I18nCfg = { defaultLanguage: "en" };
 
 // Instance default language (config section "i18n"). Its own card with its own
 // Save, so saving it never writes the General fields and vice versa.
-function LanguageSection({ initial }: { initial?: I18nCfg }) {
+function LanguageSection({ initial, writable }: { initial?: I18nCfg; writable: boolean }) {
   const intl = useOptionalIntl();
   const f = useSectionForm<I18nCfg>(initial ?? defaultI18n, "i18n");
   const languages = listedLanguages();
@@ -460,7 +374,7 @@ function LanguageSection({ initial }: { initial?: I18nCfg }) {
         defaultMessage: "Default language for this Gameplane instance.",
         description: "Subtitle of the admin Language card that sets the instance default language",
       })}
-      footer={
+      footer={writable &&
         <>
           <SaveStatus pending={f.pending} error={f.error} saved={f.saved} />
           <Button variant="primary" onPress={f.save} isDisabled={f.pending}>
@@ -483,6 +397,7 @@ function LanguageSection({ initial }: { initial?: I18nCfg }) {
       >
         <Select
           aria-label={label}
+          isDisabled={!writable}
           selectedKey={f.draft.defaultLanguage}
           onSelectionChange={(key) => {
             if (key !== null) f.update({ defaultLanguage: String(key) });
@@ -527,7 +442,22 @@ const parseScopes = (raw: string) => raw.split(/[\s,]+/).filter(Boolean);
 function AuthSection({ initial, general, installTimeSettings }: { initial?: AuthCfg; general?: GeneralCfg; installTimeSettings?: InstallTimeSettings }) {
   const intl = useOptionalIntl();
   const helmProvider = installTimeSettings?.oidcHelmProvider;
-  const f = useSectionForm<AuthCfg>(initial ?? defaultAuth, "auth", (d) => normalizeAuthForSave(d, helmProvider));
+  const me = useMe().data;
+  const roles = useRoleNames(me?.id);
+  const roleReviewError = intl.formatMessage({
+    id: "web.routes.admin_settings.verify_roles",
+    defaultMessage: "Unable to verify the selected roles. Refresh and review the rules.",
+    description: "Authentication settings cannot save rules after an unsuccessful or outdated panel role lookup.",
+  });
+  const prepare = (draft: AuthCfg) => normalizeAuthForSave(draft, helmProvider);
+  const verify = async (body: AuthCfg, current: AllConfig) => {
+    const policy = authReview(body, current.auth, helmProvider);
+    if (JSON.stringify(current.installTimeSettings?.oidcHelmProvider) !== JSON.stringify(helmProvider) ||
+      (needsRoleLookup(policy) && (authRulesInvalid(policy, roles.names, roles.loaded) || !await roles.verify()))) {
+      throw new Error(roleReviewError);
+    }
+  };
+  const f = useSectionForm<AuthCfg>(initial ?? defaultAuth, "auth", prepare, verify);
   const [adding, setAdding] = useState(false);
   // Runtime providers reveal whether a Helm-flag ("helm") provider exists;
   // it always counts as enabled and is managed in values.yaml, not here.
@@ -550,22 +480,31 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
     const p = f.draft.providers[idx];
     // The API-managed clientSecret Secret is removed only by the Save that
     // drops this row; the server refuses Secrets it didn't create.
-    if (!p.configRef || p.configRef === providerSecretPrefix + p.name) {
+    const ref = providerSecretPrefix + p.name;
+    if ((!p.configRef || p.configRef === ref) && !f.base.providers.some(other => other.name !== p.name && other.configRef === ref)) {
       f.stageSecret(`provider:${p.name}`, {
         kind: "remove",
-        run: () => AuthProviders.deleteSecret(p.name),
+        name: p.name,
+        run: version => AuthProviders.deleteSecret(p.name, version),
       });
     }
     f.replace({ ...f.draft, providers: f.draft.providers.filter((_, i) => i !== idx) });
   };
-  const me = useMe().data;
-  // FR-015: a save that newly grants admin through the Helm override, from
-  // either Save button of this section, needs an explicit confirmation.
-  const [confirmingAdmin, setConfirmingAdmin] = useState<string[] | null>(null);
+  // Both Save buttons apply every provider toggle and the Helm settings.
+  const body = prepare(f.draft);
+  const policy = authReview(body, f.base, helmProvider);
+  const invalid = authRulesInvalid(policy, roles.names, roles.loaded);
+  const cannotVerify = (roles.failed && (needsRoleLookup(policy) || adding)) ||
+    (roles.loaded && (authRulesInvalid({ providers: body.providers }, roles.names, true) ||
+      (invalid && !isOverrideActive(body.helmOverride))));
+  const { groups: added, fallback: grantsFallback } = adminChanges(body, f.base, helmProvider);
+  const review = JSON.stringify([body, f.base, initial, helmProvider, roles.version]);
+  const [confirmingAdmin, setConfirmingAdmin] = useState<string | null>(null);
+  if (confirmingAdmin && (invalid || confirmingAdmin !== review)) setConfirmingAdmin(null);
   const saveAuth = () => {
-    const added = addedOverrideAdminGroups(f.draft, initial ?? defaultAuth, helmProvider);
-    if (added.length > 0) {
-      setConfirmingAdmin(added);
+    if (invalid || f.pending) return;
+    if (added.length > 0 || grantsFallback) {
+      setConfirmingAdmin(review);
       return;
     }
     f.save();
@@ -583,8 +522,8 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
         footerClassName="px-5 pt-2 pb-5 justify-end"
         footer={
           <>
-            <SaveStatus pending={f.pending} error={f.error} saved={f.saved} />
-            <Button variant="primary" onPress={saveAuth} isDisabled={f.pending}>{intl.formatMessage({ id: "web.routes.admin_settings.save_changes", defaultMessage: "Save changes", description: "Admin settings: button that saves the changes in this section; keep it short" })}</Button>
+            <SaveStatus pending={f.pending} error={f.error ?? (cannotVerify ? roleReviewError : null)} saved={f.saved} />
+            <Button variant="primary" onPress={saveAuth} isDisabled={f.pending || invalid}>{intl.formatMessage({ id: "web.routes.admin_settings.save_changes", defaultMessage: "Save changes", description: "Admin settings: button that saves the changes in this section; keep it short" })}</Button>
           </>
         }
       >
@@ -607,7 +546,7 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
               <button
                 type="button"
                 onClick={togglerFor(idx)}
-                disabled={p.enabled && lastToggleLocked}
+                disabled={f.pending || (p.enabled && lastToggleLocked)}
                 title={
                   p.enabled && lastToggleLocked
                     ? intl.formatMessage({ id: "web.routes.admin_settings.at_least_one_identity_provider", defaultMessage: "At least one identity provider must stay enabled.", description: "Admin settings: tooltip on an identity provider toggle that cannot be turned off" })
@@ -625,6 +564,7 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
                   variant="ghost"
                   isIconOnly
                   aria-label={intl.formatMessage({ id: "web.routes.admin_settings.delete_provider", defaultMessage: "Delete provider {name}", description: "Admin settings: aria-label of the button that deletes an identity provider; {name} is the provider name" }, { name: p.name })}
+                  isDisabled={f.pending || (p.enabled && lastToggleLocked)}
                   onPress={() => removeProvider(idx)}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -645,18 +585,25 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
             </li>
           )}
         </ul>
-        {lastToggleLocked && (
+        {adding ? (
+          <p className="text-xs text-muted">{intl.formatMessage({
+            id: "web.routes.admin_settings.provider_rotation",
+            defaultMessage: "Keep one provider enabled. For a new issuer or client, choose a new name. Verify sign-in before removing the old provider.",
+            description: "Safe OIDC rotation requires a new provider name and a separate managed credential.",
+          })}</p>
+        ) : lastToggleLocked && (
           <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.at_least_one_identity_provider_must", defaultMessage: "At least one identity provider must stay enabled — the last enabled provider can't be turned off.", description: "Admin settings: note under the provider list explaining that the last enabled provider cannot be turned off" })}</p>
         )}
         {adding ? (
           <AddProviderForm
-            existing={f.draft.providers.map((p) => p.name)}
+            roles={roles}
+            existing={reservedSecretNames(providerSecretPrefix, f.base.providers, f.draft.providers, initial?.providers ?? [])}
             externalURLSet={Boolean(general?.externalURL)}
             onAdd={(p, clientSecret) => {
-              f.stageSecret(`provider:${p.name}`, {
-                kind: "write",
-                run: () => AuthProviders.putSecret(p.name, { clientSecret }),
-              });
+              f.stageAddition(`provider:${p.name}`, providerSecretPrefix + p.name,
+                () => AuthProviders.putSecret(p.name, {
+                  kind: p.kind, issuer: p.issuer, clientID: p.clientID, clientSecret,
+                }, true));
               f.replace({ ...f.draft, providers: [...f.draft.providers, p] });
             }}
             onClose={() => setAdding(false)}
@@ -666,6 +613,7 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
             variant="outline"
             size="sm"
             className="h-8 gap-1.5 text-[13px] font-medium"
+            isDisabled={f.pending}
             onPress={() => setAdding(true)}
           >
             <Plus className="h-3.5 w-3.5" />{intl.formatMessage({ id: "web.routes.admin_settings.add_provider", defaultMessage: "Add provider", description: "Admin settings: button that opens the form to add an identity provider, and the button in that form that submits it; keep it short" })}</Button>
@@ -674,23 +622,25 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
       {helmProvider && <HelmOIDCProviderCard provider={helmProvider} />}
       {can(me, "config:manage") && (helmProvider || isOverrideActive(f.draft.helmOverride)) && (
         <RoleRuleOverrideCard
+          roles={roles}
           draft={f.draft}
           helm={helmProvider}
           onUpdate={f.replace}
-          pending={f.pending}
+          pending={f.pending || invalid}
           onSave={saveAuth}
         />
       )}
-      {/* T030: admin mapping confirmation for the Helm override */}
+      {/* Confirm restored, reactivated or newly assigned administrator grants. */}
       <ConfirmAdminMappingDialog
-        open={confirmingAdmin !== null}
+        open={confirmingAdmin === review && !invalid}
         onOpenChange={(open) => {
           if (!open) setConfirmingAdmin(null);
         }}
-        adminGroups={confirmingAdmin ?? []}
+        adminGroups={added}
+        adminFallback={grantsFallback}
         onConfirm={() => {
           setConfirmingAdmin(null);
-          f.save();
+          if (confirmingAdmin === review && !invalid && !f.pending) f.save();
         }}
       />
     </div>
@@ -698,12 +648,14 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
 }
 
 function AddProviderForm({
+  roles,
   existing,
   externalURLSet,
   onAdd,
   onClose,
 }: {
-  existing: string[];
+  roles: ReturnType<typeof useRoleNames>;
+  existing: Set<string>;
   externalURLSet: boolean;
   onAdd: (p: AuthProvider, clientSecret: string) => void;
   onClose: () => void;
@@ -720,14 +672,15 @@ function AddProviderForm({
   // Spec 034: ordered group → role rules and the fallback ("" = viewer).
   const [rules, setRules] = useState<AuthRoleRule[]>([]);
   const [fallback, setFallback] = useState("");
-  const [confirmingAdmin, setConfirmingAdmin] = useState(false);
-  const roles = useRoleNames();
+  const [confirmingAdmin, setConfirmingAdmin] = useState<string>();
 
   // Trimmed as saved. No rules means mapping off, so neither roleRules nor
   // defaultRole is sent (the API refuses defaultRole without rules).
   const cleanRules = rules.map((r) => ({ group: r.group.trim(), role: r.role }));
   const hasRules = cleanRules.length > 0;
-  const adminList = cleanRules.filter((r) => r.role === "admin").map((r) => r.group);
+  const adminList = adminGroups(cleanRules);
+  const adminFallback = hasRules && fallback === "admin";
+  const review = JSON.stringify([name, kind, issuer, clientID, groupsClaim, cleanRules, fallback, roles.version]);
 
   // Presets prefill what they can: Google is a real OIDC issuer;
   // github.com publishes no OIDC discovery for user login, so that kind
@@ -744,13 +697,15 @@ function AddProviderForm({
 
   const dns = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
   const nameOk =
-    dns.test(name) && name !== "helm" && name.length <= maxProviderName && !existing.includes(name);
-  const valid = nameOk && /^https?:\/\/.+/.test(issuer) && clientID !== "" && clientSecret !== ""
+    dns.test(name) && name !== "helm" && name.length <= maxProviderName && !existing.has(name);
+  const valid = nameOk && isCredentialURL(issuer) && clientID.trim() !== "" && clientSecret !== ""
     && !rulesInvalid(rules, hasRules ? fallback : "", roles.names, roles.loaded);
+  if (confirmingAdmin && (!valid || confirmingAdmin !== review)) setConfirmingAdmin(undefined);
 
   // The clientSecret is written by the section's Save, just before the
   // provider row that references it; nothing is stored before then.
   const submit = () => {
+    if (!valid) return;
     const scopeList = parseScopes(scopes);
     const claim = groupsClaim.trim();
     onAdd(
@@ -775,8 +730,9 @@ function AddProviderForm({
   // Handle submit button click — if a rule grants admin and it is not yet
   // confirmed, show the confirmation dialog; otherwise proceed with submit
   const handleSubmitClick = () => {
-    if (adminList.length > 0 && !confirmingAdmin) {
-      setConfirmingAdmin(true);
+    if (!valid) return;
+    if (adminList.length > 0 || adminFallback) {
+      setConfirmingAdmin(review);
       return;
     }
     submit();
@@ -884,16 +840,17 @@ function AddProviderForm({
       </div>
 
       <ConfirmAdminMappingDialog
-        open={confirmingAdmin}
+        open={confirmingAdmin === review && valid}
         onOpenChange={(open) => {
           if (!open) {
-            setConfirmingAdmin(false);
+            setConfirmingAdmin(undefined);
           }
         }}
         adminGroups={adminList}
+        adminFallback={adminFallback}
         onConfirm={() => {
-          setConfirmingAdmin(false);
-          submit();
+          setConfirmingAdmin(undefined);
+          if (confirmingAdmin === review) submit();
         }}
       />
     </div>
@@ -956,7 +913,7 @@ function SetRegistryKeyForm({
 // Admin switch that lets game servers use the managed CurseForge key (design
 // 4001: share on; 4260: key from the startup flag, switch disabled). Only a
 // key stored here can be shared; a flag-set key stays inside the API.
-function CurseForgeShareRow() {
+function CurseForgeShareRow({ writable }: { writable: boolean }) {
   const intl = useOptionalIntl();
   const queryClient = useQueryClient();
   const shareQ = useQuery({
@@ -971,7 +928,7 @@ function CurseForgeShareRow() {
   });
 
   // Hidden while loading so the row does not flicker in.
-  const data = shareQ.data;
+  const data = shareQ.isError ? undefined : shareQ.data;
   if (!data) return null;
   const off = !data.managedKey;
   const error = shareMutation.error ? errorTextIntl(intl, shareMutation.error) : null;
@@ -994,7 +951,7 @@ function CurseForgeShareRow() {
       </div>
       <TelemetrySwitch
         isSelected={data.share}
-        isDisabled={off || shareMutation.isPending}
+        isDisabled={!writable || off || shareMutation.isPending}
         ariaLabel={intl.formatMessage({ id: "web.routes.admin_settings.share_curseforge_key_aria", defaultMessage: "Share the CurseForge key with game servers", description: "Admin settings: aria-label of the CurseForge key share switch" })}
         onChange={(value) => { shareMutation.mutate(value); }}
       />
@@ -1003,6 +960,11 @@ function CurseForgeShareRow() {
 }
 
 function ModRegistriesSection({ initial }: { initial?: ModRegistriesCfg }) {
+  const identity = useMe().data;
+  const writable = canUseConfigSection(identity, "modRegistries", "manage");
+  const replaceKey = writable && canUseConfigSection(identity, "modRegistries", "replaceCredential");
+  const removeKey = writable && canUseConfigSection(identity, "modRegistries", "removeCredential");
+  const showShare = can(identity, "config:manage") || can(identity, "config:modRegistries:read");
   const intl = useOptionalIntl();
   const save = useModRegistrySave();
   const saving = useRef(false);
@@ -1012,8 +974,9 @@ function ModRegistriesSection({ initial }: { initial?: ModRegistriesCfg }) {
   const curseForgeFromFlag = useQuery({
     queryKey: ["admin", "curseforge-share"],
     queryFn: ModRegistries.getShare,
+    enabled: showShare,
     select: (body) => body.keySource === "startup-flag",
-  }).data === true;
+  }).data === true && showShare;
 
   const openEditor = (provider: KeyedRegistryProvider) => {
     save.reset();
@@ -1043,6 +1006,7 @@ function ModRegistriesSection({ initial }: { initial?: ModRegistriesCfg }) {
         {keyedRegistryProviders.map(({ provider, label, icon: Icon }) => {
           const entry = entryFor(provider);
           const configured = Boolean(entry);
+          const canSet = replaceKey && hasManagedRegistryReference(entry ?? { provider }, initial?.registries);
           const fromFlag = provider === "curseforge" && curseForgeFromFlag;
           return (
             <Fragment key={provider}>
@@ -1070,20 +1034,20 @@ function ModRegistriesSection({ initial }: { initial?: ModRegistriesCfg }) {
               {editing?.provider !== provider && (
                 configured ? (
                   <>
-                    <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.replace", defaultMessage: "Replace", description: "Admin settings: button on a configured module registry that opens the dialog to replace its API key; keep it short" })}</Button>
-                    <Button variant="danger" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => { void persist({ kind: "remove", provider, expected: entry }); }}>{intl.formatMessage({ id: "web.routes.admin_settings.remove", defaultMessage: "Remove", description: "Admin settings: button that removes the API key entry of a module registry; keep it short" })}</Button>
+                    {canSet && <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.replace", defaultMessage: "Replace", description: "Admin settings: button on a configured module registry that opens the dialog to replace its API key; keep it short" })}</Button>}
+                    {removeKey && <Button variant="danger" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => { void persist({ kind: "remove", provider, expected: entry }); }}>{intl.formatMessage({ id: "web.routes.admin_settings.remove", defaultMessage: "Remove", description: "Admin settings: button that removes the API key entry of a module registry; keep it short" })}</Button>}
                   </>
                 ) : (
-                  <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.set_api_key", defaultMessage: "Set API key", description: "Admin settings: button on an unconfigured module registry that opens the dialog to add its API key; keep it short" })}</Button>
+                  canSet && <Button variant="primary" size="sm" isDisabled={save.isPending || editing !== null} onPress={() => openEditor(provider)}>{intl.formatMessage({ id: "web.routes.admin_settings.set_api_key", defaultMessage: "Set API key", description: "Admin settings: button on an unconfigured module registry that opens the dialog to add its API key; keep it short" })}</Button>
                 )
               )}
             </li>
-            {provider === "curseforge" && <CurseForgeShareRow />}
+            {provider === "curseforge" && showShare && <CurseForgeShareRow writable={writable} />}
             </Fragment>
           );
         })}
       </ul>
-      {editing && (
+      {editing && replaceKey && hasManagedRegistryReference(entryFor(editing.provider) ?? {provider: editing.provider}, initial?.registries) && (
         <SetRegistryKeyForm
           key={editing.provider}
           pending={save.isPending}
@@ -1181,7 +1145,6 @@ const SINK_URL_EXAMPLES: Record<SinkKind, string> = {
   smtp: "https://example.com/hook",
 };
 
-const sinkSecretPrefix = "gameplane-notify-";
 const maxSinkName = 63 - sinkSecretPrefix.length;
 
 // Option key for "Instance default" in the sink language selects. A sentinel
@@ -1193,7 +1156,7 @@ function AddSinkForm({
   onAdd,
   onClose,
 }: {
-  existing: string[];
+  existing: Set<string>;
   onAdd: (s: NotifSink, credentials: SinkSecretBody) => void;
   onClose: () => void;
 }) {
@@ -1211,11 +1174,11 @@ function AddSinkForm({
   };
 
   const dns = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
-  const nameOk = dns.test(name) && !existing.includes(name) && name.length <= maxSinkName;
+  const nameOk = dns.test(name) && !existing.has(name) && name.length <= maxSinkName;
   const credsOk =
     kind === "smtp"
       ? cred("host") !== "" && cred("from") !== "" && cred("to") !== ""
-      : /^https?:\/\/.+/.test(cred("url"));
+      : isCredentialURL(cred("url"));
   const toggleEvent = (ev: NotifEventType) =>
     setEvents((cur) => (cur.includes(ev) ? cur.filter((e) => e !== ev) : [...cur, ev]));
 
@@ -1465,6 +1428,11 @@ function TelemetrySwitch({ isSelected, onChange, ariaLabel, isDisabled }: { isSe
 }
 
 function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
+  const identity = useMe().data;
+  const writable = canUseConfigSection(identity, "notifications", "manage");
+  const testAllowed = writable && canUseConfigSection(identity, "notifications", "test");
+  const replaceAllowed = writable && canUseConfigSection(identity, "notifications", "replaceCredential");
+  const removeAllowed = canUseConfigSection(identity, "notifications", "removeCredential");
   const f = useSectionForm<NotificationsCfg>(initial ?? defaultNotif, "notifications");
   const [adding, setAdding] = useState(false);
   const [testResults, setTestResults] = useState<
@@ -1515,7 +1483,7 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
     <SectionCard
       title={intl.formatMessage({ id: "web.routes.admin_settings.notifications", defaultMessage: "Notifications", description: "Admin settings: title of the Notifications section card that lists notification sinks; keep it short" })}
       subtitle={intl.formatMessage({ id: "web.routes.admin_settings.deliver_server_health_and_backup", defaultMessage: "Deliver server health and backup/restore events to Discord, Slack, ntfy, email, or webhooks. Credentials are entered when adding a sink and stored as a labelled Secret in the control-plane namespace.", description: "Admin settings: subtitle under Notifications: sinks receive server health and backup events; credentials are entered when adding a sink and stored as a labelled Secret" })}
-      footer={
+      footer={writable &&
         <>
           <SaveStatus pending={f.pending} error={f.error} saved={f.saved} />
           <Button onPress={f.save} isDisabled={f.pending}>{intl.formatMessage({ id: "web.routes.admin_settings.save_changes", defaultMessage: "Save changes", description: "Admin settings: button that saves the changes in this section; keep it short" })}</Button>
@@ -1529,6 +1497,8 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
         {f.draft.sinks.map((s, idx) => {
           const Icon = sinkIcons[s.kind] ?? Bell;
           const result = testResults[s.name];
+          const persisted = f.base.sinks.find(item => item.name === s.name);
+          const canDrop = writable && (!persisted?.configRef && !persisted?.credentialReferenceConfigured || removeAllowed);
           return (
             <li key={s.name} className="flex flex-wrap items-center gap-3 py-3">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface">
@@ -1539,10 +1509,10 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
                 <div className="truncate text-xs text-muted">
                   {/* The stored kind identifier, not a translated label. */}
                   {s.kind}
-                  {s.configRef ? <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_secret_ref", defaultMessage: "· Secret: {ref}", description: "Admin settings: secret reference shown under a notification sink; {ref} is the Secret name" }, { ref: s.configRef })}</> : <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_no_secret", defaultMessage: "· no Secret configured", description: "Admin settings: shown under a notification sink that has no Secret configured" })}</>}
+                  {s.configRef ? <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_secret_ref", defaultMessage: "· Secret: {ref}", description: "Admin settings: secret reference shown under a notification sink; {ref} is the Secret name" }, { ref: s.configRef })}</> : s.credentialReferenceConfigured ? null : <> {intl.formatMessage({ id: "web.routes.admin_settings.sink_no_secret", defaultMessage: "· no Secret configured", description: "Admin settings: shown under a notification sink that has no Secret configured" })}</>}
                 </div>
               </div>
-              {s.configRef ? (
+              {s.configRef || s.credentialReferenceConfigured ? (
                 <div className="hidden items-center gap-1.5 lg:flex">
                   <EventChips events={s.events} />
                 </div>
@@ -1561,6 +1531,7 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
                     { name: s.name },
                   )}
                   className="w-full sm:w-[200px]"
+                  isDisabled={!writable}
                   selectedKey={s.language ?? instanceDefaultKey}
                   onSelectionChange={(key) => setSinkLanguage(idx, key === null ? instanceDefaultKey : String(key))}
                 >
@@ -1596,12 +1567,13 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
                   {result.ok ? intl.formatMessage({ id: "web.routes.admin_settings.test_delivered", defaultMessage: "✓ delivered", description: "Admin settings: status shown after a notification test was delivered" }) : result.message}
                 </span>
               )}
-              <TestButton
+              {testAllowed && <TestButton
                 dirty={dirty}
-                disabled={!s.configRef || dirty || test.isPending}
+                disabled={(!s.configRef && !s.credentialReferenceConfigured) || dirty || test.isPending}
                 onPress={() => runTest(s.name)}
-              >{intl.formatMessage({ id: "web.routes.admin_settings.send_test", defaultMessage: "Send test", description: "Admin settings: button that sends a test message to a notification sink; keep it short" })}</TestButton>
+              >{intl.formatMessage({ id: "web.routes.admin_settings.send_test", defaultMessage: "Send test", description: "Admin settings: button that sends a test message to a notification sink; keep it short" })}</TestButton>}
               <Switch
+                isDisabled={!writable}
                 aria-label={s.enabled ? intl.formatMessage({ id: "web.routes.admin_settings.disable_sink_name", defaultMessage: "Disable sink {name}", description: "Admin settings: aria-label of the switch that turns a notification sink off; {name} is the sink name" }, { name: s.name }) : intl.formatMessage({ id: "web.routes.admin_settings.enable_sink_name", defaultMessage: "Enable sink {name}", description: "Admin settings: aria-label of the switch that turns a notification sink on; {name} is the sink name" }, { name: s.name })}
                 isSelected={s.enabled}
                 onChange={(v) => {
@@ -1617,45 +1589,46 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
                   </Switch.Control>
                 </Switch.Content>
               </Switch>
-              <Button
+              {canDrop && <Button
                 variant="ghost"
                 isIconOnly
+                isDisabled={f.pending}
                 aria-label={intl.formatMessage({ id: "web.routes.admin_settings.delete_sink_name", defaultMessage: "Delete sink {name}", description: "Admin settings: aria-label of the button that deletes a notification sink; {name} is the sink name" }, { name: s.name })}
                 onPress={() => {
                   // The API-managed Secret is removed only by the Save
                   // that drops this sink; the server refuses user-created
                   // Secrets.
-                  if (s.configRef === sinkSecretPrefix + s.name) {
+                  if (hasManagedSinkReference(s, f.base.sinks)) {
                     f.stageSecret(`sink:${s.name}`, {
                       kind: "remove",
-                      run: () => Notifications.deleteSecret(s.name),
+                      name: s.name,
+                      run: version => Notifications.deleteSecret(s.name, version),
                     });
                   }
                   f.update({ sinks: f.draft.sinks.filter((_, i) => i !== idx) });
                 }}
               >
                 <Trash2 className="h-4 w-4" />
-              </Button>
+              </Button>}
             </li>
           );
         })}
       </ul>
-      {adding ? (
+      {!dirty && !f.pending && <SectionCredentialActions notifications={initial} testInSection={testAllowed} />}
+      {replaceAllowed && (adding ? (
         <AddSinkForm
-          existing={f.draft.sinks.map((s) => s.name)}
+          existing={reservedSecretNames(sinkSecretPrefix, f.base.sinks, f.draft.sinks, initial?.sinks ?? [])}
           onAdd={(s, credentials) => {
-            f.stageSecret(`sink:${s.name}`, {
-              kind: "write",
-              run: () => Notifications.putSecret(s.name, credentials),
-            });
+            f.stageAddition(`sink:${s.name}`, sinkSecretPrefix + s.name,
+              () => Notifications.putSecret(s.name, credentials, true));
             f.update({ sinks: [...f.draft.sinks, s] });
           }}
           onClose={() => setAdding(false)}
         />
       ) : (
-        <Button variant="outline" size="sm" onPress={() => setAdding(true)}>
+        <Button variant="outline" size="sm" isDisabled={f.pending} onPress={() => setAdding(true)}>
           <Plus className="mr-1.5 h-4 w-4" />{intl.formatMessage({ id: "web.routes.admin_settings.add_sink", defaultMessage: "Add sink", description: "Admin settings: heading of the add-sink form, and the button in its footer that adds the sink; keep it short" })}</Button>
-      )}
+      ))}
     </SectionCard>
   );
 }
@@ -1796,20 +1769,25 @@ function TelemetryStatusLines({ info }: { info: TelemetryInfo }) {
   );
 }
 
-function TelemetrySection({ initial }: { initial?: TelemetryCfg }) {
+function TelemetrySection({ initial, me }: { initial?: TelemetryCfg; me: User }) {
   const intl = useOptionalIntl();
+  const fullRead = can(me, "config:read");
+  const writable = canUseConfigSection(me, "telemetry", "manage");
   const f = useSectionForm<TelemetryCfg>(initial ?? defaultTelemetry, "telemetry");
   const qc = useQueryClient();
-  const infoQ = useQuery({ queryKey: TELEMETRY_KEY, queryFn: () => Telemetry.get() });
-  const info = infoQ.data;
-  const [confirmingReset, setConfirmingReset] = useState(false);
+  const infoQ = useQuery({
+    queryKey: [...TELEMETRY_KEY, me.id, fullRead], queryFn: () => Telemetry.get(),
+    gcTime: 0, retry: false,
+  });
+  const info = infoQ.isSuccess ? infoQ.data : undefined;
+  const [confirmingReset, setConfirmingReset] = useState<string>();
   const reset = useMutation({
     mutationFn: () => Telemetry.resetInstallId(),
     onSuccess: () => {
-      setConfirmingReset(false);
+      setConfirmingReset(undefined);
       return qc.invalidateQueries({ queryKey: TELEMETRY_KEY });
     },
-    onError: () => setConfirmingReset(false),
+    onError: () => setConfirmingReset(undefined),
   });
   // A saved change alters the preview, the install ID and the status.
   useEffect(() => {
@@ -1820,13 +1798,21 @@ function TelemetrySection({ initial }: { initial?: TelemetryCfg }) {
   // The operator switch overrides stored consent: show both off and inert.
   const basicOn = !operatorDisabled && f.draft.sendMetrics;
   const extendedOn = basicOn && f.draft.extended;
-  const installId = info?.installId ?? null;
+  const installId = fullRead ? info?.installId : undefined;
+  const canReset = !!installId && writable && !operatorDisabled;
+  const reviewed = canReset && confirmingReset === installId;
+  if (confirmingReset && !reviewed) setConfirmingReset(undefined);
+
+  if (infoQ.isPending) return <LoadingSettings />;
+  if (infoQ.error instanceof APIError && [401,403].includes(infoQ.error.status)) {
+    return <ConfigurationError />;
+  }
 
   return (
     <SectionCard
       title={intl.formatMessage({ id: "web.routes.admin_settings.telemetry", defaultMessage: "Telemetry", description: "Admin settings: title of the Telemetry section card; keep it short" })}
       subtitle={intl.formatMessage({ id: "web.routes.admin_settings.anonymous_usage_metrics_help_us", defaultMessage: "Anonymous usage metrics help us prioritize work. Extended metrics include a random install ID.", description: "Admin settings: subtitle under Telemetry: anonymous usage metrics help prioritise work, and extended metrics include a random install ID" })}
-      footer={
+      footer={writable &&
         <>
           <SaveStatus pending={f.pending} error={f.error} saved={f.saved} />
           <Button onPress={f.save} isDisabled={f.pending || operatorDisabled}>{intl.formatMessage({ id: "web.routes.admin_settings.save_changes", defaultMessage: "Save changes", description: "Admin settings: button that saves the changes in this section; keep it short" })}</Button>
@@ -1842,7 +1828,7 @@ function TelemetrySection({ initial }: { initial?: TelemetryCfg }) {
         <TelemetrySwitch
           ariaLabel={basicOn ? intl.formatMessage({ id: "web.routes.admin_settings.disable_telemetry", defaultMessage: "Disable telemetry", description: "Admin settings: aria-label of the basic telemetry switch when it is on" }) : intl.formatMessage({ id: "web.routes.admin_settings.enable_telemetry", defaultMessage: "Enable telemetry", description: "Admin settings: aria-label of the basic telemetry switch when it is off" })}
           isSelected={basicOn}
-          isDisabled={operatorDisabled}
+          isDisabled={!writable || operatorDisabled}
           // Turning basic off turns extended off with it (spec Q7).
           onChange={(v) => f.update(v ? { sendMetrics: true } : { sendMetrics: false, extended: false })}
         />
@@ -1859,11 +1845,11 @@ function TelemetrySection({ initial }: { initial?: TelemetryCfg }) {
         <TelemetrySwitch
           ariaLabel={extendedOn ? intl.formatMessage({ id: "web.routes.admin_settings.disable_extended_telemetry", defaultMessage: "Disable extended telemetry", description: "Admin settings: aria-label of the extended telemetry switch when it is on" }) : intl.formatMessage({ id: "web.routes.admin_settings.enable_extended_telemetry", defaultMessage: "Enable extended telemetry", description: "Admin settings: aria-label of the extended telemetry switch when it is off" })}
           isSelected={extendedOn}
-          isDisabled={operatorDisabled || !basicOn}
+          isDisabled={!writable || operatorDisabled || !basicOn}
           onChange={(v) => f.update({ extended: v })}
         />
       </div>
-      <div className="flex items-center justify-between pl-8">
+      {fullRead && <div className="flex items-center justify-between pl-8">
         <div>
           <div className="text-sm">{intl.formatMessage({ id: "web.routes.admin_settings.install_id", defaultMessage: "Install ID", description: "Admin settings: label of the install ID row in the telemetry section" })}</div>
           {installId ? (
@@ -1875,26 +1861,26 @@ function TelemetrySection({ initial }: { initial?: TelemetryCfg }) {
             <div className="pt-0.5 text-xs text-muted">{intl.formatMessage({ id: "web.routes.admin_settings.no_install_id_while_extended_metrics", defaultMessage: "No install ID while extended metrics are off.", description: "Admin settings: hint shown in place of the install ID while extended metrics are off" })}</div>
           )}
         </div>
-        <Button
+        {writable && <Button
           variant="outline"
           size="sm"
-          isDisabled={!installId || operatorDisabled || reset.isPending}
-          onPress={() => setConfirmingReset(true)}
-        >{intl.formatMessage({ id: "web.routes.admin_settings.reset_id", defaultMessage: "Reset ID", description: "Admin settings: button that asks to reset the install ID, and the confirm button of the reset dialog; keep it short" })}</Button>
-      </div>
-      {reset.error && (
+          isDisabled={!canReset || infoQ.isFetching || reset.isPending}
+          onPress={() => { if (canReset) setConfirmingReset(installId); }}
+        >{intl.formatMessage({ id: "web.routes.admin_settings.reset_id", defaultMessage: "Reset ID", description: "Admin settings: button that asks to reset the install ID, and the confirm button of the reset dialog; keep it short" })}</Button>}
+      </div>}
+      {fullRead && reset.error && (
         <div className="pl-8 text-xs text-danger">{errorTextIntl(intl, reset.error, intl.formatMessage({ id: "web.routes.admin_settings.reset_install_id_failed", defaultMessage: "Could not reset the install ID", description: "Admin settings: fallback error text under the install ID when resetting it fails" }))}</div>
       )}
-      {info && <TelemetryPreviewBlock info={info} />}
+      {fullRead && info && <TelemetryPreviewBlock info={info} />}
       {info && !operatorDisabled && info.destination.kind !== "none" && <TelemetryStatusLines info={info} />}
       <ConfirmDialog
-        open={confirmingReset}
-        onOpenChange={setConfirmingReset}
+        open={reviewed}
+        onOpenChange={open => { if (!open) setConfirmingReset(undefined); }}
         title={intl.formatMessage({ id: "web.routes.admin_settings.reset_install_id", defaultMessage: "Reset install ID?", description: "Admin settings: title of the confirmation dialog for resetting the random install ID" })}
         confirmLabel={intl.formatMessage({ id: "web.routes.admin_settings.reset_id", defaultMessage: "Reset ID", description: "Admin settings: button that asks to reset the install ID, and the confirm button of the reset dialog; keep it short" })}
         destructive
-        busy={reset.isPending}
-        onConfirm={() => reset.mutate()}
+        busy={reset.isPending || infoQ.isFetching}
+        onConfirm={() => { if (reviewed && !infoQ.isFetching && !reset.isPending) reset.mutate(); }}
         description={intl.formatMessage({ id: "web.routes.admin_settings.telemetry_reset_id_description", defaultMessage: "This replaces your random install ID {id} with a new one. The old ID is never sent again, and the destination cannot link the old and new IDs. The next report is sent under the new ID.", description: "Admin settings: confirm dialog text for resetting the install ID; {id} is the current install ID, or empty" }, { id: installId ?? "" })}
       />
     </SectionCard>
@@ -2012,12 +1998,14 @@ function HelmOIDCProviderCard({ provider }: { provider: OIDCHelmProvider }) {
 // "Save role rules" (the same save as the section's Save changes, admin
 // confirmation included) writes it.
 function RoleRuleOverrideCard({
+  roles,
   draft,
   helm,
   onUpdate,
   pending,
   onSave,
 }: {
+  roles: ReturnType<typeof useRoleNames>;
   draft: AuthCfg;
   helm?: OIDCHelmProvider;
   onUpdate: (cfg: AuthCfg) => void;
@@ -2025,7 +2013,6 @@ function RoleRuleOverrideCard({
   onSave: () => void;
 }) {
   const intl = useOptionalIntl();
-  const roles = useRoleNames();
   const active = isOverrideActive(draft.helmOverride);
   const rules = effectiveOverrideRules(draft.helmOverride, helm);
   const fallback = effectiveOverrideFallback(draft.helmOverride, helm);

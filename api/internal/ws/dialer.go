@@ -5,6 +5,7 @@ package ws
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -21,12 +22,15 @@ import (
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Mount attaches the WS/file proxy routes under /ws and /servers/:name/files.
@@ -56,6 +60,7 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	if len(gatewayOptions) > 0 {
 		opts := gatewayOptions[0]
 		p.files = opts.Files
+		p.resolveContent = opts.ResolveContent
 		if opts.MaxUploadBytes > 0 {
 			p.maxUploadBytes = opts.MaxUploadBytes
 		}
@@ -81,6 +86,7 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	r.Route("/servers/{name}/files", func(r chi.Router) {
 		// File routes start a file-only pod for a stopped server first (ensure_files.go).
 		r.Get("/list", p.filesRoute("/files/list", defaultBodyLimit))
+		r.Get("/review", p.filesRoute("/files/review", defaultBodyLimit))
 		r.Get("/stat", p.filesRoute("/files/stat", defaultBodyLimit))
 		r.Get("/read", p.filesRoute("/files/read", defaultBodyLimit))
 		r.Get("/download", p.filesRoute("/files/download", defaultBodyLimit))
@@ -95,17 +101,15 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 		r.Delete("/delete", p.filesRoute("/files/delete", defaultBodyLimit))
 	})
 	r.Route("/servers/{name}/players", func(r chi.Router) {
-		// Hydrated with Steam display names when a resolver is configured;
-		// every other case is the agent's bytes verbatim (players_hydrate.go).
-		r.Get("/", p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.hydratedPlayers("/players") }))
-		r.Get("/banned", p.agentHTTP("/players/banned"))
-		r.Get("/operators", p.agentHTTP("/players/operators"))
-		r.Post("/kick", p.agentHTTP("/players/kick"))
-		r.Post("/ban", p.agentHTTP("/players/ban"))
-		r.Post("/unban", p.agentHTTP("/players/unban"))
-		r.Get("/whitelist", p.agentHTTP("/players/whitelist"))
-		r.Post("/whitelist/add", p.agentHTTP("/players/whitelist/add"))
-		r.Post("/whitelist/remove", p.agentHTTP("/players/whitelist/remove"))
+		r.Get("/", p.gameHTTP("/players"))
+		r.Get("/banned", p.gameHTTP("/players/banned"))
+		r.Get("/operators", p.gameHTTP("/players/operators"))
+		r.Post("/kick", p.gameHTTP("/players/kick"))
+		r.Post("/ban", p.gameHTTP("/players/ban"))
+		r.Post("/unban", p.gameHTTP("/players/unban"))
+		r.Get("/whitelist", p.gameHTTP("/players/whitelist"))
+		r.Post("/whitelist/add", p.gameHTTP("/players/whitelist/add"))
+		r.Post("/whitelist/remove", p.gameHTTP("/players/whitelist/remove"))
 	})
 	// Module-declared operator actions and live status metrics. RBAC
 	// (api/internal/rbac) gates these by the same method+segment rules as
@@ -115,16 +119,16 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 	// the action's transport, and either proxies to the agent (rcon) or
 	// executes here via pods/attach (stdin) — see actions.go.
 	r.Post("/servers/{name}/actions/run", p.agentAction())
-	r.Get("/servers/{name}/status", p.agentHTTP("/status"))
+	r.Get("/servers/{name}/status", p.gameHTTP("/status"))
 	// Mod/plugin management. Listing is a GET → viewer+; install (POST)
 	// and remove (DELETE) are mutations → operator+, by the same rbac
 	// method+segment rules as the rest of /servers. Upload gets its own
 	// body cap matching the largest module install policy (the agent still
 	// enforces the module's real per-file limit).
-	r.Get("/servers/{name}/mods", p.agentHTTP("/mods"))
-	r.Post("/servers/{name}/mods/install", p.agentHTTP("/mods/install"))
-	r.Post("/servers/{name}/mods/upload", p.agentHTTPLimit("/mods/upload", 512<<20))
-	r.Delete("/servers/{name}/mods", p.agentHTTP("/mods"))
+	r.Get("/servers/{name}/mods", p.contentHTTP("/mods"))
+	r.Post("/servers/{name}/mods/install", p.contentHTTP("/mods/install"))
+	r.Post("/servers/{name}/mods/upload", p.contentHTTP("/mods/upload"))
+	r.Delete("/servers/{name}/mods", p.contentHTTP("/mods"))
 }
 
 // isDNS1123Label reports whether name is a valid DNS-1123 label (valid
@@ -164,9 +168,10 @@ func rejectRemoteCluster(next http.HandlerFunc) http.HandlerFunc {
 }
 
 type proxy struct {
-	k         *kube.Client
-	transport agentTransport
-	gateway   *agentGatewayResolver
+	resolveContent access.ContentResolver
+	k              *kube.Client
+	transport      agentTransport
+	gateway        *agentGatewayResolver
 	// remoteUID pins both local and remote operations to the resolved server.
 	remoteUID string
 	// stdin executes the stdin-transport branch of runAction. Defaults to
@@ -275,13 +280,18 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 		// Filter query parameters: only allow "from" and "tail" keys for agent operations.
 		// This prevents callers from injecting unauthorized parameters (e.g., cluster, ns).
 		filteredQuery := filterAllowedQueryParams(req.URL.RawQuery, []string{"from", "tail"})
-		upConn, upResp, err := p.transport.Dial(req.Context(), target, agentPath, filteredQuery)
+		upstreamPath := agentPath
+		if agentPath == "/logs/tail" && !rbac.LogReplayAllowed(req.Context()) {
+			// A distinct endpoint fails closed on older agents and
+			// gateways. Their tail route can replay a rotated file.
+			upstreamPath, filteredQuery = "/logs/live", ""
+		}
+		upConn, upResp, err := p.transport.Dial(req.Context(), target, upstreamPath, filteredQuery)
 		if upResp != nil && upResp.Body != nil {
 			_ = upResp.Body.Close()
 		}
 		if err != nil {
-			// The upgrade to the browser already succeeded (Console.tsx
-			// printed "— connected —"), so the close reason below isn't
+			// The browser upgrade already succeeded, so the close reason isn't
 			// visible to it. Send a structured error frame first, matching
 			// the agent's {kind,body} envelope, so the console shows a real
 			// message instead of a bare disconnect.
@@ -291,6 +301,18 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 			return
 		}
 		defer func() { _ = upConn.Close(websocket.StatusNormalClosure, "") }()
+		if !StreamAuthorized(req.Context()) {
+			_ = downConn.Close(websocket.StatusPolicyViolation, "stream access changed")
+			return
+		}
+
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		req = req.WithContext(ctx)
+		// Control frames are handled by each socket, so each hop needs its
+		// own keepalive even though user messages are forwarded between them.
+		go keepWebSocketAlive(ctx, downConn, webSocketPingInterval)
+		go keepWebSocketAlive(ctx, upConn, webSocketPingInterval)
 
 		// Bidirectional copy.
 		errCh := make(chan error, 2)
@@ -322,6 +344,17 @@ func (p *proxy) httpProxy(agentPath string) http.HandlerFunc {
 // defaultBodyLimit is the request-body cap of httpProxy.
 const defaultBodyLimit int64 = 64 << 20
 
+// Browser downloads cannot attach the UID header. Check both ways of
+// pinning the selected server before starting a pod or forwarding a request.
+func (p *proxy) matchesSelection(req *http.Request) bool {
+	for _, ids := range [][]string{req.Header.Values("X-Gameplane-Server-UID"), req.URL.Query()["expectedUID"]} {
+		if len(ids) != 0 && (len(ids) != 1 || p.remoteUID == "" || ids[0] != p.remoteUID) {
+			return false
+		}
+	}
+	return true
+}
+
 // httpProxyLimit is httpProxy with an explicit request-body cap, for the
 // few routes that legitimately carry more (mod uploads).
 func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc {
@@ -337,22 +370,14 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 			return
 		}
 		target := agentTarget{name: name, namespace: ns, uid: p.remoteUID}
-		if uid := req.Header.Get("X-Gameplane-Server-UID"); uid != "" && uid != target.uid {
+		if !p.matchesSelection(req) {
 			httperr.WriteCode(w, req, http.StatusConflict, errors.New("server identity changed"))
 			return
 		}
 		rawQuery := req.URL.RawQuery
-		if agentPath == "/files/download" {
-			// An ordinary browser download cannot attach a precondition header.
-			query := req.URL.Query()
-			if uid := query.Get("expectedUID"); uid != "" {
-				if uid != target.uid {
-					httperr.WriteCode(w, req, http.StatusConflict, errors.New("server identity changed"))
-					return
-				}
-				query.Del("expectedUID")
-				rawQuery = query.Encode()
-			}
+		if query := req.URL.Query(); query.Has("expectedUID") {
+			query.Del("expectedUID")
+			rawQuery = query.Encode()
 		}
 		// Validate before opening an upstream or upgrading the browser connection.
 		if err := target.validate(); err != nil {
@@ -369,8 +394,44 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		// session material and the agent doesn't need them (mTLS is what
 		// it authenticates on). Leaking them to agent logs or a
 		// compromised sidecar would hand over live session tokens.
+		if agentPath == "/files/review" {
+			if _, ok := rbac.BoundFilePolicy(req.Context()); !ok || target.uid == "" || target.uid != req.Header.Get("X-Gameplane-Server-UID") {
+				http.Error(w, "file selection unavailable", http.StatusForbidden)
+				return
+			}
+		}
+		var filePolicy string
+		upstreamPath := agentPath
+		files := strings.HasPrefix(agentPath, "/files/")
+		policy, bound := rbac.BoundFilePolicy(req.Context())
+		if files && !bound && access.RuntimeFrom(req.Context()) != nil {
+			http.Error(w, "file policy unavailable", http.StatusForbidden)
+			return
+		}
+		if files && bound {
+			if target.uid == "" || target.uid != policy.UID {
+				http.Error(w, "server identity changed", http.StatusConflict)
+				return
+			}
+			filePolicy, err = policy.Encode()
+			if err != nil {
+				http.Error(w, "file policy unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			upstreamPath = "/scoped" + agentPath
+		}
+		// Provisioning the file-only pod can take up to a minute. Recheck
+		// the bound permissions before sending a mutation or opening a read.
+		transfer := files || strings.HasPrefix(agentPath, "/logs/") ||
+			agentPath == gatewayprotocol.ScopedMods || agentPath == gatewayprotocol.ScopedMods+"/install" ||
+			agentPath == gatewayprotocol.ScopedMods+"/upload"
+		if transfer && !StreamAuthorized(req.Context()) {
+			http.Error(w, "stream access changed", http.StatusForbidden)
+			return
+		}
 		resp, err := p.transport.Do(req.Context(), agentRequest{
-			target: target, method: req.Method, path: agentPath,
+			filePolicy: filePolicy,
+			target:     target, method: req.Method, path: upstreamPath,
 			rawQuery: rawQuery, header: req.Header,
 			body:          http.MaxBytesReader(w, req.Body, maxBody),
 			contentLength: req.ContentLength,
@@ -386,12 +447,22 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
+		if transfer && req.Method == http.MethodGet && !StreamAuthorized(req.Context()) {
+			http.Error(w, "stream access changed", http.StatusForbidden)
+			return
+		}
 		copyResponseHeaders(w.Header(), resp.Header)
 		if strings.HasSuffix(agentPath, "/download") || (agentPath == "/files/archive" && req.Method == http.MethodGet) {
 			forceAttachment(w.Header())
 		}
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func (operation agentRequest) applyFilePolicy(header http.Header) {
+	if operation.filePolicy != "" {
+		header.Set(sa.FilePolicyHeader, operation.filePolicy)
 	}
 }
 

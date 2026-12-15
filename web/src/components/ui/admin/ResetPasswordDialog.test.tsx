@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ResetPasswordDialog } from "./ResetPasswordDialog";
 
@@ -72,7 +72,21 @@ describe("ResetPasswordDialog", () => {
     await user.type(passwordInput, "Short123");
     const resetBtn = screen.getByRole("button", { name: /Reset password/i });
     await user.click(resetBtn);
-    expect(screen.getByText("Must be at least 12 characters.")).toBeInTheDocument();
+    expect(screen.getByText("Must be at least 12 bytes in UTF-8.")).toBeInTheDocument();
+  });
+
+  it("accepts 12 UTF-8 bytes and rejects 11, even when there are fewer code units", async () => {
+    const onReset = vi.fn();
+    render(<ResetPasswordDialog open onOpenChange={() => {}} onReset={onReset} username="alice" disableSubmitUntilValid />);
+    const input = screen.getByLabelText("New password");
+    const submit = screen.getByRole("button",{name:"Reset password"});
+    fireEvent.change(input,{target:{value:"é".repeat(5) + "x"}});
+    expect(submit).toBeDisabled();
+    expect(screen.getByText("At least 12 bytes in UTF-8.")).toBeVisible();
+    fireEvent.change(input,{target:{value:"é".repeat(6)}});
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    expect(onReset).toHaveBeenCalledWith("é".repeat(6));
   });
 
   it("calls onReset with password when valid", async () => {
@@ -161,7 +175,7 @@ describe("ResetPasswordDialog", () => {
     await user.type(passwordInput, "Short");
     const resetBtn = screen.getByRole("button", { name: /Reset password/i });
     await user.click(resetBtn);
-    expect(screen.getByText("Must be at least 12 characters.")).toBeInTheDocument();
+    expect(screen.getByText("Must be at least 12 bytes in UTF-8.")).toBeInTheDocument();
 
     // Simulate closing by clicking the Cancel button (which calls handleClose internally)
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
@@ -186,7 +200,7 @@ describe("ResetPasswordDialog", () => {
     );
     const newPasswordInput = screen.getByLabelText("New password") as HTMLInputElement;
     expect(newPasswordInput.value).toBe("");
-    expect(screen.queryByText("Must be at least 12 characters.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Must be at least 12 bytes in UTF-8.")).not.toBeInTheDocument();
   });
 
   it("preemptively disables submit when disableSubmitUntilValid is set and password is too short", async () => {

@@ -33,6 +33,15 @@ describe("fleet identities and resource totals", () => {
     expect(totals).toMatchObject({ storageCapacitySource: "node-ephemeral" });
   });
 
+  it("combines aggregate-only and legacy CPU samples without disclosing nodes", () => {
+    const item = { cluster: "west", name: "West", view: {}, stats: { usage: { cpu: { capacity: 8, measuredCapacity: 8, used: 2 } } } };
+    expect(inventoryTotals([item])).toMatchObject({ nodes: [], hasNodes: false, usage: { cpu: { known: true, pct: 25 } } });
+    const legacy = { cluster: "local", name: "Local", view: { nodes: [{ name: "local-node", status: "Ready", cpu: { capacity: 2, used: 1 } }] }, stats: {} };
+    expect(inventoryTotals([item, legacy]).usage.cpu).toMatchObject({ known: true, capacity: 10, pct: 30 });
+    item.stats.usage.cpu.measuredCapacity = 4;
+    expect(inventoryTotals([item]).usage.cpu).toMatchObject({ known: false, capacity: 8 });
+  });
+
   it("preserves the pool source and provisioned numerator when all capacity comes from pools", () => {
     const poolStats = {
       ...makeClusterStats({ usedStorageBytes: 20 * 1024 ** 3, totalStorageBytes: 320 * 1024 ** 3 }),

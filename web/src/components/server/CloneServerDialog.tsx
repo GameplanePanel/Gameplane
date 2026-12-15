@@ -1,5 +1,6 @@
 import { useResourceClient, useResourceTarget, type ResourceTarget, serverLink, resourceKey } from "@/lib/resourceTarget";
 import { useState } from "react";
+import { suggestedCloneName, useClonePreview, sameCloneReview, type CloneReview } from "@/lib/useClonePreview";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -27,6 +28,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 
 interface Props {
   target?: ResourceTarget;
+  review?: CloneReview;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sourceName: string;
@@ -43,8 +45,13 @@ function cloneErrorMessage(err: unknown, name: string, intl: IntlShape): string 
   return errorTextIntl(intl, err, intl.formatMessage({ id: "web.components.server.clone_server_dialog.unknown_error", defaultMessage: "Unknown error", description: "Clone server dialog: fallback error when the cause is not known" }));
 }
 
-export function CloneServerDialog({
+export function CloneServerDialog(props:Props) {
+  return props.open ? <CloneForm {...props} /> : null;
+}
+
+function CloneForm({
   target: explicitTarget,
+  review,
   open,
   onOpenChange,
   sourceName,
@@ -57,21 +64,35 @@ export function CloneServerDialog({
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const nav = useNavigate();
-  const [newName, setNewName] = useState("");
-  // Reset the suggested name whenever the dialog (re)opens or the source
-  // server changes. Adjusted directly during render (not in an effect),
-  // gated on the previously-seen (open, sourceName) pair.
-  const [resetFor, setResetFor] = useState<{ open: boolean; sourceName: string }>({
-    open: false,
-    sourceName,
-  });
-  if (open !== resetFor.open || sourceName !== resetFor.sourceName) {
-    setResetFor({ open, sourceName });
-    if (open) setNewName(`${sourceName.slice(0, 52)}-copy`);
-  }
-
+  const [newName, setNewName] = useState(() => suggestedCloneName(sourceName));
+  const identity = JSON.stringify([resourceTarget.cluster,resourceTarget.namespace,sourceName,resourceTarget.uid]);
+  const [openedFor] = useState(identity);
+  const valid = isValidK8sName(newName);
+  const bound = !!resourceTarget.uid && !!resourceTarget.namespace && resourceTarget.name === sourceName &&
+    (!ns || resourceTarget.namespace === ns) && identity === openedFor;
+  const preview = useClonePreview(resourceTarget, newName, bound);
+  const current = bound && preview.isSuccess && preview.isFetchedAfterMount ? preview.data : null;
+  const [original,setOriginal] = useState(review);
+  const [stale,setStale] = useState(false);
+  if (!original && current) setOriginal(current);
+  if (!stale && (identity !== openedFor || (original && current && !sameCloneReview(original,current)))) setStale(true);
+  const permitted = valid && !stale && !!original && !!current;
+  const changed = intl.formatMessage({id:"web.components.server.clone_server_dialog.source_changed",defaultMessage:"The source or backup destination changed. Reopen the dialog to review it.",description:"Clone server dialog: the server or the destination of its copied backup policy changed after preview"});
+  const denied = intl.formatMessage({ id: "web.components.server.clone_server_dialog.forbidden", defaultMessage: "Your role does not allow cloning servers.", description: "Clone server dialog: error when the user's role may not clone servers" });
   const clone = useMutation({
-    mutationFn: () => Servers.clone(sourceName, newName, ns),
+    mutationFn: async () => {
+      if (!permitted) throw new Error(denied);
+      const fresh = await preview.refetch();
+      if (!fresh.isSuccess || !fresh.data) throw new Error(denied);
+      if (!sameCloneReview(original,fresh.data)) {
+        setStale(true);
+        throw new Error(changed);
+      }
+      return Servers.clone(sourceName,newName,resourceTarget.namespace,original.sourceGeneration,original.destinationUid);
+    },
+    onError: error => {
+      if (error instanceof APIError && error.status === 409 && error.body.trim() === "source changed") setStale(true);
+    },
     onSuccess: async (created) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
       await qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "servers") });
@@ -82,8 +103,8 @@ export function CloneServerDialog({
     },
   });
 
-  const valid = isValidK8sName(newName);
-
+  const error = stale ? changed : clone.isError ? cloneErrorMessage(clone.error, newName, intl)
+    : valid && (!bound || preview.isError || (preview.isFetchedAfterMount && !preview.data)) ? denied : undefined;
   return (
     <Modal isOpen={open} onOpenChange={onOpenChange}>
       <ModalBackdrop isDismissable={!clone.isPending} isKeyboardDismissDisabled={clone.isPending}>
@@ -91,17 +112,17 @@ export function CloneServerDialog({
           <ModalDialog>
             <ModalHeader>
               <ModalHeading>{intl.formatMessage({ id: "web.components.server.clone_server_dialog.clone_server", defaultMessage: "Clone server", description: "Clone server dialog: heading and submit button label" })}</ModalHeading>
-              <Description className="text-sm text-muted">{intl.formatMessage({ id: "web.components.server.clone_server_dialog.creates_a_new_server_with_the_same", defaultMessage: "Creates a new server with the same configuration. World data is not copied.", description: "Clone server dialog: explanation under the Clone server title saying the copy gets the same configuration and that world data is not copied" })}</Description>
+              <Description className="text-sm text-muted">{intl.formatMessage({ id: "web.components.server.clone_server_dialog.creates_a_new_server_with_the_same", defaultMessage: "Copies configuration without world data. Network capture starts off.", description: "Clone server dialog: the copy has no world data and capture is disabled initially" })}</Description>
             </ModalHeader>
 
             <ModalBody className="gap-4">
 
-              <TextField isInvalid={!valid || clone.isError}>
+              <TextField isInvalid={!valid || !!error} isReadOnly={clone.isPending || stale}>
                 <Label className="text-xs">{intl.formatMessage({ id: "web.components.server.clone_server_dialog.new_name", defaultMessage: "New name", description: "Clone server dialog: label above the new name field for the copied server" })}</Label>
                 <Input
                   autoFocus
                   value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
+                  onChange={e => { clone.reset(); setNewName(e.target.value); }}
                   spellCheck={false}
                   placeholder={intl.formatMessage({ id: "web.components.server.clone_server_dialog.mc_survival_copy", defaultMessage: "mc-survival-copy", description: "Clone server dialog: example value shown inside the empty new name field; a sample name, not a default value" })}
                   className="mt-1"
@@ -109,9 +130,9 @@ export function CloneServerDialog({
                 {!valid && (
                   <FieldError className="mt-1 text-xs">{intl.formatMessage({ id: "web.components.server.clone_server_dialog.name_must_be_lowercase_letters_digits", defaultMessage: "Name must start with a letter and use lowercase letters, digits, dashes (max 57)", description: "Clone server dialog: validation error under the new name field shown when the name has invalid characters or is longer than the limit" })}</FieldError>
                 )}
-                {clone.isError && (
+                {error && (
                   <FieldError className="mt-1 text-xs">
-                    {cloneErrorMessage(clone.error, newName, intl)}
+                    {error}
                   </FieldError>
                 )}
               </TextField>
@@ -127,7 +148,7 @@ export function CloneServerDialog({
               <Button
                 size="sm"
                 variant="primary"
-                isDisabled={!valid || clone.isPending}
+                isDisabled={!permitted || clone.isPending}
                 onPress={() => clone.mutate()}
               >
                 {clone.isPending ? intl.formatMessage({ id: "web.components.server.clone_server_dialog.cloning", defaultMessage: "Cloning…", description: "Clone server dialog: submit button label while the clone is created" }) : intl.formatMessage({ id: "web.components.server.clone_server_dialog.clone_server", defaultMessage: "Clone server", description: "Clone server dialog: heading and submit button label" })}

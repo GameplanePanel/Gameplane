@@ -76,6 +76,16 @@ func (s gatewayInterleavingClusters) Update(ctx context.Context, obj *unstructur
 }
 
 func TestGatewayRemovalCannotDeleteConcurrentRotation(t *testing.T) {
+	t.Run("after detachment", func(t *testing.T) {
+		checkGatewayRemovalDuringRotation(t, true, http.StatusNoContent)
+	})
+	t.Run("before detachment", func(t *testing.T) {
+		checkGatewayRemovalDuringRotation(t, false, http.StatusConflict)
+	})
+}
+
+func checkGatewayRemovalDuringRotation(t *testing.T, detached bool, want int) {
+	t.Helper()
 	_, home, reg, _ := standaloneHandlerStore(t)
 	if _, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{}, nil), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -99,18 +109,26 @@ func TestGatewayRemovalCannotDeleteConcurrentRotation(t *testing.T) {
 			if name != oldSecret || interleaved {
 				return
 			}
+			// DELETE first pins the credential identity while still attached,
+			// then reads it again for cleanup after the pointer has changed.
+			live, err := home.Clusters().Get(t.Context(), "remote", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (gatewayCredentialName(live) == "") != detached {
+				return
+			}
 			interleaved = true
-			// DELETE has detached the old pointer but has not read its secret.
 			if rr := doClusters(t, router, http.MethodPut, "/clusters/remote/gateway", rotated); rr.Code != http.StatusNoContent {
 				t.Fatalf("concurrent configure: %d %s", rr.Code, rr.Body)
 			}
 		}}
 	}
-	if rr := doClusters(t, router, http.MethodDelete, "/clusters/remote/gateway", nil); rr.Code != http.StatusNoContent {
-		t.Fatalf("remove: %d %s", rr.Code, rr.Body)
+	if rr := doClusters(t, router, http.MethodDelete, "/clusters/remote/gateway", nil); rr.Code != want {
+		t.Fatalf("remove: %d %s, want %d", rr.Code, rr.Body, want)
 	}
 	if !interleaved {
-		t.Fatal("removal never reached credential cleanup")
+		t.Fatal("removal never reached the expected credential read")
 	}
 	assertLiveGateway(t, home, rotated)
 	if _, err := secrets(standaloneTestNamespace).Get(t.Context(), oldSecret, metav1.GetOptions{}); !apierrors.IsNotFound(err) {

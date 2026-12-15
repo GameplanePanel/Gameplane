@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -80,11 +80,7 @@ type modUpdatesHandler struct {
 const modUpdateCacheCap = 1024
 
 type modUpdateKey struct {
-	provider    string
-	community   string
-	steamAppID  int32
-	githubOwner string
-	githubRepo  string
+	config      registry.Config
 	projectID   string
 	loader      string
 	gameVersion string
@@ -136,26 +132,11 @@ type modUpdatesResponse struct {
 }
 
 func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
-	cluster := scope.DefaultCluster
-	k := h.k
-	if h.clients == nil {
-		if rejectRemoteCluster(w, req) {
-			return
-		}
-	} else {
-		var err error
-		cluster, err = scope.ResolveCluster(req, h.clients)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		var ok bool
-		k, ok = h.clients.Get(cluster)
-		if !ok || k == nil {
-			httperr.Write(w, req, scope.ErrForbiddenCluster)
-			return
-		}
+	target, ok := loadModTarget(w, req, h.clients, h.k)
+	if !ok {
+		return
 	}
+	cluster, ns, gs, tmpl := target.cluster, target.namespace, target.server, target.template
 	if configured, ok := h.agent.(interface{ ConfiguredForCluster(string) bool }); ok && !configured.ConfiguredForCluster(cluster) {
 		http.Error(w, "agent mTLS not configured", http.StatusServiceUnavailable)
 		return
@@ -164,49 +145,36 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "agent mTLS not configured", http.StatusServiceUnavailable)
 		return
 	}
-	ns, ok := resolveNS(w, req)
-	if !ok {
-		return
+	name, path := gs.GetName(), "/mods"
+	_, bound := access.ServerFrom(req.Context())
+	if bound {
+		path = gatewayprotocol.ScopedMods
 	}
-	name := chi.URLParam(req, "name")
-
 	var mods []installedMod
 	var agentErr error
 	if cluster == scope.DefaultCluster {
-		agentErr = h.agent.GetJSON(req.Context(), name, ns, "/mods", &mods)
+		agentErr = h.agent.GetJSON(req.Context(), name, ns, path, &mods)
 	} else if scoped, ok := h.agent.(ClusterAgentModLister); ok {
-		agentErr = scoped.GetJSONForCluster(req.Context(), cluster, name, ns, "/mods", &mods)
+		agentErr = scoped.GetJSONForCluster(req.Context(), cluster, name, ns, path, &mods)
 	} else {
 		http.Error(w, "agent gateway not configured", http.StatusServiceUnavailable)
 		return
 	}
-	if agentErr != nil {
+	if agentErr != nil || bound && mods == nil {
 		httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("agent unreachable"))
 		return
 	}
 
-	gs, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	if !target.stillReadable(w, req) {
 		return
-	}
-	if err := rbac.ValidateServerIdentity(req.Context(), cluster, ns, name, string(gs.GetUID())); err != nil {
-		http.NotFound(w, req)
-		return
-	}
-	tmplName, _, _ := unstructured.NestedString(gs.Object, "spec", "templateRef", "name")
-	var tmpl *unstructured.Unstructured
-	if tmplName != "" {
-		if tmpl, err = k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), tmplName, metav1.GetOptions{}); err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
 	}
 	selected, _, _ := unstructured.NestedString(gs.Object, "spec", "version")
 	activeLoader, activeGameVersion := activeVersion(tmpl, selected)
 	declared := map[string]providerCfg{}
 	for _, p := range registryProviders(tmpl) {
-		declared[p.provider] = p
+		if p.individualMods() {
+			declared[p.provider] = p
+		}
 	}
 	// Resolve availability once per distinct declared provider (at most 8
 	// — ModRegistrySpec.Providers is MaxItems=8), not once per installed
@@ -216,7 +184,7 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 	// that out to 40 calls per Mods-tab load.
 	availByProvider := make(map[string]bool, len(declared))
 	for name := range declared {
-		availByProvider[name] = h.reg.Available(req.Context(), name)
+		availByProvider[name] = h.reg != nil && h.reg.Available(req.Context(), name)
 	}
 
 	resp := modUpdatesResponse{
@@ -254,11 +222,7 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		key := modUpdateKey{
-			provider:    ref.Provider,
-			community:   cfg.community,
-			steamAppID:  cfg.steamAppID,
-			githubOwner: cfg.githubOwner,
-			githubRepo:  cfg.githubRepo,
+			config:      cfg.config(),
 			projectID:   ref.ProjectID,
 			loader:      ref.Loader,
 			gameVersion: ref.GameVersion,
@@ -295,6 +259,9 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 		}(key, req.Context())
 	}
 	wg.Wait()
+	if !target.stillReadable(w, req) {
+		return
+	}
 
 	for key, group := range groups {
 		res := results[key]
@@ -337,16 +304,14 @@ func (h *modUpdatesHandler) latestFor(ctx context.Context, key modUpdateKey) (re
 	}
 	h.mu.Unlock()
 
-	h.sem <- struct{}{}
+	select {
+	case h.sem <- struct{}{}:
+	case <-ctx.Done():
+		return registry.Version{}, ctx.Err()
+	}
 	defer func() { <-h.sem }()
 
-	p, ok := h.reg.For(ctx, registry.Config{
-		Provider:    key.provider,
-		Community:   key.community,
-		SteamAppID:  key.steamAppID,
-		GitHubOwner: key.githubOwner,
-		GitHubRepo:  key.githubRepo,
-	})
+	p, ok := h.reg.For(ctx, key.config)
 	if !ok {
 		return registry.Version{}, errNoRegistry
 	}

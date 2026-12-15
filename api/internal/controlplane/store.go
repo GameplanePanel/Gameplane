@@ -49,6 +49,20 @@ func New(ctx context.Context, store *db.Store, keyFile string) (*kube.Client, er
 	return NewWithOptions(ctx, store, KeyOptions{File: keyFile})
 }
 
+// OpenInspection opens the original encryption key read-only. Dry runs never
+// provision a key, initialize key state, register a remote or rotate secrets.
+func OpenInspection(store *db.Store, keyFile string) (*kube.Client, error) {
+	key, err := readKey(keyFile)
+	if err != nil {
+		return nil, err
+	}
+	b, err := backendForKey(store.DB, key)
+	if err != nil {
+		return nil, err
+	}
+	return &kube.Client{SecretStore: func(ns string) kube.SecretStore { return &secrets{objects{b, "secrets", ns}} }, ClusterStore: &clusters{objects{b, "clusters", ""}}}, nil
+}
+
 // NewWithOptions opens standalone management storage with explicit key custody.
 func NewWithOptions(ctx context.Context, store *db.Store, opts KeyOptions) (*kube.Client, error) {
 	var count int

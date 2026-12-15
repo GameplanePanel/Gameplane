@@ -176,19 +176,7 @@
               },
               "layoutAlignSelf": "STRETCH",
               "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
-              "texts": [
-                "Overview",
-                "Events",
-                "Console",
-                "Logs",
-                "Files",
-                "Mods",
-                "Modpacks",
-                "Players",
-                "Backups",
-                "Capture",
-                "Settings"
-              ]
+              "texts": ["Overview", "Console", "Logs", "Files", "Mods", "Modpacks", "Players", "Backups", "Settings"]
             },
             {
               "name": "Active Modpack Card",
@@ -217,9 +205,7 @@
                 "Fabulously Optimized",
                 "Modrinth",
                 "Applied",
-                "Version 6.4.0 · pinned · Minecraft 1.21.1 · Fabric",
-                "Change version",
-                "Remove"
+                "Version 6.4.0 · pinned · Minecraft 1.21.1 · Fabric"
               ]
             },
             {
@@ -228,7 +214,7 @@
               "x": 24,
               "y": 296,
               "width": 1132,
-              "height": 34,
+              "height": 18,
               "layout": {
                 "mode": "VERTICAL",
                 "gap": 2,
@@ -250,19 +236,6 @@
                   "text": "Browse modpacks",
                   "font": ["Geist", 400, 14],
                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
-                },
-                {
-                  "name": "subheading",
-                  "type": "TEXT",
-                  "x": 0,
-                  "y": 20,
-                  "width": 1132,
-                  "height": 14,
-                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                  "layoutAlignSelf": "STRETCH",
-                  "text": "Pick a pack and a version. The server pins that version and restarts to install it; a restart never upgrades it.",
-                  "font": ["Geist", 400, 11],
-                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                 }
               ]
             },
@@ -270,7 +243,7 @@
               "name": "Filters Row",
               "type": "FRAME",
               "x": 24,
-              "y": 346,
+              "y": 330,
               "width": 1132,
               "height": 40,
               "layout": {
@@ -369,7 +342,7 @@
               "name": "Category Chips",
               "type": "FRAME",
               "x": 24,
-              "y": 402,
+              "y": 386,
               "width": 1132,
               "height": 24,
               "layout": {
@@ -525,7 +498,7 @@
               "name": "Modpacks Grid",
               "type": "FRAME",
               "x": 24,
-              "y": 442,
+              "y": 426,
               "width": 1132,
               "height": 220,
               "layout": {
@@ -641,7 +614,7 @@
                           "type": "FRAME",
                           "x": 64,
                           "y": 17,
-                          "width": 404,
+                          "width": 482,
                           "height": 34,
                           "layout": {
                             "mode": "VERTICAL",
@@ -686,6 +659,7 @@
                           "y": 18,
                           "width": 66,
                           "height": 32,
+                          "visible": false,
                           "opacity": 0.5,
                           "component": "Gameplane/Button/Small/Default",
                           "componentId": "1:709",
@@ -788,7 +762,7 @@
                           "type": "FRAME",
                           "x": 64,
                           "y": 17,
-                          "width": 404,
+                          "width": 482,
                           "height": 34,
                           "layout": {
                             "mode": "VERTICAL",
@@ -833,6 +807,7 @@
                           "y": 18,
                           "width": 66,
                           "height": 32,
+                          "visible": false,
                           "opacity": 0.5,
                           "component": "Gameplane/Button/Small/Default",
                           "componentId": "1:709",
@@ -954,7 +929,7 @@
                           "type": "FRAME",
                           "x": 64,
                           "y": 17,
-                          "width": 404,
+                          "width": 482,
                           "height": 34,
                           "layout": {
                             "mode": "VERTICAL",
@@ -999,6 +974,7 @@
                           "y": 18,
                           "width": 66,
                           "height": 32,
+                          "visible": false,
                           "opacity": 0.5,
                           "component": "Gameplane/Button/Small/Default",
                           "componentId": "1:709",
@@ -1101,7 +1077,7 @@
                           "type": "FRAME",
                           "x": 64,
                           "y": 17,
-                          "width": 404,
+                          "width": 482,
                           "height": 34,
                           "layout": {
                             "mode": "VERTICAL",
@@ -1146,6 +1122,7 @@
                           "y": 18,
                           "width": 66,
                           "height": 32,
+                          "visible": false,
                           "opacity": 0.5,
                           "component": "Gameplane/Button/Small/Default",
                           "componentId": "1:709",
@@ -1267,7 +1244,7 @@
                           "type": "FRAME",
                           "x": 64,
                           "y": 17,
-                          "width": 404,
+                          "width": 482,
                           "height": 34,
                           "layout": {
                             "mode": "VERTICAL",
@@ -1312,6 +1289,7 @@
                           "y": 18,
                           "width": 66,
                           "height": 32,
+                          "visible": false,
                           "opacity": 0.5,
                           "component": "Gameplane/Button/Small/Default",
                           "componentId": "1:709",
@@ -1414,7 +1392,7 @@
                           "type": "FRAME",
                           "x": 64,
                           "y": 17,
-                          "width": 404,
+                          "width": 482,
                           "height": 34,
                           "layout": {
                             "mode": "VERTICAL",
@@ -1459,6 +1437,7 @@
                           "y": 18,
                           "width": 66,
                           "height": 32,
+                          "visible": false,
                           "opacity": 0.5,
                           "component": "Gameplane/Button/Small/Default",
                           "componentId": "1:709",
@@ -1483,7 +1462,7 @@
               "name": "Load More Row",
               "type": "FRAME",
               "x": 24,
-              "y": 678,
+              "y": 662,
               "width": 1132,
               "height": 32,
               "layout": {
@@ -1532,6 +1511,7 @@
       "y": 250,
       "width": 138,
       "height": 24,
+      "visible": false,
       "component": "Tooltip",
       "componentId": "1:5495",
       "fills": [{"type": "SOLID", "color": "#201E24"}],

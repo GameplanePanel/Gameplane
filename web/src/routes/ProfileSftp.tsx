@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SettingsNav } from "@/components/ui/SettingsNav";
 import { AddKeyDialog, ChangeLoginNameDialog, GeneratePasswordDialog, PasswordShownOnceDialog } from "@/components/sftp/SftpDialogs";
-import { can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, useMe } from "@/lib/auth";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { errorTextIntl } from "@/lib/errors";
 import { formatRelative } from "@/lib/utils";
@@ -33,7 +33,6 @@ export function ProfileSftpPage() {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { data: me } = useMe();
-  const showAdmin = can(me, "config:manage");
 
   const { data, error, isPending } = useQuery<SftpSelf>({
     queryKey: SFTP_QUERY_KEY,
@@ -76,7 +75,7 @@ export function ProfileSftpPage() {
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <SettingsNav
           active="sftp"
-          showAdminSections={showAdmin}
+          {...adminSettingsNav(me)}
           showThemeSources={can(me, THEMES_MANAGE_PERM)}
           onSelect={() => undefined}
         />

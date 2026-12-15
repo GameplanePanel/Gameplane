@@ -12,9 +12,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,7 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	kubejson "sigs.k8s.io/json"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -53,21 +55,30 @@ const heartbeatStaleTTL = 60 * time.Second
 // auditor is optional: when set, saves that change spec.security write their
 // security rows (contracts/audit-events.md). A nil or absent auditor writes none.
 func MountResources(r chi.Router, reg *kube.Registry, store *db.Store, auditor ...*audit.Auditor) {
-	a := firstAuditor(auditor)
+	mountResources(r, reg, store, firstAuditor(auditor), nil)
+}
+
+// MountResourcesWithContent supplies the verified registry to generic GameServer
+// updates so persisted pack changes use the same checks as the modpack handler.
+func MountResourcesWithContent(r chi.Router, reg *kube.Registry, store *db.Store, a *audit.Auditor, catalog registrySet, credentialsNS string) {
+	mountResources(r, reg, store, a, &registryHandler{clients: reg, home: reg.Management(), controlNS: credentialsNS, reg: catalog})
+}
+
+func mountResources(r chi.Router, reg *kube.Registry, store *db.Store, a *audit.Auditor, content *registryHandler) {
 	for path, gvr := range kube.GVRs {
-		mountOne(r, reg, store, a, path, gvr)
+		mountOne(r, reg, store, a, path, gvr, content)
 	}
 }
 
-func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.Auditor, path string, gvr schema.GroupVersionResource) {
+func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.Auditor, path string, gvr schema.GroupVersionResource, content *registryHandler) {
 	r.Route("/"+path, func(r chi.Router) {
 		r.Get("/", listHandler(reg, gvr))
-		r.Post("/", createHandler(reg, gvr, auditor))
+		r.Post("/", createHandler(reg, gvr, auditor, content))
 		r.Get("/{name}", getHandler(reg, gvr))
 		if path == "servers" {
 			r.Get("/{name}/template", effectiveTemplateHandler(reg))
 		}
-		r.Put("/{name}", updateHandler(reg, gvr, auditor))
+		r.Put("/{name}", updateHandler(reg, gvr, auditor, content))
 		r.Delete("/{name}", deleteHandler(reg, store, gvr))
 	})
 }
@@ -75,10 +86,8 @@ func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.
 // Effective templates can differ from the catalog while a server's rollout
 // is pending. Resolve the snapshot through its authorized server identity.
 //
-// The caller needs templates:read on the cluster, or must own or collaborate
-// on this server: owners and collaborators manage the server's mods, modpacks
-// and console, and the dashboard needs its template to show those tabs
-// (#1063). The grant covers only the template of a server they hold.
+// The live server binding limits ordinary readers to display metadata for
+// approved controls. A cluster catalog reader can retrieve the full template.
 func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		u := auth.UserFromContext(req.Context())
@@ -98,7 +107,17 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if cl := scope.RequestedCluster(req); !u.Can("templates:read", false, cl, "") {
+		b, scoped := access.ServerFrom(req.Context())
+		if scoped && (!u.Can("templates:read", false, b.Server.Target.Cluster, "") && !b.Snapshot.PrimaryAdmin) {
+			live, valid := refreshedServerBinding(req.Context(), k, b)
+			if !valid || !b.Snapshot.SameAuthority(live.Snapshot) {
+				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+				return
+			}
+			writeJSON(w, live.Server.DisplayTemplate(req.Context(), live.Snapshot))
+			return
+		}
+		if cl := scope.RequestedCluster(req); !scoped && !u.Can("templates:read", false, cl, "") {
 			if access := serverFleetAccess(u, cl, ns, server); !access.IsOwner && !access.IsCollaborator {
 				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 				return
@@ -108,6 +127,17 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
+		}
+		tmpl = catalogTemplate(tmpl)
+		if scoped {
+			ctx, cl := req.Context(), b.Server.Target.Cluster
+			current, err := currentWorkloadActor(ctx, access.RuntimeFrom(ctx), k, cl, "*")
+			if err != nil || b.Revalidate == nil || !b.Revalidate(ctx, u.ID) ||
+				!current.IsPrimaryAdmin() && !current.Can("templates:read", false, cl, "") {
+				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+				return
+			}
+			tmpl = b.WithControlHints(ctx, tmpl)
 		}
 		writeJSON(w, tmpl.Object)
 	}
@@ -180,22 +210,60 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 		var (
 			list *unstructured.UnstructuredList
 			err  error
+			read *collectionRead
 		)
 		if cluster(gvr) {
 			list, err = k.Dynamic.Resource(gvr).List(req.Context(), metav1.ListOptions{})
+			if err == nil && list != nil {
+				if !currentTemplateReader(w, req, k) {
+					return
+				}
+				for i := range list.Items {
+					list.Items[i] = *catalogTemplate(&list.Items[i])
+				}
+			}
 		} else {
 			ns, ok := resolveNS(w, req)
 			if !ok {
 				return
 			}
+			read = beginCollection(req.Context(), access.RuntimeFrom(req.Context()), k, scope.RequestedCluster(req), ns)
 			list, err = k.Dynamic.Resource(gvr).Namespace(ns).List(req.Context(), metav1.ListOptions{})
 		}
 		if err == nil && list != nil && gvr.Resource == "gameservers" {
 			cfgRules := newConfigRuleCache(k)
-			for i := range list.Items {
-				gateStaleAgent(&list.Items[i])
-				cfgRules.redact(req.Context(), &list.Items[i])
+			if rt := access.RuntimeFrom(req.Context()); rt != nil {
+				ns, ok := resolveNS(w, req)
+				if !ok {
+					return
+				}
+				projectServerRows(req.Context(), rt, scope.RequestedCluster(req), ns, list, cfgRules, read)
+				read.finish(req.Context(), list)
+			} else {
+				for i := range list.Items {
+					gateStaleAgent(&list.Items[i])
+				}
+				cfgRules.redactList(req.Context(), list)
 			}
+		}
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil && access.RuntimeFrom(req.Context()) != nil {
+			rt, u := access.RuntimeFrom(req.Context()), auth.UserFromContext(req.Context())
+			ns, ok := resolveNS(w, req)
+			if !ok {
+				return
+			}
+			if u == nil {
+				http.NotFound(w, req)
+				return
+			}
+			items := []unstructured.Unstructured{}
+			for i := range list.Items {
+				if obj, ok := projectListedRecovery(req.Context(), rt, k, u.ID, scope.RequestedCluster(req), ns, kind, &list.Items[i], "/"+kind, read); ok {
+					items = append(items, *obj)
+				}
+			}
+			list.Items = items
+			read.finish(req.Context(), list)
 		}
 		writeOrErr(w, req, list, err)
 	}
@@ -214,6 +282,12 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 		)
 		if cluster(gvr) {
 			obj, err = k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
+			if err == nil && obj != nil {
+				if !currentTemplateReader(w, req, k) {
+					return
+				}
+				obj = catalogTemplate(obj)
+			}
 		} else {
 			ns, ok := resolveNS(w, req)
 			if !ok {
@@ -231,20 +305,54 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 		if err == nil && obj != nil && gvr.Resource == "gameservers" {
 			gateStaleAgent(obj)
 			newConfigRuleCache(k).redact(req.Context(), obj)
+			if binding, bound := access.ServerFrom(req.Context()); bound {
+				obj = projectServer(req.Context(), binding, obj)
+			}
+		}
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && obj != nil {
+			var visible bool
+			obj, visible = childProjection(req, k, kind, obj)
+			if !visible {
+				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
+				return
+			}
 		}
 		writeOrErr(w, req, obj, err)
 	}
 }
 
-func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor) http.HandlerFunc {
+func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		k, ok := resolveCluster(w, req, reg)
 		if !ok {
 			return
 		}
+		var placement *createScope
+		var ns string
+		if !cluster(gvr) {
+			ns, ok = resolveNS(w, req)
+			if !ok {
+				return
+			}
+			placement, ok = pinCreateScope(req, reg, k, ns)
+			if !ok {
+				http.Error(w, "placement unavailable", http.StatusForbidden)
+				return
+			}
+		}
 		obj, err := decode(req.Body)
 		if err != nil {
 			httperr.Write(w, req, err)
+			return
+		}
+		if placement != nil && !placement.matches(req.Context()) {
+			http.Error(w, "placement unavailable", http.StatusForbidden)
+			return
+		}
+		if rejectRetiredAnnotations(w, obj) {
+			return
+		}
+		if cluster(gvr) && !admitTemplateChange(w, req, k, obj, nil) {
 			return
 		}
 		// A client-set ownerReference can make the Kubernetes garbage collector
@@ -258,9 +366,21 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				httperr.WriteMessage(w, req, messages.New("server.lifecycle.name_invalid", nil))
 				return
 			}
+			if clientContentControls(obj) {
+				http.Error(w, "modpack controls cannot be set on a new server", http.StatusForbidden)
+				return
+			}
 			protectServerAnnotations(obj, nil)
+			if err := permitProvision(req, k, ns, obj); err != nil {
+				workloadError(w, req, err)
+				return
+			}
 			stampOwner(obj, req)
 			stripRedactedConfig(obj)
+			if !restoreRedactedEnv(obj, nil) || !prepareContentEnvironment(req.Context(), k, obj, nil, false) {
+				httperr.WriteMessage(w, req, messages.New("server.content.legacy_override", nil))
+				return
+			}
 		}
 		// spec.origin is the operator's proof that a BackupSchedule generated
 		// the Backup; retention prunes by it. Panel users only create manual
@@ -271,12 +391,15 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		var created *unstructured.Unstructured
 		if cluster(gvr) {
 			created, err = k.Dynamic.Resource(gvr).Create(req.Context(), obj, metav1.CreateOptions{})
+			if err == nil && created != nil {
+				created = catalogTemplate(created)
+			}
 		} else {
-			ns, ok := resolveNS(w, req)
-			if !ok {
+			obj.SetNamespace(ns)
+			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, nil, content) {
+				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
 				return
 			}
-			obj.SetNamespace(ns)
 			var changeReason string
 			if gvr.Resource == "gameservers" {
 				cl := scope.RequestedCluster(req)
@@ -294,9 +417,24 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 					writeServerValidationError(w, req, err)
 					return
 				}
+				if !content.admitInitialContent(req, k, obj, nil, false) || !stampInitialContent(obj, nil) {
+					http.Error(w, "content unavailable at the requested placement", http.StatusForbidden)
+					return
+				}
+				if !serverDestinationsCurrent(req, k, obj, nil) {
+					http.Error(w, "backup destination unavailable", http.StatusForbidden)
+					return
+				}
 				changeReason = securityChangeReason(req.Context(), k, obj, nil)
 			}
-			if !writeSecurityChange(w, req, auditor, obj.GetName(), changeReason, http.StatusCreated) {
+			if !writeSecurityChange(w, req, auditor, k, obj, nil, changeReason, http.StatusCreated) {
+				return
+			}
+			if !placement.matches(req.Context()) {
+				if changeReason != "" {
+					writeSecuritySaveFailed(req, auditor, obj.GetName(), messages.New("server.security.forbidden", nil))
+				}
+				http.Error(w, "placement unavailable", http.StatusForbidden)
 				return
 			}
 			created, err = k.Dynamic.Resource(gvr).Namespace(ns).Create(req.Context(), obj, metav1.CreateOptions{})
@@ -314,11 +452,18 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
+			projected, visible := childProjection(req, k, kind, created)
+			if visible {
+				_ = json.NewEncoder(w).Encode(projected)
+			}
+			return
+		}
 		_ = json.NewEncoder(w).Encode(created)
 	}
 }
 
-func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor) http.HandlerFunc {
+func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		k, ok := resolveCluster(w, req, reg)
 		if !ok {
@@ -331,14 +476,8 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		name := chi.URLParam(req, "name")
 		obj.SetName(name)
-		if gvr.Resource == "gametemplates" {
-			if blocked, err := managedTemplateBlocked(req, k, name); err != nil {
-				httperr.Write(w, req, err)
-				return
-			} else if blocked != "" {
-				httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocked))
-				return
-			}
+		if rejectRetiredAnnotations(w, obj) {
+			return
 		}
 		// For GameServers, preserve ownership annotations from the live object
 		// so clients can't mutate them via PUT, and validate sensitive spec fields.
@@ -360,12 +499,37 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				httperr.Write(w, req, getErr)
 				return
 			}
+			bound, active := access.ServerFrom(req.Context())
+			if active {
+				if live == nil || live.GetDeletionTimestamp() != nil || string(live.GetUID()) != bound.Server.Target.UID ||
+					obj.GetUID() != "" && obj.GetUID() != live.GetUID() ||
+					!recoveryIdentityMatches(req, "X-Gameplane-Server-UID", bound.Server.Target.UID) ||
+					live.GetResourceVersion() == "" || obj.GetResourceVersion() == "" {
+					http.Error(w, "server update is unavailable", http.StatusForbidden)
+					return
+				}
+				// Controller status updates can race both the caller's read and
+				// admission. Never apply the old body to a different revision.
+				if live.GetResourceVersion() != obj.GetResourceVersion() || live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() {
+					httperr.WriteMessage(w, req, messages.New(httperr.IDConflictRetry, nil))
+					return
+				}
+				obj.SetUID(live.GetUID())
+			}
 			protectServerAnnotations(obj, live)
 			protectOwnership(obj, live)
 			// The dashboard sends spec back wholesale, so password config values
 			// arrive as the redaction marker: keep the stored value for those.
 			cfgRules = newConfigRuleCache(k)
 			writeRules := restoreRedactedConfig(req.Context(), cfgRules, obj, live)
+			if !restoreRedactedEnv(obj, live) {
+				httperr.WriteMessage(w, req, messages.New("server.content.legacy_override", nil))
+				return
+			}
+			if active && !checkServerFieldDiff(req, bound, obj, live, content) {
+				http.Error(w, "server update is unavailable", http.StatusForbidden)
+				return
+			}
 			cl := scope.RequestedCluster(req)
 			if err := validateAndProtectGameServer(req.Context(), k, cl, ns, name, obj, live); err != nil {
 				writeSecurityRefusal(req, auditor, name, err)
@@ -382,6 +546,15 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			changeReason = securityChangeReason(req.Context(), k, obj, live)
+			if active {
+				if !serverDestinationsCurrent(req, k, obj, live) {
+					http.Error(w, "server update is unavailable", http.StatusForbidden)
+					return
+				}
+				if !checkSettingsWrite(w, req, k, bound, obj, live) {
+					return
+				}
+			}
 		}
 		if gvr.Resource != "gameservers" {
 			// Other kinds: keep the stored ownerReferences and finalizers too.
@@ -402,17 +575,27 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			}
 			protectOwnership(obj, liveOther)
 			protectBackupRestoreAnnotations(gvr.Resource, obj, liveOther)
+			if cluster(gvr) && !admitTemplateChange(w, req, k, obj, liveOther) {
+				return
+			}
+			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, liveOther, content) {
+				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
+				return
+			}
 		}
 		var updated *unstructured.Unstructured
 		if cluster(gvr) {
 			updated, err = k.Dynamic.Resource(gvr).Update(req.Context(), obj, metav1.UpdateOptions{})
+			if err == nil && updated != nil {
+				updated = catalogTemplate(updated)
+			}
 		} else {
 			ns, ok := resolveNS(w, req)
 			if !ok {
 				return
 			}
 			obj.SetNamespace(ns)
-			if !writeSecurityChange(w, req, auditor, name, changeReason, http.StatusOK) {
+			if !writeSecurityChange(w, req, auditor, k, obj, live, changeReason, http.StatusOK) {
 				return
 			}
 			updated, err = k.Dynamic.Resource(gvr).Namespace(ns).Update(req.Context(), obj, metav1.UpdateOptions{})
@@ -423,6 +606,17 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				pruneTunnelProviderOnSpecChange(req.Context(), k, ns, name, live, updated)
 				updated = updated.DeepCopy()
 				cfgRules.redact(req.Context(), updated)
+				if b, ok := access.ServerFrom(req.Context()); ok {
+					updated = projectServer(req.Context(), b, updated)
+				}
+			}
+		}
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && updated != nil {
+			var visible bool
+			updated, visible = childProjection(req, k, kind, updated)
+			if !visible {
+				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
+				return
 			}
 		}
 		writeOrErr(w, req, updated, err)
@@ -456,7 +650,7 @@ func pruneTunnelProviderOnSpecChange(ctx context.Context, k *kube.Client, ns, na
 	// Removing or clearing the tunnel is not a provider switch: no tunnel pod
 	// mounts the Secret then, and the credential DELETE endpoint is the
 	// explicit way to remove a stored credential.
-	if oldProvider == newProvider || newProvider == "" {
+	if oldProvider == newProvider || newProvider == "" || !mayRemoveTunnelCredential(ctx) {
 		return
 	}
 	if err := pruneStaleTunnelProviderKeys(ctx, k, ns, name, updated.GetUID(), newProvider); err != nil {
@@ -472,19 +666,19 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 			return
 		}
 		name := chi.URLParam(req, "name")
-		if gvr.Resource == "gametemplates" {
-			if blocked, err := managedTemplateBlocked(req, k, name); err != nil {
-				httperr.Write(w, req, err)
-				return
-			} else if blocked != "" {
-				httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocked))
-				return
-			}
-		}
 		var err error
 		var ns string
+		var deleted *unstructured.Unstructured
 		if cluster(gvr) {
-			err = k.Dynamic.Resource(gvr).Delete(req.Context(), name, metav1.DeleteOptions{})
+			live, getErr := k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
+			if getErr != nil {
+				httperr.Write(w, req, getErr)
+				return
+			}
+			if !admitTemplateChange(w, req, k, nil, live) {
+				return
+			}
+			err = k.Dynamic.Resource(gvr).Delete(req.Context(), name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(live)})
 		} else {
 			var ok bool
 			ns, ok = resolveNS(w, req)
@@ -492,15 +686,14 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 				return
 			}
 			options := metav1.DeleteOptions{}
-			if gvr == kube.GVRs["schedules"] {
-				query := req.URL.Query()
-				if query.Has("expectedUID") || query.Has("expectedResourceVersion") {
-					uid := types.UID(query.Get("expectedUID"))
-					version := query.Get("expectedResourceVersion")
-					if uid == "" || version == "" || len(query["expectedUID"]) != 1 || len(query["expectedResourceVersion"]) != 1 {
-						httperr.Write(w, req, apierrors.NewBadRequest("expectedUID and expectedResourceVersion must each be provided once"))
-						return
-					}
+			if gvr == kube.GVRs["schedules"] || gvr == kube.GVRs["backups"] {
+				selected, version, ok := recoverySelection(req, gvr == kube.GVRs["backups"])
+				if !ok {
+					httperr.Write(w, req, apierrors.NewBadRequest("expectedUID and expectedResourceVersion must each be provided once and match any supplied identity"))
+					return
+				}
+				if version != "" {
+					uid := types.UID(selected)
 					options.Preconditions = &metav1.Preconditions{UID: &uid, ResourceVersion: &version}
 				}
 			}
@@ -517,7 +710,20 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 					httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 					return
 				}
+				deleted = obj
 				options.Preconditions = objectDeletePreconditions(obj)
+			}
+			if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
+				child, ok := childDelete(req, k, kind, ns, name)
+				if !ok {
+					http.NotFound(w, req)
+					return
+				}
+				if p := options.Preconditions; p != nil && (p.UID != nil && *p.UID != child.GetUID() || p.ResourceVersion != nil && *p.ResourceVersion != child.GetResourceVersion()) {
+					http.Error(w, "resource changed", http.StatusConflict)
+					return
+				}
+				options.Preconditions = objectDeletePreconditions(child)
 			}
 			err = k.Dynamic.Resource(gvr).Namespace(ns).Delete(req.Context(), name, options)
 		}
@@ -525,13 +731,11 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 			httperr.Write(w, req, err)
 			return
 		}
-		if store != nil && gvr == kube.GVRs["servers"] {
-			// The server is gone; its share links must not outlive it. A
-			// failure here is logged, not surfaced: the delete already
-			// happened, and the public share handlers also reject any link
-			// older than the live server's creationTimestamp.
-			clusterID, _ := scope.ResolveCluster(req, reg) // already validated by resolveCluster above
-			if rerr := store.RevokeShareLinksForServer(req.Context(), clusterID, ns, name); rerr != nil {
+		if store != nil && deleted != nil {
+			// Keep the cluster and UID used by the deletion, even if the
+			// registration disappears or the name is reused before cleanup.
+			clusterID := scope.RequestedCluster(req)
+			if rerr := store.RevokeServerShares(req.Context(), clusterID, ns, name, string(deleted.GetUID()), deleted.GetCreationTimestamp().Time); rerr != nil {
 				slog.Warn("revoke share links after server delete", "server", name, "namespace", ns, "err", rerr)
 			}
 		}
@@ -539,28 +743,7 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 	}
 }
 
-// managedTemplateBlocked returns a non-empty reason when the named
-// GameTemplate is managed by a Module (gameplane.local/managed-by=Module).
-// In that case, direct mutations via /templates are refused — the user
-// must go through /modules to install/upgrade/uninstall.
-func managedTemplateBlocked(req *http.Request, k *kube.Client, name string) (string, error) {
-	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return "", nil // create / new — guard doesn't apply
-		}
-		return "", err
-	}
-	if tmpl.GetLabels()["gameplane.local/managed-by"] == "Module" {
-		modName := tmpl.GetLabels()["gameplane.local/module-name"]
-		if modName == "" {
-			modName = name
-		}
-		return "GameTemplate \"" + name + "\" is managed by Module \"" + modName +
-			"\"; mutate via /modules instead", nil
-	}
-	return "", nil
-}
+var errTemplateAdmin = errors.New("creating a template or changing its workload configuration requires templates:admin on this cluster")
 
 func cluster(gvr schema.GroupVersionResource) bool {
 	return gvr.Resource == "gametemplates"
@@ -604,10 +787,41 @@ const maxBodyBytes = 1 << 20 // 1 MiB
 
 func decode(r io.ReadCloser) (*unstructured.Unstructured, error) {
 	defer func() { _ = r.Close() }()
-	dec := json.NewDecoder(io.LimitReader(r, maxBodyBytes))
+	data, err := io.ReadAll(io.LimitReader(r, maxBodyBytes+1))
+	if err != nil {
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, apierrors.NewBadRequest("invalid resource body")
+		}
+		return nil, fmt.Errorf("read resource: %w", err)
+	}
+	if len(data) > maxBodyBytes {
+		return nil, apierrors.NewBadRequest("resource exceeds request size limit")
+	}
+	if !utf8.Valid(data) {
+		return nil, apierrors.NewBadRequest("resource must be UTF-8 JSON")
+	}
+	// Match the dynamic client's integer representation. Decoding Kubernetes
+	// generations and retention values as floats can lose identity or turn an
+	// unchanged field into an apparent change to the pruning policy.
 	var raw map[string]any
-	if err := dec.Decode(&raw); err != nil {
-		return nil, err
+	problems, err := kubejson.UnmarshalStrict(data, &raw, kubejson.DisallowDuplicateFields)
+	if err != nil {
+		return nil, apierrors.NewBadRequest("invalid resource JSON")
+	}
+	if len(problems) != 0 {
+		return nil, apierrors.NewBadRequest("a resource field was supplied more than once")
+	}
+	if raw == nil {
+		return nil, apierrors.NewBadRequest("a resource object is required")
+	}
+	// GetAnnotations and GetLabels silently return nil for a malformed
+	// entry. Reject it before normalizing protected keys or comparing
+	// visible changes so a bad value cannot erase a whole field group.
+	for _, field := range []string{"annotations", "labels"} {
+		if _, _, err := unstructured.NestedStringMap(raw, "metadata", field); err != nil {
+			return nil, apierrors.NewBadRequest("invalid resource metadata")
+		}
 	}
 	return &unstructured.Unstructured{Object: raw}, nil
 }
@@ -650,16 +864,15 @@ var errTemplateRefImmutable = errors.New(
 // GameServer spec fields during create and update mutations:
 //   - spec.templateRef: Immutable once the GameServer exists. Changing it is
 //     rejected with errTemplateRefImmutable regardless of role.
-//   - spec.capture: Requires captures:manage permission. Non-admins cannot enable,
-//     modify, or configure capture settings.
+//   - spec.capture: Retention requires capture management on the verified
+//     backend. Both opt-ins are changed only by dedicated actions.
 //   - spec.serviceAccountName: Requires admin privileges. Non-admins cannot set or override
 //     the ServiceAccount.
 //   - spec.image: Requires admin privileges. Non-admins choose versions from GameTemplate
 //     catalog versions instead of supplying arbitrary container images.
 //   - spec.env: Non-admins cannot reference arbitrary Secrets (such as backup destination
-//     credentials or auth secrets) via valueFrom.secretKeyRef. Secret references are permitted
-//     only to server-owned Secrets (e.g. matching OwnerReference, gameplane.local/server-name
-//     label, or canonical server credential names).
+//     credentials or auth secrets) via valueFrom.secretKeyRef. Even an
+//     administrator must prove the live UID owns the referenced input.
 func validateAndProtectGameServer(
 	ctx context.Context,
 	k *kube.Client,
@@ -667,12 +880,16 @@ func validateAndProtectGameServer(
 	desired *unstructured.Unstructured,
 	live *unstructured.Unstructured,
 ) error {
+	return validateGameServer(ctx, k, cl, ns, name, desired, live, live)
+}
+
+// A CSI restore has no current target, but copies validated inputs owned by
+// its source. Keep that identity separate from all target admission checks.
+func validateGameServer(ctx context.Context, k *kube.Client, cl, ns, name string, desired, live, inputOwner *unstructured.Unstructured) error {
 	u := auth.UserFromContext(ctx)
 	isAdmin := false
-	canManageCaptures := false
 	if u != nil {
-		isAdmin = u.Role == "admin" || u.Can("*", false, cl, ns)
-		canManageCaptures = isAdmin || u.Can("captures:manage", true, cl, ns)
+		isAdmin = u.Can("*", true, cl, ns)
 	}
 
 	// 0. Validate spec.templateRef is unchanged (immutable once created).
@@ -686,24 +903,13 @@ func validateAndProtectGameServer(
 	if err := validateSnapshotDataSource(ctx, k, cl, ns, desired, live); err != nil {
 		return err
 	}
+	if !admitInlinePolicy(ctx, k, cl, ns, name, desired, live) {
+		return errors.New("backup policy is unavailable at this placement")
+	}
 
 	// 1. Validate spec.capture
-	captureRaw, hasCapture, _ := unstructured.NestedFieldNoCopy(desired.Object, "spec", "capture")
-	if !canManageCaptures {
-		if live == nil {
-			if hasCapture && captureRaw != nil {
-				return errors.New("configuring capture requires captures:manage permission")
-			}
-		} else {
-			liveCaptureRaw, liveHasCapture, _ := unstructured.NestedFieldNoCopy(live.Object, "spec", "capture")
-			if hasCapture && captureRaw != nil {
-				if !liveHasCapture || !reflect.DeepEqual(captureRaw, liveCaptureRaw) {
-					return errors.New("modifying capture settings requires captures:manage permission")
-				}
-			} else if liveHasCapture && liveCaptureRaw != nil {
-				_ = unstructured.SetNestedField(desired.Object, liveCaptureRaw, "spec", "capture")
-			}
-		}
+	if err := protectCaptureSettings(ctx, k, cl, ns, desired, live); err != nil {
+		return err
 	}
 
 	// 1b. Validate spec.security field by field (see security_overrides.go).
@@ -712,27 +918,6 @@ func validateAndProtectGameServer(
 	}
 
 	// 2. Validate spec.serviceAccountName
-	// A host-capable diagnostic exception must be a separate, synchronously
-	// audited administrator action. Generic edits may preserve an existing
-	// opt-in, but cannot grant/revoke it or inherit it on a clone.
-	nodeDiagnostic, hasNodeDiagnostic, err := unstructured.NestedBool(desired.Object, "spec", "capture", "nodeDiagnostic")
-	if err != nil {
-		return errors.New("spec.capture.nodeDiagnostic must be a boolean")
-	}
-	liveNodeDiagnostic := false
-	if live != nil {
-		liveNodeDiagnostic, _, _ = unstructured.NestedBool(live.Object, "spec", "capture", "nodeDiagnostic")
-		if !hasNodeDiagnostic && liveNodeDiagnostic {
-			if err := unstructured.SetNestedField(desired.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
-				return fmt.Errorf("preserve node diagnostic exception: %w", err)
-			}
-			nodeDiagnostic = true
-		}
-	}
-	if nodeDiagnostic != liveNodeDiagnostic {
-		return errors.New("change the node diagnostic exception through the administrator capture-node-enable/capture-node-disable action")
-	}
-
 	sa, hasSA, _ := unstructured.NestedString(desired.Object, "spec", "serviceAccountName")
 	if !isAdmin {
 		if live == nil {
@@ -770,65 +955,8 @@ func validateAndProtectGameServer(
 		}
 	}
 
-	// 4. Validate spec.env for unowned secret/configmap references
-	envSlice, hasEnv, _ := unstructured.NestedSlice(desired.Object, "spec", "env")
-	if hasEnv {
-		for _, item := range envSlice {
-			itemMap, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			valFromRaw, ok := itemMap["valueFrom"]
-			if !ok || valFromRaw == nil {
-				continue
-			}
-			valFrom, ok := valFromRaw.(map[string]any)
-			if !ok {
-				continue
-			}
-			if secRefRaw, ok := valFrom["secretKeyRef"]; ok && secRefRaw != nil {
-				if secRef, ok := secRefRaw.(map[string]any); ok {
-					secName, _ := secRef["name"].(string)
-					if secName == "" {
-						return errors.New("secretKeyRef name must not be empty")
-					}
-					var gsUID types.UID
-					if live != nil {
-						gsUID = live.GetUID()
-					}
-					if !isServerOwnedSecret(ctx, k, ns, name, gsUID, secName) {
-						return fmt.Errorf("secret reference %q in env is not permitted: not a server-owned secret", secName)
-					}
-				}
-			}
-			if cmRefRaw, ok := valFrom["configMapKeyRef"]; ok && cmRefRaw != nil {
-				if cmRef, ok := cmRefRaw.(map[string]any); ok {
-					cmName, _ := cmRef["name"].(string)
-					if cmName == "" {
-						return errors.New("configMapKeyRef name must not be empty")
-					}
-					var gsUID types.UID
-					if live != nil {
-						gsUID = live.GetUID()
-					}
-					if !isServerOwnedConfigMap(ctx, k, ns, name, gsUID, cmName) {
-						return fmt.Errorf("configMap reference %q in env is not permitted: not a server-owned configMap", cmName)
-					}
-				}
-			}
-		}
-	}
-
-	// 5. Validate spec.networking.tunnel.credentialsSecretRef for unowned secret references
-	tunnelSecName, hasTunnelSec, _ := unstructured.NestedString(desired.Object, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
-	if hasTunnelSec && tunnelSecName != "" {
-		var gsUID types.UID
-		if live != nil {
-			gsUID = live.GetUID()
-		}
-		if !isServerOwnedSecret(ctx, k, ns, name, gsUID, tunnelSecName) {
-			return fmt.Errorf("tunnel credentials secret reference %q is not permitted: not a server-owned secret", tunnelSecName)
-		}
+	if err := validateServerReferences(ctx, k, ns, desired, inputOwner); err != nil {
+		return err
 	}
 
 	// Validate tunnel config fields: serverAddr/name are escaped at render time, but pattern validation
@@ -856,64 +984,6 @@ func validateAndProtectGameServer(
 // count as a Gameplane GameServer: a same-named kind of another API group
 // does not make an object server-owned.
 const gameServerAPIVersion = "gameplane.local/v1alpha1"
-
-// isServerOwnedSecret reports whether the given Secret belongs to the named GameServer
-// in the specified namespace by inspecting the Secret's OwnerReferences.
-// An OwnerReference specifying a non-empty UID must match the live GameServer UID;
-// if the GameServer UID is unknown (e.g. during pre-creation validation), an OwnerReference
-// that already specifies a concrete UID cannot match and is rejected.
-func isServerOwnedSecret(ctx context.Context, k *kube.Client, ns, serverName string, gsUID types.UID, secretName string) bool {
-	if secretName == "" || serverName == "" {
-		return false
-	}
-	if k != nil && k.Dynamic != nil {
-		gvr := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-		sec, err := k.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, secretName, metav1.GetOptions{})
-		if err == nil && sec != nil {
-			for _, ref := range sec.GetOwnerReferences() {
-				if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
-					// A create or clone has no live UID yet. An owner reference that
-					// names a specific GameServer UID must not be accepted on a name match alone.
-					if ref.UID != "" && ref.UID != gsUID {
-						continue
-					}
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return false
-}
-
-// isServerOwnedConfigMap reports whether the given ConfigMap belongs to the named GameServer
-// in the specified namespace by inspecting the ConfigMap's OwnerReferences.
-// An OwnerReference specifying a non-empty UID must match the live GameServer UID;
-// if the GameServer UID is unknown (e.g. during pre-creation validation), an OwnerReference
-// that already specifies a concrete UID cannot match and is rejected.
-func isServerOwnedConfigMap(ctx context.Context, k *kube.Client, ns, serverName string, gsUID types.UID, cmName string) bool {
-	if cmName == "" || serverName == "" {
-		return false
-	}
-	if k != nil && k.Dynamic != nil {
-		gvr := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
-		cm, err := k.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, cmName, metav1.GetOptions{})
-		if err == nil && cm != nil {
-			for _, ref := range cm.GetOwnerReferences() {
-				if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
-					// A create or clone has no live UID yet. An owner reference that
-					// names a specific GameServer UID must not be accepted on a name match alone.
-					if ref.UID != "" && ref.UID != gsUID {
-						continue
-					}
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return false
-}
 
 // protectOwnership never takes metadata.ownerReferences or metadata.finalizers
 // from the client: it keeps the live object's values, or clears them when

@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ModpacksTab } from "./Modpacks";
-import type { GameTemplate, ModpackInstallBody, ModpackView, RegistryProject, RegistryVersion } from "@/types";
+import type { GameTemplate, ModpackDecl, ModRegistryProvider, ModpackInstallBody, ModpackView, RegistryProject, RegistryVersion } from "@/types";
 
 const fetchMock = vi.fn();
-beforeEach(() => { scopedControl = true; vi.stubGlobal("fetch", fetchMock); });
+beforeEach(() => { scopedControl = true; vi.stubGlobal("fetch", (url: string, options: RequestInit) =>
+  url.includes("/access/preview") ? Promise.resolve(jsonRes([{ status: "permitted" }, { status: "permitted" }])) : fetchMock(url, options)); });
 afterEach(() => {
   fetchMock.mockReset();
   vi.unstubAllGlobals();
@@ -22,8 +23,6 @@ const operator = {
   permissions: { "*": ["servers:read", "servers:write"] },
 };
 const viewer = { ...operator, role: "viewer", permissions: { "*": ["servers:read"] } };
-
-type Modpacks = { refEnv?: string; env?: { name: string; value?: string }[] };
 
 interface Routes {
   me?: typeof operator;
@@ -62,13 +61,13 @@ function route(r: Routes) {
   });
 }
 
-function tmpl(modpacks: Modpacks, provider = "modrinth"): GameTemplate {
+function tmpl(modpacks: ModpackDecl, provider: ModRegistryProvider = "modrinth"): GameTemplate {
   return {
     metadata: { name: "t" },
     spec: {
       displayName: "T", game: "g", version: "1", image: "img",
       capabilities: {
-        mods: { loaders: { l: { path: "mods" } }, registry: { providers: [{ provider: provider as "modrinth", modpacks }] } },
+        mods: { loaders: { l: { path: "mods" } }, registry: { providers: [{ provider, modpacks }] } },
       },
     },
   };
@@ -87,14 +86,15 @@ const mrVersions: RegistryVersion[] = [
 ];
 function modpackView(over: Partial<ModpackView> = {}): ModpackView {
   return { active: null, phase: "", message: "", backupName: "", keyShared: false, missingFiles: [],
-    missingFilesUnknown: false, downloadsPath: "downloads/", backupAvailable: true, ...over };
+    missingFilesUnknown: false, downloadsPath: "downloads/", backupAvailable: true, backupDestination: "daily", backupDestinationUid: "daily-uid", ...over };
 }
 // Install… -> pick newest version -> Continue -> confirm.
 async function installNewest() {
   fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
   await screen.findByText("2.0");
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Install and restart" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Install and restart" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
 }
 
 describe("ModpacksTab", () => {
@@ -123,18 +123,26 @@ describe("ModpacksTab", () => {
     expect(screen.queryByText("Active modpack:")).not.toBeInTheDocument();
   });
 
+  it("does not infer dependency installation from a redacted or stale empty declaration", async () => {
+    route({ providers: providersOf("thunderstore"), packs: [{ ...pack, provider: "thunderstore" }] });
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    expect(await screen.findByText(pack.title)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /install/i })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/mods/registry/projects/"))).toBe(false);
+  });
+
   it("deps-mode: resolves and installs each dependency", async () => {
     const installed: Array<{ url: string; name?: string }> = [];
     route({
       providers: providersOf("thunderstore"),
-      packs: [{ ...pack, title: "MegaPack", id: "packer-MegaPack" }],
+      packs: [{ ...pack, title: "MegaPack", provider: "thunderstore", id: "packer-MegaPack" }],
       deps: [
         { filename: "a.zip", downloadUrl: "https://cdn/a.zip" },
         { filename: "b.zip", downloadUrl: "https://cdn/b.zip" },
       ],
       onInstallMod: (b) => installed.push(b),
     });
-    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ mode: "deps" }, "thunderstore")} />);
 
     fireEvent.click(await screen.findByRole("button", { name: /install/i }));
     await waitFor(() => expect(installed).toHaveLength(2));
@@ -142,11 +150,11 @@ describe("ModpacksTab", () => {
     expect(await screen.findByText(/Installed MegaPack — 2 mods/)).toBeInTheDocument();
   });
 
-  it("disables install for viewers", async () => {
+  it("hides install for viewers", async () => {
     route({ me: viewer, packs: [pack] });
     renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ refEnv: "MODRINTH_MODPACK" })} />);
     await screen.findByText("Cobblemon");
-    expect(screen.getByRole("button", { name: /install/i })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /install/i })).not.toBeInTheDocument();
   });
 
   it("filters by category chip and changes sort", async () => {
@@ -269,7 +277,7 @@ describe("ModpacksTab", () => {
       if (url.includes("/mods/registry/providers"))
         return Promise.resolve(jsonRes(providersOf("thunderstore")));
       if (url.includes("/mods/registry/search"))
-        return Promise.resolve(jsonRes([{ ...pack, title: "MegaPack", id: "packer-MegaPack" }]));
+        return Promise.resolve(jsonRes([{ ...pack, title: "MegaPack", provider: "thunderstore", id: "packer-MegaPack" }]));
       if (url.includes("/mods/registry/projects"))
         return Promise.resolve(
           jsonRes([
@@ -281,7 +289,7 @@ describe("ModpacksTab", () => {
         return Promise.resolve(jsonRes({ error: "network timeout" }, 500));
       return Promise.resolve(jsonRes({}));
     });
-    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ mode: "deps" }, "thunderstore")} />);
 
     fireEvent.click(await screen.findByRole("button", { name: /install/i }));
     expect(await screen.findByText("network timeout")).toBeInTheDocument();
@@ -291,13 +299,13 @@ describe("ModpacksTab", () => {
     fetchMock.mockImplementation((url: string) => {
       if (url.endsWith("/users/me")) return Promise.resolve(jsonRes(operator));
       if (url.includes("/mods/registry/providers")) return Promise.resolve(jsonRes(providersOf("thunderstore")));
-      if (url.includes("/mods/registry/search")) return Promise.resolve(jsonRes([{ ...pack, id: "packer-Mega", title: "MegaPack" }]));
+      if (url.includes("/mods/registry/search")) return Promise.resolve(jsonRes([{ ...pack, provider: "thunderstore", id: "packer-Mega", title: "MegaPack" }]));
       if (url.includes("/mods/registry/projects"))
         return Promise.resolve(jsonRes([{ filename: "a.zip", downloadUrl: "https://cdn/a.zip" }]));
       if (url.includes("/mods/install")) return Promise.resolve(jsonRes({ error: "install failed" }, 500));
       return Promise.resolve(jsonRes({}));
     });
-    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ mode: "deps" }, "thunderstore")} />);
 
     await screen.findByText("MegaPack");
     fireEvent.click(await screen.findByRole("button", { name: /install/i }));
@@ -314,11 +322,11 @@ describe("ModpacksTab", () => {
       if (url.endsWith("/users/me")) return Promise.resolve(jsonRes(operator));
       if (url.includes("/mods/registry/providers")) return Promise.resolve(jsonRes(providersOf("thunderstore")));
       if (url.includes("/mods/registry/search"))
-        return Promise.resolve(jsonRes([pack, { ...pack, id: "pack2", title: "Pack 2" }]));
+        return Promise.resolve(jsonRes([{ ...pack, provider: "thunderstore" }, { ...pack, provider: "thunderstore", id: "pack2", title: "Pack 2" }]));
       if (url.includes("/mods/registry/projects")) return delayed.then(() => jsonRes([]));
       return Promise.resolve(jsonRes({}));
     });
-    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ mode: "deps" }, "thunderstore")} />);
 
     await screen.findByText("Cobblemon");
     const buttons = screen.getAllByRole("button", { name: /install/i });
@@ -376,13 +384,13 @@ describe("ModpacksTab", () => {
     fetchMock.mockImplementation((url: string) => {
       if (url.endsWith("/users/me")) return Promise.resolve(jsonRes(operator));
       if (url.includes("/mods/registry/providers")) return Promise.resolve(jsonRes(providersOf("thunderstore")));
-      if (url.includes("/mods/registry/search")) return Promise.resolve(jsonRes([pack]));
+      if (url.includes("/mods/registry/search")) return Promise.resolve(jsonRes([{ ...pack, provider: "thunderstore" }]));
       if (url.includes("/mods/registry/projects"))
         return Promise.resolve(jsonRes([{ filename: "a.zip", downloadUrl: "https://cdn/a.zip" }]));
       if (url.includes("/mods/install")) return Promise.resolve(new Response("forbidden", { status: 403 }));
       return Promise.resolve(jsonRes({}));
     });
-    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ mode: "deps" }, "thunderstore")} />);
     await screen.findByText("Cobblemon");
     fireEvent.click(await screen.findByRole("button", { name: /install/i }));
     expect(await screen.findByText("Your role does not allow managing this server.")).toBeInTheDocument();
@@ -420,10 +428,10 @@ describe("ModpacksTab", () => {
   it("shows success banner with mod count for deps-mode install", async () => {
     route({
       providers: providersOf("thunderstore"),
-      packs: [{ ...pack, title: "Single Mod", id: "packer-Single" }],
+      packs: [{ ...pack, title: "Single Mod", provider: "thunderstore", id: "packer-Single" }],
       deps: [{ filename: "mod.zip", downloadUrl: "https://cdn/mod.zip" }],
     });
-    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ mode: "deps" }, "thunderstore")} />);
 
     fireEvent.click(await screen.findByRole("button", { name: /install/i }));
     expect(await screen.findByText(/Installed Single Mod — 1 mod\./)).toBeInTheDocument();
@@ -432,14 +440,14 @@ describe("ModpacksTab", () => {
   it("pluralizes mod count in success message", async () => {
     route({
       providers: providersOf("thunderstore"),
-      packs: [{ ...pack, title: "Multi", id: "packer-Multi" }],
+      packs: [{ ...pack, title: "Multi", provider: "thunderstore", id: "packer-Multi" }],
       deps: [
         { filename: "a.zip", downloadUrl: "https://cdn/a.zip" },
         { filename: "b.zip", downloadUrl: "https://cdn/b.zip" },
         { filename: "c.zip", downloadUrl: "https://cdn/c.zip" },
       ],
     });
-    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({}, "thunderstore")} />);
+    renderWithQuery(<ModpacksTab name="s1" tmpl={tmpl({ mode: "deps" }, "thunderstore")} />);
 
     fireEvent.click(await screen.findByRole("button", { name: /install/i }));
     expect(await screen.findByText(/Installed Multi — 3 mods\./)).toBeInTheDocument();
@@ -466,5 +474,9 @@ describe("ModpacksTab", () => {
 let scopedControl = true;
 function renderWithQuery(ui: ReactElement, options?: Parameters<typeof baseRenderWithQuery>[1]) {
   const props = ui.props as { name?: string; ns?: string };
-  return baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", name: props.name ?? "s1", namespace: props.ns }} access={{ canWrite: scopedControl, canControl: scopedControl, canConsole: scopedControl, canDelete: false, isOwner: false, isCollaborator: false, permissions: scopedControl ? ["servers:read", "servers:write"] : ["servers:read"] }}>{ui}</ResourceTargetProvider>, options);
+  const availableActions = ["content.view", "content.browse", ...(scopedControl ? ["content.packInstall", "content.installUrl"] : [])];
+  return baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", name: props.name ?? "s1", namespace: props.ns ?? "games", uid: "uid" }}
+    access={{ availableActions, canWrite: scopedControl, canControl: scopedControl, canConsole: scopedControl, canDelete: false, isOwner: false, isCollaborator: false }}>
+    {ui}
+  </ResourceTargetProvider>, options);
 }

@@ -364,9 +364,11 @@ func TestAPI_I18n_NotifyLanguage(t *testing.T) {
 	}()
 
 	type sinkTarget struct{ name, query string }
+	// Scope receiver assertions to this run if a prior fixture is still up.
+	run := "run=" + strconv.FormatInt(time.Now().UnixNano(), 10) + "&"
 	sinks := []sinkTarget{
-		{"e2e-notify-fr", "sink=fr"},
-		{"e2e-notify-default", "sink=default"},
+		{"e2e-notify-fr", run + "sink=fr"},
+		{"e2e-notify-default", run + "sink=default"},
 	}
 	readinessSink := sinkTarget{"e2e-notify-readiness", "probe=readiness"}
 	configuredSinks := append([]sinkTarget{readinessSink}, sinks...)
@@ -461,8 +463,9 @@ func TestAPI_I18n_NotifyLanguage(t *testing.T) {
 			t.Logf("notify sink readiness attempt %d: %v", readinessAttempts, err)
 			return false, fmt.Sprintf("notify sink readiness request: %v", err)
 		}
-		if resp.StatusCode == http.StatusBadGateway &&
-			(strings.Contains(string(b), "connection refused") || strings.Contains(string(b), "context deadline exceeded")) {
+		// The API deliberately redacts network errors. This separate
+		// readiness probe can safely be repeated after an ambiguous 502.
+		if resp.StatusCode == http.StatusBadGateway && strings.TrimSpace(string(b)) == "notification test delivery failed" {
 			t.Logf("notify sink readiness attempt %d: %s", readinessAttempts, b)
 			return false, fmt.Sprintf("notify sink readiness: %s", b)
 		}
@@ -480,30 +483,20 @@ func TestAPI_I18n_NotifyLanguage(t *testing.T) {
 	cancelReadiness()
 
 	for _, s := range sinks {
-		// A ready pod can still refuse connections on its Service IP for a
-		// moment while kube-proxy programs the new endpoint. Apart from the
-		// limiter's pre-delivery 429, only that refusal is retried. A refused
-		// send reaches no receiver, so it adds no log line.
+		// After readiness, only a pre-delivery rate limit can be retried.
+		// A redacted delivery failure could already have reached the CGI.
 		sendCtx, cancelSend := context.WithTimeout(t.Context(), sendBudget)
 		defer cancelSend()
-		var body []byte
-		envInstance.Eventually(t, sendBudget, func() (bool, string) {
-			resp, b, err := i18nNotifyTestSend(sendCtx, admin, s.name)
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			if err != nil {
-				t.Fatalf("POST test %s: %v", s.name, err)
-			}
-			if resp.StatusCode == http.StatusBadGateway && strings.Contains(string(b), "connection refused") {
-				return false, fmt.Sprintf("POST test %s: receiver not reachable yet: %s", s.name, string(b))
-			}
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("POST test %s: status=%d body=%s", s.name, resp.StatusCode, string(b))
-			}
-			body = b
-			return true, ""
-		})
+		resp, body, err := i18nNotifyTestSend(sendCtx, admin, s.name)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			t.Fatalf("POST test %s: %v", s.name, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST test %s: status=%d body=%s", s.name, resp.StatusCode, body)
+		}
 		cancelSend()
 		var delivered struct {
 			Delivered bool `json:"delivered"`
@@ -522,28 +515,31 @@ func TestAPI_I18n_NotifyLanguage(t *testing.T) {
 			return false, fmt.Sprintf("cat /tmp/hooks.log: %v: %s", err, out)
 		}
 		logText = out
-		return strings.Contains(out, "sink=fr\t") && strings.Contains(out, "sink=default\t"),
+		return strings.Contains(out, sinks[0].query+"\t") && strings.Contains(out, sinks[1].query+"\t"),
 			fmt.Sprintf("log lacks both sinks: %q", out)
 	})
 
-	// The last matching line wins in case an earlier run left lines behind.
+	// A repeated probe is harmless. Each language must arrive exactly once.
 	bodyFor := map[string]string{}
 	for _, line := range strings.Split(logText, "\n") {
 		query, body, ok := strings.Cut(line, "\t")
-		if ok {
+		if ok && (query == sinks[0].query || query == sinks[1].query) {
+			if _, duplicate := bodyFor[query]; duplicate {
+				t.Fatalf("multiple deliveries for %q", query)
+			}
 			bodyFor[query] = body
 		}
 	}
 
 	i18nCheckNotifyPayload(t, i18nNotifyExpect{
-		sink: "e2e-notify-fr", query: "sink=fr", language: "fr",
+		sink: sinks[0].name, query: sinks[0].query, language: "fr",
 		eventWord: "notification de test",
 		detail:    "Ceci est une notification de test de Gameplane. Votre destination est correctement configurée.",
-	}, bodyFor["sink=fr"])
+	}, bodyFor[sinks[0].query])
 
 	i18nCheckNotifyPayload(t, i18nNotifyExpect{
-		sink: "e2e-notify-default", query: "sink=default", language: defaultTag,
+		sink: sinks[1].name, query: sinks[1].query, language: defaultTag,
 		eventWord: "test notification",
 		detail:    "This is a test notification from Gameplane. Your sink is wired up correctly.",
-	}, bodyFor["sink=default"])
+	}, bodyFor[sinks[1].query])
 }

@@ -34,6 +34,7 @@ const clusterTabMessages = defineMessages({
   overview: { id: "web.cluster_detail.overview", defaultMessage: "Overview", description: "Cluster detail overview tab" },
   nodes: { id: "web.cluster_detail.nodes", defaultMessage: "Nodes", description: "Cluster detail nodes tab" },
   configuration: { id: "web.cluster_detail.configuration", defaultMessage: "Configuration", description: "Cluster detail configuration tab" },
+  access: { id: "web.access.role_permissions", defaultMessage: "Roles & Permissions", description: "Cluster access administration tab" },
 });
 
 function routeLabel(intl: IntlShape, part: string): string {
@@ -71,7 +72,7 @@ export function buildCrumbs(
   }
   if (parts.length === 0) crumbs.push({ label: intl.formatMessage(dashboardLeafMessage) });
   if (parts[0] === "clusters" && parts.length === 2) {
-    const tab = clusterTab === "nodes" || clusterTab === "configuration" ? clusterTab : "overview";
+    const tab = clusterTab === "nodes" || clusterTab === "configuration" || clusterTab === "access" ? clusterTab : "overview";
     crumbs.push({ label: intl.formatMessage(clusterTabMessages[tab]) });
   }
   return crumbs;

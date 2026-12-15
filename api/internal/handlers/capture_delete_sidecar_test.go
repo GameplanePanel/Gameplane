@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -20,6 +22,17 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+func localCaptureObjects(t *testing.T, server, capture string) (*unstructured.Unstructured, *unstructured.Unstructured) {
+	t.Helper()
+	srv := newCaptureServerObj(server, true)
+	srv.SetUID("server-uid")
+	nc := newCompletedNetworkCapture(t, capture, server, time.Minute, 86400)
+	nc.SetUID("capture-uid")
+	nc.SetResourceVersion("22")
+	nc.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(srv, srv.GroupVersionKind())})
+	return srv, nc
+}
+
 // TestCaptureDelete_CallsSidecarToFreeVolumeBudget is the regression test for
 // F-261: deleting a NetworkCapture through the API must also ask the sidecar
 // to remove its backing file, not just delete the CR - otherwise the file
@@ -27,8 +40,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 // F-187) until the pod restarts, even though the dashboard shows the capture
 // as gone.
 func TestCaptureDelete_CallsSidecarToFreeVolumeBudget(t *testing.T) {
-	srv := newCaptureServerObj("del-sidecar", true)
-	nc := newCompletedNetworkCapture(t, "cap-del", "del-sidecar", time.Minute, 86400)
+	srv, nc := localCaptureObjects(t, "del-sidecar", "cap-del")
 	k := fakeCaptureClient(srv, nc)
 
 	var gotMethod, gotPath, gotHost string
@@ -57,8 +69,8 @@ func TestCaptureDelete_CallsSidecarToFreeVolumeBudget(t *testing.T) {
 	if gotMethod != http.MethodDelete {
 		t.Errorf("sidecar call method = %q, want DELETE", gotMethod)
 	}
-	if gotPath != "/captures/cap-del" {
-		t.Errorf("sidecar call path = %q, want /captures/cap-del", gotPath)
+	if gotPath != "/v1/targets/server-uid/captures/cap-del/uids/capture-uid/file" {
+		t.Errorf("sidecar call path did not pin the server and capture: %q", gotPath)
 	}
 	if !strings.Contains(gotHost, "del-sidecar") {
 		t.Errorf("sidecar call host = %q, want it to name the server del-sidecar", gotHost)
@@ -81,8 +93,7 @@ func TestCaptureDelete_CallsSidecarToFreeVolumeBudget(t *testing.T) {
 // deleting the CR - the cleanup call is best-effort, and a delete that
 // always failed on a torn-down pod would make normal cleanup impossible.
 func TestCaptureDelete_SidecarUnreachableStillDeletesCR(t *testing.T) {
-	srv := newCaptureServerObj("del-unreachable", true)
-	nc := newCompletedNetworkCapture(t, "cap-del", "del-unreachable", time.Minute, 86400)
+	srv, nc := localCaptureObjects(t, "del-unreachable", "cap-del")
 	k := fakeCaptureClient(srv, nc)
 
 	tlsClient := &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
@@ -113,3 +124,54 @@ func TestCaptureDelete_SidecarUnreachableStillDeletesCR(t *testing.T) {
 // above returns to simulate an unreachable sidecar (e.g. the pod is already
 // gone by the time the API tries to clean up its capture file).
 var errSimulatedSidecarUnreachable = errors.New("simulated: sidecar unreachable")
+
+func TestLocalCaptureNeverFallsBackToNameOnlySidecar(t *testing.T) {
+	for _, tc := range []string{"legacy", "wrong-owner", "missing-uid", "missing-completion"} {
+		t.Run(tc, func(t *testing.T) {
+			srv, nc := localCaptureObjects(t, "mc", "cap-1")
+			switch tc {
+			case "wrong-owner":
+				srv.SetUID("replacement")
+			case "missing-uid":
+				nc.SetUID("")
+			case "missing-completion":
+				unstructured.RemoveNestedField(nc.Object, "status", "completionTime")
+			}
+			k := fakeCaptureClient(srv, nc)
+			reg := kube.NewRegistry(scope.DefaultCluster)
+			reg.Set(scope.DefaultCluster, k)
+			calls := 0
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.URL.Path != "/v1/targets/server-uid/captures/cap-1/uids/capture-uid/file" || req.URL.RawQuery != "" {
+					t.Fatalf("unsafe sidecar path %v", req.URL)
+				}
+				resp := captureFileResponse("internal-only")
+				resp.StatusCode = 404
+				return resp, nil
+			})}
+			h := &captureHandler{reg: reg, cfg: captureTestCfg, auditor: newCaptureAuditor(t), tlsClient: client}
+			r := chi.NewRouter()
+			r.Get("/servers/{name}:capture-file", h.captureDownload)
+			r.Delete("/servers/{name}:capture", h.captureDelete)
+			rr := do(t, r, http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)
+			if rr.Code != 404 || strings.Contains(rr.Body.String(), "internal-only") {
+				t.Fatalf("download = %d %s", rr.Code, rr.Body)
+			}
+			if tc == "missing-completion" {
+				if calls != 0 {
+					t.Fatal("served file without verifiable retention")
+				}
+				return
+			}
+			rr = do(t, r, http.MethodDelete, "/servers/mc:capture?id=cap-1", nil)
+			if tc == "legacy" {
+				if rr.Code != 200 || calls != 2 || !strings.Contains(rr.Body.String(), `"fileCleanupUnconfirmed":true`) {
+					t.Fatalf("cleanup %d %s calls=%d", rr.Code, rr.Body, calls)
+				}
+			} else if rr.Code != 404 || calls != 0 {
+				t.Fatalf("invalid identity reached cleanup %d, calls=%d", rr.Code, calls)
+			}
+		})
+	}
+}

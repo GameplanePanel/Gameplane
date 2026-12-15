@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -45,12 +46,8 @@ type SidecarCaptureClient interface {
 	// relies on this to decide whether StartCapture still needs to be called.
 	GetCaptureStatus(ctx context.Context, namespace, serverName, captureID, serverUID, captureUID string) (phase string, packetsWritten int64, bytesWritten int64, message string, err error)
 
-	// DeleteCaptureFile instructs the sidecar to remove a capture's backing
-	// PCAPNG file from its emptyDir, without altering the NetworkCapture CRD
-	// (the retention pass deletes the CR itself once this returns). Called
-	// once a capture's TTL has elapsed (FR-007). Treated as best-effort by
-	// callers: an error here (e.g. the sidecar/pod is already gone, so there
-	// is no file left to remove) does not block the CR from being deleted.
+	// DeleteCaptureFile removes the UID-bound capture artifact. Retention
+	// retries unconfirmed cleanup before abandoning it after a bounded wait.
 	DeleteCaptureFile(ctx context.Context, namespace, serverName, captureID, serverUID, captureUID string) error
 }
 
@@ -90,6 +87,8 @@ const userStoppedMessage = "stopped by user request"
 // a new status field to avoid a CRD schema/codegen change for what is
 // purely internal reconciler bookkeeping, never read by any other client.
 const capturePodUIDAnnotation = "gameplane.local/capture-pod-uid"
+
+const captureBackendAnnotation = "gameplane.local/allowed-capture-backend"
 
 // defaultCaptureRetentionSeconds is the fallback TTL (seconds) applied to a
 // terminal capture whose spec.ttlSecondsAfterFinished is nil or
@@ -171,12 +170,33 @@ func (r *NetworkCaptureReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var nc gameplanev1alpha1.NetworkCapture
-	if err := r.Get(ctx, req.NamespacedName, &nc); err != nil {
+	if err := r.nodeReader().Get(ctx, req.NamespacedName, &nc); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if use, err := r.useNodeCapture(ctx, &nc); err != nil {
+	use, err := r.useNodeCapture(ctx, &nc)
+	if err != nil {
 		return ctrl.Result{}, err
-	} else if use {
+	}
+	if nc.DeletionTimestamp != nil {
+		if use {
+			return r.reconcileNodeCapture(ctx, &nc)
+		}
+		return ctrl.Result{}, nil
+	}
+	backendPin, pinned := nc.Annotations[captureBackendAnnotation]
+	if pinned && !isTerminalCapturePhase(nc.Status.Phase) {
+		expected := "server"
+		if use {
+			expected = "node"
+		}
+		if backendPin != expected {
+			if use {
+				return r.nodeFail(ctx, &nc, "capture backend changed after authorization")
+			}
+			return r.fail(ctx, &nc, "capture backend changed after authorization")
+		}
+	}
+	if use {
 		return r.reconcileNodeCapture(ctx, &nc)
 	}
 
@@ -249,7 +269,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 
 	// Verify the target GameServer exists.
 	var gs gameplanev1alpha1.GameServer
-	if err := r.Get(ctx, types.NamespacedName{
+	if err := r.nodeReader().Get(ctx, types.NamespacedName{
 		Namespace: nc.Namespace,
 		Name:      nc.Spec.ServerRef.Name,
 	}, &gs); err != nil {
@@ -259,16 +279,23 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, fmt.Errorf("get gameserver %s: %w", nc.Spec.ServerRef.Name, err)
 	}
 
-	// Backfill the owner reference so this NetworkCapture is garbage-collected
-	// with its GameServer. The API's CreateNetworkCapture (api/internal/kube)
-	// only has the dynamic client and a bare server name at creation time, so
-	// this reconciler — which already has the live GameServer object — is
-	// where the reference actually gets set.
+	if !canBindCapture(&nc, &gs) {
+		return r.fail(ctx, &nc, "target GameServer identity changed")
+	}
+	// Backfill the owner on captures created without a reference.
 	if err := r.ensureOwnerReference(ctx, &nc, &gs); err != nil {
 		return ctrl.Result{}, fmt.Errorf("set owner reference on capture %s: %w", nc.Name, err)
 	}
 
-	// Verify capture is enabled on the server.
+	// Disable may race the GameServer reconciler's stop annotation or a
+	// sidecar start whose status update conflicted. Stop before going terminal.
+	started := nc.Status.Phase == gameplanev1alpha1.CapturePhaseRunning || nc.Annotations[capturePodUIDAnnotation] != ""
+	if started && (!r.CaptureEnabled || gs.DeletionTimestamp != nil || gs.Spec.Capture == nil || !gs.Spec.Capture.Enabled || gs.Spec.Capture.NodeDiagnostic || r.RestrictedWorkloads) {
+		return r.completeRequestedStop(ctx, &nc)
+	}
+	if gs.DeletionTimestamp != nil {
+		return r.fail(ctx, &nc, "target GameServer is terminating")
+	}
 	if gs.Spec.Capture == nil || !gs.Spec.Capture.Enabled {
 		return r.fail(ctx, &nc, "capture not enabled on gameserver")
 	}
@@ -324,14 +351,14 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 		// Pending yet — see the status-subresource note above), so nc is
 		// always treated as active regardless of what List returned for it.
 		var captures gameplanev1alpha1.NetworkCaptureList
-		if err := r.List(ctx, &captures, client.InNamespace(nc.Namespace)); err != nil {
+		if err := r.nodeReader().List(ctx, &captures, client.InNamespace(nc.Namespace)); err != nil {
 			return ctrl.Result{}, fmt.Errorf("list captures for concurrency check: %w", err)
 		}
 
 		var earliest *gameplanev1alpha1.NetworkCapture
 		for i := range captures.Items {
 			other := &captures.Items[i]
-			if other.Spec.ServerRef.Name != nc.Spec.ServerRef.Name {
+			if !canBindCapture(other, &gs) || other.DeletionTimestamp != nil {
 				continue
 			}
 			active := other.Name == nc.Name ||
@@ -357,25 +384,36 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 
 		// Inject ephemeral container if not already present.
 		var pod corev1.Pod
-		if err := r.Get(ctx, types.NamespacedName{
+		if err := r.nodeReader().Get(ctx, types.NamespacedName{
 			Namespace: nc.Namespace,
 			Name:      fmt.Sprintf("%s-0", gs.Name),
 		}, &pod); err != nil {
 			return ctrl.Result{}, fmt.Errorf("get game pod for ephemeral container injection: %w", err)
 		}
+		owned, err := capturePodOwnedBy(ctx, r.nodeReader(), &gs, &pod)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !owned {
+			return r.fail(ctx, &nc, "target Pod is not controlled by this GameServer")
+		}
+		// A queued delegated request may only use the backend authorized for it.
+		if bound := nc.Annotations[capturePodUIDAnnotation]; bound != "" && bound != string(pod.UID) {
+			return r.failWithReason(ctx, &nc, "PodRestarted", "game pod changed before capture start was confirmed")
+		}
+		if r.RestrictedWorkloads || gs.Spec.Capture.NodeDiagnostic || pod.Annotations[workloadSecurityLabel] == "restricted" {
+			return r.fail(ctx, &nc, "capture backend changed after authorization")
+		}
 
 		if !hasCaptureEphemeralContainer(&pod) {
 			// Fallback injection — see injectCaptureContainer's doc comment
 			// for why this is normally already done by the time we get here.
+			if err := r.checkCaptureCurrent(ctx, &nc); err != nil {
+				return ctrl.Result{}, err
+			}
 			if err := r.injectCaptureContainer(ctx, &pod, string(gs.UID)); err != nil {
-				// The Pod read above comes from the manager's cache, which can
-				// lag a subresource write. A requeue that races ahead of cache
-				// propagation would see hasCaptureEphemeralContainer == false
-				// a second time and try to inject again; the apiserver
-				// rejects that as invalid (duplicate ephemeral container
-				// name) or reports a conflict on the stale object. Either
-				// way, injection has already happened (or will land from the
-				// earlier write) — treat it as done rather than erroring out.
+				// Eager injection can race the fallback. The API server can
+				// reject a duplicate container name or a stale Pod version.
 				if !apierrors.IsInvalid(err) && !apierrors.IsConflict(err) {
 					return ctrl.Result{}, fmt.Errorf("inject capture ephemeral container: %w", err)
 				}
@@ -415,6 +453,9 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 			}
 			if failMsg != "" {
 				return r.fail(ctx, &nc, failMsg)
+			}
+			if err := r.checkCaptureStart(ctx, &nc, &gs, false); err != nil {
+				return ctrl.Result{}, err
 			}
 			if err := r.SidecarClient.StartCapture(
 				ctx,
@@ -482,7 +523,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 		// fresh, misleading "capture not found" rather than the real cause.
 		// Check pod health directly before trusting the sidecar's status.
 		var pod corev1.Pod
-		podErr := r.Get(ctx, types.NamespacedName{
+		podErr := r.nodeReader().Get(ctx, types.NamespacedName{
 			Namespace: nc.Namespace,
 			Name:      fmt.Sprintf("%s-0", gs.Name),
 		}, &pod)
@@ -512,6 +553,14 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 					cs.State.Terminated.ExitCode, cs.State.Terminated.Reason))
 		}
 
+		owned, err := capturePodOwnedBy(ctx, r.nodeReader(), &gs, &pod)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !owned || pod.Annotations[workloadSecurityLabel] == "restricted" {
+			return r.completeRequestedStop(ctx, &nc)
+		}
+
 		phase, packets, bytesWritten, message, err := r.SidecarClient.GetCaptureStatus(
 			ctx,
 			nc.Namespace,
@@ -533,7 +582,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 
 			// Clear the GameServer's active capture pointer and record this
 			// as the most recent terminal capture.
-			if err := r.patchGameServerActiveCapture(ctx, &gs, nil, nc.Status.CompletionTime); err != nil {
+			if err := r.patchGameServerActiveCapture(ctx, &gs, &nc, nc.Status.CompletionTime); err != nil {
 				return ctrl.Result{}, fmt.Errorf("clear gameserver active capture: %w", err)
 			}
 
@@ -548,7 +597,7 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 
 			// Clear the GameServer's active capture pointer and record this
 			// as the most recent terminal capture.
-			if err := r.patchGameServerActiveCapture(ctx, &gs, nil, nc.Status.CompletionTime); err != nil {
+			if err := r.patchGameServerActiveCapture(ctx, &gs, &nc, nc.Status.CompletionTime); err != nil {
 				return ctrl.Result{}, fmt.Errorf("clear gameserver active capture: %w", err)
 			}
 
@@ -696,7 +745,7 @@ func (r *NetworkCaptureReconciler) pendingCaptureNeverStarted(ctx context.Contex
 
 	serverName := nc.Spec.ServerRef.Name
 	var pod corev1.Pod
-	err := r.Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: fmt.Sprintf("%s-0", serverName)}, &pod)
+	err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: fmt.Sprintf("%s-0", serverName)}, &pod)
 	if apierrors.IsNotFound(err) {
 		return true, nil
 	}
@@ -760,7 +809,7 @@ func isCaptureAlreadyStoppedError(err error) bool {
 // there is no lock left to release.
 func (r *NetworkCaptureReconciler) releaseActiveCaptureLock(ctx context.Context, nc *gameplanev1alpha1.NetworkCapture, stopTime *metav1.Time) error {
 	var gs gameplanev1alpha1.GameServer
-	err := r.Get(ctx, types.NamespacedName{
+	err := r.nodeReader().Get(ctx, types.NamespacedName{
 		Namespace: nc.Namespace,
 		Name:      nc.Spec.ServerRef.Name,
 	}, &gs)
@@ -770,8 +819,8 @@ func (r *NetworkCaptureReconciler) releaseActiveCaptureLock(ctx context.Context,
 	if err != nil {
 		return fmt.Errorf("get gameserver %s to release capture lock for %s: %w", nc.Spec.ServerRef.Name, nc.Name, err)
 	}
-	if gs.Status.Capture != nil && gs.Status.Capture.ActiveCapture != nil && *gs.Status.Capture.ActiveCapture == nc.Name {
-		if err := r.patchGameServerActiveCapture(ctx, &gs, nil, stopTime); err != nil {
+	if captureOwnerMatches(nc, &gs) && gs.Status.Capture != nil && gs.Status.Capture.ActiveCapture != nil && *gs.Status.Capture.ActiveCapture == nc.Name {
+		if err := r.patchGameServerActiveCapture(ctx, &gs, nc, stopTime); err != nil {
 			return fmt.Errorf("release gameserver active capture lock for user-stopped capture %s: %w", nc.Name, err)
 		}
 	}
@@ -787,10 +836,11 @@ func (r *NetworkCaptureReconciler) ensureOwnerReference(
 	nc *gameplanev1alpha1.NetworkCapture,
 	gs *gameplanev1alpha1.GameServer,
 ) error {
-	for _, ref := range nc.OwnerReferences {
-		if ref.UID == gs.UID {
-			return nil
-		}
+	if captureOwnerMatches(nc, gs) {
+		return nil
+	}
+	if !canBindCapture(nc, gs) {
+		return errors.New("cannot adopt a capture with a missing or inconsistent identity")
 	}
 	if err := controllerutil.SetControllerReference(gs, nc, r.Scheme); err != nil {
 		return fmt.Errorf("set controller reference: %w", err)
@@ -918,7 +968,7 @@ func (r *NetworkCaptureReconciler) expireStuckRunningCapture(
 		})
 	}
 
-	if err := r.patchGameServerActiveCapture(ctx, gs, nil, stopTime); err != nil {
+	if err := r.patchGameServerActiveCapture(ctx, gs, nc, stopTime); err != nil {
 		return ctrl.Result{}, fmt.Errorf("clear gameserver active capture for retention-expired running capture %s: %w", nc.Name, err)
 	}
 
@@ -962,7 +1012,7 @@ func (r *NetworkCaptureReconciler) expireCapture(ctx context.Context, nc *gamepl
 			log.Error(err, "capture file cleanup budget exhausted; abandoning file and deleting CR",
 				"capture", nc.Name, "namespace", nc.Namespace, "server", nc.Spec.ServerRef.Name,
 				"budget", captureFileCleanupBudget)
-			if delErr := r.Delete(ctx, nc); delErr != nil && !apierrors.IsNotFound(delErr) {
+			if delErr := r.deleteExpiredCapture(ctx, nc); delErr != nil && !apierrors.IsNotFound(delErr) {
 				return ctrl.Result{}, fmt.Errorf("delete expired capture %s after cleanup budget exhausted: %w", nc.Name, delErr)
 			}
 			return ctrl.Result{}, nil
@@ -987,7 +1037,7 @@ func (r *NetworkCaptureReconciler) expireCapture(ctx context.Context, nc *gamepl
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 
-	if err := r.Delete(ctx, nc); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.deleteExpiredCapture(ctx, nc); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, fmt.Errorf("delete expired capture %s: %w", nc.Name, err)
 	}
 	return ctrl.Result{}, nil
@@ -1010,36 +1060,41 @@ func (r *NetworkCaptureReconciler) injectCaptureContainer(ctx context.Context, p
 	return r.SubResource("ephemeralcontainers").Update(ctx, pod)
 }
 
-// patchGameServerActiveCapture updates the GameServer's status.capture
-// pointer fields. If nc is nil, clears status.capture.activeCapture;
-// otherwise sets it to nc.Name. terminalTime, when non-nil, additionally
-// stamps status.capture.lastCaptureTime — passed only from the
-// Completed/Failed transitions below (and from fail()), never from the
-// Pending→Running transition that sets the active pointer.
-// Uses a merge patch to avoid clobbering fields owned by other reconcilers.
+func (r *NetworkCaptureReconciler) deleteExpiredCapture(ctx context.Context, nc *gameplanev1alpha1.NetworkCapture) error {
+	return r.Delete(ctx, nc, client.Preconditions{UID: &nc.UID, ResourceVersion: &nc.ResourceVersion})
+}
+
+// The server status stores only a name. Revalidate both ends of the binding
+// before publishing a start or releasing a lock after a slow sidecar request.
 func (r *NetworkCaptureReconciler) patchGameServerActiveCapture(
 	ctx context.Context,
 	gs *gameplanev1alpha1.GameServer,
 	nc *gameplanev1alpha1.NetworkCapture,
 	terminalTime *metav1.Time,
 ) error {
+	if !captureOwnerMatches(nc, gs) || gs.DeletionTimestamp != nil {
+		return nil
+	}
+	if err := r.checkCaptureCurrent(ctx, nc); err != nil {
+		return err
+	}
 	base := gs.DeepCopy()
 
 	if gs.Status.Capture == nil {
 		gs.Status.Capture = &gameplanev1alpha1.CaptureStatus{}
 	}
 
-	if nc == nil {
-		gs.Status.Capture.ActiveCapture = nil
-	} else {
+	if terminalTime == nil {
 		gs.Status.Capture.ActiveCapture = ptrTo(nc.Name)
-	}
-
-	if terminalTime != nil {
+	} else {
+		if active := gs.Status.Capture.ActiveCapture; active != nil && *active != nc.Name {
+			return nil
+		}
+		gs.Status.Capture.ActiveCapture = nil
 		gs.Status.Capture.LastCaptureTime = terminalTime
 	}
 
-	return r.Status().Patch(ctx, gs, client.MergeFrom(base))
+	return r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
 // fail marks a NetworkCapture as Failed with the given message and the
@@ -1075,12 +1130,12 @@ func (r *NetworkCaptureReconciler) failWithReason(ctx context.Context, nc *gamep
 	// as the most recent terminal capture. Only clear if this capture actually
 	// holds the lock (or if no capture is active).
 	var gs gameplanev1alpha1.GameServer
-	if err := r.Get(ctx, types.NamespacedName{
+	if err := r.nodeReader().Get(ctx, types.NamespacedName{
 		Namespace: nc.Namespace,
 		Name:      nc.Spec.ServerRef.Name,
-	}, &gs); err == nil {
+	}, &gs); err == nil && captureOwnerMatches(nc, &gs) {
 		if gs.Status.Capture == nil || gs.Status.Capture.ActiveCapture == nil || *gs.Status.Capture.ActiveCapture == nc.Name {
-			if err := r.patchGameServerActiveCapture(ctx, &gs, nil, nc.Status.CompletionTime); err != nil {
+			if err := r.patchGameServerActiveCapture(ctx, &gs, nc, nc.Status.CompletionTime); err != nil {
 				// The patch failed (e.g. conflict), but we need to fail the capture
 				// anyway. Don't swallow the error; it will prevent the CR status
 				// update below and cause a requeue that retries this clear.
@@ -1139,13 +1194,93 @@ func ptrTo[T any](v T) *T {
 	return &v
 }
 
+// Only a fresh, directly submitted capture may be adopted once. The API
+// always supplies the authorized server's UID and a backend pin together.
+func canBindCapture(nc *gameplanev1alpha1.NetworkCapture, gs *gameplanev1alpha1.GameServer) bool {
+	if nc.Spec.ServerRef.Name != gs.Name || gs.Name == "" || nc.Namespace != gs.Namespace || gs.UID == "" || nc.UID == "" {
+		return false
+	}
+	_, pinned := nc.Annotations[captureBackendAnnotation]
+	fresh := nc.Status.Phase == "" || nc.Status.Phase == gameplanev1alpha1.CapturePhasePending
+	if len(nc.OwnerReferences) == 0 && !pinned && fresh && nc.Annotations[capturePodUIDAnnotation] == "" && nc.Annotations[nodeCaptureNamespaceAnnotation] == "" && !controllerutil.ContainsFinalizer(nc, nodeCaptureFinalizer) {
+		return true
+	}
+	return captureOwnerMatches(nc, gs)
+}
+
+func captureOwnerMatches(nc *gameplanev1alpha1.NetworkCapture, gs *gameplanev1alpha1.GameServer) bool {
+	return nc.UID != "" && nc.Spec.ServerRef.Name == gs.Name && nc.Namespace == gs.Namespace && hasSoleOwner(nc, gs, "GameServer")
+}
+
+func captureChanged(nc *gameplanev1alpha1.NetworkCapture) error {
+	return apierrors.NewConflict(gameplanev1alpha1.GroupVersion.WithResource("networkcaptures").GroupResource(), nc.Name, errors.New("capture or target changed"))
+}
+
+func (r *NetworkCaptureReconciler) checkCaptureCurrent(ctx context.Context, nc *gameplanev1alpha1.NetworkCapture) error {
+	var live gameplanev1alpha1.NetworkCapture
+	if err := r.nodeReader().Get(ctx, client.ObjectKeyFromObject(nc), &live); err != nil {
+		return fmt.Errorf("read live capture: %w", err)
+	}
+	if nc.UID == "" || live.UID != nc.UID || nc.ResourceVersion == "" || live.ResourceVersion != nc.ResourceVersion || live.DeletionTimestamp != nil {
+		return captureChanged(nc)
+	}
+	return nil
+}
+
+// Status probes, rendering and diagnostics provisioning may all block. Read
+// the server, Pod and request again before starting either capture backend.
+func (r *NetworkCaptureReconciler) checkCaptureStart(ctx context.Context, nc *gameplanev1alpha1.NetworkCapture, gs *gameplanev1alpha1.GameServer, node bool) error {
+	reader := r.nodeReader()
+	var live gameplanev1alpha1.GameServer
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &live); err != nil {
+		return fmt.Errorf("read capture server before start: %w", err)
+	}
+	if !captureOwnerMatches(nc, &live) || live.Generation != gs.Generation || live.Spec.Capture == nil || !live.Spec.Capture.Enabled || live.Spec.Capture.NodeDiagnostic != node || live.DeletionTimestamp != nil {
+		return captureChanged(nc)
+	}
+	var pod corev1.Pod
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: live.Namespace, Name: live.Name + "-0"}, &pod); err != nil {
+		return fmt.Errorf("read capture pod before start: %w", err)
+	}
+	owned, err := capturePodOwnedBy(ctx, reader, &live, &pod)
+	if err != nil {
+		return err
+	}
+	if !owned || string(pod.UID) != nc.Annotations[capturePodUIDAnnotation] {
+		return captureChanged(nc)
+	}
+	if node {
+		id, err := nodeGameContainerID(&pod)
+		if err != nil || pod.Spec.NodeName != nc.Annotations[nodeCaptureNodeAnnotation] || id != nc.Annotations[nodeCaptureContainerAnnotation] {
+			return captureChanged(nc)
+		}
+	} else if r.RestrictedWorkloads || pod.Annotations[workloadSecurityLabel] == "restricted" {
+		return captureChanged(nc)
+	}
+	return r.checkCaptureCurrent(ctx, nc)
+}
+
+// capturePodOwnedBy checks immutable controller identities before capture can
+// touch a Pod whose name can be reused by a replacement GameServer.
+func capturePodOwnedBy(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, pod *corev1.Pod) (bool, error) {
+	if gs.DeletionTimestamp != nil || pod.DeletionTimestamp != nil || pod.UID == "" || pod.Spec.HostNetwork ||
+		pod.Namespace != gs.Namespace || pod.Name != gs.Name+"-0" || len(pod.OwnerReferences) != 1 {
+		return false, nil
+	}
+	var ss appsv1.StatefulSet
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
+		return false, fmt.Errorf("get capture target StatefulSet: %w", err)
+	}
+	ref := metav1.GetControllerOf(pod)
+	return ss.UID != "" && ss.DeletionTimestamp == nil && ss.Name == gs.Name && hasSoleController(&ss, gs, "GameServer") &&
+		ref != nil && ref.APIVersion == appsv1.SchemeGroupVersion.String() && ref.Kind == "StatefulSet" && ref.Name == ss.Name && ref.UID == ss.UID, nil
+}
+
 // captureOwnerUID binds lifecycle requests to the original owner, including
 // retention cleanup after a same-name GameServer has been replaced.
 func captureOwnerUID(refs []metav1.OwnerReference, name string) string {
-	for _, ref := range refs {
-		if ref.APIVersion == "gameplane.local/v1alpha1" && ref.Kind == "GameServer" && ref.Name == name {
-			return string(ref.UID)
-		}
+	if len(refs) == 1 && name != "" && refs[0].APIVersion == gameplanev1alpha1.GroupVersion.String() && refs[0].Kind == "GameServer" && refs[0].Name == name {
+		return string(refs[0].UID)
 	}
 	return ""
 }

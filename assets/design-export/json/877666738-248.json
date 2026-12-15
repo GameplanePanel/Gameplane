@@ -1,0 +1,697 @@
+{
+  "file": "877666738-248",
+  "name": "Screen/Users & RBAC — Account support",
+  "type": "FRAME",
+  "x": 1640,
+  "y": 132940,
+  "width": 1440,
+  "height": 900,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "HORIZONTAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["FIXED", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "App Sidebar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 260,
+      "height": 900,
+      "component": "Gameplane/App Sidebar",
+      "componentId": "1:234",
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+      "texts": [
+        "gameplane",
+        "Central management",
+        "GENERAL",
+        "Dashboard",
+        "Servers",
+        "Modules",
+        "Backups",
+        "ADMIN",
+        "Clusters",
+        "Nodes",
+        "Users & RBAC",
+        "AD",
+        "admin",
+        "helpdesk"
+      ]
+    },
+    {
+      "name": "Main",
+      "type": "FRAME",
+      "x": 260,
+      "y": 0,
+      "width": 1180,
+      "height": 900,
+      "fills": [{"type": "SOLID", "color": "#121114"}],
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutGrow": 1,
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "background/background"},
+      "children": [
+        {
+          "name": "Top Bar",
+          "type": "INSTANCE",
+          "x": 0,
+          "y": 0,
+          "width": 1180,
+          "height": 64,
+          "component": "Gameplane/Top Bar",
+          "componentId": "1:281",
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 32, 0, 32],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
+          "texts": ["gameplane", "Users & RBAC", "Search servers…", "AD"]
+        },
+        {
+          "name": "Body",
+          "type": "FRAME",
+          "x": 0,
+          "y": 64,
+          "width": 1180,
+          "height": 836,
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background"},
+          "children": [
+            {
+              "name": "Page Header",
+              "type": "FRAME",
+              "x": 24,
+              "y": 69,
+              "width": 1132,
+              "height": 53,
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "background/background"},
+              "children": [
+                {
+                  "name": "Title Col",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 0,
+                  "width": 308,
+                  "height": 53,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 4,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["HUG", "HUG"]
+                  },
+                  "children": [
+                    {
+                      "name": "phTitle",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 0,
+                      "width": 160,
+                      "height": 31,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "text": "Users & RBAC",
+                      "font": ["Geist", 600, 24],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                    },
+                    {
+                      "name": "phSubtitle",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 35,
+                      "width": 308,
+                      "height": 18,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "text": "Manage access to the Gameplane control plane.",
+                      "font": ["Geist", 400, 14],
+                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "Central management notice",
+              "type": "FRAME",
+              "x": 0,
+              "y": 0,
+              "width": 1180,
+              "height": 45,
+              "fills": [{"type": "SOLID", "color": "#17151A"}],
+              "children": [
+                {
+                  "name": "Notice separator",
+                  "type": "FRAME",
+                  "x": 0,
+                  "y": 44,
+                  "width": 1180,
+                  "height": 1,
+                  "fills": [{"type": "SOLID", "color": "#2C2932"}]
+                },
+                {
+                  "name": "Central management.",
+                  "type": "TEXT",
+                  "x": 24,
+                  "y": 12,
+                  "width": 172,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Central management.",
+                  "font": ["Geist", 600, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "This catalog, account or installation setting belongs to the central Gameplane installation. Server actions use each server’s cluster.",
+                  "type": "TEXT",
+                  "x": 174,
+                  "y": 12,
+                  "width": 990,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "This catalog, account or installation setting belongs to the central Gameplane installation. Server actions use each server’s cluster.",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Users & RBAC tabs",
+              "type": "FRAME",
+              "x": 24,
+              "y": 157,
+              "width": 532,
+              "height": 40,
+              "fills": [{"type": "SOLID", "color": "#17151A"}],
+              "cornerRadius": 20,
+              "children": [
+                {
+                  "name": "Users tab, selected",
+                  "type": "FRAME",
+                  "x": 4,
+                  "y": 4,
+                  "width": 93,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#331525"}],
+                  "cornerRadius": 7,
+                  "children": [
+                    {
+                      "name": "Users",
+                      "type": "TEXT",
+                      "x": 16,
+                      "y": 6,
+                      "width": 46,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#FF8AC4"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Users",
+                      "font": ["Geist", 600, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    },
+                    {
+                      "name": "(0)",
+                      "type": "TEXT",
+                      "x": 63,
+                      "y": 6,
+                      "width": 24,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "(0)",
+                      "font": ["Geist", 400, 12],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Panel Roles",
+                  "type": "TEXT",
+                  "x": 113,
+                  "y": 10,
+                  "width": 82,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Panel Roles",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "(0)",
+                  "type": "TEXT",
+                  "x": 199,
+                  "y": 10,
+                  "width": 22,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "(0)",
+                  "font": ["Geist", 400, 12],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Service Accounts",
+                  "type": "TEXT",
+                  "x": 245,
+                  "y": 10,
+                  "width": 126,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Service Accounts",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Identity Providers",
+                  "type": "TEXT",
+                  "x": 394,
+                  "y": 10,
+                  "width": 128,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Identity Providers",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Account support panel",
+              "type": "FRAME",
+              "x": 32,
+              "y": 213,
+              "width": 1116,
+              "height": 316,
+              "fills": [{"type": "SOLID", "color": "#17151A"}],
+              "cornerRadius": 12,
+              "children": [
+                {
+                  "name": "Account ID",
+                  "type": "TEXT",
+                  "x": 16,
+                  "y": 16,
+                  "width": 294,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Account ID",
+                  "font": ["Geist", 400, 16],
+                  "lineHeight": {"value": 24, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Account ID field",
+                  "type": "FRAME",
+                  "x": 16,
+                  "y": 40,
+                  "width": 294,
+                  "height": 38,
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 11,
+                  "children": [
+                    {
+                      "name": "42",
+                      "type": "TEXT",
+                      "x": 12,
+                      "y": 9,
+                      "width": 270,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "42",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Find account",
+                  "type": "FRAME",
+                  "x": 318,
+                  "y": 46,
+                  "width": 109,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#FF66AC"}],
+                  "cornerRadius": 6,
+                  "children": [
+                    {
+                      "name": "Find account",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 109,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Find account",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "casey",
+                  "type": "TEXT",
+                  "x": 16,
+                  "y": 102,
+                  "width": 625,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "casey",
+                  "font": ["Geist", 600, 16],
+                  "lineHeight": {"value": 24, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Casey Morgan · casey@example.test",
+                  "type": "TEXT",
+                  "x": 16,
+                  "y": 126,
+                  "width": 625,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Casey Morgan · casey@example.test",
+                  "font": ["Geist", 400, 16],
+                  "lineHeight": {"value": 24, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Display name",
+                  "type": "TEXT",
+                  "x": 16,
+                  "y": 158,
+                  "width": 314,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Display name",
+                  "font": ["Geist", 400, 16],
+                  "lineHeight": {"value": 24, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Display name field",
+                  "type": "FRAME",
+                  "x": 16,
+                  "y": 182,
+                  "width": 314,
+                  "height": 38,
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 11,
+                  "children": [
+                    {
+                      "name": "Casey Morgan",
+                      "type": "TEXT",
+                      "x": 12,
+                      "y": 9,
+                      "width": 290,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Casey Morgan",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Contact email",
+                  "type": "TEXT",
+                  "x": 338,
+                  "y": 158,
+                  "width": 316,
+                  "height": 24,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Contact email",
+                  "font": ["Geist", 400, 16],
+                  "lineHeight": {"value": 24, "unit": "PIXELS"},
+                  "variables": {"fontFamily": "typography/font-sans"}
+                },
+                {
+                  "name": "Contact email field",
+                  "type": "FRAME",
+                  "x": 338,
+                  "y": 182,
+                  "width": 316,
+                  "height": 38,
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 11,
+                  "children": [
+                    {
+                      "name": "casey@example.test",
+                      "type": "TEXT",
+                      "x": 12,
+                      "y": 9,
+                      "width": 292,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "casey@example.test",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Save profile",
+                  "type": "FRAME",
+                  "x": 662,
+                  "y": 188,
+                  "width": 103,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#8B325E"}],
+                  "cornerRadius": 6,
+                  "children": [
+                    {
+                      "name": "Save profile",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 103,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#AE7E96"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Save profile",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Suspend account",
+                  "type": "FRAME",
+                  "x": 16,
+                  "y": 228,
+                  "width": 139,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "cornerRadius": 6,
+                  "children": [
+                    {
+                      "name": "Suspend account",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 139,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Suspend account",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Delete account",
+                  "type": "FRAME",
+                  "x": 163,
+                  "y": 228,
+                  "width": 124,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#E0304F"}],
+                  "cornerRadius": 6,
+                  "children": [
+                    {
+                      "name": "Delete account",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 124,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Delete account",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "Reset password",
+                  "type": "FRAME",
+                  "x": 16,
+                  "y": 268,
+                  "width": 134,
+                  "height": 32,
+                  "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                  "cornerRadius": 6,
+                  "children": [
+                    {
+                      "name": "Reset password",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 134,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "Reset password",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "MCP tokens",
+                  "type": "FRAME",
+                  "x": 158,
+                  "y": 268,
+                  "width": 106,
+                  "height": 32,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 6,
+                  "children": [
+                    {
+                      "name": "MCP tokens",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 106,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "MCP tokens",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                },
+                {
+                  "name": "SFTP access",
+                  "type": "FRAME",
+                  "x": 272,
+                  "y": 268,
+                  "width": 111,
+                  "height": 32,
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "cornerRadius": 6,
+                  "children": [
+                    {
+                      "name": "SFTP access",
+                      "type": "TEXT",
+                      "x": 0,
+                      "y": 6,
+                      "width": 111,
+                      "height": 20,
+                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                      "layoutAlignSelf": "STRETCH",
+                      "text": "SFTP access",
+                      "font": ["Geist", 400, 14],
+                      "lineHeight": {"value": 20, "unit": "PIXELS"},
+                      "align": "CENTER",
+                      "variables": {"fontFamily": "typography/font-sans"}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -33,6 +34,7 @@ var errGatewayUnavailable = errors.New("agent gateway not configured")
 // only from the central API's configured credentials namespace. Files authorizes
 // the rename body (see filesRename); MaxUploadBytes caps files/stream (0 = 20 GiB).
 type AgentGatewayOptions struct {
+	ResolveContent access.ContentResolver
 	Namespace      string
 	Files          *rbac.FileChecker
 	MaxUploadBytes int64
@@ -62,6 +64,15 @@ func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, targ
 	if err != nil {
 		return nil, nil, fmt.Errorf("get gateway registration: %w", err)
 	}
+	if registration.GetDeletionTimestamp() != nil {
+		return nil, nil, scope.ErrForbiddenCluster
+	}
+	if b, ok := access.ServerFrom(ctx); ok {
+		t := b.Server.Target
+		if t.Cluster != cluster || t.RegistrationUID == "" || t.RegistrationUID != string(registration.GetUID()) {
+			return nil, nil, scope.ErrForbiddenCluster
+		}
+	}
 	endpoint, _, err := unstructured.NestedString(registration.Object, "spec", "agentGateway", "url")
 	if err != nil {
 		return nil, nil, fmt.Errorf("read gateway endpoint: %w", err)
@@ -88,7 +99,7 @@ func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, targ
 	if err != nil {
 		return nil, nil, fmt.Errorf("read gateway credentials: %w", err)
 	}
-	if secret.Labels[gatewayCredentialsLabel] != "true" {
+	if secret.DeletionTimestamp != nil || secret.Labels[gatewayCredentialsLabel] != "true" {
 		return nil, nil, errors.New("gateway credential Secret is not labeled for gateway access")
 	}
 	cert, err := tls.X509KeyPair(secret.Data["tls.crt"], secret.Data["tls.key"])
@@ -106,8 +117,8 @@ func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, targ
 	if err := rbac.ValidateServerIdentity(ctx, cluster, target.namespace, target.name, string(server.GetUID())); err != nil {
 		return nil, nil, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), target.name)
 	}
-	if server.GetUID() == "" {
-		return nil, nil, errors.New("gateway target has no UID")
+	if server.GetUID() == "" || server.GetDeletionTimestamp() != nil || target.uid != "" && target.uid != string(server.GetUID()) {
+		return nil, nil, errors.New("gateway target has no active matching UID")
 	}
 	transport := &gatewayAgentTransport{
 		base:   base,
@@ -147,7 +158,7 @@ func (t *gatewayAgentTransport) endpoint(target agentTarget, method, path, rawQu
 	if err := target.validate(); err != nil {
 		return "", err
 	}
-	if target.name != t.target.Name || target.namespace != t.target.Namespace {
+	if target.name != t.target.Name || target.namespace != t.target.Namespace || target.uid != "" && target.uid != t.target.UID {
 		return "", errors.New("gateway target mismatch")
 	}
 	if _, ok := gatewayprotocol.Allowed(method, path); !ok {
@@ -183,6 +194,7 @@ func (t *gatewayAgentTransport) Do(ctx context.Context, operation agentRequest) 
 	}
 	operation.applyContentLength(req)
 	copyProxyHeaders(req.Header, operation.header)
+	operation.applyFilePolicy(req.Header)
 	client := t.http
 	if gatewayprotocol.LongRunningOperation(operation.method, operation.path) {
 		if transport, ok := client.Transport.(*http.Transport); ok {
@@ -276,9 +288,6 @@ func (p *proxy) agentRoute(handler func(*proxy) http.HandlerFunc) http.HandlerFu
 
 func (p *proxy) agentHTTP(path string) http.HandlerFunc {
 	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.httpProxy(path) })
-}
-func (p *proxy) agentHTTPLimit(path string, limit int64) http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.httpProxyLimit(path, limit) })
 }
 func (p *proxy) agentWS(path string) http.HandlerFunc {
 	return p.agentRoute(func(selected *proxy) http.HandlerFunc { return selected.wsProxy(path) })

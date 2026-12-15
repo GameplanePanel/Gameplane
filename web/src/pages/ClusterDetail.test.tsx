@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -13,6 +13,45 @@ import { ClusterDetailPage } from "./ClusterDetail";
 
 afterEach(() => { navigate.mockReset(); route.clusterId = "east"; route.tab = "overview"; route.ns = undefined; setCurrentCluster("local"); });
 describe("ClusterDetailPage", () => {
+  it.each([403,503])("withdraws a pending removal after a registry refresh fails with %s", async status => {
+    route.tab = "configuration";
+    let failed = false;
+    const east = {name:"east", displayName:"East", registrationActions:["cluster:remove"], registrationUID:"east-uid"};
+    server.use(http.get("/clusters", () => failed
+      ? new HttpResponse(null,{status}) : HttpResponse.json({items:[east]})));
+    const {client} = renderWithQuery(<ClusterDetailPage />);
+    await userEvent.click(await screen.findByRole("button",{name:"Remove cluster East"}));
+    expect(await screen.findByRole("alertdialog")).toBeVisible();
+    const refresh = () => act(async () => { await client.refetchQueries({queryKey:["clusters"],exact:true}); });
+    failed = true;
+    await refresh();
+    await screen.findByText("Couldn't load registered clusters.");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByRole("button",{name:"Remove cluster East"})).toBeNull();
+    if (status===403) expect(screen.queryByRole("heading",{name:"East"})).toBeNull();
+    failed = false;
+    await refresh();
+    expect(await screen.findByRole("button",{name:"Remove cluster East"})).toBeEnabled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+  it("opens the first readable scope for a namespace-only operator and queries only assigned duties", async () => {
+    route.tab = "access";
+    const roles = vi.fn(({ request }: { request: Request }) => {
+      const params = new URL(request.url).searchParams;
+      return HttpResponse.json([{ name: params.get("cluster") + "/" + params.get("namespace"), permissions: [], serverRoles: [] }]);
+    });
+    const unexpected = vi.fn(() => new HttpResponse(null, { status: 403 }));
+    server.use(
+      http.get("/users/me", () => HttpResponse.json({ id: 23, permissionsByCluster: { east: { games: ["scopeRoles:read"] } } })),
+      http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", displayName: "East", accessScopes: ["games"] }] })),
+      http.get("/scope-roles", roles), http.get("/scope-bindings", unexpected), http.get("/scope-roles/options", unexpected),
+    );
+    renderWithQuery(<ClusterDetailPage />);
+    expect(await screen.findByRole("tab", { name: "Roles & Permissions" })).toBeVisible();
+    expect(await screen.findByText("east/games")).toBeVisible();
+    expect(roles).toHaveBeenCalledTimes(1);
+    expect(unexpected).not.toHaveBeenCalled();
+  });
   it("uses its route registration independently of remembered selection", async () => {
     setCurrentCluster("west");
     server.use(http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", displayName: "East", phase: "Healthy", canViewInventory: true }] })));

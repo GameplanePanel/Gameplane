@@ -22,6 +22,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/recorder"
 	"sigs.k8s.io/yaml"
 
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
+	bfverify "github.com/GameplanePanel/gameplane/bundlefetch/verify"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	"github.com/GameplanePanel/gameplane/operator/internal/modsrc"
 	"github.com/GameplanePanel/gameplane/operator/internal/verify"
@@ -50,6 +52,7 @@ const (
 // template.
 type ModuleReconciler struct {
 	client.Client
+	APIReader client.Reader
 	Scheme    *runtime.Scheme
 	Namespace string
 
@@ -108,6 +111,9 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if err != nil {
 		return r.markFailed(ctx, &mod, "SourceNotFound", err)
 	}
+	if uid := mod.Annotations["gameplane.local/approved-source-uid"]; uid != "" && string(src.UID) != uid {
+		return r.markFailed(ctx, &mod, "SourceIdentityChanged", fmt.Errorf("approved module source was replaced"))
+	}
 	entry := byCatalogName(src.Status.Modules, mod.Spec.Name)
 	if entry == nil {
 		return r.markPending(ctx, &mod, "WaitingForCatalog",
@@ -153,11 +159,12 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		// falls through to the normal pull/apply path below instead of
 		// returning here.
 		var tmpl gameplanev1alpha1.GameTemplate
-		err := r.Get(ctx, types.NamespacedName{Name: mod.Status.AppliedTemplate}, &tmpl)
-		if err == nil {
+		err := r.apiReader().Get(ctx, types.NamespacedName{Name: mod.Status.AppliedTemplate}, &tmpl)
+		proof := tmpl.Annotations[provenance.ProofAnnotation]
+		if err == nil && ownedBy(&tmpl, &mod) && tmpl.DeletionTimestamp == nil && proof != provenance.PendingProof && (src.Spec.Verify == nil || proof != "") {
 			return ctrl.Result{}, nil
 		}
-		if !apierrors.IsNotFound(err) {
+		if err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
 		log.FromContext(ctx).Info("owned GameTemplate missing for a converged Module; recreating",
@@ -206,9 +213,15 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	// Materialize a GameTemplate.
-	tmpl, err := r.applyTemplate(ctx, &mod, bundle, desiredVersion, src.Name)
+	publisher := bfverify.Publisher(verifier)
+	tmpl, err := r.applyTemplate(ctx, &mod, bundle, desiredVersion, src.Name, publisher != "")
 	if err != nil {
 		return r.markFailed(ctx, &mod, "ApplyTemplate", err)
+	}
+	if publisher != "" {
+		if err := r.recordAccessProof(ctx, &mod, tmpl, "oci:"+entry.Reference+"#"+publisher, bundle.Digest); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	// Translation problems never fail the install (FR-034). A failed
 	// ConfigMap write is retried a minute later.
@@ -262,7 +275,7 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	return ctrl.Result{RequeueAfter: localesRetry}, nil
 }
 
-func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1alpha1.Module, bundle *modsrc.Bundle, version, sourceName string) (*gameplanev1alpha1.GameTemplate, error) {
+func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1alpha1.Module, bundle *modsrc.Bundle, version, sourceName string, verified bool) (*gameplanev1alpha1.GameTemplate, error) {
 	parsed := &gameplanev1alpha1.GameTemplate{}
 	if err := yaml.Unmarshal(bundle.TemplateYAML, parsed); err != nil {
 		return nil, fmt.Errorf("parse template.yaml: %w", err)
@@ -299,6 +312,9 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 		desired.Annotations = map[string]string{}
 	}
 	desired.Annotations[gameplanev1alpha1.LabelModuleDigest] = bundle.Digest
+	if verified {
+		desired.Annotations[provenance.ProofAnnotation] = provenance.PendingProof
+	}
 
 	// Set the OwnerReference so deleting the Module GCs the template.
 	if err := controllerutil.SetControllerReference(mod, desired, r.Scheme); err != nil {
@@ -309,7 +325,7 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 	// a Get + decide create/update because some tests assert on the
 	// resulting object's fields and we want predictable behavior.
 	var existing gameplanev1alpha1.GameTemplate
-	err := r.Get(ctx, types.NamespacedName{Name: desired.Name}, &existing)
+	err := r.apiReader().Get(ctx, types.NamespacedName{Name: desired.Name}, &existing)
 	if apierrors.IsNotFound(err) {
 		if err := r.Create(ctx, desired); err != nil {
 			return nil, err
@@ -325,11 +341,13 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 	if existing.Labels[gameplanev1alpha1.LabelManagedBy] != gameplanev1alpha1.ManagedByModule {
 		return nil, fmt.Errorf("template %q exists and is not module-managed", desired.Name)
 	}
-	if !ownedBy(&existing, mod) {
+	if !ownedBy(&existing, mod) || existing.DeletionTimestamp != nil {
 		return nil, fmt.Errorf("template %q is owned by a different Module", desired.Name)
 	}
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
+	// An unverified replacement cannot keep a previous verified origin.
+	delete(existing.Annotations, provenance.ProofAnnotation)
 	existing.Annotations = mergeAnnotations(existing.Annotations, desired.Annotations)
 	if err := r.Update(ctx, &existing); err != nil {
 		return nil, err
@@ -349,7 +367,7 @@ func (r *ModuleReconciler) finalize(ctx context.Context, mod *gameplanev1alpha1.
 		tmplName = mod.Name
 	}
 	var servers gameplanev1alpha1.GameServerList
-	if err := r.List(ctx, &servers); err != nil {
+	if err := r.apiReader().List(ctx, &servers); err != nil {
 		return ctrl.Result{}, err
 	}
 	var inUse []string
@@ -383,11 +401,14 @@ func (r *ModuleReconciler) finalize(ctx context.Context, mod *gameplanev1alpha1.
 	// also let the K8s GC do this, but we don't rely on the GC ordering
 	// because the Module disappears first.
 	tmpl := &gameplanev1alpha1.GameTemplate{}
-	if err := r.Get(ctx, types.NamespacedName{Name: tmplName}, tmpl); err == nil {
-		if ownedBy(tmpl, mod) {
-			if err := r.Delete(ctx, tmpl); err != nil && !apierrors.IsNotFound(err) {
-				return ctrl.Result{}, fmt.Errorf("delete owned template: %w", err)
-			}
+	if err := r.apiReader().Get(ctx, types.NamespacedName{Name: tmplName}, tmpl); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("read owned template: %w", err)
+		}
+	} else if ownedBy(tmpl, mod) {
+		pre := client.Preconditions{UID: &tmpl.UID, ResourceVersion: &tmpl.ResourceVersion}
+		if err := r.Delete(ctx, tmpl, pre); err != nil && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("delete owned template: %w", err)
 		}
 	}
 	controllerutil.RemoveFinalizer(mod, gameplanev1alpha1.ModuleFinalizer)
@@ -397,10 +418,20 @@ func (r *ModuleReconciler) finalize(ctx context.Context, mod *gameplanev1alpha1.
 	return ctrl.Result{}, nil
 }
 
+func (r *ModuleReconciler) apiReader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
+}
+
 func (r *ModuleReconciler) getSource(ctx context.Context, name string) (*gameplanev1alpha1.ModuleSource, error) {
 	var src gameplanev1alpha1.ModuleSource
-	if err := r.Get(ctx, types.NamespacedName{Name: name}, &src); err != nil {
+	if err := r.apiReader().Get(ctx, types.NamespacedName{Name: name}, &src); err != nil {
 		return nil, err
+	}
+	if src.DeletionTimestamp != nil {
+		return nil, fmt.Errorf("module source %q is deleting", name)
 	}
 	return &src, nil
 }
@@ -586,12 +617,7 @@ func byCatalogName(entries []gameplanev1alpha1.ModuleEntry, name string) *gamepl
 }
 
 func ownedBy(o client.Object, owner *gameplanev1alpha1.Module) bool {
-	for _, ref := range o.GetOwnerReferences() {
-		if ref.UID == owner.UID && ref.Kind == "Module" {
-			return true
-		}
-	}
-	return false
+	return hasSoleController(o, owner, "Module")
 }
 
 func mergeAnnotations(into, from map[string]string) map[string]string {

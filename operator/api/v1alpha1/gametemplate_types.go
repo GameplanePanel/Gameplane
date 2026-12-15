@@ -194,6 +194,11 @@ type GameTemplateSpec struct {
 	// +optional
 	Capabilities *CapabilitiesSpec `json:"capabilities,omitempty"`
 
+	// ServerAccess proposes permissions for panel review. Installing a template
+	// does not approve its declarations or give anyone access.
+	// +optional
+	ServerAccess *TemplateServerAccess `json:"serverAccess,omitempty"`
+
 	// Security overrides the pod/container security settings for games whose
 	// image refuses to run as root or expects a specific uid (e.g. ARK's
 	// image requires uid 25000 and cannot initialise Proton as root).

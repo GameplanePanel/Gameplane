@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -19,11 +21,14 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
+	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
 
 // Archive uploads and restore confirmation (spec 041). An upload creates an
@@ -63,18 +68,27 @@ var errUploadOverflow = errors.New("restore upload is longer than its declared s
 // client body. Bytes past the declared size set overflowed and fail the read,
 // so an over-long upload is aborted instead of being silently truncated.
 type uploadBodyReader struct {
-	r          io.Reader
-	remaining  int64
-	overflowed bool
+	r         io.Reader
+	remaining int64
+	authorize func() bool
+	// The transport can write the body while the handler reads an early reply.
+	overflowed atomic.Bool
+	complete   atomic.Bool
 }
 
 // Read implements io.Reader for the declared bytes only.
 func (b *uploadBodyReader) Read(p []byte) (int, error) {
+	if b.authorize != nil {
+		if !b.authorize() {
+			return 0, errors.New("archive upload access changed")
+		}
+		b.authorize = nil
+	}
 	if b.remaining <= 0 {
 		var probe [1]byte
 		n, err := io.ReadFull(b.r, probe[:])
 		if n > 0 {
-			b.overflowed = true
+			b.overflowed.Store(true)
 			return 0, errUploadOverflow
 		}
 		if errors.Is(err, io.EOF) {
@@ -89,6 +103,9 @@ func (b *uploadBodyReader) Read(p []byte) (int, error) {
 	b.remaining -= int64(n)
 	if errors.Is(err, io.EOF) && b.remaining > 0 {
 		return n, io.ErrUnexpectedEOF
+	}
+	if b.remaining == 0 && (err == nil || errors.Is(err, io.EOF)) {
+		b.complete.Store(true)
 	}
 	return n, err
 }
@@ -131,6 +148,10 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		h.refuseMessage(w, req, auditPath, target, "too_large", messages.New("server.restore.upload.too_large", nil))
 		return
 	}
+	if _, _, ok := recoverySelection(req, false); !ok || len(q["server"]) > 1 || len(q["fileName"]) > 1 || len(q["format"]) > 1 || len(q["template"]) > 1 {
+		h.refuseMessage(w, req, auditPath, target, "bad_request", messages.New("server.restore.upload.bad_request", map[string]any{"message": "invalid archive selection"}))
+		return
+	}
 	if reason := validateUploadRequest(server, format, fileName, template); reason != "" {
 		h.refuseMessage(w, req, auditPath, target, "bad_request", messages.New("server.restore.upload.bad_request", map[string]any{"message": reason}))
 		return
@@ -145,11 +166,15 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
 	}
+	if gs == nil || !recoveryIdentityMatches(req, "X-Gameplane-Server-UID", string(gs.UID)) || !grantArchive(req, k, "servers", server, string(gs.UID), "restores.upload") {
+		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
+		return
+	}
 	if gs.DeletionTimestamp != nil {
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	busy, err := h.serverBusy(req.Context(), k, ns, gs)
+	busy, err := serverBusy(req.Context(), k, ns, gs)
 	if err != nil {
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
@@ -164,7 +189,11 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 	if !h.auditOrFail(w, req, auditPath, target, "", http.StatusAccepted) {
 		return
 	}
-	restoreName, restoreUID, err := kube.CreateUploadRestore(req.Context(), k.Dynamic, ns, server, fileName, format, req.ContentLength, template)
+	if !ws.StreamAuthorized(req.Context()) {
+		h.archiveRevoked(w, req, auditPath, target)
+		return
+	}
+	restoreName, restoreUID, err := kube.CreateUploadRestore(req.Context(), k.Dynamic, ns, server, fileName, format, req.ContentLength, template, string(gs.UID))
 	if err != nil {
 		h.correct(req, auditPath, target, "create_failed", http.StatusInternalServerError)
 		httperr.Write(w, req, err)
@@ -176,11 +205,11 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 	cleanupCtx := context.WithoutCancel(req.Context())
 	defer func() {
 		if !delivered {
-			h.deleteRestore(cleanupCtx, k, ns, restoreName)
+			h.deleteRestore(cleanupCtx, k, ns, restoreName, restoreUID)
 		}
 	}()
 
-	receiver, reason, msg, err := h.awaitReceiving(req.Context(), k, ns, restoreName)
+	receiver, reason, msg, err := h.awaitReceiving(req.Context(), k, gs, restoreName, restoreUID, size)
 	if err != nil {
 		h.correct(req, auditPath, target, "error", http.StatusInternalServerError)
 		httperr.Write(w, req, err)
@@ -191,16 +220,28 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	body := &uploadBodyReader{r: req.Body, remaining: req.ContentLength}
+	streamCtx := req.Context()
+	if !ws.StreamAuthorized(streamCtx) {
+		h.archiveRevoked(w, req, auditPath, target)
+		return
+	}
+	body := &uploadBodyReader{
+		r: req.Body, remaining: req.ContentLength,
+		authorize: func() bool { return ws.StreamAuthorized(streamCtx) },
+	}
 	reason, msg = h.sendUpload(req, ns, gs, restoreName, string(restoreUID), receiver, req.ContentLength, body)
 	if reason != "" {
 		h.uploadFailed(w, req, auditPath, target, reason, msg)
 		return
 	}
+	if !ws.StreamAuthorized(req.Context()) {
+		h.archiveRevoked(w, req, auditPath, target)
+		return
+	}
 	delivered = true
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]string{"restore": restoreName})
+	_ = json.NewEncoder(w).Encode(map[string]string{"restore": restoreName, "restoreUid": string(restoreUID)})
 }
 
 // validateUploadRequest returns the reason the upload's query values are
@@ -232,63 +273,45 @@ func (h *backupArchiveHandler) uploadFailed(w http.ResponseWriter, req *http.Req
 	httperr.WriteMessage(w, req, msg)
 }
 
-// restoreUploadState is the part of a Restore an upload waits on.
-type restoreUploadState struct {
-	phase    string
-	message  string
-	receiver string
-}
-
-// loadRestoreUploadState reads the Restore's phase, failure message and
-// receiver Service. It returns nil, nil when the Restore does not exist.
-func loadRestoreUploadState(ctx context.Context, k *kube.Client, ns, name string) (*restoreUploadState, error) {
-	u, err := k.Dynamic.Resource(kube.GVRRestore).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get restore %s: %w", name, err)
-	}
-	st := &restoreUploadState{}
-	st.phase, _, _ = unstructured.NestedString(u.Object, "status", "phase")
-	st.message, _, _ = unstructured.NestedString(u.Object, "status", "message")
-	st.receiver, _, _ = unstructured.NestedString(u.Object, "status", "upload", "receiverService")
-	return st, nil
-}
-
 // awaitReceiving polls the upload Restore until the operator reports
 // Receiving with a receiver Service. It returns that Service name, or ""
 // with a reason and the client-facing message. A "" name with a nil message
 // and nil error means the client disconnected first. Polling respects ctx.
-func (h *backupArchiveHandler) awaitReceiving(ctx context.Context, k *kube.Client, ns, name string) (string, string, *httperr.Message, error) {
+func (h *backupArchiveHandler) awaitReceiving(ctx context.Context, k *kube.Client, gs *kube.GameServer, name, uid string, size int64) (string, string, *httperr.Message, error) {
 	deadline := time.NewTimer(h.startTimeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(h.pollInterval)
 	defer ticker.Stop()
 	for {
-		st, err := loadRestoreUploadState(ctx, k, ns, name)
+		current, err := kube.GetRestore(ctx, k.Dynamic, gs.Namespace, name)
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", "client_disconnected", nil, nil
 			}
 			return "", "", nil, err
 		}
-		if st == nil {
+		if current == nil {
 			return "", "", nil, fmt.Errorf("restore %s disappeared", name)
 		}
+		if uid == "" || string(current.UID) != uid || current.DeletionTimestamp != nil || current.Spec.ServerRef.Name != gs.Name ||
+			current.ServerUID == "" || current.ServerUID != string(gs.UID) || current.Spec.BackupRef != nil ||
+			current.Spec.Upload == nil || current.Spec.Upload.Confirmed || current.Spec.Upload.DeclaredBytes != size {
+			return "", "restore_changed", messages.New("server.restore.upload.failed", nil), nil
+		}
+		st := current.Status
 		switch {
-		case st.phase == string(kube.RestorePhaseReceiving) && st.receiver != "":
-			return st.receiver, "", nil, nil
-		case st.phase == restorePhaseFailed:
-			if strings.HasPrefix(st.message, restoreNoStagingClassPrefix) {
+		case st.Phase == kube.RestorePhaseReceiving && st.Upload != nil && st.Upload.ReceiverService != "":
+			return st.Upload.ReceiverService, "", nil, nil
+		case st.Phase == restorePhaseFailed:
+			if strings.HasPrefix(st.Message, restoreNoStagingClassPrefix) {
 				return "", "no_storage_class", messages.New("server.restore.upload.no_storage_class", nil), nil
 			}
-			slog.Warn("restore upload: restore failed", "restore", name, "message", st.message)
+			slog.Warn("restore upload: restore failed", "restore", name, "message", st.Message)
 			return "", "upload_failed", messages.New("server.restore.upload.failed", nil), nil
-		case st.phase == "" || st.phase == restorePhasePending || st.phase == string(kube.RestorePhaseReceiving):
+		case st.Phase == "" || st.Phase == restorePhasePending || st.Phase == kube.RestorePhaseReceiving:
 			// Still preparing the receiver; keep polling.
 		default:
-			slog.Warn("restore upload: restore left the upload phases", "restore", name, "phase", st.phase)
+			slog.Warn("restore upload: restore left the upload phases", "restore", name, "phase", st.Phase)
 			return "", "upload_failed", messages.New("server.restore.upload.failed", nil), nil
 		}
 		select {
@@ -321,7 +344,7 @@ func (h *backupArchiveHandler) sendUpload(req *http.Request, ns string, gs *kube
 		if req.Context().Err() != nil {
 			return "client_disconnected", nil
 		}
-		if body.overflowed {
+		if body.overflowed.Load() {
 			return "overflow", messages.New("server.restore.upload.bad_request", map[string]any{"message": "the body is longer than the declared size"})
 		}
 		slog.Warn("restore upload: archive receiver unavailable", "restore", restoreName, "err", err)
@@ -330,10 +353,10 @@ func (h *backupArchiveHandler) sendUpload(req *http.Request, ns string, gs *kube
 	defer func() { _ = resp.Body.Close() }()
 	// The receiver may answer before the client has read past the declared
 	// size, so an overlong body is refused even when the reply is 200.
-	if body.overflowed {
+	if body.overflowed.Load() {
 		return "overflow", messages.New("server.restore.upload.bad_request", map[string]any{"message": "the body is longer than the declared size"})
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK || !body.complete.Load() {
 		slog.Warn("restore upload: archive receiver refused the upload", "restore", restoreName, "status", resp.StatusCode)
 		return "worker_refused", messages.New("server.restore.upload.failed", nil)
 	}
@@ -393,7 +416,7 @@ func (h *backupArchiveHandler) sendRemoteUpload(req *http.Request, ns string, gs
 // serverBusy reports whether a wipe, a backup or a restore owns the
 // GameServer (spec 041 FR-014). Non-terminal Backups and Restores count, and
 // so does a wipe that has been requested and not completed.
-func (h *backupArchiveHandler) serverBusy(ctx context.Context, k *kube.Client, ns string, gs *kube.GameServer) (bool, error) {
+func serverBusy(ctx context.Context, k *kube.Client, ns string, gs *kube.GameServer) (bool, error) {
 	if requested := gs.Annotations[wipeRequestedAnnotation]; requested != "" && requested != gs.Annotations[restoreWipeCompletedAnnotation] {
 		return true, nil
 	}
@@ -435,17 +458,18 @@ func serverRefName(obj map[string]any) string {
 // deleteRestore removes an upload Restore once the request has ended. The
 // caller passes a context detached from the request so a client disconnect
 // does not skip it; this function only adds its own timeout.
-func (h *backupArchiveHandler) deleteRestore(ctx context.Context, k *kube.Client, ns, name string) {
+func (h *backupArchiveHandler) deleteRestore(ctx context.Context, k *kube.Client, ns, name, uid string) {
 	cctx, cancel := context.WithTimeout(ctx, backupArchiveDeleteTimeout)
 	defer cancel()
-	if err := kube.DeleteRestore(cctx, k.Dynamic, ns, name); err != nil {
+	if err := kube.DeleteRestore(cctx, k.Dynamic, ns, name, uid); err != nil {
 		slog.Warn("restore upload: delete restore failed", "restore", name, "err", err)
 	}
 }
 
 // confirmRestoreRequest is the body of POST /restores/{name}:confirm.
 type confirmRestoreRequest struct {
-	Generation int64 `json:"generation"`
+	UID        string `json:"uid,omitempty"`
+	Generation int64  `json:"generation"`
 	// DropTopFolder is required when the archive has a top folder
 	// (status.upload.topFolder): true copies the folder's contents to the top
 	// of the data volume, false keeps the folder.
@@ -469,7 +493,12 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 	auditPath := fmt.Sprintf("/restores/%s:confirm", name)
 
 	var body confirmRestoreRequest
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<10)).Decode(&body); err != nil || body.Generation < 1 {
+	const limit = 1 << 10
+	raw, err := io.ReadAll(io.LimitReader(req.Body, limit+1))
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err != nil || len(raw) > limit || !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) ||
+		dec.Decode(&body) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || body.Generation < 1 {
 		h.refuseMessage(w, req, auditPath, name, "bad_request", messages.New("server.restore.confirm.bad_request", nil))
 		return
 	}
@@ -478,11 +507,11 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 		h.refuseCode(w, req, auditPath, name, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if r == nil {
+	if r == nil || access.RuntimeFrom(req.Context()) != nil && (body.UID == "" || body.UID != string(r.UID) || !grantArchive(req, k, "restores", name, body.UID, "restores.applyExisting")) {
 		h.refuseCode(w, req, auditPath, name, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	if r.Spec.Upload == nil || r.Status.Phase != kube.RestorePhaseAwaitingConfirmation || r.Generation != body.Generation {
+	if !r.AwaitingConfirmation(body.Generation) {
 		h.refuseMessage(w, req, auditPath, name, "not_ready", messages.New("server.restore.confirm.not_ready", nil))
 		return
 	}
@@ -499,11 +528,7 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 	if !h.auditOrFail(w, req, auditPath, name, "", http.StatusAccepted) {
 		return
 	}
-	if dropTopFolder != nil {
-		err = kube.ConfirmUploadRestoreTopFolder(req.Context(), k.Dynamic, ns, name, body.Generation, *dropTopFolder)
-	} else {
-		err = kube.ConfirmUploadRestore(req.Context(), k.Dynamic, ns, name, body.Generation)
-	}
+	err = kube.ConfirmReviewedUpload(req.Context(), k.Dynamic, r, body.Generation, dropTopFolder)
 	if err != nil {
 		if apierrors.IsConflict(err) {
 			h.correct(req, auditPath, name, "not_ready", http.StatusConflict)

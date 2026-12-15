@@ -28,6 +28,9 @@ const postgresDSNEnv = "GAMEPLANE_TEST_POSTGRES_DSN"
 // exercising components that import db.
 var NewPostgresTestStore = newPostgresStore
 
+// NewAccessUpgradeSchema exposes an empty isolated CI schema to the reset rehearsal.
+var NewAccessUpgradeSchema = openPostgresSchema
+
 // newPostgresStore opens a migrated Store on a fresh schema of the test
 // database and drops the schema when the test ends.
 func newPostgresStore(t *testing.T) *Store {
@@ -342,18 +345,19 @@ func TestPostgres_ShareLinks(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("list = %d links, %v", len(list), err)
 	}
-	if err := s.RevokeShareLink(ctx, "local", "default", "mc", link.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "local", "default", "mc", link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	if _, err := s.LookupShareLink(ctx, raw); !errors.Is(err, ErrShareLinkInvalid) {
 		t.Fatalf("lookup after revoke = %v, want ErrShareLinkInvalid", err)
 	}
-	if err := s.RevokeShareLink(ctx, "other", "default", "mc", link.ID); !errors.Is(err, ErrShareLinkNotFound) {
+	if err := s.RevokeServerShare(ctx, "other", "default", "mc", link.ID, link.ServerUID, time.Time{}); !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("revoke in another cluster = %v, want ErrShareLinkNotFound", err)
 	}
-	if err := s.RevokeShareLink(ctx, "local", "default", "other-server", link.ID); !errors.Is(err, ErrShareLinkNotFound) {
+	if err := s.RevokeServerShare(ctx, "local", "default", "other-server", link.ID, link.ServerUID, time.Time{}); !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("revoke on another server = %v, want ErrShareLinkNotFound", err)
 	}
+	testShareRevocationIdentity(t, s, uid)
 }
 
 // TestPostgres_DeleteUser checks DeleteUser's transaction on Postgres: the

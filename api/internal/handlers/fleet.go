@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	serverpolicy "github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -61,12 +63,15 @@ type fleetTarget struct {
 }
 
 type fleetServerAccess struct {
-	CanWrite       bool `json:"canWrite"`
-	CanControl     bool `json:"canControl"`
-	CanConsole     bool `json:"canConsole"`
-	CanDelete      bool `json:"canDelete"`
-	IsOwner        bool `json:"isOwner"`
-	IsCollaborator bool `json:"isCollaborator"`
+	Power          *[]string `json:"power,omitempty"`
+	Recovery       *[]string `json:"recovery,omitempty"`
+	CanWrite       bool      `json:"canWrite"`
+	CanControl     bool      `json:"canControl"`
+	CanConsole     bool      `json:"canConsole"`
+	CanViewMembers bool      `json:"canViewMembers"`
+	CanDelete      bool      `json:"canDelete"`
+	IsOwner        bool      `json:"isOwner"`
+	IsCollaborator bool      `json:"isCollaborator"`
 }
 
 type fleetResource struct {
@@ -84,9 +89,11 @@ type fleetInventory struct {
 }
 
 type fleetPlacement struct {
-	Cluster   string                      `json:"cluster"`
-	Namespace string                      `json:"namespace"`
-	Templates []unstructured.Unstructured `json:"templates"`
+	Cluster          string                      `json:"cluster"`
+	Namespace        string                      `json:"namespace"`
+	Templates        []unstructured.Unstructured `json:"templates"`
+	TemplatesLimited bool                        `json:"templatesLimited"`
+	SecurityFields   []string                    `json:"securityFields"`
 }
 
 type fleetIssue struct {
@@ -139,7 +146,10 @@ type fleetFilter struct {
 }
 
 func parseFleetFilter(req *http.Request) (fleetFilter, error) {
-	q := req.URL.Query()
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return fleetFilter{}, errors.New("invalid fleet filters")
+	}
 	f := fleetFilter{cluster: strings.TrimSpace(q.Get("cluster")), namespace: strings.TrimSpace(q.Get("namespace")), limit: fleetMaxItems}
 	for _, key := range []string{"cluster", "namespace", "limit"} {
 		if len(q[key]) > 1 {
@@ -163,16 +173,78 @@ func parseFleetFilter(req *http.Request) (fleetFilter, error) {
 }
 
 type fleetCluster struct {
-	id   string
-	name string
-	k    *kube.Client
+	id           string
+	name         string
+	k            *kube.Client
+	registration string
+}
+
+func (c fleetCluster) matches(read *collectionRead) bool {
+	return read != nil && (c.registration == "" || c.registration == read.id.RegistrationUID)
+}
+
+func fleetRegistrations(ctx context.Context, storage kube.ClusterStore, filter string) ([]*unstructured.Unstructured, bool, error) {
+	if filter != "" {
+		row, err := storage.Get(ctx, filter, metav1.GetOptions{})
+		if err != nil {
+			return nil, false, err
+		}
+		if row == nil || row.GetName() != filter || row.GetNamespace() != "" {
+			return nil, false, errors.New("registration identity mismatch")
+		}
+		return []*unstructured.Unstructured{row}, false, nil
+	}
+	var rows []*unstructured.Unstructured
+	complete, err := walkRegistrations(ctx, storage, func(row *unstructured.Unstructured) bool {
+		if len(rows) == fleetMaxItems {
+			return false
+		}
+		if row.GetName() != "" && row.GetName() != "*" && row.GetNamespace() == "" {
+			rows = append(rows, row)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return rows, !complete, nil
+}
+
+// If a collection LIST is incomplete, cached clients can still be used
+// after independently verifying each registration. This includes standalone
+// panels, where the registration store is separate from workload clients.
+func (h fleetHandler) verifiedCached(ctx context.Context, byID map[string]fleetCluster) {
+	ids := h.reg.IDs()
+	ids = ids[:min(len(ids), fleetMaxItems)]
+	rows := make([]fleetCluster, len(ids))
+	fleetParallel(len(rows), func(i int) {
+		id := ids[i]
+		if id == h.reg.DefaultID() {
+			return
+		}
+		k, _ := h.reg.Get(id)
+		target, err := h.reg.ResolveWorkloadScope(ctx, id, "*")
+		current, _ := h.reg.Get(id)
+		if err == nil && target.Verified() && k != nil && current == k {
+			rows[i] = fleetCluster{id: id, name: id, k: k, registration: target.RegistrationUID}
+		}
+	})
+	for _, row := range rows {
+		if row.id != "" {
+			byID[row.id] = row
+		}
+	}
 }
 
 // candidates includes persisted registrations even when their clients failed
 // to load. Never expose this unfiltered list or raw discovery errors to callers.
 func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetCluster, []fleetIssue) {
 	byID := map[string]fleetCluster{}
+	bound := serverpolicy.RuntimeFrom(ctx) != nil
 	for _, id := range h.reg.IDs() {
+		if bound && id != h.reg.DefaultID() {
+			continue
+		}
 		k, _ := h.reg.Get(id)
 		byID[id] = fleetCluster{id: id, name: id, k: k}
 	}
@@ -183,11 +255,11 @@ func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetClu
 	home := h.reg.Management()
 	applyRegistration := func(obj *unstructured.Unstructured) {
 		id := obj.GetName()
-		if obj.GetDeletionTimestamp() != nil {
-			delete(byID, id)
+		if id == h.reg.DefaultID() || bound && obj.GetUID() == "" {
 			return
 		}
-		if id == h.reg.DefaultID() {
+		if obj.GetDeletionTimestamp() != nil {
+			delete(byID, id)
 			return
 		}
 		k, _ := h.reg.Get(id)
@@ -195,7 +267,7 @@ func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetClu
 		if name == "" {
 			name = id
 		}
-		byID[id] = fleetCluster{id: id, name: name, k: k}
+		byID[id] = fleetCluster{id: id, name: name, k: k, registration: string(obj.GetUID())}
 	}
 	// The local registration is intrinsic; its explicit filter does not
 	// depend on discovering unrelated remote registrations.
@@ -204,25 +276,23 @@ func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetClu
 	} else if filter != h.reg.DefaultID() {
 		ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 		defer cancel()
-		var list *unstructured.UnstructuredList
-		var err error
-		if filter != "" {
-			var obj *unstructured.Unstructured
-			obj, err = home.Clusters().Get(ctx, filter, metav1.GetOptions{})
-			if err == nil {
-				list = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*obj}}
-			}
-		} else {
-			list, err = home.Clusters().List(ctx, metav1.ListOptions{Limit: fleetMaxItems})
+		rows, limited, err := fleetRegistrations(ctx, home.Clusters(), filter)
+		if home != h.reg.Management() {
+			err = errors.New("registration backend changed")
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
+			if bound && filter == "" && home == h.reg.Management() {
+				h.verifiedCached(ctx, byID)
+			} else {
+				delete(byID, filter)
+			}
 			issues = append(issues, fleetIssue{Code: "unavailable", Message: "Cluster discovery is incomplete"})
 		} else if err == nil {
-			if list.GetContinue() != "" || len(list.Items) > fleetMaxItems {
+			if limited {
 				issues = append(issues, fleetIssue{Code: "limit", Message: "Cluster discovery reached its limit; narrow the filter"})
 			}
-			for i := range min(len(list.Items), fleetMaxItems) {
-				applyRegistration(&list.Items[i])
+			for _, row := range rows {
+				applyRegistration(row)
 			}
 		}
 	}
@@ -245,22 +315,12 @@ func fleetReadPermission(kind string) string {
 
 func serverFleetAccess(u *auth.User, cl, ns string, obj *unstructured.Unstructured) fleetServerAccess {
 	owner := isServerOwner(obj, u.ID)
-	collaborator := false
-	if !owner {
-		for _, raw := range strings.Split(obj.GetAnnotations()[collaboratorsAnnotation], ",") {
-			id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-			if err == nil && id == u.ID {
-				collaborator = true
-				break
-			}
-		}
-	}
 	write := u.Can("servers:write", true, cl, ns)
 	return fleetServerAccess{
-		CanWrite: write, CanControl: write || owner || collaborator,
-		CanConsole: u.Can("servers:console", true, cl, ns) || owner || collaborator,
+		CanWrite: write, CanControl: write || owner,
+		CanConsole: u.Can("servers:console", true, cl, ns) || owner,
 		CanDelete:  u.Can("*", true, cl, ns) || owner,
-		IsOwner:    owner, IsCollaborator: collaborator,
+		IsOwner:    owner,
 	}
 }
 
@@ -271,9 +331,11 @@ type fleetScope struct {
 }
 
 type fleetScopeResult struct {
-	items   []fleetResource
-	issue   *fleetIssue
-	partial bool
+	read     *collectionRead
+	verified bool
+	items    []fleetResource
+	issue    *fleetIssue
+	partial  bool
 }
 
 func (h fleetHandler) resources(kind string) http.HandlerFunc {
@@ -284,6 +346,7 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(req.Context(), fleetTimeout)
 		defer cancel()
+		rt := serverpolicy.RuntimeFrom(ctx)
 		clusters, discoveryIssues := h.candidates(ctx, f.cluster)
 		out := fleetResult[fleetResource]{Items: make([]fleetResource, 0), Issues: discoveryIssues, Partial: len(discoveryIssues) > 0}
 		namespaces := append([]string(nil), scope.AllowedNamespaces...)
@@ -296,12 +359,14 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 					continue
 				}
 				granted := u.Can(fleetReadPermission(kind), true, c.id, ns)
-				if granted {
+				if rt != nil {
+					granted = fleetCollectionVisible(u, kind, c.id, ns)
+				} else if granted {
 					out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id, Namespace: ns})
 				}
 				// Ownership is a per-server read fallback, never a backup,
 				// schedule or restore grant. Scan only configured namespaces.
-				if kind == "servers" || granted {
+				if kind == "servers" || granted || rt != nil && serverpolicy.RecoveryKind(kind) != "" {
 					scopes = append(scopes, fleetScope{cluster: c, namespace: ns, granted: granted})
 				}
 			}
@@ -319,7 +384,13 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		fleetParallel(len(scopes), func(i int) {
 			results[i] = h.readScope(ctx, u, kind, scopes[i], &scanBudget)
 		})
-		for _, result := range results {
+		if rt != nil {
+			fleetParallel(len(scopes), func(i int) { results[i].refresh(ctx, kind) })
+		}
+		for i, result := range results {
+			if result.verified {
+				out.Scopes = append(out.Scopes, fleetScopeView{Cluster: scopes[i].cluster.id, Namespace: scopes[i].namespace})
+			}
 			out.Items = append(out.Items, result.items...)
 			for _, item := range result.items {
 				out.Scopes = append(out.Scopes, fleetScopeView{Cluster: item.Target.Cluster, Namespace: item.Target.Namespace})
@@ -329,13 +400,7 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 				out.Issues = append(out.Issues, *result.issue)
 			}
 		}
-		// A guessed exact ID must not reveal a registration through the
-		// partial bit alone. Until a grant or an owned object establishes
-		// authority, an empty filtered result is the same as an unknown ID.
-		if f.cluster != "" && len(out.Items) == 0 && len(out.Scopes) == 0 {
-			out.Partial = false
-			out.Issues = make([]fleetIssue, 0)
-		}
+		out.hideUnknown(f)
 		finishFleetScopes(&out)
 		sort.Slice(out.Items, func(i, j int) bool {
 			a, b := out.Items[i].Target, out.Items[j].Target
@@ -390,8 +455,16 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
+	if rt := serverpolicy.RuntimeFrom(ctx); rt != nil {
+		out.read = beginCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
+		if !s.cluster.matches(out.read) {
+			out.read = nil
+			return fail("unavailable")
+		}
+	}
 	cfgRules := newConfigRuleCache(s.cluster.k)
 	continuation := ""
+	tokens := map[string]bool{}
 	seen := map[string]bool{}
 	for scanned := 0; ; {
 		if ctx.Err() != nil {
@@ -402,7 +475,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 		}
 		list, err := s.cluster.k.Dynamic.Resource(kube.GVRs[kind]).Namespace(s.namespace).
 			List(ctx, metav1.ListOptions{Limit: fleetPageSize, Continue: continuation})
-		if err != nil {
+		if err != nil || list == nil {
 			return fail(fleetErrorCode(err))
 		}
 		if len(list.Items) < fleetPageSize {
@@ -425,27 +498,45 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 			var access *fleetServerAccess
 			if kind == "servers" {
 				permissions := serverFleetAccess(u, s.cluster.id, s.namespace, &obj)
-				if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
+				if rt := serverpolicy.RuntimeFrom(ctx); rt != nil {
+					b, visible := evaluateServer(ctx, rt, u.ID, s.cluster.id, s.namespace, &obj)
+					if !visible || !out.read.record(&obj, b.Snapshot) {
+						continue
+					}
+					permissions = effectiveFleetAccess(ctx, b)
+					actions := recoveryCreateActions(ctx, b)
+					permissions.Recovery = &actions
+					obj = *projectCurrentServer(ctx, b, cfgRules)
+				} else if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
 					continue
+				} else {
+					gateStaleAgent(&obj)
+					cfgRules.redact(ctx, &obj)
 				}
 				access = &permissions
-				gateStaleAgent(&obj)
-				cfgRules.redact(ctx, &obj)
+			}
+			if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && serverpolicy.RecoveryKind(kind) != "" {
+				projected, ok := projectListedRecovery(ctx, rt, s.cluster.k, u.ID, s.cluster.id, s.namespace, kind, &obj, "/fleet/"+kind, out.read)
+				if !ok {
+					continue
+				}
+				obj = *projected
 			}
 			out.items = append(out.items, fleetResource{Target: fleetTarget{
 				Cluster: s.cluster.id, Namespace: s.namespace, Name: obj.GetName(), UID: string(obj.GetUID()),
 			}, Resource: obj, Permissions: fleetPermissions(u, s.cluster.id, s.namespace), Access: access})
 		}
-		if len(list.Items) > fleetPageSize {
+		if len(list.Items) > fleetPageSize || unfinishedPage(list) {
 			return fail("limit")
 		}
 		if list.GetContinue() == "" {
 			return out
 		}
-		if list.GetContinue() == continuation {
+		if tokens[list.GetContinue()] {
 			return fail("limit")
 		}
 		continuation = list.GetContinue()
+		tokens[continuation] = true
 	}
 }
 
@@ -520,37 +611,87 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), fleetTimeout)
 	defer cancel()
 	clusters, issues := h.candidates(ctx, f.cluster)
+	rt := serverpolicy.RuntimeFrom(ctx)
 	allowed := make([]fleetCluster, 0)
 	for _, c := range clusters {
-		if u.Can("cluster:read", true, c.id, "") {
+		if u.InventoryOn(c.id).Allows("/fleet/inventory") {
 			allowed = append(allowed, c)
 		}
 	}
-	out := fleetResult[fleetInventory]{Items: make([]fleetInventory, 0), Issues: issues, Partial: len(issues) > 0}
-	for _, c := range allowed {
-		out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id})
+	out := fleetResult[any]{Items: []any{}, Issues: issues, Partial: len(issues) > 0}
+	if rt == nil {
+		for _, c := range allowed {
+			out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id})
+		}
 	}
-	finishFleetScopes(&out)
 	if len(allowed) > min(f.limit, fleetMaxScopes) {
 		allowed = allowed[:min(f.limit, fleetMaxScopes)]
 		out.Partial = true
 		out.Issues = append(out.Issues, fleetIssue{Code: "limit", Message: "Inventory scope limit reached; narrow the cluster filter"})
 	}
 	type result struct {
-		item  *fleetInventory
-		issue *fleetIssue
+		read     *collectionRead
+		verified bool
+		item     any
+		issue    *fleetIssue
 	}
 	results := make([]result, len(allowed))
-	fleetParallel(len(allowed), func(i int) { results[i].item, results[i].issue = h.readInventory(ctx, allowed[i]) })
-	for _, r := range results {
+	fleetParallel(len(allowed), func(i int) {
+		c := allowed[i]
+		if rt != nil {
+			results[i].read = beginCollection(ctx, rt, c.k, c.id, "*")
+			if !c.matches(results[i].read) {
+				results[i].read = nil
+				return
+			}
+		}
+		policy := u.InventoryOn(c.id)
+		if policy.Full {
+			item, issue := h.readInventory(ctx, c)
+			results[i].issue = issue
+			if item != nil {
+				results[i].item = item
+			}
+			return
+		}
+		if c.k == nil || c.k.Typed == nil {
+			results[i].issue = fleetSafeIssue(c.id, "", "unavailable")
+			return
+		}
+		read, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
+		defer cancel()
+		selected := clusterHandler{reg: h.reg, k: c.k, clusterID: c.id, store: h.store}
+		projected, err := selected.inventorySections(read, policy, "/fleet/inventory", fleetMaxItems)
+		if err != nil {
+			results[i].issue = fleetSafeIssue(c.id, "", fleetErrorCode(err))
+			return
+		}
+		results[i].item = map[string]any{"cluster": c.id, "name": c.name, "view": projected.View, "stats": projected.Stats}
+	})
+	if rt != nil {
+		fleetParallel(len(results), func(i int) {
+			cl := allowed[i].id
+			live, ok := results[i].read.current(ctx)
+			results[i].verified = ok && live.InventoryOn(cl) == u.InventoryOn(cl)
+		})
+	}
+	for i, r := range results {
+		if rt != nil {
+			if !r.verified {
+				continue
+			}
+			out.Scopes = append(out.Scopes, fleetScopeView{Cluster: allowed[i].id})
+		}
 		if r.item != nil {
-			out.Items = append(out.Items, *r.item)
+			out.Items = append(out.Items, r.item)
 		}
 		if r.issue != nil {
 			out.Partial = true
 			out.Issues = append(out.Issues, *r.issue)
 		}
 	}
+	finishFleetScopes(&out)
+	out.hideUnknown(f)
 	out.TotalReturned = len(out.Items)
 	writeJSON(w, out)
 }
@@ -565,14 +706,14 @@ func (h fleetHandler) readInventory(ctx context.Context, c fleetCluster) (*fleet
 	if err != nil {
 		return nil, fleetSafeIssue(c.id, "", fleetErrorCode(err))
 	}
-	if nodes.GetContinue() != "" || len(nodes.Items) > fleetMaxItems {
+	if nodes == nil || incompleteInventory(nodes, len(nodes.Items), fleetMaxItems) {
 		return nil, fleetSafeIssue(c.id, "", "limit")
 	}
 	pvs, err := c.k.Typed.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{Limit: fleetMaxItems})
 	if err != nil {
 		return nil, fleetSafeIssue(c.id, "", fleetErrorCode(err))
 	}
-	if pvs.GetContinue() != "" || len(pvs.Items) > fleetMaxItems {
+	if pvs == nil || incompleteInventory(pvs, len(pvs.Items), fleetMaxItems) {
 		return nil, fleetSafeIssue(c.id, "", "limit")
 	}
 	selected := &clusterHandler{reg: h.reg, k: c.k, clusterID: c.id, store: h.store}
@@ -627,6 +768,30 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	}
 	cl := scope.RequestedCluster(req)
 	name := chi.URLParam(req, "name")
+	if b, bound := serverpolicy.ServerFrom(req.Context()); bound {
+		access := struct {
+			fleetServerAccess
+			Target           fleetTarget     `json:"target"`
+			Permissions      []string        `json:"permissions"`
+			AvailableActions []string        `json:"availableActions"`
+			FullSettings     bool            `json:"fullSettings"`
+			Capture          captureControls `json:"capture"`
+		}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(u, cl, ns),
+			detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"), workloadCaptureControls(req.Context(), k, u, b)}
+		if rt := serverpolicy.RuntimeFrom(req.Context()); rt != nil {
+			live, err := currentWorkloadActor(req.Context(), rt, k, cl, ns)
+			if err != nil || !settingsAuthorityCurrent(req.Context(), k, b) {
+				http.NotFound(w, req)
+				return
+			}
+			access.Permissions = fleetPermissions(live, cl, ns)
+		}
+		if _, mcp := auth.MCPTokenFromContext(req.Context()); mcp {
+			access.FullSettings, access.CanWrite, access.CanDelete = false, false, false
+		}
+		writeJSON(w, access)
+		return
+	}
 	obj, err := k.GetServer(req.Context(), ns, name)
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -673,24 +838,17 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 	}
 	allowed := make([]eligible, 0)
 	for _, c := range clusters {
-		if !u.Can("templates:read", false, c.id, "") {
-			continue
-		}
 		namespaces := make([]string, 0)
 		for _, ns := range scope.AllowedNamespaces {
-			if (f.namespace == "" || ns == f.namespace) && u.Can("servers:write", true, c.id, ns) {
+			if (f.namespace == "" || ns == f.namespace) && rbac.InfrastructureAllowed(u, c.id, ns, "servers:create", "servers:write") {
 				namespaces = append(namespaces, ns)
 			}
 		}
 		if len(namespaces) > 0 {
 			sort.Strings(namespaces)
-			for _, ns := range namespaces {
-				out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id, Namespace: ns})
-			}
 			allowed = append(allowed, eligible{c, compactStrings(namespaces)})
 		}
 	}
-	finishFleetScopes(&out)
 	if len(allowed) > fleetMaxScopes {
 		allowed = allowed[:fleetMaxScopes]
 		out.Partial = true
@@ -707,32 +865,44 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 	remaining := fleetMaxItems
 	for i, placement := range allowed {
 		result := results[i]
-		if result.code != "" {
-			out.Partial = true
-			out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, "", result.code))
-		}
-		// An unavailable or empty catalog offers no valid game placement.
-		if len(result.templates) == 0 {
-			continue
-		}
 		for _, ns := range placement.namespaces {
+			item, err := allowedPlacement(ctx, u, placement.cluster, ns, result.templates)
+			if item.Cluster == "" {
+				continue
+			}
+			out.Scopes = append(out.Scopes, fleetScopeView{Cluster: item.Cluster, Namespace: ns})
+			if result.code != "" {
+				out.Partial = true
+				out.Issues = append(out.Issues, *fleetSafeIssue(item.Cluster, "", result.code))
+				result.code = ""
+			}
+			if err != nil {
+				out.Partial = true
+				out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "unavailable"))
+				continue
+			}
+			if len(item.Templates) == 0 {
+				continue
+			}
 			if len(out.Items) >= f.limit || remaining == 0 {
 				out.Partial = true
 				out.Issues = append(out.Issues, *fleetSafeIssue("", "", "limit"))
+				finishFleetScopes(&out)
 				out.TotalReturned = len(out.Items)
 				writeJSON(w, out)
 				return
 			}
-			templates := result.templates
-			if len(templates) > remaining {
-				templates = templates[:remaining]
+			if len(item.Templates) > remaining {
+				item.Templates = item.Templates[:remaining]
 				out.Partial = true
 				out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "limit"))
 			}
-			remaining -= len(templates)
-			out.Items = append(out.Items, fleetPlacement{Cluster: placement.cluster.id, Namespace: ns, Templates: templates})
+			remaining -= len(item.Templates)
+			out.Items = append(out.Items, item)
 		}
 	}
+	finishFleetScopes(&out)
+	out.hideUnknown(f)
 	out.TotalReturned = len(out.Items)
 	writeJSON(w, out)
 }
@@ -744,7 +914,11 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
+	if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && !c.matches(beginCollection(ctx, rt, c.k, c.id, "*")) {
+		return items, "unavailable"
+	}
 	continuation := ""
+	tokens := map[string]bool{}
 	seen := map[string]bool{}
 	for {
 		if ctx.Err() != nil {
@@ -754,7 +928,7 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 			return items, "limit"
 		}
 		list, err := c.k.Dynamic.Resource(kube.GVRs["templates"]).List(ctx, metav1.ListOptions{Limit: fleetPageSize, Continue: continuation})
-		if err != nil {
+		if err != nil || list == nil {
 			return items, fleetErrorCode(err)
 		}
 		if len(list.Items) < fleetPageSize {
@@ -762,21 +936,22 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 		}
 		for i := range min(len(list.Items), fleetPageSize) {
 			obj := list.Items[i]
-			if !seen[obj.GetName()] {
+			if obj.GetNamespace() == "" && obj.GetName() != "" && obj.GetDeletionTimestamp() == nil && !seen[obj.GetName()] {
 				seen[obj.GetName()] = true
-				items = append(items, obj)
+				items = append(items, *catalogTemplate(&obj))
 			}
 		}
-		if len(list.Items) > fleetPageSize {
+		if len(list.Items) > fleetPageSize || unfinishedPage(list) {
 			return items, "limit"
 		}
 		if list.GetContinue() == "" {
 			sort.Slice(items, func(i, j int) bool { return items[i].GetName() < items[j].GetName() })
 			return items, ""
 		}
-		if list.GetContinue() == continuation {
+		if tokens[list.GetContinue()] {
 			return items, "limit"
 		}
 		continuation = list.GetContinue()
+		tokens[continuation] = true
 	}
 }

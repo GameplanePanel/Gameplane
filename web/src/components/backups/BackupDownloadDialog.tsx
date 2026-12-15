@@ -34,7 +34,7 @@ interface Props {
 export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClose, onStarted }: Props) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: backup?.metadata.name ?? "", namespace: ns ?? backup?.metadata.namespace }, explicitTarget);
-  const open = backup !== null;
+  const open = !!backup?.metadata.uid && !!resourceTarget.namespace;
   const [format, setFormat] = useState<ArchiveFormat>("tar.gz");
   // Reset the choice for each newly opened backup (adjusted during render,
   // the same pattern RestoreDialog uses).
@@ -45,9 +45,9 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
   }
 
   const startDownload = () => {
-    if (!backup) return;
+    if (!backup?.metadata.uid || !resourceTarget.namespace) return;
     const link = document.createElement("a");
-    link.href = backupDownloadURL(resourceTarget.cluster, resourceTarget.namespace, backup.metadata.name, format);
+    link.href = backupDownloadURL(resourceTarget.cluster, resourceTarget.namespace, backup.metadata.name, format, backup.metadata.uid);
     link.download = "";
     link.rel = "noopener";
     document.body.appendChild(link);
@@ -59,7 +59,7 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
 
   const size = backup?.status?.size;
   const estimated = size ? formatBytes(parseQuantityToBytes(size)) : intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" });
-  const subtitle = backup ? `${backup.metadata.name} · ${backup.spec.serverRef.name}` : "";
+  const subtitle = backup ? `${backup.metadata.name} · ${backup.spec?.serverRef?.name ?? ""}` : "";
 
   return (
     <Modal isOpen={open} onOpenChange={(o) => !o && onClose()}>
@@ -104,7 +104,7 @@ export function BackupDownloadDialog({ backup, target: explicitTarget, ns, onClo
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
                 <div>
                   <p className="text-sm font-medium text-warning">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything", defaultMessage: "This archive contains every server file", description: "Download dialog: warning heading saying the archive holds all server files" })}</p>
-                  <p className="text-sm">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything_hint", defaultMessage: "It includes configs that may hold passwords. Keep it private.", description: "Download dialog: warning text under the heading; anyone who can view backups can download them" })}</p>
+                  <p className="text-sm">{intl.formatMessage({ id: "web.components.backups.backup_download_dialog.contains_everything_hint", defaultMessage: "It includes configs that may hold passwords. Keep it private.", description: "Download dialog warning about the contents of an authorized whole-backup export" })}</p>
                 </div>
               </div>
             </ModalBody>

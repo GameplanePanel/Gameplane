@@ -166,11 +166,12 @@ test.describe("live: server settings (Mods/Modpacks/Backups + Settings)", () => 
       "Networking",
       "Environment",
       "Lifecycle",
-      "Scheduled backups",
-      "Network capture",
+      "Scheduled Backups",
+      "Network Capture",
       "Placement",
-      "RBAC & access",
-      "Danger zone",
+      "Security",
+      "Share Links",
+      "Danger Zone",
     ];
     for (const label of sectionLabels) {
       const tab = page.getByRole("tab", { name: new RegExp(`^${label}$`, "i") });

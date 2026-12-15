@@ -6,7 +6,8 @@ import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { FakeXHR } from "@/test/fakeXHR";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
-import { makeRestore, makeServer } from "@/test/factories";
+import { makeRestore, makeServer, makeUser } from "@/test/factories";
+import { fixtureActions } from "@/test/serverActions";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { Restore } from "@/types";
 import { BackupsTab } from "./Backups";
@@ -17,8 +18,8 @@ const user = () => userEvent.setup({ applyAccept: false });
 function renderTab(permissions: string[] = ALL) {
   const ui: ReactElement = (
     <ResourceTargetProvider
-      target={{ cluster: "local", name: "alpha", namespace: "games" }}
-      access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions }}
+      target={{ cluster: "local", name: "alpha", namespace: "games", uid: "local/games/alpha" }}
+      access={{ availableActions: fixtureActions(key => permissions.includes(key), false), canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions }}
     >
       <BackupsTab name="alpha" ns="games" />
     </ResourceTargetProvider>
@@ -32,7 +33,8 @@ let confirmed: unknown;
 
 function uploadRestoreOf(over: { phase?: NonNullable<Restore["status"]>["phase"]; status?: Restore["status"]; spec?: Partial<Restore["spec"]>; generation?: number | null } = {}): Restore {
   const base = makeRestore({
-    metadata: { name: "restore-up-1", namespace: "games", ...(over.generation === null ? {} : { generation: over.generation ?? 4 }) },
+    accessTarget: { name: "alpha", uid: "local/games/alpha" },
+    metadata: { name: "restore-up-1", namespace: "games", uid:"uid-restore-1", ...(over.generation === null ? {} : { generation: over.generation ?? 4 }) },
     spec: { serverRef: { name: "alpha" }, upload: { fileName: "survival.tar.gz", format: "tar.gz", declaredBytes: 10 }, ...(over.spec ?? {}) },
     status: { phase: over.phase ?? "Receiving", ...(over.status ?? {}) },
   });
@@ -41,7 +43,7 @@ function uploadRestoreOf(over: { phase?: NonNullable<Restore["status"]>["phase"]
 
 const gameplaneReview = uploadRestoreOf({
   phase: "AwaitingConfirmation",
-  spec: { serverRef: { name: "mc-survival" }, upload: { fileName: "survival.zip", format: "zip", declaredBytes: 10 } },
+  spec: { serverRef: { name: "alpha" }, upload: { fileName: "survival.zip", format: "zip", declaredBytes: 10 } },
   status: {
     phase: "AwaitingConfirmation",
     upload: {
@@ -58,7 +60,7 @@ beforeEach(() => {
   current = uploadRestoreOf();
   confirmed = undefined;
   server.use(
-    http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { name: "alpha" } }))),
+    http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { name: "alpha", namespace: "games", uid: "local/games/alpha" } }))),
     http.get("/restores/restore-up-1", () => HttpResponse.json(current)),
     http.post(/\/restores\/[^/]+:confirm(\?.*)?$/, async ({ request }) => {
       confirmed = await request.json();
@@ -86,14 +88,15 @@ async function sendFile(name = "survival.tar.gz") {
   await pick(u, name);
   await u.click(within(dialog).getByRole("button", { name: /^next$/i }));
   const xhr = FakeXHR.instances[0];
-  await act(async () => { xhr.finish(202, JSON.stringify({ restore: "restore-up-1" })); });
+  await act(async () => { xhr.finish(202, JSON.stringify({ restore: "restore-up-1", restoreUid: "uid-restore-1" })); });
   return { u, dialog, xhr };
 }
 
 describe("BackupsTab upload backup", () => {
   it("offers Upload backup only with backups:restore", async () => {
     renderTab(["backups:read", "schedules:read"]);
-    expect(await screen.findByRole("button", { name: /back up now/i })).toBeInTheDocument();
+    expect(await screen.findByText("alpha-2026-05-07")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /back up now/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^upload backup$/i })).not.toBeInTheDocument();
   });
 
@@ -131,16 +134,17 @@ describe("BackupsTab upload backup", () => {
     await pick(u, "survival.tar.gz", 2048);
     await u.click(within(dialog).getByRole("button", { name: /^next$/i }));
     const xhr = FakeXHR.instances[0];
+    expect(xhr.headers["X-Gameplane-Server-UID"]).toBe("local/games/alpha");
     expect(xhr.url).toBe("/restores:upload?server=alpha&format=tar.gz&fileName=survival.tar.gz&namespace=games");
     expect(dialog).toHaveTextContent("Step 2 of 4 · Upload");
     act(() => xhr.progress(1024, 2048));
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
     expect(dialog).toHaveTextContent("1.0 KB of 2.0 KB · 50%");
     expect(dialog).toHaveTextContent("The server keeps running while the file is uploaded and checked.");
-    await act(async () => { xhr.finish(202, JSON.stringify({ restore: "restore-up-1" })); });
+    await act(async () => { xhr.finish(202, JSON.stringify({ restore: "restore-up-1", restoreUid: "uid-restore-1" })); });
     expect(await screen.findByText("Checking archive…")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("Step 3 of 4 · Check");
-    await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+    await u.click(within(dialog).getByRole("button", { name: /^close$/i }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
@@ -162,7 +166,7 @@ describe("BackupsTab upload backup", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("asks for the game of a plain archive and sends it", async () => {
+  it("offers only the target game for a plain archive and sends it", async () => {
     renderTab();
     const { u, dialog } = await openDialog();
     await pick(u, "data-folder.zip");
@@ -172,23 +176,39 @@ describe("BackupsTab upload backup", () => {
     const game = screen.getByLabelText("Game");
     // The target server's own game is preselected once the lists have loaded.
     await waitFor(() => expect(game).toHaveValue("minecraft-vanilla"));
-    await u.selectOptions(game, "valheim-default");
+    expect(within(game).queryByRole("option", { name: /valheim/i })).not.toBeInTheDocument();
     await u.click(within(dialog).getByRole("button", { name: /^next$/i }));
-    expect(FakeXHR.instances[0].url).toBe("/restores:upload?server=alpha&format=zip&fileName=data-folder.zip&template=valheim-default&namespace=games");
+    expect(FakeXHR.instances[0].url).toBe("/restores:upload?server=alpha&format=zip&fileName=data-folder.zip&template=minecraft-vanilla&namespace=games");
   });
 
-  it("keeps Next disabled for a plain archive until a game is chosen", async () => {
-    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { name: "alpha" }, spec: { templateRef: { name: "gone" } } }))));
+  it("uses the verified target template without listing a hidden catalog", async () => {
+    const list = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({permissions:{"*": ALL}}))),
+      http.get("/templates", () => { list(); return new HttpResponse(null, {status:403}); }),
+    );
     renderTab();
     const { u, dialog } = await openDialog();
     await pick(u, "data-folder.zip");
     await u.click(screen.getByRole("checkbox", { name: /not a gameplane backup/i }));
-    const game = screen.getByLabelText("Game");
-    await waitFor(() => expect(within(game).getAllByRole("option").length).toBeGreaterThan(1));
-    expect(game).toHaveValue("");
-    expect(within(dialog).getByRole("button", { name: /^next$/i })).toBeDisabled();
-    await u.selectOptions(game, "minecraft-vanilla");
+    await waitFor(() => expect(screen.getByLabelText("Game")).toHaveValue("minecraft-vanilla"));
+    expect(list).not.toHaveBeenCalled();
     expect(within(dialog).getByRole("button", { name: /^next$/i })).toBeEnabled();
+  });
+
+  it("never uses a replaced server's template", async () => {
+    renderTab();
+    const { u, dialog } = await openDialog();
+    const read = vi.fn();
+    server.use(http.get("/servers/alpha", () => {
+      read();
+      return HttpResponse.json(makeServer({metadata:{name:"alpha",uid:"replacement",namespace:"games"}}));
+    }));
+    await pick(u, "data-folder.zip");
+    await u.click(screen.getByRole("checkbox", { name: /not a gameplane backup/i }));
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    expect(screen.getByLabelText("Game")).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: /^next$/i })).toBeDisabled();
   });
 
   it("shows the too-large screen for a 413", async () => {
@@ -252,13 +272,14 @@ describe("BackupsTab upload backup", () => {
     expect(dialog).toHaveTextContent("2026-11-25 03:00 UTC");
     expect(dialog).toHaveTextContent("data, mods");
     expect(dialog).toHaveTextContent("older than this server's 1.21.4");
-    expect(dialog).toHaveTextContent("This replaces all data on mc-survival");
+    expect(dialog).toHaveTextContent("This replaces all data on alpha");
     expect(dialog).toHaveTextContent("If the copy fails partway, data may be partly replaced and the server stays stopped.");
-    current = uploadRestoreOf({ phase: "Running", spec: { serverRef: { name: "mc-survival" } } });
+    current = uploadRestoreOf({ phase: "Running", spec: { serverRef: { name: "alpha" } } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeEnabled());
     await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
     expect(await screen.findByText("Restore running")).toBeInTheDocument();
-    expect(confirmed).toEqual({ generation: 4 });
-    expect(dialog).toHaveTextContent("Restoring mc-survival");
+    expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1" });
+    expect(dialog).toHaveTextContent("Restoring alpha");
     expect(dialog).toHaveTextContent("Keep this window open until the restore finishes.");
     expect(within(dialog).queryByRole("button", { name: /^(cancel|close)$/i })).not.toBeInTheDocument();
     // The window stays open while the server is being restored.
@@ -266,12 +287,12 @@ describe("BackupsTab upload backup", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("falls back to the raw template name and empty manifest fields in the review", async () => {
+  it("uses the raw template name and omits unavailable manifest fields", async () => {
     current = uploadRestoreOf({ phase: "AwaitingConfirmation", status: { phase: "AwaitingConfirmation", upload: { kind: "gameplane", manifest: { templateName: "unlisted-game" } } } });
     renderTab();
     const { dialog } = await sendFile();
-    expect(await screen.findByText("Source server")).toBeInTheDocument();
-    expect(dialog).toHaveTextContent("unlisted-game");
+    expect(await screen.findByText("unlisted-game")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Source server")).not.toBeInTheDocument();
     expect(dialog).toHaveTextContent("This replaces all data on alpha");
   });
 
@@ -291,17 +312,17 @@ describe("BackupsTab upload backup", () => {
   });
 
   it("shows why a confirmation failed and lets the user try again", async () => {
-    current = { ...gameplaneReview, metadata: { name: "restore-up-1", namespace: "games" } };
+    current = gameplaneReview;
     server.use(http.post(/\/restores\/[^/]+:confirm(\?.*)?$/, async ({ request }) => {
       confirmed = await request.json();
       return new HttpResponse("not waiting", { status: 409 });
     }));
     renderTab();
     const { u, dialog } = await sendFile("survival.zip");
-    await u.click(await within(dialog).findByRole("button", { name: /^confirm restore$/i }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeEnabled());
+    await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("not waiting");
-    // A restore without a generation is confirmed as generation 0, which the API refuses.
-    expect(confirmed).toEqual({ generation: 0 });
+    expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1" });
     expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeEnabled();
   });
 
@@ -310,15 +331,16 @@ describe("BackupsTab upload backup", () => {
     server.use(http.post(/\/restores\/[^/]+:confirm(\?.*)?$/, () => HttpResponse.error()));
     renderTab();
     const { u, dialog } = await sendFile("survival.zip");
-    await u.click(await within(dialog).findByRole("button", { name: /^confirm restore$/i }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeEnabled());
+    await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 
   it("shows the result of a finished restore and closes with Done", async () => {
-    current = uploadRestoreOf({ phase: "Succeeded", spec: { serverRef: { name: "mc-survival" } } });
+    current = uploadRestoreOf({ phase: "Succeeded", spec: { serverRef: { name: "alpha" } } });
     renderTab();
     const { u, dialog } = await sendFile();
-    expect(await screen.findByText("mc-survival restored")).toBeInTheDocument();
+    expect(await screen.findByText("alpha restored")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("Restore finished");
     expect(dialog).toHaveTextContent("Data was replaced from survival.tar.gz. The server is running again.");
     await u.click(within(dialog).getByRole("button", { name: /^done$/i }));
@@ -389,100 +411,98 @@ describe("BackupsTab upload backup", () => {
     await sendFile();
     expect(screen.getByText("Checking archive…")).toBeInTheDocument();
   });
-  describe("cancelling before the restore is confirmed", () => {
+  it.each(["uid", "target", "namespace", "serverRef"])("rejects a mismatched %s after upload", async field => {
+    current = structuredClone(gameplaneReview);
+    if (field === "uid") current.metadata.uid = "other";
+    if (field === "target") current.accessTarget = {name:"alpha",uid:"replacement"};
+    if (field === "namespace") current.metadata.namespace = "other";
+    if (field === "serverRef") current.spec.serverRef = {name:"other"};
+    renderTab();
+    const { dialog } = await sendFile();
+    expect(await within(dialog).findByText("The restore status could not be read.")).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("mc-survival");
+    expect(within(dialog).queryByRole("button", {name:/confirm/i})).not.toBeInTheDocument();
+    expect(confirmed).toBeUndefined();
+  });
+
+  it("does not retry an accepted upload or follow a restore name without its UID", async () => {
+    renderTab();
+    const {u,dialog} = await openDialog();
+    await pick(u,"world.zip");
+    await u.click(within(dialog).getByRole("button", {name:/^next$/i}));
+    await act(async () => { FakeXHR.instances[0].finish(202, JSON.stringify({restore:"restore-up-1"})); });
+    expect(await within(dialog).findByText("The restore status could not be read.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button",{name:/next|confirm/i})).not.toBeInTheDocument();
+    expect(FakeXHR.instances).toHaveLength(1);
+  });
+
+  it("withdraws confirmation if a later read is denied", async () => {
+    current = gameplaneReview;
+    const { client: queryClient } = renderTab();
+    const {dialog} = await sendFile();
+    await waitFor(() => expect(within(dialog).getByRole("button",{name:/confirm restore/i})).toBeEnabled());
+    server.use(http.get("/restores/restore-up-1", () => new HttpResponse("no access",{status:403})));
+    await act(async () => { await queryClient.invalidateQueries({queryKey:["resource","local","games","upload-restore"]}); });
+    expect(await within(dialog).findByText("no access")).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("mc-survival");
+    expect(within(dialog).queryByRole("button", {name:/confirm/i})).not.toBeInTheDocument();
+  });
+
+  it("does not offer a confirmation without a verifiable generation", async () => {
+    current = uploadRestoreOf({phase:"AwaitingConfirmation", generation:null});
+    renderTab();
+    const {dialog} = await sendFile();
+    await within(dialog).findByText("This replaces all data on alpha");
+    expect(within(dialog).queryByRole("button",{name:/confirm/i})).not.toBeInTheDocument();
+  });
+
+  it("aborts the active POST if the target unmounts", async () => {
+    const {unmount} = renderTab();
+    const {u,dialog} = await openDialog();
+    await pick(u,"world.zip");
+    await u.click(within(dialog).getByRole("button",{name:/^next$/i}));
+    unmount();
+    expect(FakeXHR.instances[0].aborted).toBe(true);
+  });
+
+  describe("closing an accepted upload", () => {
     let deleted: string[];
     beforeEach(() => {
       deleted = [];
-    });
-    const deleteHandler = (status: number) =>
-      http.delete("/restores/restore-up-1", ({ request }) => {
-        deleted.push(new URL(request.url).search);
-        return status === 204 ? new HttpResponse(null, { status }) : HttpResponse.json({ error: "boom" }, { status });
-      });
-
-    it("deletes the restore while the archive is checked, then closes", async () => {
-      server.use(deleteHandler(204));
-      renderTab();
-      const { u, dialog } = await sendFile();
-      await screen.findByText("Checking archive…");
-      await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      expect(deleted).toEqual(["?namespace=games"]);
-    });
-
-    it("deletes the restore from the review step", async () => {
-      current = gameplaneReview;
-      server.use(deleteHandler(204));
-      renderTab();
-      const { u, dialog } = await sendFile("survival.zip");
-      await screen.findByText("Source server");
-      await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      expect(deleted).toHaveLength(1);
-    });
-
-    it("deletes the restore when the dialog is dismissed with Escape", async () => {
-      server.use(deleteHandler(204));
-      renderTab();
-      const { u } = await sendFile();
-      await screen.findByText("Checking archive…");
-      await u.keyboard("{Escape}");
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      expect(deleted).toHaveLength(1);
-    });
-
-    it("disables the buttons while the delete runs", async () => {
-      current = gameplaneReview;
-      server.use(http.delete("/restores/restore-up-1", async () => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        return new HttpResponse(null, { status: 204 });
+      server.use(http.delete("/restores/restore-up-1", ({request}) => {
+        deleted.push(request.url);
+        return new HttpResponse(null,{status:403});
       }));
-      renderTab();
-      const { u, dialog } = await sendFile("survival.zip");
-      await screen.findByText("Source server");
-      await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
-      expect(within(dialog).getByRole("button", { name: /^cancel$/i })).toBeDisabled();
-      expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeDisabled();
-      // A second dismissal while the delete runs does not send another one.
-      await u.keyboard("{Escape}");
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     });
 
-    it("ignores a 404 because the restore is already gone", async () => {
-      server.use(deleteHandler(404));
+    it.each(["checking", "review", "escape"])("leaves the unconfirmed upload to expire on %s", async mode => {
+      if (mode === "review") current = gameplaneReview;
       renderTab();
       const { u, dialog } = await sendFile();
-      await screen.findByText("Checking archive…");
-      await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+      await screen.findByText(mode === "review" ? "Source server" : "Checking archive…");
+      expect(within(dialog).queryByRole("button", {name:/cancel/i})).not.toBeInTheDocument();
+      if (mode === "escape") await u.keyboard("{Escape}");
+      else await u.click(within(dialog).getByRole("button", { name: /^close$/i }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    });
-
-    it("keeps the dialog open and shows another error, so the user can try again", async () => {
-      server.use(deleteHandler(500));
-      renderTab();
-      const { u, dialog } = await sendFile();
-      await screen.findByText("Checking archive…");
-      await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
-      expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
-      expect(within(dialog).getByRole("button", { name: /^cancel$/i })).toBeEnabled();
+      expect(deleted).toEqual([]);
     });
 
     it("keeps the restore once it was confirmed", async () => {
       current = gameplaneReview;
-      server.use(deleteHandler(204));
       renderTab();
       const { u, dialog } = await sendFile("survival.zip");
       await screen.findByText("Source server");
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: /^confirm restore$/i })).toBeEnabled());
       await u.click(within(dialog).getByRole("button", { name: /^confirm restore$/i }));
-      await waitFor(() => expect(confirmed).toEqual({ generation: 4 }));
-      await u.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+      await waitFor(() => expect(confirmed).toEqual({ generation: 4,uid:"uid-restore-1" }));
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: /^close$/i })).toBeEnabled());
+      await u.click(within(dialog).getByRole("button", { name: /^close$/i }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       expect(deleted).toEqual([]);
     });
 
     it("does not delete a finished restore when the dialog is dismissed", async () => {
       current = uploadRestoreOf({ phase: "Succeeded" });
-      server.use(deleteHandler(204));
       renderTab();
       const { u } = await sendFile();
       await screen.findByText(/restored/);

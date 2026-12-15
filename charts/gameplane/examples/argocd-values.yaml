@@ -6,6 +6,9 @@ crds:
   autoApply:
     enabled: false
 api:
+  # The Application must also set accessMaintenance: true for a cutover or
+  # supply accessResetCheckpoint (the activated policy digest, or "fresh"
+  # only for a new empty database). See docs/upgrades/per-server-access.md.
   agentMTLS:
     caSecretRef:
       name: gameplane-external-ca-v1

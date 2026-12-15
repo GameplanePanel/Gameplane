@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -242,7 +241,7 @@ func (r *NetworkCaptureReconciler) deleteNodeWorkers(ctx context.Context, nc *ga
 			return false, errors.New("diagnostic worker identity collision")
 		}
 		if job.DeletionTimestamp == nil {
-			if err := r.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &job.UID}); err != nil && !apierrors.IsNotFound(err) {
+			if err := r.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 				return false, err
 			}
 		}
@@ -258,7 +257,7 @@ func (r *NetworkCaptureReconciler) deleteNodeWorkers(ctx context.Context, nc *ga
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if p.DeletionTimestamp == nil {
-			if err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID}); err != nil && !apierrors.IsNotFound(err) {
+			if err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 				return false, err
 			}
 		}
@@ -283,7 +282,7 @@ func (r *NetworkCaptureReconciler) cleanupNodeCapture(ctx context.Context, nc *g
 		return false, errors.New("diagnostic anchor identity collision")
 	}
 	if anchor.DeletionTimestamp == nil {
-		if err := r.Delete(ctx, &anchor, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &anchor.UID}); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.Delete(ctx, &anchor, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &anchor.UID, ResourceVersion: &anchor.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 			return false, err
 		}
 	}
@@ -383,7 +382,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 			}
 			return ctrl.Result{RequeueAfter: retentionPollInterval}, nil
 		}
-		return ctrl.Result{}, r.Delete(ctx, nc, client.Preconditions{UID: &nc.UID})
+		return ctrl.Result{}, r.deleteExpiredCapture(ctx, nc)
 	}
 	var gs gameplanev1alpha1.GameServer
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: nc.Spec.ServerRef.Name}, &gs); err != nil {
@@ -392,7 +391,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		return ctrl.Result{}, err
 	}
-	if owner := metav1.GetControllerOf(nc); owner != nil && owner.UID != gs.UID {
+	if !canBindCapture(nc, &gs) {
 		return r.nodeFail(ctx, nc, "target GameServer identity changed")
 	}
 	if err := r.ensureOwnerReference(ctx, nc, &gs); err != nil {
@@ -437,12 +436,11 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		return ctrl.Result{}, err
 	}
-	var ss appsv1.StatefulSet
-	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name}, &ss); err != nil {
+	owned, err := capturePodOwnedBy(ctx, r.nodeReader(), &gs, &pod)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	ssOwner, podOwner := metav1.GetControllerOf(&ss), metav1.GetControllerOf(&pod)
-	if ssOwner == nil || ssOwner.UID != gs.UID || podOwner == nil || podOwner.UID != ss.UID {
+	if !owned {
 		return r.nodeFail(ctx, nc, "target Pod is not controlled by this GameServer")
 	}
 	containerID, err := nodeGameContainerID(&pod)
@@ -459,7 +457,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		}
 		for i := range captures.Items {
 			o := &captures.Items[i]
-			if o.UID != nc.UID && o.Spec.ServerRef.Name == gs.Name && !isTerminalCapturePhase(o.Status.Phase) && (o.CreationTimestamp.Before(&nc.CreationTimestamp) || (o.CreationTimestamp.Equal(&nc.CreationTimestamp) && o.Name < nc.Name)) {
+			if o.UID != nc.UID && o.DeletionTimestamp == nil && canBindCapture(o, &gs) && !isTerminalCapturePhase(o.Status.Phase) && (o.CreationTimestamp.Before(&nc.CreationTimestamp) || (o.CreationTimestamp.Equal(&nc.CreationTimestamp) && o.Name < nc.Name)) {
 				return r.nodeFail(ctx, nc, "another capture is already in progress on this GameServer")
 			}
 		}
@@ -507,6 +505,9 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 	if apierrors.IsNotFound(err) {
 		if nc.Status.Phase == gameplanev1alpha1.CapturePhaseRunning {
 			return r.nodeFail(ctx, nc, "node diagnostic worker disappeared")
+		}
+		if err := r.checkCaptureStart(ctx, nc, &gs, true); err != nil {
+			return ctrl.Result{}, err
 		}
 		job = batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: jobKey.Name}, Spec: batchv1.JobSpec{BackoffLimit: ptrTo(int32(0)), ActiveDeadlineSeconds: ptrTo(duration + 30), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}, Spec: spec}}}
 		if err := r.createNodeObject(ctx, &job, anchor, nc); err != nil {
@@ -586,14 +587,14 @@ func (r *NetworkCaptureReconciler) releaseNodeCaptureLock(ctx context.Context, n
 	if err := r.nodeReader().Get(ctx, client.ObjectKeyFromObject(nc), &live); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if live.UID != nc.UID {
+	if live.UID != nc.UID || live.ResourceVersion != nc.ResourceVersion {
 		return nil
 	}
 	var gs gameplanev1alpha1.GameServer
 	if err := r.nodeReader().Get(ctx, types.NamespacedName{Namespace: nc.Namespace, Name: nc.Spec.ServerRef.Name}, &gs); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if captureOwnerUID(nc.OwnerReferences, nc.Spec.ServerRef.Name) != string(gs.UID) || gs.Status.Capture == nil || gs.Status.Capture.ActiveCapture == nil || *gs.Status.Capture.ActiveCapture != nc.Name {
+	if !captureOwnerMatches(nc, &gs) || gs.Status.Capture == nil || gs.Status.Capture.ActiveCapture == nil || *gs.Status.Capture.ActiveCapture != nc.Name {
 		return nil
 	}
 	base := gs.DeepCopy()

@@ -38,7 +38,7 @@ var ErrShareLinkInvalid = errors.New("invalid share link")
 // expiry (never expires) is always valid and skips this check entirely.
 var ErrShareLinkExpiryInvalid = errors.New("share link expiry invalid")
 
-// ErrShareLinkNotFound is returned by RevokeShareLink when no share link with
+// ErrShareLinkNotFound is returned by RevokeServerShare when no share link with
 // that id belongs to the given cluster, namespace and server. httperr
 // classifies it as 404.
 var ErrShareLinkNotFound = errors.New("share link not found")
@@ -311,6 +311,16 @@ func (s *Store) ListShareLinks(ctx context.Context, cluster, ns, serverName stri
 	return links, nil
 }
 
+// Use the same server identity for edits and revocation as for public reads.
+// A UID is authoritative. Only rows minted before migration 013 use the time
+// fallback. Compare RFC3339 instants including any stored UTC offset.
+const (
+	shareScope = ` WHERE cluster = ? AND namespace = ? AND server_name = ?
+	AND CASE WHEN server_uid <> '' THEN server_uid = ? ELSE `
+	postgresShareScope = shareScope + `created_at::timestamptz >= CAST(? AS text)::timestamptz END`
+	sqliteShareScope   = shareScope + `julianday(created_at) >= julianday(?) END`
+)
+
 // SetShareLinkCanStart changes the wake permission on an active link for this
 // incarnation of the server. Legacy links use the same creation-time fallback
 // as public share resolution. The token, expiry and revocation are untouched.
@@ -322,18 +332,18 @@ func (s *Store) SetShareLinkCanStart(ctx context.Context, cluster, ns, serverNam
 	if canStart {
 		value = 1
 	}
-	// expires_at is RFC3339 text and can carry an offset. Compare instants,
-	// not strings, in the same statement that rejects a concurrent revoke.
-	const update = `UPDATE share_links SET can_start = ?
-		WHERE cluster = ? AND namespace = ? AND server_name = ? AND id = ? AND revoked_at IS NULL
-		AND ((server_uid <> '' AND server_uid = ?) OR (server_uid = '' AND created_at >= ?))
-		AND (expires_at IS NULL OR `
-	query := update + `julianday(expires_at) > julianday(?))`
+	const (
+		update         = "UPDATE share_links SET can_start = ?"
+		active         = " AND id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR "
+		sqliteUpdate   = update + sqliteShareScope + active + "julianday(expires_at) > julianday(?))"
+		postgresUpdate = update + postgresShareScope + active + "expires_at::timestamptz > CAST(? AS text)::timestamptz)"
+	)
+	query := sqliteUpdate
 	if s.Driver == "postgres" {
-		query = update + `expires_at::timestamptz > CAST(? AS text)::timestamptz)`
+		query = postgresUpdate
 	}
-	result, err := s.DB.ExecContext(ctx, query, value, cluster, ns, serverName, id, serverUID,
-		serverCreatedAt.UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
+	result, err := s.DB.ExecContext(ctx, query, value, cluster, ns, serverName, serverUID,
+		serverCreatedAt.UTC().Format(time.RFC3339Nano), id, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("update share link wake permission: %w", err)
 	}
@@ -347,57 +357,75 @@ func (s *Store) SetShareLinkCanStart(ctx context.Context, cluster, ns, serverNam
 	return nil
 }
 
-// RevokeShareLink marks a share link as revoked by setting revoked_at to the
-// current timestamp. The link must belong to the given cluster, namespace and
-// server; an empty cluster means "local", as in CreateShareLink. Revocation is
-// auditable (never a delete). It returns ErrShareLinkNotFound when no such
-// link exists.
-func (s *Store) RevokeShareLink(ctx context.Context, cluster, ns, serverName, id string) error {
+// RevokeServerShare records the first revocation of one link. An absent or
+// out-of-scope ID produces the same error, even after server replacement.
+func (s *Store) RevokeServerShare(ctx context.Context, cluster, ns, serverName, id, serverUID string, createdAt time.Time) error {
+	if id == "" {
+		return ErrShareLinkNotFound
+	}
+	return s.revokeServerShares(ctx, s.DB, cluster, ns, serverName, serverUID, createdAt, id, 0)
+}
+
+// RevokeServerShares retires the links for a deleted server.
+// Cleanup may run after a new server with the same name has already issued links.
+func (s *Store) RevokeServerShares(ctx context.Context, cluster, ns, serverName, serverUID string, createdAt time.Time) error {
+	return s.revokeServerShares(ctx, s.DB, cluster, ns, serverName, serverUID, createdAt, "", 0)
+}
+
+// RevokeTransferredServerShares preserves links the new owner could have
+// issued between the ownership patch and this cleanup.
+func (s *Store) RevokeTransferredServerShares(ctx context.Context, cluster, ns, serverName, serverUID string, createdAt time.Time, recipientID int64) error {
+	return s.RevokeTransferredServerSharesIn(ctx, s.DB, cluster, ns, serverName, serverUID, createdAt, recipientID)
+}
+
+// RevokeTransferredServerSharesIn lets the audit writer consume the ownership
+// receipt and retire the old links in the same database transaction.
+func (s *Store) RevokeTransferredServerSharesIn(ctx context.Context, ex Execer, cluster, ns, serverName, serverUID string, createdAt time.Time, recipientID int64) error {
+	if recipientID <= 0 {
+		return errors.New("invalid share transfer recipient")
+	}
+	return s.revokeServerShares(ctx, ex, cluster, ns, serverName, serverUID, createdAt, "", recipientID)
+}
+
+func (s *Store) revokeServerShares(ctx context.Context, ex Execer, cluster, ns, serverName, serverUID string, createdAt time.Time, id string, recipientID int64) error {
 	if cluster == "" {
 		cluster = "local"
 	}
-	revokedAt := time.Now().UTC().Format(time.RFC3339)
-	res, err := s.DB.ExecContext(ctx,
-		`UPDATE share_links SET revoked_at = ?
-		 WHERE id = ? AND cluster = ? AND namespace = ? AND server_name = ?`,
-		revokedAt, id, cluster, ns, serverName)
-	if err != nil {
-		return fmt.Errorf("revoke share link: %w", err)
+	const revoke = "UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?)"
+	query := revoke + sqliteShareScope
+	if s.Driver == "postgres" {
+		query = revoke + postgresShareScope
 	}
-
-	// Check if the row was found.
+	args := []any{time.Now().UTC().Format(time.RFC3339), cluster, ns, serverName, serverUID, createdAt.UTC().Format(time.RFC3339Nano)}
+	if recipientID > 0 {
+		query += " AND created_by <> ?"
+		args = append(args, recipientID)
+	}
+	if id != "" {
+		query += " AND id = ?"
+		args = append(args, id)
+	} else {
+		query += " AND revoked_at IS NULL"
+	}
+	res, err := ex.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("revoke server shares: %w", err)
+	}
+	if id == "" {
+		return nil
+	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("rows affected: %w", err)
+		return fmt.Errorf("revoked share link count: %w", err)
 	}
 	if n == 0 {
 		return fmt.Errorf("revoke share link %q: %w", id, ErrShareLinkNotFound)
 	}
-
 	return nil
 }
 
-// RevokeShareLinksForServer revokes every still-active share link on one
-// server (cluster, namespace, server_name), keeping the rows for the audit
-// trail. Called when the server is deleted so a link can never resolve against
-// a later server that reuses the name. An empty cluster means "local", as in
-// CreateShareLink. Revoking nothing is not an error.
-func (s *Store) RevokeShareLinksForServer(ctx context.Context, cluster, ns, serverName string) error {
-	if cluster == "" {
-		cluster = "local"
-	}
-	revokedAt := time.Now().UTC().Format(time.RFC3339)
-	if _, err := s.DB.ExecContext(ctx,
-		`UPDATE share_links SET revoked_at = ?
-		 WHERE cluster = ? AND namespace = ? AND server_name = ? AND revoked_at IS NULL`,
-		revokedAt, cluster, ns, serverName); err != nil {
-		return fmt.Errorf("revoke share links for server: %w", err)
-	}
-	return nil
-}
-
-// TouchShareLink updates the last_used timestamp for a share link, recording
-// when it was last accessed. Used by LookupShareLink internally.
+// TouchShareLink records a successful use after the handler has verified
+// that the link still refers to the same server.
 func (s *Store) TouchShareLink(ctx context.Context, id string) error {
 	lastUsed := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.DB.ExecContext(ctx,

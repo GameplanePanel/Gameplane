@@ -30,6 +30,8 @@ export function ModpackConfirmDialog({
   backupAvailable,
   backupDestination,
   pending,
+  canConfirm = true,
+  checking = false,
   error,
   serverVersionChange,
   onConfirm,
@@ -46,6 +48,8 @@ export function ModpackConfirmDialog({
   // Name of the backup destination the backup goes to, when known.
   backupDestination?: string;
   pending: boolean;
+  canConfirm?: boolean;
+  checking?: boolean;
   error?: string;
   // Set when the picked pack version makes the server switch its version:
   // from is the server's current version name, to the one it switches to.
@@ -53,17 +57,20 @@ export function ModpackConfirmDialog({
   onConfirm(opts: { backupFirst: boolean }): void;
 }) {
   const intl = useOptionalIntl();
-  // Backup is ticked by default when a destination exists. Re-initialised
-  // every time the dialog opens so a previous untick does not stick.
-  const [backupWanted, setBackupWanted] = useState(backupAvailable);
-
-  const [prevInit, setPrevInit] = useState({ open, backupAvailable });
-  if (prevInit.open !== open || prevInit.backupAvailable !== backupAvailable) {
-    setPrevInit({ open, backupAvailable });
-    if (open) setBackupWanted(backupAvailable);
+  // Initialize once from the reviewed options. A policy refresh must never
+  // turn a selected backup into a change without a backup.
+  const [backupWanted, setBackupWanted] = useState<boolean>();
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    setBackupWanted(undefined);
+  } else if (open && !checking && canConfirm && backupWanted === undefined) {
+    setBackupWanted(backupAvailable);
   }
 
-  const backupFirst = backupAvailable && backupWanted;
+  const backupFirst = backupWanted === true;
+  const unavailable = backupFirst && !backupAvailable;
+  const disabled = pending || checking || !canConfirm || unavailable;
   const isRemove = mode === "remove";
   const isDowngrade = mode === "downgrade";
 
@@ -110,7 +117,11 @@ export function ModpackConfirmDialog({
         }
       })();
 
-  const backupHelp = backupAvailable && backupDestination && serverVersionChange
+  const backupHelp = checking
+    ? intl.formatMessage({ id: "web.components.modpack_confirm_dialog.checking", defaultMessage: "Checking the change and backup options…", description: "Modpack dialog while previewing the exact requested changes" })
+    : unavailable
+    ? intl.formatMessage({ id: "web.components.modpack_confirm_dialog.lost_backup", defaultMessage: "The selected backup is no longer available. Clear the checkbox to continue without a backup.", description: "A reviewed backup became unavailable before confirmation" })
+    : backupAvailable && backupDestination && serverVersionChange
     ? intl.formatMessage({ id: "web.components.modpack_confirm_dialog.backup_help_destination_version_change", defaultMessage: "Takes a backup to the cluster’s backup destination ({destination}). The server version changes right away; the pack is installed only after the backup succeeds.", description: "Modpack confirm dialog: help text under the back-up checkbox when the change also switches the server version; the server version changes immediately, the modpack is installed only after the backup succeeds, and the backup goes to the named cluster backup destination; {destination} is the destination name" }, { destination: backupDestination })
     : backupAvailable && serverVersionChange
     ? intl.formatMessage({ id: "web.components.modpack_confirm_dialog.backup_help_version_change", defaultMessage: "Takes a backup to this server's backup destination. The server version changes right away; the pack is installed only after the backup succeeds.", description: "Modpack confirm dialog: help text under the back-up checkbox when the change also switches the server version and the cluster has no named destination; the server version changes immediately, the modpack is installed only after the backup succeeds" })
@@ -118,7 +129,7 @@ export function ModpackConfirmDialog({
     ? intl.formatMessage({ id: "web.components.modpack_confirm_dialog.backup_help_destination", defaultMessage: "Takes a backup to the cluster’s backup destination ({destination}) before the change. If the backup fails, nothing changes.", description: "Modpack confirm dialog: help text under the back-up checkbox naming the backup destination; the backup is taken first and the change is cancelled if it fails; {destination} is the destination name" }, { destination: backupDestination })
     : backupAvailable
     ? intl.formatMessage({ id: "web.components.modpack_confirm_dialog.backup_help", defaultMessage: "Takes a backup to this server's backup destination before the change. If the backup fails, nothing changes.", description: "Modpack confirm dialog: help text under the back-up checkbox explaining the backup is taken first and the change is cancelled if it fails" })
-    : intl.formatMessage({ id: "web.components.modpack_confirm_dialog.no_backup_destination", defaultMessage: "No backup destination is set for this server's cluster.", description: "Modpack confirm dialog: help text under the disabled back-up checkbox when the cluster has no backup destination" });
+    : intl.formatMessage({ id: "web.components.modpack_confirm_dialog.backup_unavailable", defaultMessage: "A backup is unavailable for this change.", description: "The backup option cannot be used for the selected modpack change" });
 
   return (
     <Modal isOpen={open} onOpenChange={onOpenChange}>
@@ -175,7 +186,7 @@ export function ModpackConfirmDialog({
                   id="modpack-backup-first"
                   isSelected={backupFirst}
                   onChange={(isSelected) => setBackupWanted(isSelected)}
-                  isDisabled={!backupAvailable || pending}
+                  isDisabled={checking || pending || (!backupAvailable && !backupFirst)}
                   className="flex-row items-center gap-2"
                 >
                   <Checkbox.Control>
@@ -211,7 +222,7 @@ export function ModpackConfirmDialog({
               <Button variant="outline" isDisabled={pending} onPress={() => onOpenChange(false)}>
                 {intl.formatMessage({ id: "web.components.modpack_confirm_dialog.cancel", defaultMessage: "Cancel", description: "Modpack confirm dialog: button that closes the dialog without changing the modpack" })}
               </Button>
-              <Button variant={isRemove ? "danger" : "primary"} isDisabled={pending} onPress={() => onConfirm({ backupFirst })}>
+              <Button variant={isRemove ? "danger" : "primary"} isDisabled={disabled} onPress={() => { if (!disabled) onConfirm({ backupFirst }); }}>
                 {primaryLabel}
               </Button>
             </ModalFooter>

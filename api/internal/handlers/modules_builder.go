@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"sort"
 
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/archetypes"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/packager"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/preview"
@@ -299,8 +299,7 @@ func (h modulesHandler) builderPreview(w http.ResponseWriter, req *http.Request)
 
 func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) {
 	var body BuilderExportRequest
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		httperr.WriteCode(w, req, http.StatusBadRequest, fmt.Errorf("invalid json request: %w", err))
+	if !decodeAccessRequest(w, req, &body) {
 		return
 	}
 
@@ -368,50 +367,16 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	// Case 1: Direct cluster installation into an upload-type ModuleSource
+	// Publish a bundle in an upload source. Module installation is a
+	// separate action and requires independent authority.
 	if body.TargetSource != "" {
-		if err := h.requireUploadSource(req, body.TargetSource); err != nil {
-			writeUploadSourceErr(w, req, err)
+		if u := auth.UserFromContext(req.Context()); u != nil && !rbac.InfrastructureAllowed(u, scope.RequestedCluster(req), "", "moduleSources:upload", "modules:manage") {
+			http.Error(w, "uploading to a module source requires upload permission", http.StatusForbidden)
 			return
 		}
-
-		cmName := "module-upload-" + body.Name
-		cm := &corev1.ConfigMap{
-			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      cmName,
-				Namespace: h.namespace,
-				Labels: map[string]string{
-					labelModuleUpload:     "true",
-					labelUploadModuleName: body.Name,
-				},
-			},
-			BinaryData: files,
-		}
-
-		cms := h.k.Typed.CoreV1().ConfigMaps(h.namespace)
-		if _, err := cms.Create(req.Context(), cm, metav1.CreateOptions{}); err != nil {
-			if !apierrors.IsAlreadyExists(err) {
-				httperr.Write(w, req, err)
-				return
-			}
-			existing, err := cms.Get(req.Context(), cmName, metav1.GetOptions{})
-			if err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
-			if existing.Labels[labelModuleUpload] != "true" {
-				httperr.WriteCode(w, req, http.StatusConflict,
-					fmt.Errorf("configmap %q exists and is not a module upload", cmName))
-				return
-			}
-			existing.Labels[labelUploadModuleName] = body.Name
-			existing.BinaryData = files
-			existing.Data = nil
-			if _, err := cms.Update(req.Context(), existing, metav1.UpdateOptions{}); err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
+		src, ok := h.uploadSource(w, req, body.TargetSource)
+		if !ok || !h.writeUploadedPackage(w, req, src, body.Name, files) {
+			return
 		}
 
 		writeJSONCreated(w, BuilderExportResponse{

@@ -94,7 +94,7 @@ func newUploadRestoreFixture(name, phase string, generation int64, confirmed boo
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Restore",
-		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace, "uid": testRestoreUID, "generation": generation},
+		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace, "uid": testRestoreUID, "generation": generation, "resourceVersion": "44"},
 		"spec": map[string]any{
 			"serverRef": map[string]any{"name": "alpha"},
 			"upload":    map[string]any{"fileName": "a.tar.gz", "format": "tar.gz", "declaredBytes": int64(len(testUploadBody)), "confirmed": confirmed},
@@ -328,8 +328,9 @@ func TestRestoreUploadLocalHappyPathStreamsAndAccepts(t *testing.T) {
 	}
 	var out struct {
 		Restore string `json:"restore"`
+		UID     string `json:"restoreUid"`
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || out.Restore != testRestoreName {
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || out.Restore != testRestoreName || out.UID != testRestoreUID {
 		t.Fatalf("body %q, want restore %s", rr.Body, testRestoreName)
 	}
 	if gotPath != "/upload/"+testRestoreUID {

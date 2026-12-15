@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -25,6 +26,11 @@ const (
 func smtClient(objs ...runtime.Object) (*kubefake.Clientset, *kube.Client) {
 	cs := kubefake.NewClientset(objs...)
 	return cs, &kube.Client{Typed: cs}
+}
+
+func upsertLabelledSecret(ctx context.Context, k *kube.Client, ns, name, label string, data map[string]string) error {
+	_, err := upsertSecret(ctx, k, ns, name, label, data, secretWrite{})
+	return err
 }
 
 func smtSecret(name string, labels, data map[string]string) *corev1.Secret {

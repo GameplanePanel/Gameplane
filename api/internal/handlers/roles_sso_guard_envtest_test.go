@@ -19,13 +19,14 @@ func newRolesServerHelm(t *testing.T, helm *auth.ProviderPolicy) (*httptest.Serv
 	t.Helper()
 	store := newTestStore(t)
 	r := chi.NewRouter()
+	roleTestAdmin(t, r, store)
 	MountRolesWithHelm(r, store, helm)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv, store
 }
 
-// putAuthRow stores raw as the "auth" config row and removes it at test end.
+// putAuthRow seeds the "auth" row in the test's private in-memory store.
 func putAuthRow(t *testing.T, store *db.Store, raw string) {
 	t.Helper()
 	if _, err := store.DB.ExecContext(t.Context(),
@@ -34,9 +35,6 @@ func putAuthRow(t *testing.T, store *db.Store, raw string) {
 		raw, db.NowTimestamp()); err != nil {
 		t.Fatalf("seed auth row: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = store.DB.ExecContext(t.Context(), `DELETE FROM config WHERE key = 'auth'`)
-	})
 }
 
 func roleExists(t *testing.T, store *db.Store, name string) bool {
@@ -51,6 +49,11 @@ func roleExists(t *testing.T, store *db.Store, name string) bool {
 // expectBlocked deletes role and requires 409 naming provider, with the role kept.
 func expectBlocked(t *testing.T, srv *httptest.Server, store *db.Store, role, provider string) {
 	t.Helper()
+	code, list := doReq(t, http.MethodGet, srv.URL+"/roles", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET roles: %d %s", code, list)
+	}
+	assertPanelRoleActions(t, list, role, true, false)
 	status, body := doReq(t, http.MethodDelete, srv.URL+"/roles/"+role, nil)
 	if status != http.StatusConflict {
 		t.Fatalf("delete %s: want 409 got %d body=%s", role, status, body)

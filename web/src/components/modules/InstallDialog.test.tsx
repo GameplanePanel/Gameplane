@@ -6,6 +6,29 @@ import { makeCatalog } from "@/test/factories";
 import { APIError } from "@/lib/api";
 
 describe("InstallDialog", () => {
+  it("pins each version to its actual source and blocks a versionless source", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const entry = makeCatalog({sources:[
+      {name:"stable", type:"oci", versions:["1.20","1.19"], latestVersion:"1.20"},
+      {name:"beta", type:"git", versions:["1.21"], latestVersion:"1.21"},
+      {name:"empty", type:"git", versions:[], latestVersion:"stale"},
+    ]});
+    render(<InstallDialog open onOpenChange={() => undefined} entry={entry} onConfirm={onConfirm} />);
+    expect(screen.getByText("1.20")).toBeVisible();
+    expect(screen.queryByText("1.21")).toBeNull();
+    const source = screen.getByRole("button", {name:/Source/});
+    await user.click(source);
+    await user.click(await screen.findByRole("option", {name:/empty/}));
+    const install = screen.getByRole("button", {name:"Install"});
+    expect(install).toBeDisabled();
+    await user.click(source);
+    await user.click(await screen.findByRole("option", {name:/beta/}));
+    expect(screen.getByText("1.21")).toBeVisible();
+    await user.click(install);
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith({source:"beta", version:"1.21", name:entry.name});
+  });
+
   it("renders nothing when entry is null", () => {
     render(
       <InstallDialog
