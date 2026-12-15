@@ -66,18 +66,10 @@ func legacyModpackPlan(gs, tmpl *unstructured.Unstructured) (adoptPlan, bool) {
 // "" when the server has no pod, the file is unreadable, not JSON, lacks the
 // field or holds a value that is not a valid pin.
 func readAdoptedVersion(ctx context.Context, files AgentFileReader, cluster string, gs *unstructured.Unstructured, f *adoptFileCfg) string {
-	if files == nil || f == nil || !serverHasPod(gs) {
+	if files == nil || f == nil || gs == nil || gs.GetUID() == "" || !serverHasPod(gs) {
 		return ""
 	}
-	var data []byte
-	var err error
-	if pinned, ok := files.(interface {
-		ReadFileForUID(context.Context, string, string, string, string, string, int64) ([]byte, error)
-	}); ok {
-		data, err = pinned.ReadFileForUID(ctx, cluster, gs.GetName(), gs.GetNamespace(), string(gs.GetUID()), f.path, adoptFileCap+1)
-	} else {
-		data, err = files.ReadFileForCluster(ctx, cluster, gs.GetName(), gs.GetNamespace(), f.path, adoptFileCap+1)
-	}
+	data, err := files.ReadFileForUID(ctx, cluster, gs.GetName(), gs.GetNamespace(), string(gs.GetUID()), f.path, adoptFileCap+1)
 	if err != nil || len(data) > adoptFileCap || !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(data))) {
 		return ""
 	}

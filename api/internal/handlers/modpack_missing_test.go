@@ -24,6 +24,13 @@ type fakeAgentFiles struct {
 	calls []string
 }
 
+func (f *fakeAgentFiles) ReadFileForUID(ctx context.Context, cl, server, ns, uid, path string, limit int64) ([]byte, error) {
+	if uid == "" {
+		return nil, ws.ErrAgentFileNotFound
+	}
+	return f.ReadFileForCluster(ctx, cl, server, ns, path, limit)
+}
+
 func (f *fakeAgentFiles) ReadFileForCluster(_ context.Context, _, _, _, path string, limit int64) ([]byte, error) {
 	f.calls = append(f.calls, path)
 	if f.err != nil {

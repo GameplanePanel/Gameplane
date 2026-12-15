@@ -83,6 +83,37 @@ func TestLegacyModpackAdoptionBindsExactSourceAndTemplate(t *testing.T) {
 	}
 }
 
+func (fn modpackReadFunc) ReadFileForUID(ctx context.Context, cl, server, ns, uid, path string, limit int64) ([]byte, error) {
+	if uid == "" {
+		return nil, context.Canceled
+	}
+	return fn(ctx, cl, server, ns, path, limit)
+}
+
+type pinnedAdoptionReader struct {
+	*fakeAgentFiles
+	uid string
+}
+
+func (f *pinnedAdoptionReader) ReadFileForUID(_ context.Context, _, _, _, uid, _ string, _ int64) ([]byte, error) {
+	f.uid = uid
+	return []byte(`{"id":"pinned"}`), nil
+}
+
+func TestAdoptionManifestNeverFallsBackToName(t *testing.T) {
+	gs := serverWithVersion(scope.DefaultNamespace, "alpha", "game", "")
+	_ = unstructured.SetNestedField(gs.Object, "Running", "status", "phase")
+	files := &pinnedAdoptionReader{fakeAgentFiles: &fakeAgentFiles{files: map[string]string{"manifest": `{"id":"wrong"}`}}}
+	cfg := &adoptFileCfg{path: "manifest", field: "id"}
+	if got := readAdoptedVersion(t.Context(), files, "local", gs, cfg); got != "" {
+		t.Fatalf("read without UID: %q", got)
+	}
+	gs.SetUID("selected")
+	if got := readAdoptedVersion(t.Context(), files, "local", gs, cfg); got != "pinned" || files.uid != "selected" || len(files.calls) != 0 {
+		t.Fatalf("version %q UID %q legacy calls %v", got, files.uid, files.calls)
+	}
+}
+
 func TestAdoptedVersionIgnoresAmbiguousOrUnboundedManifests(t *testing.T) {
 	gs := serverWithVersion(scope.DefaultNamespace, "alpha", "game", "")
 	gs.SetUID("live")
