@@ -1520,7 +1520,7 @@
     "description": "Permission to perform this action on a game server"
   },
   "web.access.action_label.schedules_retarget": {
-    "defaultMessage": "Changer le serveur d’une planification de sauvegarde",
+    "defaultMessage": "Changer le serveur ou la destination d’une planification de sauvegarde",
     "description": "Permission to perform this action on a game server"
   },
   "web.access.action_label.schedules_retention": {
@@ -3350,6 +3350,14 @@
   "web.backups.destination_edit_hint": {
     "defaultMessage": "Pour changer uniquement le mot de passe, laissez les champs de connexion vides. Pour remplacer les identifiants du fournisseur, saisissez-les tous. Pour modifier une URL associée à des identifiants, saisissez un nouveau mot de passe pour le dépôt et les identifiants du nouveau point de terminaison.",
     "description": "Backup destination update form: distinguish a password rotation from changing the repository or its provider credentials"
+  },
+  "web.backups.destination_masked": {
+    "defaultMessage": "Saisissez l’URL complète du dépôt. L’adresse affichée masque des informations sensibles.",
+    "description": "A masked URL cannot be used to change a backup destination"
+  },
+  "web.backups.destination_stale": {
+    "defaultMessage": "Cette destination a changé. Vérifiez les dernières informations avant de réessayer.",
+    "description": "A stale destination cannot receive a password, endpoint change or deletion"
   },
   "web.backups.edit_destination": {
     "defaultMessage": "Modifier {name}",
@@ -14809,6 +14817,18 @@
   },
   "web.backups.bytes_added": {
     "defaultMessage": "{size} ajoutés"
+  },
+  "web.backups.destination_credentials_required": {
+    "defaultMessage": "Cette adresse nécessite l’autorisation de remplacer les identifiants.",
+    "description": "A metadata-only destination editor cannot supply a credential-bearing address"
+  },
+  "web.backups.destination_denied": {
+    "defaultMessage": "Vous n’avez pas l’autorisation d’effectuer cette modification.",
+    "description": "A destination edit or deletion was refused by the current workload"
+  },
+  "web.backups.destination_duplicate": {
+    "defaultMessage": "Une destination de sauvegarde porte déjà ce nom.",
+    "description": "Do not overwrite an existing destination from Add destination"
   },
   "web.routes.admin_settings.helm_rules": {
     "defaultMessage": "Règles Helm"

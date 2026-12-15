@@ -963,6 +963,10 @@ export interface Restore {
 export interface BackupDestination {
   name: string;
   url: string;
+  /** A query, fragment or part of the recipient was withheld. Never send the displayed value back. */
+  urlRedacted?: boolean;
+  /** Opaque, quoted precondition tied to the workload identity and Secret revision. */
+  version?: string;
   hasPassword: boolean;
   // sftp: destinations only: the SSH private key and known_hosts are stored
   // (never returned).

@@ -1944,7 +1944,7 @@
     "description": "Permission to perform this action on a game server"
   },
   "web.access.action_label.schedules_retarget": {
-    "defaultMessage": "Change the server for a backup schedule",
+    "defaultMessage": "Change a backup schedule’s server or destination",
     "description": "Permission to perform this action on a game server"
   },
   "web.access.action_label.schedules_retention": {
@@ -4415,9 +4415,29 @@
     "defaultMessage": "{size} added",
     "description": "Packed data added to the backup repository by this run. The size includes its unit."
   },
+  "web.backups.destination_credentials_required": {
+    "defaultMessage": "This address requires permission to replace credentials.",
+    "description": "A metadata-only destination editor cannot supply a credential-bearing address"
+  },
+  "web.backups.destination_denied": {
+    "defaultMessage": "You don’t have permission to make this change.",
+    "description": "A destination edit or deletion was refused by the current workload"
+  },
+  "web.backups.destination_duplicate": {
+    "defaultMessage": "A backup destination already uses this name.",
+    "description": "Do not overwrite an existing destination from Add destination"
+  },
   "web.backups.destination_edit_hint": {
     "defaultMessage": "To rotate only the password, leave the connection fields blank. To replace provider credentials, enter the complete set. Changing a credentialed URL requires a new repository password and credentials for the new endpoint.",
     "description": "Backup destination update form: distinguish a password rotation from changing the repository or its provider credentials"
+  },
+  "web.backups.destination_masked": {
+    "defaultMessage": "Enter a complete repository URL. The displayed address hides sensitive information.",
+    "description": "A masked URL cannot be used to change a backup destination"
+  },
+  "web.backups.destination_stale": {
+    "defaultMessage": "This destination changed. Review the latest details before trying again.",
+    "description": "A stale destination cannot receive a password, endpoint change or deletion"
   },
   "web.backups.edit_destination": {
     "defaultMessage": "Edit {name}",

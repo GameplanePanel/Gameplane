@@ -130,7 +130,12 @@ describe("Backups / Schedules / Restores / Destinations", () => {
       "/backup-destinations",
       "POST",
     );
-    await expectCall(BackupDestinations.remove("d1"), "/backup-destinations/d1", "DELETE");
+    expect(new Headers(last().init.headers).get("If-None-Match")).toBe("*");
+    await expectCall(BackupDestinations.upsert({ name: "d1", password: "pw2" }, '"old"'), "/backup-destinations", "POST");
+    expect(new Headers(last().init.headers).get("If-Match")).toBe('"old"');
+    expect(new Headers(last().init.headers).has("If-None-Match")).toBe(false);
+    await expectCall(BackupDestinations.remove("d1", '"new"'), "/backup-destinations/d1", "DELETE");
+    expect(new Headers(last().init.headers).get("If-Match")).toBe('"new"');
   });
 });
 

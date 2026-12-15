@@ -71,7 +71,7 @@ const actions: Record<string, MessageDescriptor> = defineMessages({
   "schedules.pause": { id: "web.access.action_label.schedules_pause", defaultMessage: "Pause backup schedules", description: "Permission to perform this action on a game server" },
   "schedules.resume": { id: "web.access.action_label.schedules_resume", defaultMessage: "Resume backup schedules", description: "Permission to perform this action on a game server" },
   "schedules.retention": { id: "web.access.action_label.schedules_retention", defaultMessage: "Change backup retention", description: "Permission to perform this action on a game server" },
-  "schedules.retarget": { id: "web.access.action_label.schedules_retarget", defaultMessage: "Change the server for a backup schedule", description: "Permission to perform this action on a game server" },
+  "schedules.retarget": { id: "web.access.action_label.schedules_retarget", defaultMessage: "Change a backup schedule’s server or destination", description: "Permission to perform this action on a game server" },
   "schedules.delete": { id: "web.access.action_label.schedules_delete", defaultMessage: "Delete backup schedules", description: "Permission to perform this action on a game server" },
   "members.view": { id: "web.access.action_label.members_view", defaultMessage: "View server members", description: "Permission to perform this action on a game server" },
   "members.invite": { id: "web.access.action_label.members_invite", defaultMessage: "Invite server members", description: "Permission to perform this action on a game server" },

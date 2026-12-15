@@ -1093,12 +1093,14 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
 
   const BackupDestinations = {
     list: () => api<List<BackupDestination>>("/backup-destinations"),
-    // POST is also used to rotate the password of an existing destination —
-    // the server treats {name} as the upsert key.
-    upsert: (body: BackupDestinationUpsert) =>
-      api<BackupDestination>("/backup-destinations", { method: "POST", body }),
-    remove: (name: string) =>
-      api<void>(`/backup-destinations/${name}`, { method: "DELETE" }),
+    // The same path serves creation and rotation. Never let Add turn into
+    // an update when another actor has already claimed this name.
+    upsert: (body: BackupDestinationUpsert, version?: string) =>
+      api<BackupDestination>("/backup-destinations", {
+        method: "POST", body, headers: version ? { "If-Match": version } : { "If-None-Match": "*" },
+      }),
+    remove: (name: string, version: string) =>
+      api<void>(`/backup-destinations/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "If-Match": version } }),
   };
 
   // Spec 030: cluster-wide root-override switch (no resourceVersion; PUT replaces the flag).

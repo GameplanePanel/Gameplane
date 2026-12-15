@@ -31,7 +31,9 @@ it("explains whole-backup exports and raw writes without implying overwrite auth
     change("backups.download", "permitted"), change("files.write", "permitted"),
     change("files.write", "permitted"), change("restores.upload", "permitted"),
     change("restores.applyExisting", "blocked"),
+    change("schedules.retarget", "permitted"),
   ]} />);
+  expect(screen.getByText("Change a backup schedule’s server or destination")).toBeVisible();
   expect(screen.getByText(/whole archive, including any saved passwords/)).toBeVisible();
   expect(screen.getAllByText(/Writing raw files/)).toHaveLength(1);
   expect(screen.queryByText(/Confirming a restore/)).toBeNull();
