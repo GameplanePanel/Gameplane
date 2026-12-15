@@ -228,10 +228,10 @@ describe("ClustersPage SFTP drawer", () => {
     expect(screen.queryByLabelText("Address")).toBeNull();
   });
 
-  it("displays a legacy endpoint without allowing unversioned writes", async () => {
+  it.each([undefined,"a,b"])("displays a legacy endpoint without allowing writes using version %s", async registrationVersion => {
     const legacy = "SHA256:"+"C".repeat(43);
     server.use(http.get("/clusters/remote-lab/sftp", () => HttpResponse.json({
-      ...remoteView(),registrationVersion:undefined,endpointVersion:undefined,hostKeyFingerprint:legacy,
+      ...remoteView(),registrationVersion,endpointVersion:undefined,hostKeyFingerprint:legacy,
     })));
     renderWithQuery(<ClustersPage />);
     await openRemoteDrawer();

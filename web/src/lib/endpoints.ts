@@ -1115,8 +1115,14 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
 
   // Spec 030: cluster-wide root-override switch (no resourceVersion; PUT replaces the flag).
   const SecuritySettings = {
-    get: (cluster?: string, signal?: AbortSignal) => api<SecuritySettingsResponse>("/security-settings?preview=disable", { cluster, signal }),
-    put: (allowRootOverrides: boolean, cluster?: string) => api<SecuritySettingsResponse>("/security-settings", { method: "PUT", body: { allowRootOverrides }, cluster }),
+    get: (cluster: string, signal: AbortSignal, version?: string) =>
+      api<SecuritySettingsResponse>("/security-settings?preview=disable", {
+        cluster, signal, headers: version ? { "X-Gameplane-Policy-Version": version } : undefined,
+      }),
+    put: (allowRootOverrides: boolean, cluster: string, version: string) =>
+      api<SecuritySettingsResponse>("/security-settings", {
+        method: "PUT", body: { allowRootOverrides }, cluster, headers: { "X-Gameplane-Policy-Version": version },
+      }),
   };
 
   const Players = {

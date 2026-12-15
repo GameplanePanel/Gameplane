@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { validSftpAddress, validSftpFingerprint } from "@/lib/sftpEndpoint";
+import { validClusterVersion } from "@/lib/registration";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -35,8 +36,6 @@ import {
   type ClusterSftpTokenCreated,
   type ClusterSftpView,
 } from "@/lib/api";
-
-const validVersion = (value?: string): value is string => typeof value === "string" && /^[!-~]+$/.test(value);
 
 function mayReveal(data: ClusterSftpView | undefined, token: ClusterSftpTokenCreated, version: string) {
   return data?.registrationVersion === version && data.cluster === token.cluster &&
@@ -80,8 +79,8 @@ export function ClusterSftpDrawer({
     if (cause instanceof APIError && [401,403,404,409].includes(cause.status)) void refresh();
   };
   const rights = !error ? data?.capabilities : undefined;
-  const registration = validVersion(data?.registrationVersion) ? data.registrationVersion : "";
-  const endpoint = validVersion(data?.endpointVersion) ? data.endpointVersion : "";
+  const registration = validClusterVersion(data?.registrationVersion) ? data.registrationVersion : "";
+  const endpoint = validClusterVersion(data?.endpointVersion) ? data.endpointVersion : "";
   const editable = !!registration && !!endpoint && data?.local === false &&
     rights?.viewEndpoint === true && rights.editEndpoint === true;
   const issue = !!registration && rights?.viewTokens === true && rights.issueToken === true;

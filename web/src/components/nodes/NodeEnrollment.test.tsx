@@ -10,6 +10,17 @@ import { NodeEnrollment } from "./NodeEnrollment";
 
 const local = {name:"local", registrationActions:["cluster:joinNode"], registrationUID:"local-uid", canViewHealth:false, clusterOps:true};
 describe("NodeEnrollment", () => {
+  it.each([{keys:[]},{keys:["cluster:registrations:read"]},{keys:["cluster:joinNode"]}])("does not trust a stale selected join action after identity withdrawal (%j)", async ({keys}) => {
+    const issue=vi.fn(()=>HttpResponse.json({command:"unreachable"}));
+    server.use(http.get("/users/me",()=>HttpResponse.json(makeUser({role:"viewer",permissions:{"*":keys}}))),
+      http.get("/clusters",()=>HttpResponse.json({items:[local]})),http.post("/cluster/nodes:join",issue));
+    renderWithQuery(<NodeEnrollment clusterId="local"/>);
+    await screen.findByText(/permission to enroll nodes/);
+    const action=screen.getByRole("button",{name:"Add node"});
+    expect(action).toBeDisabled();
+    await userEvent.click(action);
+    expect(issue).not.toHaveBeenCalled();
+  });
   it.each([
     {registrationUID:undefined}, {registrationActions:undefined}, {registrationActions:[]},
     {clusterOps:undefined}, {clusterOps:false},

@@ -66,10 +66,35 @@ const assignedServersOnly = {
   permissions: [], transferable: true, editable: false, deletable: false,
 };
 
-const readSecuritySettings = http.get("/security-settings", ({ request }) => {
-  const cluster = new URL(request.url).searchParams.get("cluster") ?? "local";
-  return HttpResponse.json({ cluster, allowRootOverrides: false, present: true });
-});
+function securitySettingsHandlers() {
+  const states = new Map<string,{allowRootOverrides:boolean; revision:number}>();
+  const path = "/security-settings";
+  const header = "X-Gameplane-Policy-Version";
+  const read = (request:Request) => {
+    const cluster = new URL(request.url).searchParams.get("cluster") ?? "local";
+    const {allowRootOverrides,revision} = states.get(cluster) ?? {allowRootOverrides:false,revision:1};
+    return {cluster, policyVersion:cluster+"-"+revision, allowRootOverrides, present:true,
+      canEnable:true,canDisable:true};
+  };
+  return [
+    http.get(path,({request}) => {
+      const view = read(request);
+      if (request.headers.has(header) && request.headers.get(header)!==view.policyVersion) {
+        return new HttpResponse(null,{status:412});
+      }
+      return HttpResponse.json({...view,
+        restartImpact:view.allowRootOverrides ? {visibleServers:0,partial:false} : undefined});
+    }),
+    http.put(path,async ({request}) => {
+      const {allowRootOverrides} = await request.json() as {allowRootOverrides?:boolean};
+      const {cluster,policyVersion} = read(request);
+      if (request.headers.get(header)!==policyVersion) return new HttpResponse(null,{status:412});
+      if (typeof allowRootOverrides !== "boolean") return new HttpResponse(null,{status:400});
+      states.set(cluster,{allowRootOverrides,revision:(states.get(cluster)?.revision ?? 1)+1});
+      return HttpResponse.json(read(request));
+    }),
+  ];
+}
 
 // The default site has neither telemetry stream enabled.
 const readTelemetry = http.get("/admin/telemetry", () => HttpResponse.json({
@@ -490,17 +515,7 @@ export const handlers = [
   http.delete("/backup-destinations/:name", () => new HttpResponse(null, { status: 204 })),
 
   // Security settings (per-cluster root-override toggle)
-  readSecuritySettings,
-  http.put("/security-settings", async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      allowRootOverrides?: boolean;
-    } | null;
-    return HttpResponse.json({
-      cluster: new URL(request.url).searchParams.get("cluster") ?? "local",
-      allowRootOverrides: body?.allowRootOverrides ?? false,
-      present: true,
-    });
-  }),
+  ...securitySettingsHandlers(),
 
   // Modules: legacy /modules handler is preserved (some existing tests
   // hit it); the dashboard's actual paths are /modules/catalog and
@@ -914,7 +929,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     }),
 
     ...fleetHandlers,
-    readSecuritySettings,
+    ...securitySettingsHandlers(),
     readTelemetry,
     http.get("/admin/telemetry/notice", () => HttpResponse.json({pending:false})),
     http.get("/users/me/themes", () => HttpResponse.json([])),

@@ -22,7 +22,17 @@ describe("browser projection fixtures", () => {
     expect(await get("/access/review")).toMatchObject({items:[],people:0});
     expect(await get("/admin/telemetry/notice")).toEqual({pending:false});
     expect(await get("/admin/telemetry")).toMatchObject({consent:{basic:false,extended:false}});
-    expect(await get("/security-settings?preview=disable")).toMatchObject({cluster:"local",allowRootOverrides:false,present:true});
+    expect(await get("/security-settings?preview=disable")).toMatchObject({
+      cluster:"local",allowRootOverrides:false,present:true,canEnable:true,policyVersion:"local-1",
+    });
+    const policy = "/security-settings?cluster=test-policy";
+    const version = "X-Gameplane-Policy-Version";
+    const enabled = await fetch(policy,{
+      method:"PUT",headers:{[version]:"test-policy-1"},body:JSON.stringify({allowRootOverrides:true}),
+    });
+    expect(await enabled.json()).toMatchObject({allowRootOverrides:true,policyVersion:"test-policy-2"});
+    expect((await fetch(policy,{headers:{[version]:"test-policy-1"}})).status).toBe(412);
+    expect(await get(policy+"&preview=disable")).toMatchObject({restartImpact:{visibleServers:0,partial:false}});
     expect(await get("/roles")).toContainEqual(expect.objectContaining({
       name:"@assigned-servers-only",builtin:true,transferable:true,permissions:[],editable:false,deletable:false,
     }));

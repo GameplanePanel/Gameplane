@@ -13,12 +13,17 @@ export function canRegisterCluster(me: User | undefined, projected?: boolean) {
   return projected === true && hasRegistrationDuty(me, "cluster:register");
 }
 
+// One visible ASCII value. A comma could be joined duplicate headers.
+export function validClusterVersion(value?: string): value is string {
+  return typeof value === "string" && /^[!-~]+$/.test(value) && !value.includes(",");
+}
+
 // The identity can withdraw a duty before the registry refreshes. Only the
 // registry can verify that both the read and the action select this UID.
 export function registrationUIDFor(me: User | undefined, row: ClusterRegistry | undefined, action: RegistrationAction) {
   if (!row || (row.name === "local") === (action === "cluster:remove")) return;
   const uid = row.registrationUID;
-  if (typeof uid !== "string" || !/^[!-~]+$/.test(uid) || uid.includes(",")) return;
+  if (!validClusterVersion(uid)) return;
   if (!Array.isArray(row.registrationActions) || !row.registrationActions.includes(action)) return;
   return hasRegistrationDuty(me, action) ? uid : undefined;
 }
