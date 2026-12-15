@@ -161,7 +161,7 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 	var targetPolicy auth.SFTPPolicyCheck
 	if target != nil {
 		// Pin a targeted login to a visible inventory entry before issuing the token.
-		visible, err := h.targetServer(ctx, user, caller.Cluster, target.Namespace, target.Server)
+		visible, err := h.files.SFTPLoginTarget(ctx, user, caller.Cluster, target.Namespace, target.Server)
 		if err != nil || visible == nil {
 			refuse("no-access")
 			return
@@ -206,20 +206,6 @@ func (h *sftpLoginHandler) auditLoginFailure(ctx context.Context, req *http.Requ
 		return
 	}
 	audit.MarkRecorded(ctx)
-}
-
-// targetServer returns only entries visible through SFTP discovery.
-func (h *sftpLoginHandler) targetServer(ctx context.Context, user *auth.User, cluster, ns, name string) (*rbac.ServerRef, error) {
-	refs, err := h.files.VisibleServers(ctx, user, cluster)
-	if err != nil {
-		return nil, fmt.Errorf("list sftp target servers: %w", err)
-	}
-	for _, ref := range refs {
-		if ref.Namespace == ns && ref.Name == name {
-			return &ref, nil
-		}
-	}
-	return nil, nil
 }
 
 func sftpSessionBatch(w http.ResponseWriter, req *http.Request) (string, []string, bool) {

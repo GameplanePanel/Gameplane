@@ -49,12 +49,9 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 	if !ok || k == nil || k.Dynamic == nil {
 		return Server{}, fmt.Errorf("unavailable registered cluster")
 	}
-	obj, err := k.GetServer(ctx, namespace, name)
+	obj, err := readLiveServer(ctx, k, id, name)
 	if err != nil {
-		return Server{}, fmt.Errorf("read live server: %w", err)
-	}
-	if obj == nil || obj.GetName() != name || obj.GetNamespace() != namespace || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil {
-		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+		return Server{}, err
 	}
 	s := rt.resolveObject(ctx, k, id, obj)
 	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
@@ -63,6 +60,36 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
 	return s, nil
+}
+
+func readLiveServer(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, name string) (*unstructured.Unstructured, error) {
+	obj, err := k.GetServer(ctx, id.Namespace, name)
+	if err != nil {
+		return nil, fmt.Errorf("read live server: %w", err)
+	}
+	if obj == nil || obj.GetName() != name || obj.GetNamespace() != id.Namespace || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil {
+		return nil, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+	}
+	return obj, nil
+}
+
+// InspectPinned reads one live UID under a shared collection scope. Resolve
+// that scope before listing and verify it again before using any results.
+// A stale page, client, UID or resource version cannot supply a policy.
+func (rt Runtime) InspectPinned(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, item *unstructured.Unstructured) (Server, error) {
+	if !id.Verified() || id.Namespace == "*" || !scope.Allowed(id.Namespace) ||
+		!pin.Current(rt.Registry, id.Cluster) || pin.Client().Dynamic == nil ||
+		item == nil || item.GetNamespace() != id.Namespace || item.GetName() == "" || item.GetUID() == "" || item.GetDeletionTimestamp() != nil {
+		return Server{}, db.ErrAccessConflict
+	}
+	obj, err := readLiveServer(ctx, pin.Client(), id, item.GetName())
+	if err != nil {
+		return Server{}, err
+	}
+	if obj.GetUID() != item.GetUID() || obj.GetResourceVersion() != item.GetResourceVersion() || !pin.Current(rt.Registry, id.Cluster) {
+		return Server{}, db.ErrAccessConflict
+	}
+	return rt.resolveObject(ctx, pin.Client(), id, obj), nil
 }
 
 // resolveObject derives policy inputs from an object obtained from the verified

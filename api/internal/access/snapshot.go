@@ -167,11 +167,52 @@ func PreviewRole(ctx context.Context, q db.Reader, userID int64, target Target, 
 	return loadPolicy(ctx, q, userID, target, policyChange{role: role})
 }
 
+// LoadInventoryIn evaluates multiple UIDs for a single actor in one caller-
+// supplied repeatable-read transaction. Only the account and binding rows
+// are shared. Each target resolves its own role sources, template and Blocks.
+func LoadInventoryIn(ctx context.Context, q db.Reader, userID int64, targets []Target) ([]Snapshot, error) {
+	items := make([]Snapshot, len(targets))
+	var actor *policyPrincipal
+	for i, target := range targets {
+		s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}}
+		if !s.validTarget() || userID <= 0 {
+			items[i] = s
+			continue
+		}
+		if actor == nil {
+			p, err := readPolicyPrincipal(ctx, q, userID, false)
+			if err != nil {
+				return nil, err
+			}
+			actor = &p
+		}
+		live, err := s.loadSources(ctx, q, *actor, policyChange{})
+		if err != nil {
+			return nil, err
+		}
+		items[i] = live
+	}
+	return items, nil
+}
+
 func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, change policyChange) (Snapshot, error) {
 	s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}, provision: change.provision}
 	if !s.validTarget() || userID <= 0 {
 		return s, nil
 	}
+	actor, err := readPolicyPrincipal(ctx, q, userID, change.previewReactivation)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return s.loadSources(ctx, q, actor, change)
+}
+
+type policyPrincipal struct {
+	user auth.User
+	work []auth.WorkloadGrants
+}
+
+func readPolicyPrincipal(ctx context.Context, q db.Reader, userID int64, previewReactivation bool) (policyPrincipal, error) {
 	var primary sql.NullString
 	var dormant bool
 	var active int
@@ -179,15 +220,14 @@ func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, c
 		u.suspended<>0 OR EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id),r.active
 		FROM users u CROSS JOIN access_reset_state r WHERE u.id=? AND r.id=1`, userID).Scan(&primary, &dormant, &active)
 	if errors.Is(err, sql.ErrNoRows) {
-		return s, nil
+		return policyPrincipal{}, nil
 	}
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("read account and cutover state: %w", err)
+		return policyPrincipal{}, fmt.Errorf("read account and cutover state: %w", err)
 	}
-	if (dormant && !change.previewReactivation) || active != 1 {
-		return s, nil
+	if dormant && !previewReactivation || active != 1 {
+		return policyPrincipal{}, nil
 	}
-	s.enabled = true
 	var perms map[string]map[string]map[string]struct{}
 	var work []auth.WorkloadGrants
 	if dormant {
@@ -199,15 +239,23 @@ func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, c
 		}
 	}
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("load policy grants: %w", err)
+		return policyPrincipal{}, fmt.Errorf("load policy grants: %w", err)
 	}
-	principal := auth.User{ID: userID, Perms: perms}
-	s.PrimaryAdmin = principal.IsPrimaryAdmin()
-	for _, key := range slices.Sorted(maps.Keys(perms[target.Cluster]["*"])) {
-		s.addPrimaryFleetGrant(primary.String, key)
+	return policyPrincipal{user: auth.User{ID: userID, Role: primary.String, Perms: perms}, work: work}, nil
+}
+
+func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrincipal, change policyChange) (Snapshot, error) {
+	if actor.user.ID != s.UserID {
+		return s, nil
+	}
+	s.enabled = true
+	target := s.Target
+	s.PrimaryAdmin = actor.user.IsPrimaryAdmin()
+	for _, key := range slices.Sorted(maps.Keys(actor.user.Perms[target.Cluster]["*"])) {
+		s.addPrimaryFleetGrant(actor.user.Role, key)
 	}
 	identity := scope.WorkloadIdentity{Cluster: target.Cluster, RegistrationUID: target.RegistrationUID, Namespace: target.Namespace, NamespaceUID: target.NamespaceUID}
-	for _, grant := range work {
+	for _, grant := range actor.work {
 		if !grant.Scope.Covers(identity) {
 			continue
 		}
@@ -226,6 +274,7 @@ func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, c
 			return Snapshot{}, err
 		}
 	}
+	var err error
 	if change.membership != nil {
 		err = s.proposedMembership(ctx, q, *change.membership)
 	} else if !change.provision {
