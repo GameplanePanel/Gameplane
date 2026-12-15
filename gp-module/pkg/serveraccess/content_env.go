@@ -4,6 +4,8 @@ package serveraccess
 // variable. More than one provider can share a name.
 type ContentAlias uint8
 
+// PackAlias and IDAlias mark variables supplied by the active modpack and
+// the server's ID list, respectively. Shared names carry both bits.
 const (
 	PackAlias ContentAlias = 1 << iota
 	IDAlias

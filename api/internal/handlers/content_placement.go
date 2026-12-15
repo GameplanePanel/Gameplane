@@ -105,12 +105,13 @@ func (h *registryHandler) admitInitialContent(r *http.Request, k *kube.Client, o
 		if err != nil || actor == nil || !rbac.InfrastructureAllowed(actor, cl, ns, "servers:create", "servers:write") {
 			return access.Binding{}, false
 		}
-		check := r.WithContext(auth.WithUser(ctx, actor))
+		actorCtx := auth.WithUser(ctx, actor)
+		check := r.WithContext(actorCtx)
 		checked := obj.DeepCopy()
 		if checkProvisionTemplate(check, k, ns, checked) != nil || !maps.Equal(checked.GetAnnotations(), obj.GetAnnotations()) {
 			return access.Binding{}, false
 		}
-		b, err := rt.ProvisionContentBinding(check.Context(), actor.ID, cl, ns, obj)
+		b, err := rt.ProvisionContentBinding(actorCtx, actor.ID, cl, ns, obj)
 		if err != nil || csi && (source == nil || !source.Server.SameContentRuntime(b.Server)) ||
 			!safeInitialEnvironment(b.Server.ContentTemplate(), obj) {
 			return access.Binding{}, false
