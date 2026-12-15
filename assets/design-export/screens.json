@@ -341,7 +341,7 @@
     "name": "Screen/Users & RBAC",
     "width": 1440,
     "height": 900,
-    "hash": "1039794630be3c96eae13309911041acfcaf4a6e4ed11ddaaee3db7113459a51"
+    "hash": "2f3901e9b0ec98aa31c7e260a37bd87af2754e7828a821cbfab5e59cdc589678"
   },
   {
     "file": "e9lV4",
@@ -349,7 +349,7 @@
     "name": "Screen/Users & RBAC — Roles",
     "width": 1440,
     "height": 900,
-    "hash": "727d47cdcd0342a8b9f1849cf59fc67b8378e68a36f6dbfd1e900791dfa29d55"
+    "hash": "b1209156a91bdfe8751f4bf7e0fe6477cadf2e636af580cf76b9ccaa89e10729"
   },
   {
     "file": "TBvTC",
@@ -357,7 +357,7 @@
     "name": "Screen/Users & RBAC — Service accounts",
     "width": 1440,
     "height": 900,
-    "hash": "8005ec380f843a397d0d16eacc8d9061067b0842958031a9e29403e810d8297b"
+    "hash": "3f722321f2850a6d94391517016eb23278c229619536bd98da3ac1cba3210a30"
   },
   {
     "file": "Dpb9f",
@@ -365,7 +365,7 @@
     "name": "Screen/Users & RBAC — Identity providers",
     "width": 1440,
     "height": 900,
-    "hash": "bec683dd54e60667cd11786b51c10126dd1a7954500f55662f7b2829ea5e011a"
+    "hash": "89bfb0eb3ee5d7a692a20648222da5b480bffa541b1a1d00ec0316f9142d6b0a"
   },
   {
     "file": "DxKOh",
@@ -1501,7 +1501,7 @@
     "name": "Screen/Users & RBAC — Role source",
     "width": 1440,
     "height": 900,
-    "hash": "aa0ea97956dfd1d2dcd7b7bee9a1fffee44dd22f6f6b47f4059c4e80e26cb56b"
+    "hash": "0804d627bf634d5441346dd0f68b5666e193562c7e3badab99de2f5f957d2a64"
   },
   {
     "file": "pszxE",
@@ -1685,7 +1685,7 @@
     "name": "Screen/Users & RBAC — MCP tokens",
     "width": 1440,
     "height": 900,
-    "hash": "ad7debf1e2c0d3ff546e4e297206747dcd87d5eef08dbaa398545849b1d42a51"
+    "hash": "d8231b4d635bb546f1aeea60bd0eb0defded562c01bfa129d855066d947c86ea"
   },
   {
     "file": "901437436-1",
@@ -1965,7 +1965,7 @@
     "name": "Screen/Users & RBAC — SFTP access (admin)",
     "width": 1440,
     "height": 900,
-    "hash": "ae17f5791428a3b7afb3581ca5ccec020c3e14f544ddafd182bac7b59344bde0"
+    "hash": "ef755f78949d124a012e3183665ede9ec4851b5777ef013e57a2aadc9611f363"
   },
   {
     "file": "1-46396",
@@ -3222,5 +3222,13 @@
     "width": 640,
     "height": 408,
     "hash": "ae94068458e9f5a0ad33faa2ab8eb3c19a9c2825ad145e521a5f50026fc5a3e0"
+  },
+  {
+    "file": "621384123-135",
+    "figId": "621384123:135",
+    "name": "Gameplane/Users & RBAC — Mobile navigation",
+    "width": 390,
+    "height": 444,
+    "hash": "c191aea6b0c80e91e3035980b3bbd498e2798fc2a28628088e4ec3e19f9d391d"
   }
 ]
