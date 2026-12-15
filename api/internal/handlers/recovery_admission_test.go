@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
@@ -119,12 +120,12 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 			job.SetAnnotations(map[string]string{"gameplane.local/access-creator-id": "777", "gameplane.local/access-creator-name": "forged", ownerIDAnnotation: "777"})
 			job.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "copy-" + tc.label}, "backupRef": map[string]any{"name": backup.GetName()}}
 			preview := previewRequest{Action: "restores.createNew", Operation: recoveryOp("POST", "/restores"), Resource: &previewResource{Name: backup.GetName(), UID: string(backup.GetUID())}, Value: job.Object}
-			rec := doWithUser(t, r, http.MethodPost, "/servers/arena/access/preview", map[string]any{"requests": []previewRequest{preview}}, user)
+			rec := doWithUserContext(ctx, t, r, http.MethodPost, "/servers/arena/access/preview", map[string]any{"requests": []previewRequest{preview}}, user)
 			var decisions []access.Decision
 			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &decisions) != nil || len(decisions) != 1 || (decisions[0].Status == access.Permitted) != tc.allow {
 				t.Fatalf("preview status %d %s", rec.Code, rec.Body)
 			}
-			rec = doWithUser(t, r, http.MethodPost, "/restores", job, user)
+			rec = doWithUserContext(ctx, t, r, http.MethodPost, "/restores", job, user)
 			if !tc.allow {
 				if rec.Code != 403 {
 					t.Fatalf("unauthorized CSI response %d %s", rec.Code, rec.Body)
@@ -143,9 +144,19 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 				t.Fatalf("unexpected restore pins %v", ann)
 			}
 			saved.SetUID("restore-id")
-			row, ok := projectRecovery(ctx, rt, user.ID, "local", ns, "restores", saved, recoveryOp("GET", "/fleet/restores"))
+			op := recoveryOp("GET", "/fleet/restores")
+			if _, ok := projectRecovery(ctx, rt, user.ID, "local", ns, "restores", saved, op); ok {
+				t.Fatal("unauthenticated context exposed a restore by actor ID alone")
+			}
+			viewer := auth.WithUser(ctx, user)
+			row, ok := projectRecovery(viewer, rt, user.ID, "local", ns, "restores", saved, op)
 			if !ok || strAt(row, "accessTarget", "uid") != string(gs.GetUID()) || strAt(row, "spec", "serverRef", "name") != "" || len(row.GetAnnotations()) != 0 {
 				t.Fatalf("unsafe CSI source projection %v %v", ok, row)
+			}
+			ann[access.RecoveryBackupUID] = "replaced-backup"
+			saved.SetAnnotations(ann)
+			if _, ok := projectRecovery(viewer, rt, user.ID, "local", ns, "restores", saved, op); ok {
+				t.Fatal("CSI projection followed a replaced backup")
 			}
 		})
 	}

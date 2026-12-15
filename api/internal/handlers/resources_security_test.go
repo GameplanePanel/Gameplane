@@ -36,7 +36,7 @@ func doWithUserContext(ctx context.Context, t *testing.T, h http.Handler, method
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if user != nil {
-		req = req.WithContext(auth.WithUser(req.Context(), user))
+		req = req.WithContext(auth.WithUser(ctx, user))
 	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)

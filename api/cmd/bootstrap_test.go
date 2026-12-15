@@ -24,10 +24,15 @@ func dsnIn(t *testing.T) string {
 
 func runBootstrap(t *testing.T, dsn, stdin string, args ...string) (string, error) {
 	t.Helper()
+	return runBootstrapContext(t.Context(), t, dsn, stdin, args...)
+}
+
+func runBootstrapContext(ctx context.Context, t *testing.T, dsn, stdin string, args ...string) (string, error) {
+	t.Helper()
 	auth.SetFastHashParams(t)
 	full := append([]string{"--db-driver=sqlite", "--db-dsn=" + dsn}, args...)
 	var stderr bytes.Buffer
-	err := bootstrapAdmin(t.Context(), full, strings.NewReader(stdin), &stderr)
+	err := bootstrapAdmin(ctx, full, strings.NewReader(stdin), &stderr)
 	return stderr.String(), err
 }
 

@@ -93,7 +93,7 @@ func TestBootstrapForceCannotClaimPendingInvitation(t *testing.T) {
 	}
 	tryRecovery := func(name string) error {
 		t.Helper()
-		log, err := runBootstrap(t, dsn, "recovery-passphrase\n", "--username="+name, "--password-stdin", "--enable-local-login", "--force")
+		log, err := runBootstrapContext(ctx, t, dsn, "recovery-passphrase\n", "--username="+name, "--password-stdin", "--enable-local-login", "--force")
 		if err == nil || strings.Contains(log, "re-enabled") {
 			t.Fatalf("unexpected success for %s: %v, %s", name, err, log)
 		}

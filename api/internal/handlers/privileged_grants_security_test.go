@@ -58,7 +58,7 @@ func pgGuardRequest(t *testing.T, caller *auth.User) *http.Request {
 func pgGuardRequestContext(ctx context.Context, caller *auth.User) *http.Request {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/guard", nil)
 	if caller != nil {
-		req = req.WithContext(auth.WithUser(req.Context(), caller))
+		req = req.WithContext(auth.WithUser(ctx, caller))
 	}
 	return req
 }

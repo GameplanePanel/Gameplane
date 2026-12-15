@@ -28,7 +28,7 @@ func TestBootstrapArchiveInvalidAuth(t *testing.T) {
 	exec("INSERT INTO users(username,role) VALUES('taken','viewer')")
 	failed := func(want string, args ...string) {
 		t.Helper()
-		log, err := runBootstrap(t, dsn, "one-time-recovery-password\n", args...)
+		log, err := runBootstrapContext(ctx, t, dsn, "one-time-recovery-password\n", args...)
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "never-print-this") || log != "" {
 			t.Fatalf("expected refusal with %q and no success message", want)
 		}

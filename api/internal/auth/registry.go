@@ -66,9 +66,11 @@ const (
 	errorBackoffTTL = 30 * time.Second
 )
 
-// RoleMappings and RoleRule share the stored configuration format with the
-// role management and operator recovery paths.
+// RoleMappings shares the stored configuration format with the role management
+// and operator recovery paths.
 type RoleMappings = signin.RoleMappings
+
+// RoleRule maps one provider group to a panel role.
 type RoleRule = signin.RoleRule
 
 // rulesFromMappings converts the old per-role keys into rules: every admin
