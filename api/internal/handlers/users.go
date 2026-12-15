@@ -790,8 +790,8 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.users.bad_id", nil))
 		return
 	}
-	var body updateUserReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	var body *updateUserReq
+	if !strictJSONBody(w, req, &body, 1<<20) || body == nil {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}

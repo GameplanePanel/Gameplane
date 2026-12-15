@@ -128,19 +128,22 @@ func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("list: %d %s", status, body)
 	}
-	var list []map[string]any
+	var list []userDTO
 	if err := json.Unmarshal(body, &list); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	want := map[float64]string{float64(ssoID): db.RoleSourceSSOPending, float64(localID): db.RoleSourceManual}
+	want := map[int64]string{ssoID: db.RoleSourceSSOPending, localID: db.RoleSourceManual}
 	for _, u := range list {
-		src, ok := u["roleSource"]
-		if !ok {
-			t.Fatalf("list entry %v has no roleSource", u)
+		if u.ID <= 0 || u.RoleSource == "" {
+			t.Fatalf("list entry %q has no ID or roleSource", u.Username)
 		}
-		if w, tracked := want[u["id"].(float64)]; tracked && src != w {
-			t.Fatalf("list entry %v: roleSource = %v, want %s", u["username"], src, w)
+		if w, tracked := want[u.ID]; tracked && u.RoleSource != w {
+			t.Fatalf("list entry %v: roleSource = %v, want %s", u.Username, u.RoleSource, w)
 		}
+		delete(want, u.ID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing expected accounts in list: %v", want)
 	}
 
 	// Create, PATCH and /users/me carry it too.
@@ -242,15 +245,24 @@ func TestUsersRoleSource_ReturnToSSORefusals(t *testing.T) {
 // The target check of a role change applies: a delegated manager cannot
 // return a privileged account to SSO control; a full admin can.
 func TestUsersRoleSource_ReturnToSSOTargetCheck(t *testing.T) {
-	caller := pgUser(0, "users:manage")
+	caller := pgUser(0)
 	srv, store, _ := newUsersServer(t, caller)
-	caller.ID = seedUser(t, store, "rs-delegate", "viewer", "")
+	seedRole(t, store, "rs-manager", "users:manage", "users:profile:read", "roles:read")
+	caller.ID = seedUser(t, store, "rs-delegate", "rs-manager", "longenoughpw1")
+	bindAccountActor(t, store, caller, "rs-manager")
+	ordinary := seedUser(t, store, "rs-ordinary", assignedServersOnly, "")
+	pgBind(t, store, ordinary, assignedServersOnly)
+	linkSSO(t, store, ordinary, "rs-ordinary", db.RoleSourceManual)
+	status, body := doReq(t, http.MethodPatch, srv.URL+usersPath(ordinary), map[string]any{"roleSource": "sso"})
+	if status != http.StatusOK || storedSource(t, store, ordinary) != db.RoleSourceSSOPending {
+		t.Fatalf("delegated manager could not update ordinary account: %d %s", status, body)
+	}
 	seedRole(t, store, "rs-priv", "users:manage")
 	target := seedUser(t, store, "rs-priv-target", "viewer", "")
 	pgBind(t, store, target, "rs-priv")
 	linkSSO(t, store, target, "rs-priv-target", db.RoleSourceManual)
 
-	status, body := doReq(t, http.MethodPatch, srv.URL+usersPath(target), map[string]any{"roleSource": "sso"})
+	status, body = doReq(t, http.MethodPatch, srv.URL+usersPath(target), map[string]any{"roleSource": "sso"})
 	if status != http.StatusForbidden {
 		t.Fatalf("delegated manager on privileged target: %d %s, want 403", status, body)
 	}

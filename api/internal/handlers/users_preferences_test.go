@@ -63,7 +63,10 @@ func doPrefsReq(t *testing.T, srv *httptest.Server, userID int64, method, path s
 		t.Fatalf("do: %v", err)
 	}
 	defer resp.Body.Close()
-	out, _ := io.ReadAll(resp.Body)
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
 	return resp.StatusCode, out
 }
 
@@ -241,7 +244,10 @@ func TestUserPreferences_PutReplacesProvidedCustoms(t *testing.T) {
 	put(map[string]any{"accent": "#111111", "surface": "#222222"}, ".a { color: red; }")
 	put(map[string]any{"accent": "#333333", "surface": "#444444"}, ".a { color: blue; }")
 
-	_, body := doPrefsReq(t, srv, userID, "GET", "/users/me/preferences", nil)
+	status, body := doPrefsReq(t, srv, userID, "GET", "/users/me/preferences", nil)
+	if status != http.StatusOK {
+		t.Fatalf("read replacement preferences: %d", status)
+	}
 	got := decodePrefs(t, body)
 	if got.CustomColors == nil || got.CustomColors.Accent != "#333333" || got.CustomColors.Surface != "#444444" {
 		t.Errorf("customColors = %+v, want replaced values", got.CustomColors)
@@ -390,7 +396,10 @@ func TestUserPreferences_ResetClearsCustoms(t *testing.T) {
 	}
 
 	// The stored row must agree.
-	_, body = doPrefsReq(t, srv, userID, "GET", "/users/me/preferences", nil)
+	status, body = doPrefsReq(t, srv, userID, "GET", "/users/me/preferences", nil)
+	if status != http.StatusOK {
+		t.Fatalf("read reset preferences: %d", status)
+	}
 	stored := decodePrefs(t, body)
 	if stored.CustomColors != nil || stored.CustomCSS != nil || stored.CustomCSSEnabled {
 		t.Errorf("stored = %+v, want customs null and overlay off", stored)
@@ -537,10 +546,17 @@ func TestUserPreferences_MeEmbedsPreferences(t *testing.T) {
 	}
 
 	// After a PUT, /users/me reflects the stored values.
-	doPrefsReq(t, srv, userID, "PUT", "/users/me/preferences", map[string]any{
+	status, body = doPrefsReq(t, srv, userID, "PUT", "/users/me/preferences", map[string]any{
 		"themeType": "preset", "presetId": "legacy", "appearanceMode": "dark", "customCssEnabled": false,
 	})
-	_, body = doPrefsReq(t, srv, userID, "GET", "/users/me", nil)
+	if status != http.StatusOK {
+		t.Fatalf("persist preferences: %d %s", status, body)
+	}
+	status, body = doPrefsReq(t, srv, userID, "GET", "/users/me", nil)
+	if status != http.StatusOK {
+		t.Fatalf("read embedded preferences: %d", status)
+	}
+	me = userDTO{}
 	if err := json.Unmarshal(body, &me); err != nil {
 		t.Fatalf("decode me after put: %v", err)
 	}
@@ -552,13 +568,30 @@ func TestUserPreferences_MeEmbedsPreferences(t *testing.T) {
 // The list/create responses must not carry the per-user preferences object.
 func TestUserPreferences_NotEmbeddedInListResponses(t *testing.T) {
 	srv, store, _ := newAdminUsersServer(t)
-	seedUser(t, store, "listed", "viewer", "")
+	id := seedUser(t, store, "listed", "viewer", "")
+	seedLegacyPrefs(t, store, id)
 
 	status, body := doReq(t, "GET", srv.URL+"/users", nil)
 	if status != 200 {
 		t.Fatalf("list want 200 got %d", status)
 	}
-	if strings.Contains(string(body), `"preferences"`) {
-		t.Errorf("list response must not embed preferences: %s", body)
+	var listed []userDTO
+	if err := json.Unmarshal(body, &listed); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range listed {
+		found = found || row.ID == id
+	}
+	if !found || strings.Contains(string(body), `"preferences"`) {
+		t.Errorf("expected the listed account without preferences: %s", body)
+	}
+	status, body = doReq(t, http.MethodPost, srv.URL+"/users", map[string]any{
+		"username": "prefs-created", "role": assignedServersOnly, "password": "longenoughpw1",
+	})
+	var created userDTO
+	if err := json.Unmarshal(body, &created); err != nil || status != http.StatusOK ||
+		created.ID <= 0 || created.Username != "prefs-created" || strings.Contains(string(body), `"preferences"`) {
+		t.Fatalf("expected created account without preferences: %d %s", status, body)
 	}
 }

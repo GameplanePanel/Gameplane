@@ -139,6 +139,45 @@ func TestPersonalCredentialsRequireOneExplicitChangeAndLiveSession(t *testing.T)
 	call(user, "PUT", login, `{"loginName":""}`, false, 200)
 }
 
+func TestAccountPatchRejectsAmbiguousChangesBeforeMutation(t *testing.T) {
+	store, _, call := accountCredentialRoutes(t)
+	ctx := t.Context()
+	admin := bindingTestAdmin(t, store)
+	target := seedUser(t, store, "linked", assignedServersOnly, "")
+	pgBind(t, store, target, assignedServersOnly)
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO oidc_links(user_id, issuer, subject, email)
+		VALUES (?, 'https://idp.example', 'linked-id', 'linked@example.com')`, target); err != nil {
+		t.Fatal(err)
+	}
+	path := "/users/" + idPath(target)
+	const change = `{"displayName":"Changed","email":"next@example.com","roleSource":"sso"}`
+	atLimit := change + strings.Repeat(" ", (1<<20)-len(change))
+	for _, body := range []string{
+		`{"role":"viewer","role":"admin"}`,
+		`{"role":"viewer","Role":"admin"}`,
+		`{"roleSource":"manual","roleSource":"sso"}`,
+		`{"role":"viewer","roleSource":"sso"}`,
+		`{"email":"first@example.com","Email":"second@example.com"}`,
+		`{"displayName":"Changed","username":"replacement"}`,
+		`null`, change + " {}", atLimit + " ",
+	} {
+		call(admin, http.MethodPatch, path, body, false, http.StatusBadRequest)
+	}
+	call(admin, http.MethodPatch, path, change, true, http.StatusForbidden)
+	targetView := func(wantDisplay, wantEmail, wantRole, wantSource string) {
+		t.Helper()
+		got, err := (&userHandler{db: store}).fetchByID(ctx, target)
+		if err != nil || got.DisplayName != wantDisplay || got.Email != wantEmail || got.Role != wantRole || got.RoleSource != wantSource {
+			t.Fatalf("unexpected account state %+v: %v", got, err)
+		}
+	}
+	targetView("linked", "linked@example.com", assignedServersOnly, db.RoleSourceManual)
+	call(admin, http.MethodPatch, path, atLimit, false, http.StatusOK)
+	targetView("Changed", "next@example.com", assignedServersOnly, db.RoleSourceSSOPending)
+	call(admin, http.MethodPatch, path, `{"role":"viewer"}`, false, http.StatusOK)
+	targetView("Changed", "next@example.com", "viewer", db.RoleSourceManual)
+}
+
 func TestAccountCredentialChangesRejectStaleRequesterAndPendingSetup(t *testing.T) {
 	store, sessions, call := accountCredentialRoutes(t)
 	ctx := t.Context()
