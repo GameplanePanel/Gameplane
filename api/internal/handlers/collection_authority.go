@@ -63,7 +63,7 @@ func (c *collectionRead) current(ctx context.Context) (*auth.User, bool) {
 	if c == nil {
 		return nil, false
 	}
-	actor, err := currentWorkloadRead(ctx, c.rt, c.k, c.id.Cluster, c.id.Namespace, func(target scope.WorkloadIdentity, q db.Reader) error {
+	actor, err := currentWorkloadRead(ctx, c.rt, c.k, c.id.Cluster, c.id.Namespace, workloadReadCheck{verify: func(target scope.WorkloadIdentity, q db.Reader) error {
 		if target != c.id {
 			return errScopeChanged
 		}
@@ -77,7 +77,7 @@ func (c *collectionRead) current(ctx context.Context) (*auth.User, bool) {
 			}
 		}
 		return nil
-	})
+	}})
 	return actor, err == nil && ctx.Err() == nil
 }
 

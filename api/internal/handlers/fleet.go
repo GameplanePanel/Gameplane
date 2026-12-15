@@ -724,6 +724,9 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 			}
 			access.Permissions = fleetPermissions(live, cl, ns)
 		}
+		if _, mcp := auth.MCPTokenFromContext(req.Context()); mcp {
+			access.FullSettings, access.CanWrite, access.CanDelete = false, false, false
+		}
 		writeJSON(w, access)
 		return
 	}

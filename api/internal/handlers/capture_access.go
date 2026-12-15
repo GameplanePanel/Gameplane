@@ -128,7 +128,6 @@ func workloadCaptureControls(ctx context.Context, k *kube.Client, u *auth.User, 
 	if !c.Read {
 		return c
 	}
-	c.EditRetention = canSetCaptureRetention(ctx, k, u, b)
 	var mode string
 	resolved := false
 	allows := func(d rbac.CaptureDuty) bool {
@@ -144,6 +143,10 @@ func workloadCaptureControls(ctx context.Context, k *kube.Client, u *auth.User, 
 		enabled, _, _ := unstructured.NestedBool(b.Server.Object.Object, "spec", "capture", "enabled")
 		c.Enabled = &enabled
 	}
+	if _, mcp := auth.MCPTokenFromContext(ctx); mcp {
+		return c
+	}
+	c.EditRetention = canSetCaptureRetention(ctx, k, u, b)
 	c.Enable, c.Disable, c.Start = allows(duty("enable")), allows(duty("disable")), allows(duty("start"))
 	if c.Disable && c.Enabled != nil && *c.Enabled {
 		disable := duty("disable")
@@ -165,6 +168,9 @@ func captureRowControls(ctx context.Context, nc *kube.NetworkCapture) *captureIt
 	b, ok := access.ServerFrom(ctx)
 	if !ok {
 		return nil
+	}
+	if _, mcp := auth.MCPTokenFromContext(ctx); mcp {
+		return &captureItemControls{}
 	}
 	u, t := auth.UserFromContext(ctx), b.Server.Target
 	allows := func(op string) bool { return rbac.CaptureOperation(u, t.Cluster, t.Namespace, op).Allows(t, nc) }

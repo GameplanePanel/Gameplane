@@ -156,7 +156,8 @@ func (h modulesHandler) listSources(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	out := sourceListResponse{Items: make([]*unstructured.Unstructured, 0, len(list.Items))}
-	out.CanLinkCredential = auth.UserFromContext(req.Context()).IsPrimaryAdmin()
+	_, mcp := auth.MCPTokenFromContext(req.Context())
+	out.CanLinkCredential = !mcp && auth.UserFromContext(req.Context()).IsPrimaryAdmin()
 	for i := range list.Items {
 		out.Items = append(out.Items, publicModuleSource(&list.Items[i]))
 	}

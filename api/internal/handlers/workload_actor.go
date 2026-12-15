@@ -17,12 +17,17 @@ import (
 // live registration, namespace and SQL principal. Keep the request credential
 // as a ceiling, even if the principal received a broader role in the meantime.
 func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) (*auth.User, error) {
-	return currentWorkloadRead(ctx, rt, k, cl, ns, nil)
+	return currentWorkloadRead(ctx, rt, k, cl, ns, workloadReadCheck{})
 }
 
-// verify can check other authorization rows in the same read-only snapshot.
+type workloadReadCheck struct {
+	verify    func(scope.WorkloadIdentity, db.Reader) error
+	placement bool
+}
+
+// Check other authorization rows in the same read-only snapshot.
 // Keep all workload and registry requests outside this transaction.
-func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string, verify func(scope.WorkloadIdentity, db.Reader) error) (*auth.User, error) {
+func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string, check workloadReadCheck) (*auth.User, error) {
 	caller := auth.UserFromContext(ctx)
 	if caller == nil || caller.ID <= 0 {
 		return nil, errScopeDenied
@@ -53,8 +58,16 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 	if err != nil {
 		return nil, fmt.Errorf("read workload authorization: %w", err)
 	}
-	if verify != nil {
-		if err := verify(target, tx); err != nil {
+	// A read-only placement query may list the templates the actor could
+	// deploy. Never put that write authority on the token's returned user.
+	if check.placement {
+		eligible := func(key string) bool { return caller.Can(key, true, cl, ns) && actor.can(target, key) }
+		if !eligible("servers:create") && !eligible("servers:write") {
+			return nil, errScopeDenied
+		}
+	}
+	if check.verify != nil {
+		if err := check.verify(target, tx); err != nil {
 			return nil, err
 		}
 	}
