@@ -154,6 +154,13 @@ func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) De
 	}
 	d.Grants = s.sources(req)
 	d.Blocks = s.blockSources(req)
+	if a.ViewField != "" {
+		// Dedicated credential and mapping duties change the same field as
+		// a settings update. Its edit Block follows the effect, without
+		// requiring or conferring a general settings edit grant.
+		edit := Request{Action: "settings.networking.edit", Selector: sa.Selector{Field: a.ViewField}}
+		d.Blocks = append(d.Blocks, s.blockSources(edit)...)
+	}
 	if len(d.Blocks) > 0 {
 		return d
 	}

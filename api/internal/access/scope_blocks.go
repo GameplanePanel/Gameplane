@@ -106,6 +106,15 @@ func broadActions(keys []string) map[string]bool {
 }
 
 func grantsOverlap(block, requested sa.Grant) bool {
+	// Direct and scoped delegation use the same field-specific holds as
+	// dispatch. A dedicated mutation cannot forward a blocked field edit.
+	if block.Action == "settings.networking.edit" && requested.Action != block.Action {
+		a, ok := sa.Lookup(requested.Action)
+		if !ok || a.ViewField == "" {
+			return false
+		}
+		requested = sa.Grant{Action: block.Action, Selectors: []sa.Selector{{Field: a.ViewField}}}
+	}
 	if block.Action != requested.Action {
 		return false
 	}

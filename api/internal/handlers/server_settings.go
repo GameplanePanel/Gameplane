@@ -280,7 +280,7 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		case "settings.placement.edit":
 			return nil, placementMatchesTemplate(b.Server.ContentTemplate(), rq.Selector.Field, value)
 		case "settings.networking.edit":
-			if !validNetworkingSetting(rq.Selector.Field, value) {
+			if !validNetworkingSetting(b.Server.ContentTemplate(), rq.Selector.Field, value) {
 				return nil, false
 			}
 			switch rq.Selector.Field {

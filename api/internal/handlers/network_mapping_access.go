@@ -87,7 +87,13 @@ func mappingChanges(before, after any) ([]string, bool) {
 
 func advertisedMappings(tmpl *unstructured.Unstructured, value any) bool {
 	requested, ok := remotePorts(value)
-	if !ok || len(requested) == 0 || tmpl == nil {
+	return ok && len(requested) > 0 && advertisedPorts(tmpl, requested)
+}
+
+// The DNS, Service and tunnel controllers each use advertised ports only.
+// Consume the locally built set so all requested names have to match.
+func advertisedPorts[T any](tmpl *unstructured.Unstructured, requested map[string]T) bool {
+	if tmpl == nil {
 		return false
 	}
 	ports, found, err := unstructured.NestedSlice(tmpl.Object, "spec", "ports")

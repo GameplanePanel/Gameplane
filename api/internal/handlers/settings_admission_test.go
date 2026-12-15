@@ -107,9 +107,30 @@ func TestSettingsAdmissionUsesEffectiveValues(t *testing.T) {
 		{"general", "description", map[string]any{"role": "active"}},
 		{"networking", "hostname", "-invalid"},
 		{"networking", "sourceRanges", []any{"not-a-cidr/32"}},
+		{"networking", "address", "no-such-address"},
+		{"networking", "address", " "},
+		{"networking", "tunnel.tailscale.tags", []any{"valid", "tag:"}},
+		{"networking", "tunnel.tailscale.tags", []any{"tag:1invalid"}},
+		{"networking", "tunnel.tailscale.tags", []any{"tag:bad_token"}},
+		{"networking", "tunnel.tailscale.tags", []any{"valid", " "}},
+		{"networking", "tunnel.tailscale.tags", []any{"first,second"}},
+		{"networking", "tunnel.frp.serverAddr", "127.0.0.1"},
+		{"networking", "tunnel.frp.serverAddr", "::ffff:169.254.169.254"},
+		{"networking", "tunnel.frp.serverAddr", "fe80::1"},
 		{"networking", "tunnel.provider", "foreign"},
 		{"networking", "tunnel.frp.serverPort", float64(65536)},
 		{"networking", "portOverrides", []any{map[string]any{"name": "game", "nodePort": int64(65536)}}},
+		{"networking", "portOverrides", []any{map[string]any{"name": "private", "nodePort": int64(32000)}}},
+		{"networking", "portOverrides", []any{map[string]any{"name": "unknown", "servicePort": int64(443)}}},
+		{"networking", "portOverrides", []any{map[string]any{"name": " ", "servicePort": int64(443)}}},
+		{"networking", "dns.publicMappings", dnsFixtureRows("private", "relay.test")},
+		{"networking", "dns.publicMappings", dnsFixtureRows("unknown", "relay.test")},
+		{"networking", "dns.publicMappings", dnsFixtureRows(" ", "relay.test")},
+		{"networking", "dns.publicMappings", dnsFixtureRows("game", " ")},
+		{"networking", "dns.publicMappings", dnsFixtureRows("game", "host:8080")},
+		{"networking", "dns.publicMappings", dnsFixtureRows("game", "relay.test\nforged")},
+		{"networking", "dns.publicMappings", dnsFixtureRows("game", "user@host")},
+		{"networking", "dns.publicMappings", dnsFixtureRows("game", "https://host/")},
 		{"networking", "dns.publicMappings", []any{map[string]any{"port": "game", "address": "relay", "publicPort": int64(0)}}},
 		{"lifecycle", "suspend", "false"},
 		{"lifecycle", "stopGracePeriodSeconds", float64(1.2)},
@@ -148,6 +169,11 @@ func TestSettingsAdmissionUsesEffectiveValues(t *testing.T) {
 func resourceDefaultsFixture(t *testing.T) *initialContentFixture {
 	t.Helper()
 	f := aliasFixture(t)
+	_ = unstructured.SetNestedSlice(f.tmpl.Object, []any{
+		map[string]any{"name": "game", "advertise": true, "protocol": "UDP"},
+		map[string]any{"name": "query", "advertise": true, "protocol": "TCP"},
+		map[string]any{"name": "private", "advertise": false, "protocol": "TCP"},
+	}, "spec", "ports")
 	_ = unstructured.SetNestedMap(f.tmpl.Object, map[string]any{"requests": map[string]any{"cpu": "1", "memory": "1Gi"}, "limits": map[string]any{"cpu": "2", "memory": "2Gi"}}, "spec", "resources")
 	_ = unstructured.SetNestedField(f.tmpl.Object, "arm64", "spec", "requiredNodeArchitecture")
 	f.saveTemplate(t)
@@ -158,9 +184,90 @@ func resourceDefaultsFixture(t *testing.T) *initialContentFixture {
 
 func TestResourceOverridesMayIncreaseTogether(t *testing.T) {
 	f := resourceDefaultsFixture(t)
+	var requests []previewRequest
+	for _, field := range []string{"limits.memory", "requests.memory"} {
+		requests = append(requests, previewRequest{
+			Action: "settings.resources.edit", Selector: sa.Selector{Field: field},
+			Operation: sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/settings/resources"},
+			Value:     "5Gi",
+		})
+	}
+	// Preview each proposal against the same effective state. The first
+	// proposal must not change a second consumer's answer on this server.
+	rec := doWithUser(t, f.router, "POST", "/servers/arena/access/preview", map[string]any{"requests": requests}, f.u)
+	var decisions []access.Decision
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &decisions) != nil || len(decisions) != 2 ||
+		decisions[0].Status != access.Permitted || decisions[1].Status == access.Permitted {
+		t.Fatalf("resource preview %d %s", rec.Code, rec.Body)
+	}
 	update := sectionData{UID: "server-uid", ResourceVersion: "37", Fields: map[string]any{"requests.memory": "5Gi", "limits.memory": "6Gi"}}
 	if rr := doWithUser(t, f.router, "PUT", "/servers/arena/settings/resources", update, f.u); rr.Code != 200 {
 		t.Fatalf("coordinated increase %d %s", rr.Code, rr.Body)
+	}
+}
+
+func dnsFixtureRows(port, address string) []any {
+	return []any{map[string]any{"port": port, "address": address, "publicPort": int64(443)}}
+}
+
+func TestNetworkingInputsMatchPublishedTemplatePorts(t *testing.T) {
+	for _, fields := range []map[string]any{
+		{"portOverrides": []any{map[string]any{"name": "game", "servicePort": int64(443)}, map[string]any{"name": "query", "nodePort": int64(32000)}}},
+		{"dns.publicMappings": dnsFixtureRows("game", "Relay.example.")},
+		{"dns.publicMappings": dnsFixtureRows("query", "2001:db8::1")},
+		{"address": "192.0.2.4", "addressPool": "pool.us-east"},
+		{"address": "2001:db8::1"},
+		{"address": ""},
+		{"tunnel.tailscale.hostname": "", "tunnel.tailscale.tags": []any{"alpha", "tag:B2-", " tag:trimmed "}},
+	} {
+		f := resourceDefaultsFixture(t)
+		_ = unstructured.SetNestedMap(f.src.Object, map[string]any{"provider": "tailscale", "enabled": false}, "spec", "networking", "tunnel")
+		f.persistSource(t)
+		update := sectionData{UID: "server-uid", ResourceVersion: "37", Fields: fields}
+		if rr := doWithUser(t, f.router, "PUT", "/servers/arena/settings/networking", update, f.u); rr.Code != 200 {
+			t.Fatalf("networking fields %v returned %d %s", fields, rr.Code, rr.Body)
+		}
+	}
+}
+
+func TestScopedNetworkingEditBlocksOnlyMatchingEffects(t *testing.T) {
+	for _, blocked := range []string{"tunnel.credentials", "tunnel.frp.remotePorts", "hostname"} {
+		t.Run(blocked, func(t *testing.T) {
+			f := resourceDefaultsFixture(t)
+			MountTunnelCredentials(f.router, f.rt.Registry)
+			base := map[string]any{"name": "game", "remotePort": int64(8443)}
+			frp := map[string]any{"serverAddr": "relay.test", "remotePorts": []any{base}}
+			tunnel := map[string]any{"enabled": false, "provider": "frp", "frp": frp}
+			_ = unstructured.SetNestedMap(f.src.Object, tunnel, "spec", "networking", "tunnel")
+			f.persistSource(t)
+			ns := f.src.GetNamespace()
+			_, err := f.rt.Store.DB.ExecContext(t.Context(), `INSERT INTO access_blocks
+				(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+				VALUES('edit-block',?,'local','local-generation',?,?,'arena','server-uid','settings.networking.edit',?)`,
+				f.u.ID, ns, "uid-"+ns, `[{"field":"`+blocked+`"}]`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mappings := []any{base, map[string]any{"name": "query", "remotePort": int64(8444)}}
+			update := sectionData{UID: "server-uid", ResourceVersion: "37", Fields: map[string]any{"tunnel.frp.remotePorts": mappings}}
+			rr := doWithUser(t, f.router, "PUT", "/servers/arena/settings/networking", update, f.u)
+			want := 200
+			if blocked == "tunnel.frp.remotePorts" {
+				want = 403
+			}
+			if rr.Code != want {
+				t.Fatalf("mapping %d want %d %s", rr.Code, want, rr.Body)
+			}
+			body := putReq{Provider: "frp", Values: map[string]string{"token": "new"}}
+			rr = doWithUser(t, f.router, "PUT", "/servers/arena:tunnel-credentials", body, f.u)
+			want = 204
+			if blocked == "tunnel.credentials" {
+				want = 403
+			}
+			if rr.Code != want {
+				t.Fatalf("credential %d want %d %s", rr.Code, want, rr.Body)
+			}
+		})
 	}
 }
 

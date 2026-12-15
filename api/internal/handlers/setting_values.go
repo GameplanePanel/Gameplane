@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/netip"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -78,7 +79,27 @@ func dnsName(value string) bool {
 	return true
 }
 
-func validNetworkingSetting(field string, value any) bool {
+// The tunnel agent splits a comma-delimited environment variable. Accept
+// exactly one tag per API entry so a row cannot inject additional tags.
+var tailnetTag = regexp.MustCompile(`^(tag:)?[A-Za-z][A-Za-z0-9-]*$`)
+
+func networkDestination(s string, frp bool) bool {
+	if len(s) > 253 || len(s) != utf8.RuneCountInString(s) {
+		return false
+	}
+	if addr, err := netip.ParseAddr(s); err == nil {
+		if addr.Zone() != "" {
+			return false
+		}
+		// Mirror frpLiteralServerCIDR, including IPv4-mapped IPv6. A
+		// private relay on the LAN is a supported target.
+		ip := addr.Unmap()
+		return !frp || !(ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast())
+	}
+	return dnsName(strings.ToLower(strings.TrimSuffix(s, ".")))
+}
+
+func validNetworkingSetting(tmpl *unstructured.Unstructured, field string, value any) bool {
 	s, text := value.(string)
 	switch field {
 	case "hostname":
@@ -90,34 +111,32 @@ func validNetworkingSetting(field string, value any) bool {
 	case "addressPool":
 		return value == nil || text && len(s) <= 63 && dnsName(s)
 	case "address":
-		// Parsing the selected address is expressly deferred to the controller.
-		return value == nil || text && utf8.RuneCountInString(s) <= 45
+		_, err := netip.ParseAddr(s)
+		return value == nil || text && (s == "" || err == nil && utf8.RuneCountInString(s) <= 45)
 	case "dns.publish", "tunnel.enabled":
 		_, ok := value.(bool)
 		return value == nil || ok
 	case "dns.publicMappings", "portOverrides":
-		return value == nil || validPublishedPorts(field, value)
+		return value == nil || validPublishedPorts(tmpl, field, value)
 	case "tunnel.provider":
 		return value == nil || s == "frp" || s == "tailscale" || s == "playit"
 	case "tunnel.frp.serverAddr":
-		if value == nil {
-			return true
-		}
-		addr, err := netip.ParseAddr(s)
-		return text && len(s) <= 253 && (err == nil && addr.Zone() == "" || dnsName(strings.ToLower(strings.TrimSuffix(s, "."))))
+		return value == nil || text && networkDestination(s, true)
 	case "tunnel.frp.serverPort":
 		return value == nil || settingInteger(value, 1, 65535)
 	case "tunnel.tailscale.hostname":
 		return value == nil || text && (s == "" || len(validation.IsDNS1123Label(s)) == 0)
 	case "tunnel.tailscale.tags":
-		return value == nil || settingStrings(value, 8, nil)
+		return value == nil || settingStrings(value, 8, func(tag string) bool {
+			return tailnetTag.MatchString(strings.TrimSpace(tag))
+		})
 	case "tunnel.playit.tunnelName":
 		return value == nil || text && utf8.RuneCountInString(s) <= 63
 	}
 	return false
 }
 
-func validPublishedPorts(field string, value any) bool {
+func validPublishedPorts(tmpl *unstructured.Unstructured, field string, value any) bool {
 	rows, ok := value.([]any)
 	dns := field == "dns.publicMappings"
 	if !ok || dns && len(rows) > 16 {
@@ -131,13 +150,13 @@ func validPublishedPorts(field string, value any) bool {
 			key = "port"
 		}
 		name, _ := row[key].(string)
-		if name == "" || names[name] {
+		if len(validation.IsDNS1123Label(name)) != 0 || names[name] {
 			return false
 		}
 		names[name] = true
 		if dns {
 			address, _ := row["address"].(string)
-			if len(row) != 3 || address == "" || utf8.RuneCountInString(address) > 253 || !settingInteger(row["publicPort"], 1, 65535) {
+			if len(row) != 3 || !networkDestination(address, false) || !settingInteger(row["publicPort"], 1, 65535) {
 				return false
 			}
 			continue
@@ -158,5 +177,5 @@ func validPublishedPorts(field string, value any) bool {
 			}
 		}
 	}
-	return true
+	return len(names) == 0 || advertisedPorts(tmpl, names)
 }
