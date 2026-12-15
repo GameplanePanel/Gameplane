@@ -66,6 +66,7 @@ func newShareTestServer(name string, ownerID int64) *unstructured.Unstructured {
 		"metadata": map[string]any{
 			"name":      name,
 			"namespace": "gameplane-games",
+			"uid":       "uid-" + name,
 			"annotations": map[string]any{
 				"gameplane.local/owner-id": strconv.FormatInt(ownerID, 10),
 			},
@@ -98,6 +99,7 @@ func newShareTestServerPrivateOnly(name string, ownerID int64) *unstructured.Uns
 		"metadata": map[string]any{
 			"name":      name,
 			"namespace": "gameplane-games",
+			"uid":       "uid-" + name,
 			"annotations": map[string]any{
 				"gameplane.local/owner-id": strconv.FormatInt(ownerID, 10),
 			},
@@ -363,7 +365,7 @@ func TestShareResolveInvalidToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create link to revoke: %v", err)
 	}
-	if err := store.RevokeShareLink(ctx, "local", revokedLink.Namespace, revokedLink.ServerName, revokedLink.ID); err != nil {
+	if err := store.RevokeServerShare(ctx, "local", revokedLink.Namespace, revokedLink.ServerName, revokedLink.ID, revokedLink.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke link: %v", err)
 	}
 
@@ -820,13 +822,13 @@ func TestShareClusterScoping(t *testing.T) {
 	}
 
 	// 4. Revoke on "local" cluster must fail (link belongs to remote-cluster).
-	err = store.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID)
+	err = store.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{})
 	if err == nil {
 		t.Fatalf("expected error revoking remote link with local cluster, got nil")
 	}
 
 	// 5. Revoke on "remote-cluster" succeeds.
-	err = store.RevokeShareLink(ctx, "remote-cluster", link.Namespace, link.ServerName, link.ID)
+	err = store.RevokeServerShare(ctx, "remote-cluster", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{})
 	if err != nil {
 		t.Fatalf("revoke with correct cluster failed: %v", err)
 	}
@@ -1160,7 +1162,7 @@ func TestShareListIncludesRevokedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := store.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID); err != nil {
+	if err := store.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 
@@ -1407,6 +1409,12 @@ func TestShareManagementAfterServerRecreation(t *testing.T) {
 				status, body := shareReq(t, h, "PATCH", "/servers/"+name+"/shares/"+id, map[string]bool{"canStart": true}, owner, "")
 				if status != wantStatus {
 					t.Errorf("uid %q edit: status %d, want %d, body %s", uid, status, wantStatus, body)
+				}
+				if !wantVisible {
+					status, body = shareReq(t, h, "DELETE", "/servers/"+name+"/shares/"+id, nil, owner, "")
+					if status != http.StatusNotFound {
+						t.Errorf("uid %q revoke: status %d, want 404, body %s", uid, status, body)
+					}
 				}
 			}
 		})

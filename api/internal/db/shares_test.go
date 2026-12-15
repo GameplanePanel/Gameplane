@@ -184,7 +184,7 @@ func TestCreateShareLink_NilExpiry_NeverExpires(t *testing.T) {
 	}
 
 	// A never-expiring link must still be revocable.
-	if err := s.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke never-expiring link: %v", err)
 	}
 	if _, err := s.LookupShareLink(ctx, rawToken); !errors.Is(err, ErrShareLinkInvalid) {
@@ -320,7 +320,7 @@ func TestLookupShareLink_Revoked_Invalid(t *testing.T) {
 	}
 
 	// Revoke it.
-	if err := s.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 
@@ -556,7 +556,7 @@ func TestSetShareLinkCanStartScopeAndLiveness(t *testing.T) {
 	if got, err := s.LookupShareLink(ctx, token); err != nil || got.CanStart {
 		t.Fatalf("after refused edits: canStart=%v, err=%v", got.CanStart, err)
 	}
-	if err := s.RevokeShareLink(ctx, "remote", "games", "mc", link.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "remote", "games", "mc", link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetShareLinkCanStart(ctx, "remote", "games", "mc", link.ID, "uid-a", now, true); !errors.Is(err, ErrShareLinkNotFound) {
@@ -598,7 +598,7 @@ func TestRevokeShareLink_Success(t *testing.T) {
 	}
 
 	// Revoke it.
-	if err := s.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 
@@ -629,7 +629,7 @@ func TestRevokeShareLink_NotFound(t *testing.T) {
 	ctx := context.Background()
 
 	// Try to revoke a nonexistent link.
-	err := s.RevokeShareLink(ctx, "local", "default", "server", "nonexistent-id")
+	err := s.RevokeServerShare(ctx, "local", "default", "server", "nonexistent-id", "legacy", time.Time{})
 	if err == nil {
 		t.Fatal("expected error for nonexistent link, got nil")
 	}
@@ -644,13 +644,13 @@ func TestRevokeShareLink_NotFound_IsErrShareLinkNotFound(t *testing.T) {
 	s := newShareLinksStore(t)
 	ctx := context.Background()
 
-	err := s.RevokeShareLink(ctx, "local", "default", "server", "nonexistent-id")
+	err := s.RevokeServerShare(ctx, "local", "default", "server", "nonexistent-id", "legacy", time.Time{})
 	if !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("RevokeShareLink error = %v, want errors.Is(err, ErrShareLinkNotFound)", err)
 	}
 
 	// Same for the cluster-scoped path (cluster provided but no matching row).
-	err = s.RevokeShareLink(ctx, "some-cluster", "default", "server", "nonexistent-id")
+	err = s.RevokeServerShare(ctx, "some-cluster", "default", "server", "nonexistent-id", "legacy", time.Time{})
 	if !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("cluster-scoped RevokeShareLink error = %v, want errors.Is(err, ErrShareLinkNotFound)", err)
 	}
@@ -693,12 +693,12 @@ func TestShareLinks_ClusterScoping(t *testing.T) {
 	}
 
 	// Revoke linkB with cluster-a must fail
-	if err := s.RevokeShareLink(ctx, "cluster-a", linkB.Namespace, linkB.ServerName, linkB.ID); err == nil {
+	if err := s.RevokeServerShare(ctx, "cluster-a", linkB.Namespace, linkB.ServerName, linkB.ID, linkB.ServerUID, time.Time{}); err == nil {
 		t.Fatal("expected error revoking cluster-b link with cluster-a, got nil")
 	}
 
 	// Revoke linkB with cluster-b must succeed
-	if err := s.RevokeShareLink(ctx, "cluster-b", linkB.Namespace, linkB.ServerName, linkB.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "cluster-b", linkB.Namespace, linkB.ServerName, linkB.ID, linkB.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke linkB with cluster-b failed: %v", err)
 	}
 }
@@ -806,7 +806,7 @@ func TestRevocation_IndependentOfExpiryShape(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: create: %v", shape.name, err)
 		}
-		if err := s.RevokeShareLink(ctx, "local", link.Namespace, link.ServerName, link.ID); err != nil {
+		if err := s.RevokeServerShare(ctx, "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{}); err != nil {
 			t.Fatalf("%s: revoke: %v", shape.name, err)
 		}
 		if _, err := s.LookupShareLink(ctx, rawToken); !errors.Is(err, ErrShareLinkInvalid) {
@@ -927,7 +927,7 @@ func TestRevokeShareLink_ScopedToServer(t *testing.T) {
 		{"other cluster", "remote", "default", "srv-a"},
 	}
 	for _, m := range mismatched {
-		if err := s.RevokeShareLink(ctx, m.cluster, m.ns, m.server, link.ID); !errors.Is(err, ErrShareLinkNotFound) {
+		if err := s.RevokeServerShare(ctx, m.cluster, m.ns, m.server, link.ID, link.ServerUID, time.Time{}); !errors.Is(err, ErrShareLinkNotFound) {
 			t.Errorf("%s: got %v, want ErrShareLinkNotFound", m.name, err)
 		}
 	}
@@ -943,7 +943,7 @@ func TestRevokeShareLink_ScopedToServer(t *testing.T) {
 		t.Fatalf("link no longer resolves after mismatched revokes: %v", err)
 	}
 
-	if err := s.RevokeShareLink(ctx, "local", "default", "srv-a", link.ID); err != nil {
+	if err := s.RevokeServerShare(ctx, "local", "default", "srv-a", link.ID, link.ServerUID, time.Time{}); err != nil {
 		t.Fatalf("revoke with matching scope: %v", err)
 	}
 	if _, err := s.LookupShareLink(ctx, rawToken); !errors.Is(err, ErrShareLinkInvalid) {
@@ -953,7 +953,7 @@ func TestRevokeShareLink_ScopedToServer(t *testing.T) {
 
 func TestRevokeShareLink_UnknownIDReturnsNotFound(t *testing.T) {
 	s := newShareLinksStore(t)
-	err := s.RevokeShareLink(context.Background(), "local", "default", "server", "nonexistent-id")
+	err := s.RevokeServerShare(t.Context(), "local", "default", "server", "nonexistent-id", "legacy", time.Time{})
 	if !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("got %v, want ErrShareLinkNotFound", err)
 	}
@@ -978,7 +978,7 @@ func TestRevokeShareLinksForServer(t *testing.T) {
 	}
 
 	// An empty cluster means "local".
-	if err := s.RevokeShareLinksForServer(ctx, "", "ns", "srv-a"); err != nil {
+	if err := s.RevokeServerShares(ctx, "", "ns", "srv-a", "legacy", time.Time{}); err != nil {
 		t.Fatalf("RevokeShareLinksForServer: %v", err)
 	}
 	if _, err := s.LookupShareLink(ctx, tokA); !errors.Is(err, ErrShareLinkInvalid) {
@@ -992,7 +992,7 @@ func TestRevokeShareLinksForServer(t *testing.T) {
 	}
 
 	// Revoking again (nothing active) is not an error, and the row is kept.
-	if err := s.RevokeShareLinksForServer(ctx, "local", "ns", "srv-a"); err != nil {
+	if err := s.RevokeServerShares(ctx, "local", "ns", "srv-a", "legacy", time.Time{}); err != nil {
 		t.Fatalf("second revoke: %v", err)
 	}
 	links, err := s.ListShareLinks(ctx, "local", "ns", "srv-a")
@@ -1002,6 +1002,126 @@ func TestRevokeShareLinksForServer(t *testing.T) {
 	if len(links) != 1 || links[0].RevokedAt == nil {
 		t.Fatalf("revoked link row must be kept with revoked_at set, got %+v", links)
 	}
+}
+
+// A delayed owner change or deletion must never revoke links minted for
+// another incarnation. Exercise the same database predicates on both stores.
+func testShareRevocationIdentity(t *testing.T, s *Store, owner int64) {
+	t.Helper()
+	ctx := t.Context()
+	const cluster, ns, server = "remote", "games", "example"
+	mint := func(uid string) (string, ShareLink) {
+		t.Helper()
+		token, link, err := s.CreateShareLinkForServer(ctx, cluster, ns, server, uid, owner, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token, link
+	}
+	first, link := mint("old")
+	second, _ := mint("old")
+	current, replacement := mint("new")
+	legacy, before := mint("")
+	matching, after := mint("")
+	created := time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		id, timestamp string
+	}{
+		{before.ID, "2026-01-15T10:59:59+03:00"},
+		{after.ID, "2026-01-15T03:00:00-05:00"},
+	} {
+		if _, err := s.DB.ExecContext(ctx, "UPDATE share_links SET created_at = ? WHERE id = ?", tc.timestamp, tc.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"", before.ID, replacement.ID} {
+		if err := s.RevokeServerShare(ctx, cluster, ns, server, id, "old", created); !errors.Is(err, ErrShareLinkNotFound) {
+			t.Fatalf("revoking out-of-scope id %q: %v", id, err)
+		}
+	}
+	if err := s.SetShareLinkCanStart(ctx, cluster, ns, server, before.ID, "old", created, true); !errors.Is(err, ErrShareLinkNotFound) {
+		t.Fatalf("edit inherited an older legacy link: %v", err)
+	}
+	if err := s.SetShareLinkCanStart(ctx, cluster, ns, server, after.ID, "old", created, true); err != nil {
+		t.Fatalf("legacy timestamp at boundary: %v", err)
+	}
+	if err := s.RevokeServerShare(ctx, cluster, ns, server, link.ID, "old", created); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupShareLink(ctx, first); !errors.Is(err, ErrShareLinkInvalid) {
+		t.Fatalf("first link remained usable: %v", err)
+	}
+	if _, err := s.LookupShareLink(ctx, second); err != nil {
+		t.Fatalf("another link was revoked: %v", err)
+	}
+	const original = "2026-01-23T11:23:30Z"
+	if _, err := s.DB.ExecContext(ctx, "UPDATE share_links SET revoked_at = ? WHERE id = ?", original, link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeServerShare(ctx, cluster, ns, server, link.ID, "old", created); err != nil {
+		t.Fatalf("repeat single revoke: %v", err)
+	}
+	// The recipient can create a link as soon as the ownership patch is visible.
+	var recipient int64
+	if err := s.DB.QueryRowContext(ctx, "INSERT INTO users(username, role) VALUES (?, ?) RETURNING id", "share-recipient", "viewer").Scan(&recipient); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _, err := s.CreateShareLinkForServer(ctx, cluster, ns, server, "old", recipient, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeTransferredServerShares(ctx, cluster, ns, server, "old", created, 0); err == nil {
+		t.Fatal("missing recipient revoked links")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.RevokeTransferredServerSharesIn(ctx, tx, cluster, ns, server, "old", created, recipient); err != nil {
+		t.Fatal(err)
+	}
+	var live int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM share_links WHERE server_uid = ? AND revoked_at IS NULL AND server_name = ?", "old", server).Scan(&live); err != nil || live != 1 {
+		t.Fatalf("active shares during transfer: %d, %v", live, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupShareLink(ctx, second); err != nil {
+		t.Fatalf("cleanup survived a rolled-back ownership receipt: %v", err)
+	}
+	if err := s.RevokeTransferredServerShares(ctx, cluster, ns, server, "old", created, recipient); err != nil {
+		t.Fatal(err)
+	}
+	var at string
+	if err := s.DB.QueryRowContext(ctx, "SELECT revoked_at FROM share_links WHERE id = ?", link.ID).Scan(&at); err != nil || at != original {
+		t.Fatalf("first revocation changed to %q: %v", at, err)
+	}
+	for _, token := range []string{second, matching} {
+		if _, err := s.LookupShareLink(ctx, token); !errors.Is(err, ErrShareLinkInvalid) {
+			t.Fatalf("server cleanup left a matching link active: %v", err)
+		}
+	}
+	if got, err := s.LookupShareLink(ctx, fresh); err != nil || !got.CanStart {
+		t.Fatalf("recipient link revoked on transfer: %v", err)
+	}
+	if err := s.RevokeServerShares(ctx, cluster, ns, server, "old", created); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupShareLink(ctx, fresh); !errors.Is(err, ErrShareLinkInvalid) {
+		t.Fatalf("link remained active after server deletion: %v", err)
+	}
+	for _, token := range []string{current, legacy} {
+		if got, err := s.LookupShareLink(ctx, token); err != nil || got.CanStart {
+			t.Fatalf("unrelated link changed: canStart=%t err=%v", got.CanStart, err)
+		}
+	}
+}
+
+func TestServerShareRevocationIdentity(t *testing.T) {
+	s := newShareLinksStore(t)
+	testShareRevocationIdentity(t, s, insertTestUser(t, s, "share-target"))
 }
 
 // TestCreateShareLinkForServer_PersistsServerUID verifies the UID is stored

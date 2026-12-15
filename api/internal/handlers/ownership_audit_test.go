@@ -187,6 +187,15 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 	r.Use(rbac.MiddlewareWithServerAccess(rt, rbac.NewFileAccess(reg, reg)))
 	MountOwnership(r, reg, store, auditor)
 	const path = "/servers/arena:transfer"
+	mintShare := func(creator int64) string {
+		t.Helper()
+		token, _, err := store.CreateShareLinkForServer(t.Context(), "remote", ns, "arena", "server-uid", creator, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	oldToken := mintShare(old)
 	call := func(id int64, status int) {
 		t.Helper()
 		w := rawBindingRequest(t, r, "POST", path+"?cluster=remote&namespace="+ns, transferReq{UserID: id})
@@ -195,6 +204,10 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 		}
 	}
 	call(next, 204)
+	if _, err := store.LookupShareLink(t.Context(), oldToken); !errors.Is(err, db.ErrShareLinkInvalid) {
+		t.Fatal("prior owner retained link", err)
+	}
+	nextToken := mintShare(next)
 	live, err := servers.Get(t.Context(), "arena", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +248,9 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 		return false, nil, nil
 	})
 	call(old, 409)
+	if _, err := store.LookupShareLink(t.Context(), nextToken); err != nil {
+		t.Fatal("failed transfer revoked current link", err)
+	}
 	live, err = servers.Get(t.Context(), "arena", metav1.GetOptions{})
 	if err != nil || live.GetAnnotations()[ownerIDAnnotation] != strconv.FormatInt(next, 10) {
 		t.Fatal("failed patch altered stored ownership", err)
@@ -251,6 +267,20 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(old, 500)
+	if _, err := store.LookupShareLink(t.Context(), nextToken); err != nil {
+		t.Fatal("partial transfer committed revocation without the receipt", err)
+	}
+	// Until SQL commits, even a recipient-owned link on the right UID is unavailable publicly.
+	pendingToken := mintShare(old)
+	public := mountSharesRouter(reg, store)
+	checkPublic := func(token string, status int) {
+		t.Helper()
+		if got, body := shareReq(t, public, http.MethodGet, "/shares/"+token, nil, nil, "192.0.2.202:100"); got != status {
+			t.Fatalf("public status %d want %d: %s", got, status, body)
+		}
+	}
+	checkPublic(pendingToken, 404)
+	checkPublic(nextToken, 404)
 	live, err = servers.Get(t.Context(), "arena", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -279,10 +309,18 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 	}
 	call(old, 204)
 	call(old, 204)
+	checkPublic(pendingToken, 200)
+	checkPublic(oldToken, 404)
+	checkPublic(nextToken, 404)
+	if _, err := store.LookupShareLink(t.Context(), nextToken); !errors.Is(err, db.ErrShareLinkInvalid) {
+		t.Fatal("retry lost revocation", err)
+	}
 	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM audit_events WHERE path=? AND status=204", path).Scan(&n); err != nil || n != 2 {
 		t.Fatal("repair produced duplicate or missing success events", n, err)
 	}
 	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM access_owner_transfer_journal").Scan(&n); err != nil || n != 0 {
 		t.Fatal("ownership transfer journal was not consumed", n, err)
 	}
+	call(next, 204)
+	checkPublic(nextToken, 404)
 }

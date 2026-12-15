@@ -124,17 +124,29 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 	return string(stamp), id, nil
 }
 
-// finishTransfer consumes a journal row only after the returned patch or a
-// fresh lookup proves its receipt against the exact live object and owner.
+type transferStamp struct {
+	OperationID string `json:"operationId"`
+	ServerUID   string `json:"serverUid"`
+	Before      int64  `json:"beforeOwnerId"`
+	After       int64  `json:"afterOwnerId"`
+	Scope       scope.WorkloadIdentity
+}
+
+// finishTransfer consumes a journal row only after a fresh lookup proves
+// its receipt against the exact live object and owner.
 func (h *ownershipHandler) finishTransfer(ctx context.Context, obj *unstructured.Unstructured, id scope.WorkloadIdentity, expected string) error {
 	raw := obj.GetAnnotations()[transferReceiptAnnotation]
-	var stamp struct {
-		OperationID string `json:"operationId"`
-		ServerUID   string `json:"serverUid"`
-		After       int64  `json:"afterOwnerId"`
-		Scope       scope.WorkloadIdentity
+	var stamp transferStamp
+	if json.Unmarshal([]byte(raw), &stamp) != nil || stamp.OperationID == "" || expected != "" && expected != stamp.OperationID ||
+		!id.Verified() || stamp.Scope != id || stamp.ServerUID != string(obj.GetUID()) || h.reg == nil {
+		return db.ErrAccessConflict
 	}
-	if json.Unmarshal([]byte(raw), &stamp) != nil || stamp.OperationID == "" || expected != "" && expected != stamp.OperationID {
+	live, err := h.reg.GetServer(ctx, id.Cluster, id.Namespace, obj.GetName())
+	if err != nil || !liveShareOwner(live, id.Namespace, obj.GetName(), stamp.After) || live.GetUID() != obj.GetUID() || live.GetAnnotations()[transferReceiptAnnotation] != raw {
+		return db.ErrAccessConflict
+	}
+	current, err := h.reg.ResolveWorkloadScope(ctx, id.Cluster, id.Namespace)
+	if err != nil || current != id {
 		return db.ErrAccessConflict
 	}
 	tx, err := h.db.BeginUserManagement(ctx)
@@ -150,12 +162,19 @@ func (h *ownershipHandler) finishTransfer(ctx context.Context, obj *unstructured
 	if err != nil {
 		return fmt.Errorf("read ownership transfer journal: %w", err)
 	}
-	if !id.Verified() || stamp.Scope != id || stamp.ServerUID != string(obj.GetUID()) || receipt != raw || strconv.FormatInt(stamp.After, 10) != obj.GetAnnotations()[ownerIDAnnotation] {
+	if receipt != raw || strconv.FormatInt(stamp.After, 10) != obj.GetAnnotations()[ownerIDAnnotation] {
 		return db.ErrAccessConflict
 	}
 	var event audit.Event
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
 		return err
+	}
+	// A retry must finish this transfer, including revocation, before a
+	// later transfer can make a former owner's tokens usable again.
+	if stamp.Before != stamp.After {
+		if err := h.db.RevokeTransferredServerSharesIn(ctx, tx, id.Cluster, id.Namespace, live.GetName(), stamp.ServerUID, live.GetCreationTimestamp().Time, stamp.After); err != nil {
+			return fmt.Errorf("retire transferred server shares: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM access_owner_transfer_journal WHERE operation_id=?", stamp.OperationID); err != nil {
 		return fmt.Errorf("consume ownership transfer receipt: %w", err)

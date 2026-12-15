@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -130,7 +131,9 @@ func TestShareStart_ConditionsCheckedServerAndRejectsReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			k := fakeKubeClient(identityServer("authorized"))
+			authorized := identityServer("authorized")
+			authorized.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(ownerID, 10)})
+			k := fakeKubeClient(authorized)
 			dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
 			patches := 0
 			dyn.PrependReactor("patch", "gameservers", func(a ktesting.Action) (bool, runtime.Object, error) {

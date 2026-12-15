@@ -272,12 +272,14 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 	}) {
 		return
 	}
-	// Links minted by the previous owner must not outlive their ownership:
-	// the old owner would keep the address, status and wake access. A
-	// failure is logged, not surfaced: the transfer already happened.
-	if previous != strconv.FormatInt(body.UserID, 10) && h.db != nil {
-		clusterID, _ := scope.ResolveCluster(req, h.reg) // validated by resolveCluster above
-		if rerr := h.db.RevokeShareLinksForServer(req.Context(), clusterID, ns, name); rerr != nil {
+	// Production retires the prior owner's links with the transfer receipt.
+	// Legacy mounts have no journal. Check the same server and current owner
+	// before cleanup in case a second transfer finished while patching.
+	if h.auditor == nil && previous != strconv.FormatInt(body.UserID, 10) && h.db != nil {
+		live, readErr := k.GetServer(req.Context(), ns, name)
+		if readErr != nil || !liveShareOwner(live, ns, name, body.UserID) || live.GetUID() != obj.GetUID() {
+			slog.Warn("cannot verify ownership transfer for share cleanup", "server", name, "namespace", ns)
+		} else if rerr := h.db.RevokeTransferredServerShares(req.Context(), scope.RequestedCluster(req), ns, name, string(obj.GetUID()), obj.GetCreationTimestamp().Time, body.UserID); rerr != nil {
 			slog.Warn("revoke share links after ownership transfer", "server", name, "namespace", ns, "err", rerr)
 		}
 	}

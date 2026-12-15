@@ -632,6 +632,7 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 		name := chi.URLParam(req, "name")
 		var err error
 		var ns string
+		var deleted *unstructured.Unstructured
 		if cluster(gvr) {
 			live, getErr := k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
 			if getErr != nil {
@@ -673,6 +674,7 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 					httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 					return
 				}
+				deleted = obj
 				options.Preconditions = objectDeletePreconditions(obj)
 			}
 			if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
@@ -693,13 +695,11 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 			httperr.Write(w, req, err)
 			return
 		}
-		if store != nil && gvr == kube.GVRs["servers"] {
-			// The server is gone; its share links must not outlive it. A
-			// failure here is logged, not surfaced: the delete already
-			// happened, and the public share handlers also reject any link
-			// older than the live server's creationTimestamp.
-			clusterID, _ := scope.ResolveCluster(req, reg) // already validated by resolveCluster above
-			if rerr := store.RevokeShareLinksForServer(req.Context(), clusterID, ns, name); rerr != nil {
+		if store != nil && deleted != nil {
+			// Keep the cluster and UID used by the deletion, even if the
+			// registration disappears or the name is reused before cleanup.
+			clusterID := scope.RequestedCluster(req)
+			if rerr := store.RevokeServerShares(req.Context(), clusterID, ns, name, string(deleted.GetUID()), deleted.GetCreationTimestamp().Time); rerr != nil {
 				slog.Warn("revoke share links after server delete", "server", name, "namespace", ns, "err", rerr)
 			}
 		}
