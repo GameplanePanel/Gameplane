@@ -342,7 +342,7 @@
                 {
                   "name": "Edit",
                   "type": "FRAME",
-                  "x": 907,
+                  "x": 982,
                   "y": 103,
                   "width": 53,
                   "height": 32,
@@ -358,32 +358,6 @@
                       "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                       "layoutAlignSelf": "STRETCH",
                       "text": "Edit",
-                      "font": ["Geist", 400, 14],
-                      "lineHeight": {"value": 20, "unit": "PIXELS"},
-                      "align": "CENTER",
-                      "variables": {"fontFamily": "typography/font-sans"}
-                    }
-                  ]
-                },
-                {
-                  "name": "Rebind",
-                  "type": "FRAME",
-                  "x": 963,
-                  "y": 103,
-                  "width": 72,
-                  "height": 32,
-                  "cornerRadius": 7,
-                  "children": [
-                    {
-                      "name": "Rebind",
-                      "type": "TEXT",
-                      "x": 0,
-                      "y": 6,
-                      "width": 72,
-                      "height": 20,
-                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                      "layoutAlignSelf": "STRETCH",
-                      "text": "Rebind",
                       "font": ["Geist", 400, 14],
                       "lineHeight": {"value": 20, "unit": "PIXELS"},
                       "align": "CENTER",
@@ -467,32 +441,6 @@
                   "font": ["Geist", 400, 12],
                   "lineHeight": {"value": 16, "unit": "PIXELS"},
                   "variables": {"fontFamily": "typography/font-sans"}
-                },
-                {
-                  "name": "Edit",
-                  "type": "FRAME",
-                  "x": 907,
-                  "y": 181,
-                  "width": 53,
-                  "height": 32,
-                  "cornerRadius": 7,
-                  "children": [
-                    {
-                      "name": "Edit",
-                      "type": "TEXT",
-                      "x": 0,
-                      "y": 6,
-                      "width": 53,
-                      "height": 20,
-                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                      "layoutAlignSelf": "STRETCH",
-                      "text": "Edit",
-                      "font": ["Geist", 400, 14],
-                      "lineHeight": {"value": 20, "unit": "PIXELS"},
-                      "align": "CENTER",
-                      "variables": {"fontFamily": "typography/font-sans"}
-                    }
-                  ]
                 },
                 {
                   "name": "Rebind",

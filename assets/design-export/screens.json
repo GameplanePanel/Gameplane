@@ -349,7 +349,7 @@
     "name": "Screen/Users & RBAC — Roles",
     "width": 1440,
     "height": 900,
-    "hash": "f18d28dc3e59358e5cac6c4a15f699553d733b027bc0133f81b81d4a04d7f9cc"
+    "hash": "727d47cdcd0342a8b9f1849cf59fc67b8378e68a36f6dbfd1e900791dfa29d55"
   },
   {
     "file": "TBvTC",
@@ -485,7 +485,7 @@
     "name": "Screen/Server Detail — Mods (by ID)",
     "width": 1440,
     "height": 900,
-    "hash": "5b3ae56ed335cd8ef338633d36e06044700d5a014b0de967feb37d423d40485e"
+    "hash": "b6299c1f75e503238aad4d1be8c289abd62d92ea865e842faca969c11330a398"
   },
   {
     "file": "IzuY2",
@@ -1581,7 +1581,7 @@
     "name": "Screen/Server Detail — Modpacks (Read-only)",
     "width": 1440,
     "height": 900,
-    "hash": "84dcc2da7fb2630487e1d61fcc6afe606f71e1f600a1cf7f46cdf64cbc104dbe"
+    "hash": "b164695d2c82d3386335dc0bbe140e8b0c0456ba1a3ac2092e897c9730b4a8cb"
   },
   {
     "file": "1274632774-3559",
@@ -1589,7 +1589,7 @@
     "name": "States/Modpacks — Active card and tab states (reference)",
     "width": 2280,
     "height": 1158,
-    "hash": "e0c6d3d5c8a19778f0c1286002d336b32f78cd10fbf254c135cfc5491d8f4868"
+    "hash": "653d08ba528a96b3e867e0ac973af4c54ca4259e19a891056f27e67fa7b67b99"
   },
   {
     "file": "1274632774-3890",
@@ -3037,7 +3037,7 @@
     "name": "Screen/Users & RBAC — Blocks",
     "width": 1440,
     "height": 900,
-    "hash": "858bec68a965d61bb8f6c5d6006dc9a20c2e6882735be8b107d81e8039e1759a"
+    "hash": "4e210ef660c970a2402986bf1600d44f0bf93df9b051dfc6978e5d8ea442bd0f"
   },
   {
     "file": "877666738-248",
@@ -3117,7 +3117,7 @@
     "name": "Gameplane/Access review — Scope coverage and credential issuance",
     "width": 960,
     "height": 692,
-    "hash": "5a5614196e1fc69223f5c00b87029b73ad7dff7cd2c2b078d35b788a6c812029"
+    "hash": "ba5abb927b98548a040edc2ce029b84f2d1c23898175e8a3cd4f56b4d026cef6"
   },
   {
     "file": "1413935346-85",

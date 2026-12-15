@@ -488,7 +488,7 @@
       "x": 1184,
       "y": 32,
       "width": 1064,
-      "height": 861,
+      "height": 1045,
       "layout": {
         "mode": "VERTICAL",
         "gap": 20,
@@ -868,7 +868,7 @@
           ]
         },
         {
-          "name": "State — Confirm with no backup destination",
+          "name": "State — Confirm when a backup is unavailable",
           "type": "FRAME",
           "x": 0,
           "y": 542,
@@ -885,19 +885,19 @@
           "layoutAlignSelf": "STRETCH",
           "children": [
             {
-              "name": "Text",
+              "name": "Confirm when a backup is unavailable",
               "type": "TEXT",
               "x": 0,
               "y": 0,
-              "width": 205,
+              "width": 217,
               "height": 16,
               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-              "text": "Confirm with no backup destination",
+              "text": "Confirm when a backup is unavailable",
               "font": ["Geist", 600, 12],
               "variables": {"fills/0/color": "muted"}
             },
             {
-              "name": "Confirm Install Dialog (No backup destination)",
+              "name": "Confirm Install Dialog (Backup unavailable)",
               "type": "FRAME",
               "x": 0,
               "y": 22,
@@ -1025,7 +1025,7 @@
                         "sizing": ["FIXED", "FIXED"]
                       },
                       "layoutAlignSelf": "STRETCH",
-                      "texts": ["Back up first", "No backup destination is set for this server’s cluster."]
+                      "texts": ["Back up first", "A backup is unavailable for this change."]
                     }
                   ]
                 },
@@ -1111,6 +1111,143 @@
                       ]
                     }
                   ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Selected backup became unavailable",
+          "type": "FRAME",
+          "x": 0,
+          "y": 881,
+          "width": 1064,
+          "height": 164,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 12,
+          "children": [
+            {
+              "name": "Selected backup became unavailable",
+              "type": "TEXT",
+              "x": 20,
+              "y": 15,
+              "width": 1016,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Selected backup became unavailable",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Selected",
+              "type": "FRAME",
+              "x": 20,
+              "y": 53,
+              "width": 16,
+              "height": 16,
+              "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+              "cornerRadius": 4,
+              "children": [
+                {
+                  "name": "✓",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": -2,
+                  "width": 16,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "✓",
+                  "font": ["Geist", 600, 13],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Back up first",
+              "type": "TEXT",
+              "x": 45,
+              "y": 51,
+              "width": 980,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Back up first",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "The selected backup is no longer available. Clear the checkbox to continue without a backup.",
+              "type": "TEXT",
+              "x": 45,
+              "y": 77,
+              "width": 988,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "The selected backup is no longer available. Clear the checkbox to continue without a backup.",
+              "font": ["Geist", 400, 13],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            },
+            {
+              "name": "Cancel",
+              "type": "FRAME",
+              "x": 785,
+              "y": 109,
+              "width": 100,
+              "height": 36,
+              "cornerRadius": 18,
+              "children": [
+                {
+                  "name": "Cancel",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 8,
+                  "width": 100,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Cancel",
+                  "font": ["Geist", 400, 14],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans"}
+                }
+              ]
+            },
+            {
+              "name": "Install and restart",
+              "type": "FRAME",
+              "x": 891,
+              "y": 109,
+              "width": 148,
+              "height": 36,
+              "opacity": 0.5,
+              "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+              "cornerRadius": 6,
+              "children": [
+                {
+                  "name": "Install and restart",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 8,
+                  "width": 148,
+                  "height": 20,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Install and restart",
+                  "font": ["Geist", 600, 12],
+                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                  "align": "CENTER",
+                  "variables": {"fontFamily": "typography/font-sans"}
                 }
               ]
             }

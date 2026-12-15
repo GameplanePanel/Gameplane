@@ -542,7 +542,7 @@
           "variables": {"fontFamily": "typography/font-sans"}
         },
         {
-          "name": "After · Issuance and its required view are granted",
+          "name": "After · Required view sftp:tokens:read is granted. Another role can supply the issuance permission.",
           "type": "TEXT",
           "x": 16,
           "y": 167,
@@ -550,7 +550,7 @@
           "height": 21,
           "fills": [{"type": "SOLID", "color": "#A4E2BA"}],
           "layoutAlignSelf": "STRETCH",
-          "text": "After · Issuance and its required view are granted",
+          "text": "After · Required view sftp:tokens:read is granted. Another role can supply the issuance permission.",
           "font": ["Geist", 400, 14],
           "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
           "variables": {"fontFamily": "typography/font-sans"}

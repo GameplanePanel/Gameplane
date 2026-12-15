@@ -229,7 +229,7 @@
                       "width": 67,
                       "height": 18,
                       "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
-                      "text": "3 selected",
+                      "text": "2 selected",
                       "font": ["Geist", 400, 14],
                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
                     },
@@ -426,6 +426,7 @@
                   "y": 0,
                   "width": 311,
                   "height": 40,
+                  "opacity": 0.45,
                   "layout": {
                     "mode": "HORIZONTAL",
                     "gap": 8,
@@ -678,6 +679,7 @@
                           "y": 0,
                           "width": 89,
                           "height": 32,
+                          "visible": false,
                           "component": "Button/Ghost/SM",
                           "componentId": "1:1092",
                           "cornerRadius": 24,
@@ -899,6 +901,7 @@
                           "y": 0,
                           "width": 89,
                           "height": 32,
+                          "opacity": 0.45,
                           "component": "Button/Ghost/SM",
                           "componentId": "1:1092",
                           "cornerRadius": 24,
@@ -1054,7 +1057,7 @@
                       "type": "FRAME",
                       "x": 849,
                       "y": 16,
-                      "width": 269,
+                      "width": 232,
                       "height": 32,
                       "layout": {
                         "mode": "HORIZONTAL",
@@ -1119,8 +1122,9 @@
                           "type": "INSTANCE",
                           "x": 180,
                           "y": 0,
-                          "width": 89,
+                          "width": 52,
                           "height": 32,
+                          "opacity": 0.45,
                           "component": "Button/Ghost/SM",
                           "componentId": "1:1092",
                           "cornerRadius": 24,
@@ -1133,7 +1137,7 @@
                             "sizing": ["HUG", "FIXED"]
                           },
                           "variables": {"cornerRadius": "radius/3xl"},
-                          "texts": ["Remove"]
+                          "texts": ["Undo"]
                         }
                       ]
                     }
@@ -1143,7 +1147,7 @@
             },
             {
               "id": "1:4131",
-              "name": "Save Footer",
+              "name": "External change while editing the list",
               "type": "FRAME",
               "x": 24,
               "y": 645,
@@ -1168,7 +1172,7 @@
                   "type": "FRAME",
                   "x": 0,
                   "y": 26,
-                  "width": 310,
+                  "width": 447,
                   "height": 16,
                   "layout": {
                     "mode": "HORIZONTAL",
@@ -1203,14 +1207,14 @@
                     },
                     {
                       "id": "1:4134",
-                      "name": "Warning Text",
+                      "name": "The mod list changed on the server. Discard your draft to load the current list.",
                       "type": "TEXT",
                       "x": 24,
                       "y": 0,
-                      "width": 286,
+                      "width": 423,
                       "height": 16,
                       "fills": [{"type": "SOLID", "color": "#F7B750"}],
-                      "text": "Saving restarts the server to apply the new mod list.",
+                      "text": "The mod list changed on the server. Discard your draft to load the current list.",
                       "font": ["Geist", 400, 12],
                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "warning/soft-foreground"}
                     }
@@ -1263,6 +1267,7 @@
                       "y": 0,
                       "width": 124,
                       "height": 36,
+                      "opacity": 0.5,
                       "component": "Button/Primary/MD",
                       "componentId": "1:1094",
                       "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
