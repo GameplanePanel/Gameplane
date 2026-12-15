@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -41,13 +40,6 @@ func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Clien
 		return nil, fmt.Errorf("begin workload authorization: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	role, err := auth.WorkloadCredentialRole(ctx, tx)
-	if errors.Is(err, auth.ErrCredentialSessionChanged) {
-		return nil, errScopeDenied
-	}
-	if err != nil {
-		return nil, fmt.Errorf("check workload credential: %w", err)
-	}
 	whole := scope.WorkloadIdentity{Cluster: cl, Namespace: "*", RegistrationUID: target.RegistrationUID}
 	verified := map[scope.WorkloadIdentity]bool{whole: true, target: true}
 	actor, err := currentScopeActor(ctx, tx, caller.ID, verified)
@@ -70,7 +62,7 @@ func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Clien
 	}
 	auth.AddWorkloadPerms(actor.user.Perms, actor.grants, verified, rbac.WorkloadPermissionAllowed)
 	user := *caller
-	user.Role = role
+	user.Role = actor.user.Role
 	if user.Role == "admin" {
 		user.Role = ""
 	}

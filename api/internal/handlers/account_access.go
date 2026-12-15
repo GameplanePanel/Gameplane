@@ -64,12 +64,33 @@ func accountDenied(w http.ResponseWriter, req *http.Request) bool {
 	return false
 }
 
+// panelBrowser checks the initiating browser credential in the same snapshot
+// as the policy decision. A live account and unchanged role do not suffice if
+// the requester logged out or reset the password while a request was in flight.
+func panelBrowser(w http.ResponseWriter, req *http.Request, q db.Reader) bool {
+	if refuseTokenCaller(w, req) {
+		return false
+	}
+	_, err := auth.WorkloadCredentialRole(req.Context(), q)
+	if errors.Is(err, auth.ErrCredentialSessionChanged) {
+		return accountDenied(w, req)
+	}
+	if err != nil {
+		httperr.Write(w, req, fmt.Errorf("verify panel session: %w", err))
+		return false
+	}
+	return true
+}
+
 // Reload privileges after acquiring the same writer lock used to change primary
 // roles. A role reassignment racing an invitation must not lend a stale grant.
 func primaryActor(w http.ResponseWriter, req *http.Request, tx *sql.Tx) (*auth.User, bool) {
 	user := auth.UserFromContext(req.Context())
 	if user == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+		return nil, false
+	}
+	if !panelBrowser(w, req, tx) {
 		return nil, false
 	}
 	perms, err := auth.LoadPrimaryPerms(req.Context(), tx, user.ID)

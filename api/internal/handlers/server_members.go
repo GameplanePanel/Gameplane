@@ -62,6 +62,22 @@ func pendingMemberReviews(ctx context.Context, tx db.Reader, subject int64, t ac
 	return count, nil
 }
 
+// Resolve again after reading the body or inventory, before taking the SQL
+// lock. The original UID is mandatory, but the owner and template rights must
+// come from the current object even when the UID has stayed the same.
+func freshMemberServer(ctx context.Context, prior access.Server) (access.Server, error) {
+	rt := access.RuntimeFrom(ctx)
+	if rt == nil {
+		return access.Server{}, db.ErrAccessConflict
+	}
+	t := prior.Target
+	live, err := rt.Resolve(ctx, t.Cluster, t.Namespace, t.Name)
+	if err != nil || targetScope(live.Target) != targetScope(t) || live.Target.UID != t.UID {
+		return access.Server{}, db.ErrAccessConflict
+	}
+	return live, nil
+}
+
 func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 	b, ok := access.ServerFrom(r.Context())
 	if !ok {
@@ -69,20 +85,33 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	t := b.Server.Target
-	view := access.Request{Action: "members.view", Operation: access.Projection("members.view")}
-	if b.Snapshot.Decide(view, b.Server.Gates(ctx)).Status != access.Permitted {
-		httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+	server, err := freshMemberServer(ctx, b.Server)
+	if err != nil {
+		writeAccessError(w, r, err)
 		return
 	}
+	t := server.Target
 	tx, err := h.store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
+	if err != nil {
+		httperr.Write(w, r, fmt.Errorf("begin membership snapshot: %w", err))
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	user, ok := primaryActor(w, r, tx)
+	if !ok {
+		return
+	}
+	b.Snapshot, err = access.LoadIn(ctx, tx, user.ID, t)
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
 	}
-	defer func() { _ = tx.Rollback() }()
-	user := auth.UserFromContext(ctx)
-	canInvitePanelAccounts := user != nil && panelCan(user, "users:lookup", "users:read") && panelCan(user, "users:invite", "users:manage")
+	view := access.Request{Action: "members.view", Operation: access.Projection("members.view")}
+	if b.Snapshot.Decide(view, server.Gates(ctx)).Status != access.Permitted {
+		accountDenied(w, r)
+		return
+	}
+	canInvitePanelAccounts := panelCan(user, "users:lookup", "users:read") && panelCan(user, "users:invite", "users:manage")
 	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,CASE WHEN ? AND (i.issuer_id=? OR ?) AND i.user_id IS NOT NULL AND `+pendingMemberSQL+`
 		THEN CASE WHEN i.email='' THEN 'manual' ELSE 'email' END ELSE '' END,
 		EXISTS(SELECT 1 FROM access_reset_review WHERE subject_id=u.id AND `+pendingMemberReviewScope+`)
@@ -90,7 +119,7 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		AND i.namespace_uid=m.namespace_uid AND i.server_uid=m.server_uid WHERE m.registration_uid=? AND m.namespace_uid=? AND m.server_uid=? ORDER BY u.username,u.id`,
 		canInvitePanelAccounts, b.Snapshot.UserID, b.Snapshot.PrimaryAdmin, assignedServersOnly, t.Cluster, t.Namespace, t.Name, t.RegistrationUID, t.NamespaceUID, t.UID)
 	if err != nil {
-		httperr.Write(w, r, err)
+		httperr.Write(w, r, fmt.Errorf("list server memberships: %w", err))
 		return
 	}
 	type member struct {
@@ -115,7 +144,7 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = rows.Close()
 	if err != nil {
-		httperr.Write(w, r, err)
+		httperr.Write(w, r, fmt.Errorf("iterate server memberships: %w", err))
 		return
 	}
 	for i := range out {
@@ -196,14 +225,19 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			}
 			body.UserID = id
 		}
+		server, err := freshMemberServer(ctx, b.Server)
+		if err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
 		tx, err := h.store.BeginUserManagement(ctx)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
-		t := b.Server.Target
-		actor, gates, ok := checkMemberOperation(w, r, tx, u.ID, b.Server, body.Operation)
+		t := server.Target
+		actor, gates, ok := checkMemberOperation(w, r, tx, u.ID, server, body.Operation)
 		if !ok {
 			return
 		}
@@ -224,10 +258,10 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		before, changes, pending := impact.Before, impact.Changes, impact.Pending
 		var revision int64
 		if err := tx.QueryRowContext(ctx, "SELECT revision FROM access_reset_state WHERE id=1 AND active=1").Scan(&revision); err != nil {
-			writeAccessError(w, r, err)
+			writeAccessError(w, r, fmt.Errorf("read membership policy revision: %w", err))
 			return
 		}
-		token, err := policyDigest([]any{u.ID, subject, body.Subject, body.NewAccount, t, b.Server.Object.GetGeneration(), revision,
+		token, err := policyDigest([]any{u.ID, subject, body.Subject, body.NewAccount, t, server.Object.GetGeneration(), revision,
 			before, body.DirectAssignment, body.Operation, changes, pending, body.ReviewID})
 		if err != nil {
 			httperr.Write(w, r, err)
@@ -294,6 +328,9 @@ type memberImpact struct {
 }
 
 func checkMemberOperation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userID int64, server access.Server, operation string) (access.Snapshot, access.Gates, bool) {
+	if !panelBrowser(w, r, tx) {
+		return access.Snapshot{}, access.Gates{}, false
+	}
 	ctx := r.Context()
 	actor, err := access.LoadIn(ctx, tx, userID, server.Target)
 	if err != nil {

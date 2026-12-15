@@ -39,6 +39,9 @@ type serverRolesHandler struct {
 func protectedAccessWriter(w http.ResponseWriter, r *http.Request, q db.Reader) (*auth.User, bool) {
 	u := auth.UserFromContext(r.Context())
 	if u != nil && u.IsPrimaryAdmin() {
+		if !panelBrowser(w, r, q) {
+			return nil, false
+		}
 		ok, err := db.IsPrimaryPanelAdmin(r.Context(), q, u.ID)
 		if err != nil {
 			httperr.Write(w, r, err)

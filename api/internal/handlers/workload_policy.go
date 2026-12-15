@@ -153,6 +153,17 @@ type scopeActor struct {
 }
 
 func currentScopeActor(ctx context.Context, tx *sql.Tx, id int64, verified map[scope.WorkloadIdentity]bool) (scopeActor, error) {
+	caller := auth.UserFromContext(ctx)
+	if caller == nil || caller.ID != id {
+		return scopeActor{}, errScopeDenied
+	}
+	role, err := auth.WorkloadCredentialRole(ctx, tx)
+	if errors.Is(err, auth.ErrCredentialSessionChanged) {
+		return scopeActor{}, errScopeDenied
+	}
+	if err != nil {
+		return scopeActor{}, fmt.Errorf("check workload credential: %w", err)
+	}
 	perms, err := auth.LoadPrimaryPerms(ctx, tx, id)
 	if err != nil {
 		return scopeActor{}, err
@@ -164,7 +175,7 @@ func currentScopeActor(ctx context.Context, tx *sql.Tx, id int64, verified map[s
 	// Keep workload UIDs alongside their rights. Flattening them into the
 	// primary map by name could apply a verified grant to a replacement
 	// discovered by another lookup in the same request.
-	return scopeActor{user: &auth.User{ID: id, Perms: perms}, grants: grants, verified: verified, templates: &access.ScopeTemplates{}}, nil
+	return scopeActor{user: &auth.User{ID: id, Role: role, Perms: perms}, grants: grants, verified: verified, templates: &access.ScopeTemplates{}}, nil
 }
 
 func (a scopeActor) can(target scope.WorkloadIdentity, key string) bool {

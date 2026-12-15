@@ -62,13 +62,18 @@ func (h membershipHandler) localRole(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	server, err := freshMemberServer(ctx, bound.Server)
+	if err != nil {
+		writeAccessError(w, r, err)
+		return
+	}
 	tx, err := h.store.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	actor, _, ok := checkMemberOperation(w, r, tx, u.ID, bound.Server, duty)
+	actor, _, ok := checkMemberOperation(w, r, tx, u.ID, server, duty)
 	if !ok {
 		return
 	}

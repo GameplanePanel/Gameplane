@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"database/sql"
+	"fmt"
 	"net/http"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -22,32 +24,37 @@ func MountMemberOptions(r chi.Router, store *db.Store) {
 		}
 		cfg := memberEnrollmentConfig()
 		localSetup := cfg.loginURL != "" && auth.NewRegistry(store, nil, nil, "", nil).LocalEnabled(ctx)
-		tx, err := store.BeginUserManagement(ctx)
+		server, err := freshMemberServer(ctx, b.Server)
 		if err != nil {
-			httperr.Write(w, r, err)
+			writeAccessError(w, r, err)
+			return
+		}
+		tx, err := store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
+		if err != nil {
+			httperr.Write(w, r, fmt.Errorf("begin member options snapshot: %w", err))
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
-		actor, err := access.LoadIn(ctx, tx, u.ID, b.Server.Target)
+		primary, ok := primaryActor(w, r, tx)
+		if !ok {
+			return
+		}
+		actor, err := access.LoadIn(ctx, tx, u.ID, server.Target)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		req := access.Request{Action: "members.view", Operation: access.Projection("members.view")}
-		if actor.Decide(req, b.Server.Gates(ctx)).Status != access.Permitted {
+		if actor.Decide(req, server.Gates(ctx)).Status != access.Permitted {
 			http.NotFound(w, r)
 			return
 		}
-		out, err := access.Options(ctx, tx, b.Server, actor)
+		out, err := access.Options(ctx, tx, server, actor)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		if out.Management["invite"] {
-			primary, ok := primaryActor(w, r, tx)
-			if !ok {
-				return
-			}
 			out.Management["listAccounts"] = panelCan(primary, "users:list", "users:read")
 			out.Management["lookupAccounts"] = panelCan(primary, "users:lookup", "users:read")
 			canInvite := panelCan(primary, "users:invite", "users:manage") && out.Management["lookupAccounts"]

@@ -105,7 +105,7 @@ func TestAuditReadRechecksCallerAndNamespaceGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	actor, err := currentScopeActor(t.Context(), tx, account, map[scope.WorkloadIdentity]bool{id: true})
+	actor, err := currentScopeActor(auth.WithUser(t.Context(), &auth.User{ID: account}), tx, account, map[scope.WorkloadIdentity]bool{id: true})
 	if err != nil || !actor.can(id, "audit:scope:read") {
 		t.Fatal("verified assignment not usable", err)
 	}

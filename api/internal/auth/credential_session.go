@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
 // activeAccountSQL applies to queries joining users as u. An outstanding
@@ -28,9 +30,9 @@ func credentialEpoch(ctx context.Context, tx *sql.Tx, userID int64) (int64, erro
 }
 
 // WorkloadCredentialRole verifies the original credential under the same SQL
-// snapshot as a workload operation and returns the account's current role.
+// snapshot as a policy or workload operation and returns the current role.
 // MCP credentials still require a read-only projection in the caller.
-func WorkloadCredentialRole(ctx context.Context, tx *sql.Tx) (string, error) {
+func WorkloadCredentialRole(ctx context.Context, q db.Reader) (string, error) {
 	user := UserFromContext(ctx)
 	if user == nil {
 		return "", ErrCredentialSessionChanged
@@ -38,7 +40,7 @@ func WorkloadCredentialRole(ctx context.Context, tx *sql.Tx) (string, error) {
 	if _, sftp := SFTPCallerFromContext(ctx); sftp {
 		return "", ErrCredentialSessionChanged
 	}
-	epoch, role, err := credentialAccount(ctx, tx, user.ID)
+	epoch, role, err := credentialAccount(ctx, q, user.ID)
 	if err != nil {
 		return "", err
 	}
@@ -47,7 +49,7 @@ func WorkloadCredentialRole(ctx context.Context, tx *sql.Tx) (string, error) {
 		return "", ErrCredentialSessionChanged
 	}
 	if mcp {
-		row := tx.QueryRowContext(ctx, `SELECT expires_at FROM mcp_tokens
+		row := q.QueryRowContext(ctx, `SELECT expires_at FROM mcp_tokens
 			WHERE id=? AND user_id=? AND digest=? AND session_epoch=? AND revoked_at IS NULL`, id, user.ID, user.mcpDigest, epoch)
 		if err := checkCredentialExpiration(row); err != nil {
 			return "", err
@@ -56,10 +58,10 @@ func WorkloadCredentialRole(ctx context.Context, tx *sql.Tx) (string, error) {
 	return role, nil
 }
 
-func credentialAccount(ctx context.Context, tx *sql.Tx, userID int64) (int64, string, error) {
+func credentialAccount(ctx context.Context, q db.Reader, userID int64) (int64, string, error) {
 	var epoch int64
 	var role string
-	err := tx.QueryRowContext(ctx, "SELECT session_epoch,role FROM users u WHERE u.id=? AND "+activeAccountSQL, userID).Scan(&epoch, &role)
+	err := q.QueryRowContext(ctx, "SELECT session_epoch,role FROM users u WHERE u.id=? AND "+activeAccountSQL, userID).Scan(&epoch, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", ErrCredentialSessionChanged
 	}
@@ -74,7 +76,7 @@ func credentialAccount(ctx context.Context, tx *sql.Tx, userID int64) (int64, st
 		return 0, "", ErrCredentialSessionChanged
 	}
 	if user.browserDigest != "" {
-		row := tx.QueryRowContext(ctx, `SELECT expires_at FROM sessions WHERE user_id=? AND token=? AND session_epoch=?`,
+		row := q.QueryRowContext(ctx, `SELECT expires_at FROM sessions WHERE user_id=? AND token=? AND session_epoch=?`,
 			userID, user.browserDigest, epoch)
 		if err := checkCredentialExpiration(row); err != nil {
 			return 0, "", err

@@ -5,15 +5,184 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestPolicyWritersRejectRevokedSession(t *testing.T) {
+	ctx := t.Context()
+	store, reg := newTestStore(t), bindingTestRegistry()
+	admin := bindingTestAdmin(t, store)
+	subject := seedUser(t, store, "subject", assignedServersOnly, "recipient-password")
+	pgBind(t, store, subject, assignedServersOnly)
+	subjectID := strconv.FormatInt(subject, 10)
+	const ns = scope.DefaultNamespace
+	k, _ := reg.Get(scope.DefaultCluster)
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	server := fleetObject("GameServer", ns, "arena", "arena-uid")
+	if _, err := servers.Create(ctx, server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	r := chi.NewRouter()
+	r.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil))
+	var revoke, revoked bool
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if revoke {
+				res, err := store.DB.ExecContext(req.Context(), "DELETE FROM sessions WHERE user_id=?", admin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := res.RowsAffected(); err != nil || n == 0 {
+					t.Fatalf("revoke affected %d sessions: %v", n, err)
+				}
+				revoked = true
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
+	auditor := audit.New(store)
+	MountServerRoles(r, store, auditor)
+	MountRolesWithHelm(r, store, nil, reg)
+	MountUsers(r, store, sessions, reg)
+	MountServerMembers(r, store, auditor)
+	MountMemberOptions(r, store)
+	const grants = `"grants":[{"action":"server.view"}]`
+	const local = "/servers/arena/access/"
+	tests := []struct {
+		method, path, body string
+		want               int
+	}{
+		{"GET", "/access/roles", "", 200},
+		{"POST", "/roles", `{"name":"revoked","permissions":["users:lookup"]}`, 201},
+		{"POST", "/scope-roles/preview?cluster=local&namespace=" + ns, `{"operation":"create","name":"scoped","permissions":["servers:inventory"]}`, 200},
+		{"POST", local + "roles", `{"name":"temporary",` + grants + `}`, 201},
+		{"POST", local + "members/preview", `{"operation":"invite","userId":` + subjectID + `,` + grants + `}`, 200},
+		{"GET", local + "members", "", 200},
+		{"GET", local + "members/options", "", 200},
+		{"POST", "/users/" + subjectID + "/disable", "", 204},
+	}
+	for _, deny := range []bool{true, false} {
+		for _, tc := range tests {
+			revoke, revoked = deny, false
+			token, csrf, err := sessions.Create(ctx, admin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(ctx, tc.method, tc.path, strings.NewReader(tc.body))
+			req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+			req.Header.Set("X-Gameplane-CSRF", csrf)
+			req.Header.Set("X-Gameplane-Server-UID", "arena-uid")
+			rr := httptest.NewRecorder()
+			r.ServeHTTP(rr, req)
+			want := tc.want
+			if deny {
+				want = http.StatusForbidden
+			}
+			if rr.Code != want || revoked != deny {
+				t.Fatalf("%s %s revoke=%v revoked=%v got %d %s, want %d", tc.method, tc.path, deny, revoked, rr.Code, rr.Body, want)
+			}
+		}
+		if deny {
+			var changes int
+			if err := store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM roles WHERE name IN ('scoped','revoked')) +
+				(SELECT COUNT(*) FROM server_access_roles WHERE name='temporary') + (SELECT suspended FROM users WHERE id=?)`, subject).Scan(&changes); err != nil || changes != 0 {
+				t.Fatalf("revoked credential changed %d rows: %v", changes, err)
+			}
+		}
+	}
+}
+
+func TestMemberWritesRecheckOwnerAndUIDAfterBody(t *testing.T) {
+	ctx := t.Context()
+	store, reg := newTestStore(t), bindingTestRegistry()
+	seedRole(t, store, "lookup", "users:lookup")
+	owner := seedUser(t, store, "owner", "lookup", "owner-password")
+	pgBind(t, store, owner, "lookup")
+	subject := seedUser(t, store, "recipient", assignedServersOnly, "recipient-password")
+	pgBind(t, store, subject, assignedServersOnly)
+	const ns = scope.DefaultNamespace
+	k, _ := reg.Get(scope.DefaultCluster)
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	server := fleetObject("GameServer", ns, "arena", "arena-uid")
+	server.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(owner, 10)})
+	if _, err := servers.Create(ctx, server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := auth.NewSessionStore(store)
+	r := chi.NewRouter()
+	r.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil))
+	MountServerMembers(r, store, audit.New(store))
+	token, csrf, err := sessions.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, payload string, before func(), want int) []byte {
+		t.Helper()
+		body := &ownerRequestReader{reader: strings.NewReader(payload), before: before}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/arena/access/"+path, body)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		req.Header.Set("X-Gameplane-Server-UID", "arena-uid")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if body.before != nil || rec.Code != want {
+			t.Fatalf("%s got %d %s, want %d after body read", path, rec.Code, rec.Body, want)
+		}
+		return rec.Body.Bytes()
+	}
+	const invite = `{"operation":"invite","subject":"recipient","grants":[{"action":"server.view"}]}`
+	var result struct{ Preview string }
+	if err := json.Unmarshal(post("members/preview", invite, nil, 200), &result); err != nil || result.Preview == "" {
+		t.Fatalf("preview: %+v %v", result, err)
+	}
+	edit := strings.TrimSuffix(invite, "}") + `,"preview":"` + result.Preview + `"}`
+	replace := func() {
+		obj := server.DeepCopy()
+		obj.SetUID("replacement")
+		if _, err := servers.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	transfer := func() {
+		obj := server.DeepCopy()
+		obj.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(subject, 10)})
+		if _, err := servers.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ path, body string }{{"members", edit}, {"roles", `{"name":"crew","grants":[{"action":"server.view"}]}`}} {
+		post(tc.path, tc.body, replace, http.StatusConflict)
+		if _, err := servers.Update(ctx, server.DeepCopy(), metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		post(tc.path, tc.body, transfer, http.StatusForbidden)
+		if _, err := servers.Update(ctx, server.DeepCopy(), metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var changes int
+	if err := store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM server_access_memberships) +
+		(SELECT COUNT(*) FROM server_access_roles WHERE name='crew')`).Scan(&changes); err != nil || changes != 0 {
+		t.Fatalf("stale placement changed %d rows: %v", changes, err)
+	}
+	post("members", edit, nil, http.StatusNoContent)
+}
 
 func TestAccessPolicyReadErrorsRetainOperationAndCause(t *testing.T) {
 	store := newTestStore(t)

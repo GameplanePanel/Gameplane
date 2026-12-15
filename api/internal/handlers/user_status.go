@@ -113,12 +113,10 @@ func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
-		perms, err := auth.LoadPrimaryPerms(ctx, tx, caller.ID)
-		if err != nil {
-			httperr.Write(w, req, err)
+		actor, ok := primaryActor(w, req, tx)
+		if !ok {
 			return
 		}
-		actor := &auth.User{ID: caller.ID, Perms: perms}
 		req = req.WithContext(auth.WithUser(ctx, actor))
 		key, state := "users:enable", 0
 		if suspend {

@@ -315,13 +315,13 @@ func (h *userHandler) renewAccountInvitation(w http.ResponseWriter, r *http.Requ
 		accountDenied(w, r)
 		return
 	}
+	ctx = withOwnershipInventory(ctx)
+	r = r.WithContext(ctx)
 	servers, ok := p.resolve(ctx, access.RuntimeFrom(ctx))
 	if !ok {
 		accountDenied(w, r)
 		return
 	}
-	ctx = withOwnershipInventory(ctx)
-	r = r.WithContext(ctx)
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, r, err)

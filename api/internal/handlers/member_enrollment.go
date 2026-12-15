@@ -325,14 +325,19 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	}
 	ctx = withOwnershipInventory(ctx)
 	r = r.WithContext(ctx)
+	server, err := freshMemberServer(ctx, b.Server)
+	if err != nil {
+		writeAccessError(w, r, err)
+		return
+	}
 	tx, err := h.store.BeginUserManagement(ctx)
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	t := b.Server.Target
-	actor, _, ok := checkMemberOperation(w, r, tx, u.ID, b.Server, "invite")
+	t := server.Target
+	actor, _, ok := checkMemberOperation(w, r, tx, u.ID, server, "invite")
 	if !ok {
 		return
 	}
@@ -454,11 +459,6 @@ func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.Ha
 			httperr.Write(w, r, err)
 			return
 		}
-		servers, ok := pending.resolve(ctx, rt)
-		if !ok {
-			accountDenied(w, r)
-			return
-		}
 		hash, err := auth.HashPassword(ctx, body.Password)
 		if err != nil {
 			if !auth.WriteIfPasswordBusy(w, r, err) {
@@ -470,6 +470,11 @@ func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.Ha
 		// lock only for the final token, ownership revision and grant checks.
 		ctx = withOwnershipInventory(access.WithRuntime(ctx, rt))
 		r = r.WithContext(ctx)
+		servers, ok := pending.resolve(ctx, rt)
+		if !ok {
+			accountDenied(w, r)
+			return
+		}
 		tx, err := store.BeginUserManagement(ctx)
 		if err != nil {
 			httperr.Write(w, r, err)
