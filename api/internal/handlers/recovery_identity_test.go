@@ -102,7 +102,7 @@ func TestGenericRestoreConfirmsOnlyAnUnambiguousLiveUpload(t *testing.T) {
 			if condition == "stale-uid" {
 				req.Header.Set("X-Gameplane-Server-UID", "previous")
 			}
-			if got := admitRecovery(req, k, "restores", desired, staged); got != (condition == "valid") {
+			if got := admitRecovery(req, k, "restores", desired, staged, nil); got != (condition == "valid") {
 				t.Fatalf("admitted %v", got)
 			}
 		})
@@ -143,7 +143,7 @@ func TestSnapshotSelectionPinsArePrivateAndCannotBeRetargeted(t *testing.T) {
 	ctx := auth.WithUser(t.Context(), testAdminUser())
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/copy:clone", nil)
 	clone := func() bool {
-		_, refusal := prepareClone(req, bindingTestRegistry(), k, src, "clone", newConfigRuleCache(k))
+		_, refusal := prepareClone(req, bindingTestRegistry(), k, src, "clone", newConfigRuleCache(k), nil)
 		return refusal == nil
 	}
 	if !clone() {

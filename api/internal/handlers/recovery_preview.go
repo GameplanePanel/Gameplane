@@ -23,7 +23,7 @@ type previewResource struct {
 
 // Resolve the existing child on the server in the URL. A sound decision about
 // a different server or a previous object with the same name cannot be reused.
-func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item previewRequest) (access.Decision, bool) {
+func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq access.Request, item previewRequest) (access.Decision, bool) {
 	ctx := r.Context()
 	ref := item.Resource
 	if rq.Selector != (sa.Selector{}) {
@@ -40,7 +40,7 @@ func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item 
 	}
 	verb, path, _ := strings.Cut(rq.Operation.Name, " ")
 	if (verb == http.MethodPost && path == "/"+kind) || (verb == http.MethodPut && path == "/"+kind+"/{name}") {
-		return previewRecoveryChange(r, b, rq, item, kind, verb), true
+		return h.previewRecoveryChange(r, b, rq, item, kind, verb), true
 	}
 	switch rq.Action {
 	case "backups.view", "restores.view", "schedules.view", "backups.delete", "schedules.delete":
@@ -121,7 +121,7 @@ func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item 
 // Run the same read-only admission checks that precede the Kubernetes write.
 // The object's admission pins are rebuilt on a copy and bind the answer to the
 // URL's current server. The proposed object is never sent to Kubernetes.
-func previewRecoveryChange(r *http.Request, b access.Binding, rq access.Request, item previewRequest, kind, verb string) access.Decision {
+func (h settingsAccess) previewRecoveryChange(r *http.Request, b access.Binding, rq access.Request, item previewRequest, kind, verb string) access.Decision {
 	ctx := r.Context()
 	target := b.Server.Target
 	var job unstructured.Unstructured
@@ -199,7 +199,8 @@ func previewRecoveryChange(r *http.Request, b access.Binding, rq access.Request,
 		// separately. The simulated PUT refers to the old child.
 		proposal.Header.Set("X-Gameplane-Server-UID", access.ChildServerUID(kind, live))
 	}
-	if !admitRecovery(proposal, k, kind, &job, live) {
+	content := &registryHandler{clients: h.reg, reg: h.providers, home: h.registryOptions.Home, controlNS: h.registryOptions.ControlNS}
+	if !admitRecovery(proposal, k, kind, &job, live, content) {
 		return decide(false)
 	}
 	pins := job.GetAnnotations()

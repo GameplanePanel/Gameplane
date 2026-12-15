@@ -24,6 +24,8 @@ type cloneRefusal struct {
 
 func (f *cloneRefusal) write(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, name string) {
 	switch f.stage {
+	case "content":
+		http.Error(w, migrateContent, http.StatusForbidden)
 	case "placement":
 		workloadError(w, r, f.err)
 	case "config":
@@ -36,7 +38,7 @@ func (f *cloneRefusal) write(w http.ResponseWriter, r *http.Request, auditor *au
 
 // prepareClone evaluates the actual copy in the source namespace. It works on
 // detached objects, so the menu and dialog can use the same checks as the write.
-func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unstructured.Unstructured, name string, rules *configRuleCache) (*unstructured.Unstructured, *cloneRefusal) {
+func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unstructured.Unstructured, name string, rules *configRuleCache, content *registryHandler) (*unstructured.Unstructured, *cloneRefusal) {
 	ctx := r.Context()
 	cl, ns := scope.RequestedCluster(r), src.GetNamespace()
 	b, scoped := access.ServerFrom(ctx)
@@ -61,6 +63,10 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	clone.SetCreationTimestamp(metav1.Time{})
 	unstructured.RemoveNestedField(clone.Object, "status")
 	clearCaptureOptIns(clone)
+	clearCopiedContentControls(clone)
+	if !prepareContentEnvironment(ctx, k, clone, src, false) {
+		return nil, &cloneRefusal{"content", errScopeDenied}
+	}
 	if scoped && !b.Snapshot.HasFleet("servers:write") {
 		// A provision-only role cannot choose arbitrary scheduling labels.
 		clone.SetLabels(nil)
@@ -87,12 +93,15 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	if err := validateSecurityRootRule(ctx, reg, cl, clone, nil); err != nil {
 		return nil, &cloneRefusal{"security", err}
 	}
+	if scoped && !content.admitInitialContent(r, k, clone, &b, false) {
+		return nil, &cloneRefusal{"placement", errScopeDenied}
+	}
 	return clone, nil
 }
 
 // Recheck the copied fields and destination against live policy just before
 // creating. A source label or credential edit need not change its generation.
-func cloneStillAuthorized(r *http.Request, k *kube.Client, src, clone *unstructured.Unstructured) bool {
+func cloneStillAuthorized(r *http.Request, k *kube.Client, src, clone *unstructured.Unstructured, content *registryHandler) bool {
 	ctx := r.Context()
 	initial, bound := access.ServerFrom(ctx)
 	rt := access.RuntimeFrom(ctx)
@@ -119,7 +128,7 @@ func cloneStillAuthorized(r *http.Request, k *kube.Client, src, clone *unstructu
 	check := r.WithContext(auth.WithUser(access.WithBinding(ctx, live), actor))
 	// Reconstruct the proposed object from the current source, before stamping
 	// any private controls. Provision-only users cannot set their own pins.
-	confirmed, refusal := prepareClone(check, rt.Registry, k, current, clone.GetName(), newConfigRuleCache(k))
+	confirmed, refusal := prepareClone(check, rt.Registry, k, current, clone.GetName(), newConfigRuleCache(k), content)
 	return refusal == nil && reflect.DeepEqual(confirmed.Object, clone.Object)
 }
 
@@ -155,7 +164,7 @@ func copySettingsVisible(ctx context.Context, b access.Binding, src *unstructure
 	return true
 }
 
-func previewClone(reg *kube.Registry) http.HandlerFunc {
+func previewClone(reg *kube.Registry, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		b, ok := access.ServerFrom(r.Context())
 		if !ok {
@@ -171,7 +180,7 @@ func previewClone(reg *kube.Registry) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		_, rejection := prepareClone(r, reg, k, b.Server.Object, name, newConfigRuleCache(k))
+		_, rejection := prepareClone(r, reg, k, b.Server.Object, name, newConfigRuleCache(k), content)
 		writeJSON(w, map[string]any{"permitted": rejection == nil, "sourceGeneration": b.Server.Object.GetGeneration()})
 	}
 }

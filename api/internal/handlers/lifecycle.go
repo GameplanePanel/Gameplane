@@ -43,12 +43,22 @@ const idleWakeRequestedAnnotation = "gameplane.local/idle-wake-requested"
 // auditor is optional: clone writes the security row of a copied spec.security
 // when it is set (contracts/audit-events.md).
 func MountLifecycle(r chi.Router, reg *kube.Registry, auditor ...*audit.Auditor) {
+	mountLifecycle(r, reg, firstAuditor(auditor), nil)
+}
+
+// MountLifecycleWithContent verifies copied packs against the catalog at
+// the new placement, for both preview and submission.
+func MountLifecycleWithContent(r chi.Router, reg *kube.Registry, a *audit.Auditor, catalog registrySet, credentialsNS string) {
+	mountLifecycle(r, reg, a, &registryHandler{clients: reg, home: reg.Management(), controlNS: credentialsNS, reg: catalog})
+}
+
+func mountLifecycle(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, content *registryHandler) {
 	r.Post("/servers/{name}:start", patchSuspend(reg, false))
 	r.Post("/servers/{name}:stop", patchSuspend(reg, true))
 	r.Post("/servers/{name}:restart", requestPowerTransition(reg, restartRequestedAnnotation))
 	r.Post("/servers/{name}:wake", requestPowerTransition(reg, idleWakeRequestedAnnotation))
-	r.Post("/servers/{name}:clone", cloneHandler(reg, firstAuditor(auditor)))
-	r.Get("/servers/{name}/access/clone", previewClone(reg))
+	r.Post("/servers/{name}:clone", cloneHandler(reg, auditor, content))
+	r.Get("/servers/{name}/access/clone", previewClone(reg, content))
 	r.Post("/servers/{name}:wipe-data", wipeDataHandler(reg))
 }
 
@@ -157,7 +167,7 @@ type cloneReq struct {
 	SourceGeneration *int64 `json:"sourceGeneration,omitempty"`
 }
 
-func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
+func cloneHandler(reg *kube.Registry, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		k, ok := resolveCluster(w, req, reg)
 		if !ok {
@@ -200,12 +210,12 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
 			return
 		}
 		configRules := newConfigRuleCache(k)
-		clone, refusal := prepareClone(req, reg, k, src, body.NewName, configRules)
+		clone, refusal := prepareClone(req, reg, k, src, body.NewName, configRules, content)
 		if refusal != nil {
 			refusal.write(w, req, auditor, body.NewName)
 			return
 		}
-		if !cloneStillAuthorized(req, k, src, clone) {
+		if !cloneStillAuthorized(req, k, src, clone, content) || !stampInitialContent(clone, nil) {
 			http.Error(w, "source or placement changed", http.StatusForbidden)
 			return
 		}

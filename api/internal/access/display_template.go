@@ -87,6 +87,12 @@ func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstru
 		return nil
 	}
 	out := tmpl.DeepCopy()
+	fields, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "configSchema")
+	schema, _ := fields.([]any)
+	for _, raw := range schema {
+		field, _ := raw.(map[string]any)
+		delete(field, "contentControl")
+	}
 	actions, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "actions")
 	rows, _ := actions.([]any)
 	gates := b.Server.Gates(ctx)

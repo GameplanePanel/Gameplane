@@ -174,7 +174,7 @@ func serverOwnedSchedule(obj *unstructured.Unstructured) bool {
 }
 
 // admitRecovery checks every effect before writing a child and rebuilds its pins from live reads.
-func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unstructured.Unstructured) bool {
+func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unstructured.Unstructured, content *registryHandler) bool {
 	ctx := r.Context()
 	rt := access.RuntimeFrom(ctx)
 	if rt == nil || kind == "" {
@@ -212,7 +212,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		return false
 	}
 	if kind == "restores" {
-		return admitStoredRestore(r, k, rt, u.ID, ns, cl, target, obj, live)
+		return admitStoredRestore(r, k, rt, u.ID, ns, cl, target, obj, live, content)
 	}
 	if kind == "backups" && live != nil {
 		return false
@@ -288,7 +288,7 @@ func storedRestoreSource(ctx context.Context, rt *access.Runtime, actor int64, c
 	return src, err == nil && recoveryAllowed(ctx, src, "backups.download", access.Projection("backups.download"), nil)
 }
 
-func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, actor int64, ns, cl, target string, obj, live *unstructured.Unstructured) bool {
+func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, actor int64, ns, cl, target string, obj, live *unstructured.Unstructured, content *registryHandler) bool {
 	ctx := r.Context()
 	if live != nil {
 		b, err := rt.ChildBinding(ctx, actor, cl, ns, "restores", live)
@@ -371,6 +371,10 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		// The restore worker selects the authorized backup's snapshot.
 		unstructured.RemoveNestedField(clone.Object, "spec", "storage", "dataSource")
 		clearCaptureOptIns(clone)
+		clearCopiedContentControls(clone)
+		if !prepareContentEnvironment(ctx, k, clone, src.Server.Object, true) {
+			return false
+		}
 		copiedSpec, found, err := unstructured.NestedMap(clone.Object, "spec")
 		if err != nil || !found {
 			return false
@@ -389,7 +393,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		}
 		// The controller clones the source spec. A create-time sanitizer must not
 		// authorize a value that the worker would subsequently copy unsanitized.
-		if !reflect.DeepEqual(copiedSpec, clone.Object["spec"]) {
+		if !reflect.DeepEqual(copiedSpec, clone.Object["spec"]) || !content.admitInitialContent(r, k, clone, &src, true) || !stampInitialContent(clone, obj) {
 			return false
 		}
 		stampRecovery(obj, access.RecoveryDestinationUID, clone.GetAnnotations()[access.RecoveryDestinationUID])

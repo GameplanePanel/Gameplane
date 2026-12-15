@@ -258,11 +258,12 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		switch rq.Action {
 		case "settings.game.edit", "settings.environment.edit":
 			section := strings.TrimSuffix(strings.TrimPrefix(rq.Action, "settings."), ".edit")
-			return nil, value != configRedactedMarker && b.Server.ValidSettingValue(section, rq.Selector.Field, value) && !b.Snapshot.SettingBlocked(b.Server, rq.Selector.Field, true)
+			return nil, value != configRedactedMarker && b.Server.ValidSettingValue(section, rq.Selector.Field, value) &&
+				!b.Snapshot.SettingBlocked(b.Server, rq.Selector.Field, true) && contentSettingAllowed(ctx, b, rq.Selector.Field, value)
 		case "settings.security.edit":
 			return nil, security
 		case "settings.version.edit":
-			return nil, b.Server.ValidVersion(value)
+			return nil, b.Server.ValidVersion(value) && (reflect.DeepEqual(value, strAt(b.Server.Object, "spec", "version")) || contentSelectionSafe(b, sa.PackAlias|sa.IDAlias))
 		case "settings.resources.edit":
 			return nil, validResourceSetting(rq.Selector.Field, value)
 		case "settings.placement.edit":
@@ -339,7 +340,7 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 		if decision, ok := h.previewContent(r, b, rq, item.Value); ok {
 			d = decision
 		}
-		if decision, ok := previewRecovery(r, b, rq, item); ok {
+		if decision, ok := h.previewRecovery(r, b, rq, item); ok {
 			d = decision
 		}
 		if strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".edit") {

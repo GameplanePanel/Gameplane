@@ -160,12 +160,13 @@ func TestCloneAndCSIRespectSourceContentBlock(t *testing.T) {
 			}
 			check := func(visible bool) {
 				t.Helper()
-				b, err := rt.RecoveryBinding(t.Context(), user.ID, "local", gs.GetNamespace(), gs.GetName(), string(gs.GetUID()))
+				ctx := auth.WithUser(t.Context(), user)
+				b, err := rt.RecoveryBinding(ctx, user.ID, "local", gs.GetNamespace(), gs.GetName(), string(gs.GetUID()))
 				if err != nil {
 					t.Fatal(err)
 				}
 				for _, backup := range []bool{false, true} {
-					if copySettingsVisible(t.Context(), b, gs, backup) != visible {
+					if copySettingsVisible(ctx, b, gs, backup) != visible {
 						t.Fatalf("wrong visibility backup %v, expected %v", backup, visible)
 					}
 				}

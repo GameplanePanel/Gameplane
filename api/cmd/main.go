@@ -507,7 +507,7 @@ func main() {
 		handlers.MountNamespaces(p, reg)
 		handlers.MountPodEvents(p, reg)
 		handlers.MountPods(p, reg, cfg.namespace)
-		handlers.MountLifecycle(p, reg, auditor)
+		handlers.MountLifecycleWithContent(p, reg, auditor, regSet, credentialsNS)
 		handlers.MountShareLinks(p, reg, store)
 		handlers.MountOwnership(p, reg, store, auditor)
 		handlers.MountUsers(p, store, sessions, reg, auditor)

@@ -13,6 +13,9 @@ import (
 // An omitted invisible field survives a round trip; explicit clears and mixed
 // writes require every selected field's effective view and mutation.
 func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unstructured.Unstructured, content *registryHandler) bool {
+	if !rawContentDiff(r, b, desired) || strAt(live, "spec", "image") != strAt(desired, "spec", "image") && !contentSelectionSafe(b, sa.PackAlias|sa.IDAlias) {
+		return false
+	}
 	before, after := live.DeepCopy(), desired.DeepCopy()
 	ref := []string{"spec", "networking", "tunnel", "credentialsSecretRef"}
 	oldRef, hadRef, oldErr := unstructured.NestedFieldCopy(live.Object, ref...)

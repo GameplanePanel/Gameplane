@@ -213,7 +213,7 @@ func TestInlinePolicyProvisioningNeverUsesSourceGrantsOrPins(t *testing.T) {
 			}
 			ctx = access.WithBinding(ctx, b)
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/arena:clone", nil)
-			clone, refused := prepareClone(req, rt.Registry, k, src, "copy", newConfigRuleCache(k))
+			clone, refused := prepareClone(req, rt.Registry, k, src, "copy", newConfigRuleCache(k), nil)
 			if (refused == nil) != tc.allow {
 				t.Fatalf("clone accepted=%v, want %v, refusal=%v", refused == nil, tc.allow, refused)
 			}

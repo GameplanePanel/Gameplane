@@ -53,7 +53,10 @@ func describeSetting(r *http.Request, b access.Binding, section, field string, s
 		c.Editable = settingDecision(r, b, rq, nil).Status == access.Permitted
 		return c
 	}
-	if (section == "game" || section == "environment") && b.Snapshot.SettingBlocked(b.Server, field, true) {
+	if (section == "game" || section == "environment") && (b.Snapshot.SettingBlocked(b.Server, field, true) || !contentSettingEditable(r.Context(), b, field)) {
+		return c
+	}
+	if section == "version" && !contentSelectionSafe(b, sa.PackAlias|sa.IDAlias) {
 		return c
 	}
 	gates := b.Server.Gates(r.Context())

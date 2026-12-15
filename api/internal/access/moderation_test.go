@@ -71,6 +71,8 @@ func TestRawEffectiveTemplateUsesApprovedControlHintsWithoutMutation(t *testing.
 		"actions": []any{cmd, map[string]any{"id": "unknown", "command": "unknown", "moderation": "kick"}},
 		"mods":    map[string]any{"registry": map[string]any{"providers": providers}},
 	}}
+	field := map[string]any{"name": "log-level", "contentControl": "modpack"}
+	spec["configSchema"] = []any{field}
 	srv := Server{Target: target("arena"), image: "image", dataRoot: "/data", templateSpec: spec}
 	srv.Target.Template = "origin"
 	sel := srv.Request("actions.run", sa.Selector{ActionID: "button"}, Projection("actions.run")).Selector
@@ -81,6 +83,11 @@ func TestRawEffectiveTemplateUsesApprovedControlHintsWithoutMutation(t *testing.
 	hint := func(source *unstructured.Unstructured, want string) {
 		t.Helper()
 		got := b.WithControlHints(ctx, source)
+		config, _, err := unstructured.NestedSlice(got.Object, "spec", "configSchema")
+		if err != nil || len(config) != 1 || field["contentControl"] != "modpack" ||
+			config[0].(map[string]any)["contentControl"] != nil || config[0].(map[string]any)["name"] != "log-level" {
+			t.Fatalf("raw configuration retained a spoofed marker or changed the original source: %v %v", config, err)
+		}
 		actions, _, err := unstructured.NestedSlice(got.Object, "spec", "capabilities", "actions")
 		if err != nil || len(actions) != 2 {
 			t.Fatal(actions, err)

@@ -74,7 +74,7 @@ func mountResources(r chi.Router, reg *kube.Registry, store *db.Store, a *audit.
 func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.Auditor, path string, gvr schema.GroupVersionResource, content *registryHandler) {
 	r.Route("/"+path, func(r chi.Router) {
 		r.Get("/", listHandler(reg, gvr))
-		r.Post("/", createHandler(reg, gvr, auditor))
+		r.Post("/", createHandler(reg, gvr, auditor, content))
 		r.Get("/{name}", getHandler(reg, gvr))
 		if path == "servers" {
 			r.Get("/{name}/template", effectiveTemplateHandler(reg))
@@ -291,7 +291,7 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 	}
 }
 
-func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor) http.HandlerFunc {
+func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		k, ok := resolveCluster(w, req, reg)
 		if !ok {
@@ -320,6 +320,10 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				httperr.WriteMessage(w, req, messages.New("server.lifecycle.name_invalid", nil))
 				return
 			}
+			if clientContentControls(obj) {
+				http.Error(w, "modpack controls cannot be set on a new server", http.StatusForbidden)
+				return
+			}
 			protectServerAnnotations(obj, nil)
 			ns, ok := resolveNS(w, req)
 			if !ok {
@@ -331,6 +335,10 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			}
 			stampOwner(obj, req)
 			stripRedactedConfig(obj)
+			if !prepareContentEnvironment(req.Context(), k, obj, nil, false) {
+				http.Error(w, migrateContent, http.StatusForbidden)
+				return
+			}
 		}
 		// spec.origin is the operator's proof that a BackupSchedule generated
 		// the Backup; retention prunes by it. Panel users only create manual
@@ -347,7 +355,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			obj.SetNamespace(ns)
-			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, nil) {
+			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, nil, content) {
 				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
 				return
 			}
@@ -366,6 +374,10 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				}
 				if err := newConfigRuleCache(k).protectUnpinnedConfig(req.Context(), obj, nil); err != nil {
 					writeServerValidationError(w, req, err)
+					return
+				}
+				if !content.admitInitialContent(req, k, obj, nil, false) || !stampInitialContent(obj, nil) {
+					http.Error(w, "content unavailable at the requested placement", http.StatusForbidden)
 					return
 				}
 				changeReason = securityChangeReason(req.Context(), k, obj, nil)
@@ -502,7 +514,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				httperr.WriteCode(w, req, http.StatusForbidden, errTemplateAdmin)
 				return
 			}
-			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, liveOther) {
+			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, liveOther, content) {
 				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
 				return
 			}

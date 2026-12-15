@@ -37,6 +37,9 @@ func (h *registryHandler) admitPack(req *http.Request, t *modTarget, id string, 
 	if !bound {
 		return destination, true
 	}
+	if !contentSelectionSafe(b, sa.PackAlias) {
+		return destination, false
+	}
 	if access.ContentDecision(req.Context(), b, id, op, true, []access.Request{{Action: "power.restart", Operation: access.Projection("power.restart")}}).Status != access.Permitted {
 		return destination, false
 	}
@@ -77,7 +80,8 @@ func (h *registryHandler) pinPack(req *http.Request, t *modTarget, id string, ba
 }
 
 func (h *registryHandler) admitPackVersion(req *http.Request, prov providerCfg, body *modpackInstallBody, entry map[string]any) bool {
-	if _, bound := access.ServerFrom(req.Context()); !bound {
+	b, bound := access.ServerFrom(req.Context())
+	if !bound {
 		return true
 	}
 	p, ok := h.providerFor(req.Context(), prov)
@@ -92,8 +96,27 @@ func (h *registryHandler) admitPackVersion(req *http.Request, prov providerCfg, 
 	if body.Version == "" && len(versions) > 0 {
 		body.Version = versions[0].ID
 	}
-	_, unique := catalogVersion(versions, body.Version)
-	return validProjectID(body.Version) && modpackVersionRe.MatchString(body.Version) && unique
+	if !validProjectID(body.Version) || !modpackVersionRe.MatchString(body.Version) {
+		return false
+	}
+	v, unique := catalogVersion(versions, body.Version)
+	if unique {
+		// Some registry filters accept missing and unrelated loader tags.
+		// Verify each dimension the selected template actually declares.
+		if (loader == "" || loaderRuns(loader, v)) && (gv == "" || slices.Contains(v.GameVersions, gv)) {
+			return true
+		}
+	} else if slices.ContainsFunc(versions, func(v registry.Version) bool { return v.ID == body.Version }) {
+		return false // Ambiguous IDs cannot become unique in a second response.
+	}
+	if gv == "" || loader == "" {
+		return false
+	}
+	// Spec 035 allows a version unavailable for the exact game release on
+	// a compatible runtime. The candidate must still have the same loader.
+	versions, err = p.Versions(req.Context(), body.Project, registry.Filter{Loader: loader, ProjectType: "modpack"})
+	v, unique = catalogVersion(versions, body.Version)
+	return err == nil && unique && entryRunsClosest(b.Server.ContentTemplate(), entry, v)
 }
 
 func changedModIDs(before, after []ModID) ([]string, bool) {
@@ -156,6 +179,9 @@ func permitModIDs(req *http.Request, b access.Binding, before, after []ModID, op
 	}
 	if len(ids) == 0 {
 		return b.Snapshot.Decide(access.Request{Action: "content.view", Operation: access.Projection("content.view")}, b.Server.Gates(req.Context())).Status == access.Permitted
+	}
+	if !contentSelectionSafe(b, sa.IDAlias) {
+		return false
 	}
 	for _, id := range ids {
 		if access.ContentDecision(req.Context(), b, id, op, true, []access.Request{{Action: "power.restart", Operation: access.Projection("power.restart")}}).Status != access.Permitted {

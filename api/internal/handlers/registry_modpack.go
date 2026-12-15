@@ -287,10 +287,18 @@ func (h *registryHandler) blockedReasonFor(ctx context.Context, target *modTarge
 	if p.modpacks == nil || len(p.modpacks.needsKeyImageTags) == 0 {
 		return ""
 	}
-	if entry == nil {
-		return ""
+	// The server override and template fallback participate even when no
+	// version-specific image is present.
+	var image string
+	if target.server != nil {
+		image = strAt(target.server, "spec", "image")
 	}
-	image, _ := entry["image"].(string)
+	if image == "" {
+		image, _ = entry["image"].(string)
+	}
+	if image == "" && target.template != nil {
+		image = strAt(target.template, "spec", "image")
+	}
 	tag := imageTag(image)
 	if tag == "" || !slices.Contains(p.modpacks.needsKeyImageTags, tag) {
 		return ""

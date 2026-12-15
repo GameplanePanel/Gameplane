@@ -80,6 +80,57 @@ func TestApprovedModuleInstallAndIndependentSourceRights(t *testing.T) {
 	}
 }
 
+func TestPlacementTemplateMarksContentOverridesWithoutEnvironmentDetails(t *testing.T) {
+	ids := map[string]any{"env": "PRIVATE_IDS"}
+	packs := map[string]any{"refEnv": "PRIVATE_REF", "apiKeyEnv": "PRIVATE_AUTH"}
+	provider := map[string]any{"provider": "modrinth", "modpacks": packs}
+	fields := []any{
+		map[string]any{"name": "args", "envName": "PRIVATE_IDS", "contentControl": "modpack", "default": "-port=7777"},
+		map[string]any{"name": "pack", "envName": "PRIVATE_REF", "default": "private-secret"},
+		map[string]any{"name": "auth", "envName": "PRIVATE_AUTH", "type": "password", "default": "private-secret"},
+		map[string]any{"name": "file", "envName": "PRIVATE_AUTH", "target": "file", "default": "ordinary", "contentControl": "mods"},
+	}
+	tmpl := fleetObject("GameTemplate", "", "game", "template-uid")
+	tmpl.Object["spec"] = map[string]any{"configSchema": fields, "capabilities": map[string]any{"mods": map[string]any{
+		"idList": ids, "registry": map[string]any{"providers": []any{provider}},
+	}}}
+	check := func(showArgs bool, controls ...string) {
+		t.Helper()
+		view := placementTemplate(*tmpl)
+		raw, err := json.Marshal(view.Object)
+		if err != nil || bytes.Contains(raw, []byte("PRIVATE_")) || bytes.Contains(raw, []byte("private-secret")) {
+			t.Fatalf("environment details in placement: %s %v", raw, err)
+		}
+		schema, _, err := unstructured.NestedSlice(view.Object, "spec", "configSchema")
+		if err != nil || len(schema) != len(controls) {
+			t.Fatalf("placement schema: %s %v", raw, err)
+		}
+		for i, want := range controls {
+			got, set := schema[i].(map[string]any)["contentControl"]
+			if set != (want != "") || set && got != want {
+				t.Fatalf("schema[%d] expected %q: %s", i, want, raw)
+			}
+			v, hasDefault := schema[i].(map[string]any)["default"]
+			if hasDefault != (i == 0 && showArgs || i == 3 && want == "") ||
+				hasDefault && v != fields[i].(map[string]any)["default"] {
+				t.Fatalf("unexpected default for schema[%d]: %s", i, raw)
+			}
+		}
+	}
+	check(false, "mods", "modpack", "modpack", "")
+	ids["mode"], ids["format"] = "append", " -mods={{ids}}"
+	check(true, "appendMods", "modpack", "modpack", "")
+	fields[0].(map[string]any)["default"] = "-mods=private-secret"
+	check(false, "appendMods", "modpack", "modpack", "")
+	packs["versionEnv"] = "PRIVATE_IDS"
+	check(false, "protected", "modpack", "modpack", "")
+	ids["mode"] = "unknown"
+	check(false, "protected", "protected", "protected", "protected")
+	if fields[0].(map[string]any)["contentControl"] != "modpack" {
+		t.Fatal("placement hints changed the original schema")
+	}
+}
+
 func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	store := newTestStore(t)
 	reg := bindingTestRegistry()
@@ -148,6 +199,28 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	}
 	if err := permitProvision(req, k, ns, withSchedule); err != nil {
 		t.Fatalf("backup policy must reach the separate schedule authorization check: %v", err)
+	}
+	for field, desired := range map[string]any{
+		"mods":    map[string]any{"ids": []any{map[string]any{"id": "12567"}}},
+		"modpack": map[string]any{"provider": "modrinth", "project": "project", "version": "release"},
+	} {
+		withContent := obj.DeepCopy()
+		if err := unstructured.SetNestedField(withContent.Object, desired, "spec", field); err != nil {
+			t.Fatal(err)
+		}
+		if err := permitProvision(req, k, ns, withContent); err != nil {
+			t.Fatalf("%s must reach the separate destination content check: %v", field, err)
+		}
+		if withContent.GetAnnotations()["gameplane.local/provisioned-template-uid"] != "approved-uid" {
+			t.Fatalf("%s skipped the template selection", field)
+		}
+		withContent.SetAnnotations(nil)
+		if err := unstructured.SetNestedField(withContent.Object, "custom:latest", "spec", "image"); err != nil {
+			t.Fatal(err)
+		}
+		if err := permitProvision(req, k, ns, withContent); !errors.Is(err, errScopeDenied) {
+			t.Fatalf("%s enabled an unreviewed image: %v", field, err)
+		}
 	}
 	fromSnapshot := obj.DeepCopy()
 	if err := unstructured.SetNestedField(fromSnapshot.Object, "VolumeSnapshot", "spec", "storage", "dataSource", "kind"); err != nil {

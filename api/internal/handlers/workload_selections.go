@@ -13,6 +13,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -196,9 +197,11 @@ func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstruct
 	}
 	if !u.Can("servers:write", true, cl, ns) {
 		spec, _, _ := unstructured.NestedMap(obj.Object, "spec")
+		// Create, clone and CSI restore separately authorize backup policy
+		// and each content effect on the final destination before dispatch.
 		for field := range spec {
 			switch field {
-			case "name", "description", "templateRef", "version", "config", "storage", "networking", "resources", "security", "backupPolicy":
+			case "name", "description", "templateRef", "version", "config", "storage", "networking", "resources", "security", "backupPolicy", "mods", "modpack":
 			default:
 				return errScopeDenied
 			}
@@ -270,6 +273,8 @@ func checkProvisionTemplate(req *http.Request, k *kube.Client, ns string, obj *u
 }
 
 func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured {
+	source, _ := obj.Object["spec"].(map[string]any)
+	rules, valid := sa.ModConfigurationAliases(source)
 	spec := map[string]any{}
 	for _, key := range []string{"displayName", "game", "description", "categories", "version", "icon", "ports", "resources", "storage"} {
 		if v, found, _ := unstructured.NestedFieldCopy(obj.Object, "spec", key); found {
@@ -299,8 +304,15 @@ func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured 
 					row[field] = v
 				}
 			}
-			if group.key == "configSchema" && item["type"] != "password" {
-				if v, ok := item["default"]; ok {
+			if group.key == "configSchema" {
+				name, _ := item["name"].(string)
+				rule := rules[name]
+				if !valid {
+					row["contentControl"] = "protected"
+				} else if control := rule.Control(); control != "" {
+					row["contentControl"] = control
+				}
+				if v, ok := item["default"]; ok && valid && item["type"] != "password" && rule.DisplayDefault(v) {
 					row["default"] = v
 				}
 			}
