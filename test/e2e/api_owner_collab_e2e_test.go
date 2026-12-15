@@ -30,13 +30,8 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	admin.retryMutationLimit = true
 	t.Cleanup(admin.Close)
 
-	// Create a zero-permission custom role for the test users. POST /users
-	// always mirrors the primary role into a cluster-wide binding, so a user
-	// created with the viewer role could read every server through that
-	// binding — the pre-add 403 subtest would fail, and the owner/collab
-	// GET subtests would pass via the binding instead of proving the
-	// ownership fallback. A no-permission role keeps both users' access
-	// coming exclusively from the owner/collaborator annotations.
+	// Both accounts have an empty panel role. Ownership and a subsequent
+	// UID-scoped assignment must be sufficient on their own.
 	// Registered for cleanup before the users so it is deleted after them
 	// (role deletion requires no remaining bindings).
 	noPermRole := fmt.Sprintf("e2e-owner-collab-noperm-%d", time.Now().UnixNano())
@@ -59,7 +54,7 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		t.Fatalf("create no-perm role: status=%d body=%s", roleResp.StatusCode, string(roleBody))
 	}
 
-	// Create two users whose only access can come from ownership annotations.
+	// Start with neither account assigned to any workload.
 	ownerName, ownerPW, ownerID := envInstance.CreateUser(t, admin, noPermRole, "e2e-owner-collab-owner")
 	collabName, collabPW, collabID := envInstance.CreateUser(t, admin, noPermRole, "e2e-owner-collab-collab")
 
@@ -122,13 +117,18 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	}
 
 	// Transfer ownership to owner-user.
-	ownerIDInt, _ := strconv.ParseInt(ownerID, 10, 64)
+	ownerIDInt, err := strconv.ParseInt(ownerID, 10, 64)
+	if err != nil || ownerIDInt <= 0 {
+		t.Fatalf("owner id %q: %v", ownerID, err)
+	}
 	requireWrite(t, admin, http.MethodPost, ":transfer", map[string]any{
 		"userId": ownerIDInt,
 	})
 
-	// Parse collaborator ID as int64 for the collaborators request.
-	collabIDInt, _ := strconv.ParseInt(collabID, 10, 64)
+	collabIDInt, err := strconv.ParseInt(collabID, 10, 64)
+	if err != nil || collabIDInt <= 0 {
+		t.Fatalf("member id %q: %v", collabID, err)
+	}
 
 	// Create authenticated clients for owner and collaborator.
 	owner := envInstance.APIClient(t, ownerName, ownerPW)
@@ -155,6 +155,20 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	// A private UID stays hidden even when a client knows its name.
 	t.Run("unassigned user cannot discover server", func(t *testing.T) {
 		assertAPIStatus(t, collab, "/servers/"+gsName+"?namespace="+ns, http.StatusNotFound)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		var missing string
+		for _, cluster := range []string{"unknown", "local"} {
+			resp, data, err := collab.DoContext(ctx, http.MethodGet, "/events?namespace="+ns+"&cluster="+cluster, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest || len(data) == 0 || cluster == "local" && string(data) != missing {
+				t.Fatalf("event admission for %s returned %d: %s", cluster, resp.StatusCode, data)
+			}
+			missing = string(data)
+		}
 	})
 	t.Run("owner sees the retired API with its successor", func(t *testing.T) {
 		resp, body, err := owner.Do(http.MethodPut, "/servers/"+gsName+":collaborators?namespace="+ns, map[string]any{"userIds": []int64{collabIDInt}})
@@ -162,9 +176,10 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusGone || resp.Header.Get("Link") == "" {
+		if resp.StatusCode != http.StatusGone || !strings.Contains(resp.Header.Get("Link"), "/servers/"+gsName+"/access/members") {
 			t.Fatalf("retired route %d %s", resp.StatusCode, body)
 		}
+		assertAPIStatus(t, collab, "/servers/"+gsName+"?namespace="+ns, http.StatusNotFound)
 	})
 	t.Run("server invitation alone does not expose unassigned accounts", func(t *testing.T) {
 		for _, subject := range []int64{collabIDInt, 9000000000} {
@@ -216,19 +231,21 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		}
 	})
 
-	// Test: collaborator can run lifecycle operations without namespace role bindings.
-	t.Run("collab can start server via lifecycle", func(t *testing.T) {
-		resp, body, err := collab.Post("/servers/"+gsName+":start?namespace="+ns, nil)
-		if err != nil {
-			t.Errorf("collab POST :start: %v", err)
-			return
-		}
-		defer func() { _ = resp.Body.Close() }()
-		// The server may legitimately fail to start, but the access check (status != 403)
-		// proves the grant is working.
-		if resp.StatusCode == http.StatusForbidden {
-			t.Errorf("collab POST :start: status=403 (access denied despite collaborator grant) body=%s", string(body))
-		}
+	t.Run("assigned Power User can start server", func(t *testing.T) {
+		envInstance.Eventually(t, time.Minute, func() (bool, string) {
+			resp, body, err := collab.Post("/servers/"+gsName+":start?namespace="+ns, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusConflict {
+				return false, "concurrent status update"
+			}
+			if resp.StatusCode != http.StatusAccepted {
+				t.Fatalf("Power User start: status=%d body=%s", resp.StatusCode, body)
+			}
+			return true, ""
+		})
 	})
 
 	// Test: collaborator can GET /users/me/servers and it includes the server.

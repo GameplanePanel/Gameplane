@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // Run against the deployed API using the browser session and a personal MCP
@@ -48,6 +49,7 @@ func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64
 			t.Fatalf("browser discovery %s: %d %s", path, code, body)
 		}
 	}
+	checkScopedEvents(t, alex, ns, survival, staging, production)
 	_, token := mcpTokenReadsCreate(t, alex, "alex-journey-"+suffix)
 	for _, path := range []string{"/servers", "/users/me/servers"} {
 		code, body := mcpTokenReadsCall(t, alex.BaseURL, token, http.MethodGet, path+q)
@@ -166,5 +168,30 @@ func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64
 		if status != 200 || !strings.Contains(string(data), fmt.Sprintf("%q", name)) {
 			t.Fatalf("MCP backup projection: %d %s", status, data)
 		}
+	}
+}
+
+func checkScopedEvents(t *testing.T, alex *APIClient, ns, survival, staging, production string) {
+	t.Helper()
+	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
+	trigger := func(ctx context.Context) error {
+		patch := fmt.Appendf(nil, `{"metadata":{"annotations":{"gameplane.local/e2e-stream":"%d"}}}`, time.Now().UnixNano())
+		// Update the private server first on each tick so its frames would be
+		// interleaved with the permitted ones on an unfiltered watch.
+		for _, name := range []string{production, staging} {
+			if _, err := servers.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+				return fmt.Errorf("trigger event on %s: %w", name, err)
+			}
+		}
+		return nil
+	}
+	check := func(kind, name string) bool {
+		if kind != "servers" || name != survival && name != staging {
+			t.Fatalf("received unauthorized event for %s/%s", kind, name)
+		}
+		return name == staging
+	}
+	if _, found := streamEventKinds(t, alex, ns, check, 3*time.Second, trigger); !found {
+		t.Fatal("no event for the assigned Staging server")
 	}
 }
