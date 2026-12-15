@@ -161,12 +161,13 @@ func newHarness(t *testing.T) *harness {
 
 // testStoreSeq gives every test store its own in-memory database name, so a
 // store of an earlier test can never share its database with a later one.
+// The name starts with ":memory:" so db.Open never treats it as a file path.
 var testStoreSeq atomic.Int64
 
 // newTestStore opens an in-memory SQLite store and runs migrations.
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
-	dsn := fmt.Sprintf("file:themes-test-%d?mode=memory&cache=shared&_pragma=journal_mode(WAL)", testStoreSeq.Add(1))
+	dsn := fmt.Sprintf("file::memory:themes-test-%d?mode=memory&cache=shared&_pragma=journal_mode(WAL)", testStoreSeq.Add(1))
 	store, err := db.Open(context.Background(), "sqlite", dsn)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
