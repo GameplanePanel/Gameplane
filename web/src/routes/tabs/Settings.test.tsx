@@ -1,4 +1,5 @@
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { fixtureActions } from "@/test/serverActions";
 import type { ReactElement } from "react";
 import * as media from "@/lib/media";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,10 +46,10 @@ function jsonRes(body: unknown, status = 200): Response {
   });
 }
 
-// The Templates.get query fires whenever templateRef is set; default it.
+// The Servers.effectiveTemplate query fires whenever templateRef is set; default it.
 function stubTemplate() {
   fetchMock.mockImplementation(async (url: string) => {
-    if (url.startsWith("/templates/")) {
+    if (url.startsWith("/servers/mc-survival/template")) {
       return jsonRes({
         metadata: { name: "minecraft-java" },
         spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -59,6 +60,21 @@ function stubTemplate() {
 }
 
 describe("SettingsTab", () => {
+  it("requires positive full settings and independent access to shares, deletion, schedules and capture", async () => {
+    stubTemplate();
+    const subject = (fullSettings?:boolean) => <ResourceTargetProvider target={{cluster:"local",name:"mc-survival"}}
+      access={{canWrite:true,canControl:true,canConsole:true,canDelete:false,isOwner:false,isCollaborator:false,permissions:["*"],fullSettings}}>
+      <SettingsTab name="mc-survival" gs={gs()}/>
+    </ResourceTargetProvider>;
+    const view = baseRenderWithQuery(subject());
+    expect(screen.queryByRole("navigation")).toBeNull();
+    view.rerender(<QueryClientProvider client={view.client}>{subject(true)}</QueryClientProvider>);
+    expect(await screen.findByRole("tab", {name:"General"})).toBeVisible();
+    expect(screen.queryByRole("tab", {name:/Scheduled Backups|Network Capture|Share Links|Danger Zone/})).toBeNull();
+    view.rerender(<QueryClientProvider client={view.client}>{subject(false)}</QueryClientProvider>);
+    expect(screen.queryByRole("navigation")).toBeNull();
+  });
+
   it.each([
     { mobile: true, orientation: "horizontal", arrow: "{ArrowRight}" },
     { mobile: false, orientation: "vertical", arrow: "{ArrowDown}" },
@@ -92,13 +108,13 @@ describe("SettingsTab", () => {
   it("preserves share creation and its one-time token across server status refreshes", async () => {
     const link = { id: "share-id", token: "one-time-token", createdAt: new Date().toISOString(), expiresAt: null, canStart: false };
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
+      if (url.startsWith("/servers/mc-survival/template")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
       if (url.includes(":shares")) return jsonRes(init?.method === "POST" ? link : []);
       throw new Error(`unexpected fetch: ${url}`);
     });
     const subject = (snapshot: GameServer) => <ResourceTargetProvider
       target={{ cluster: "local", name: "mc-survival" }}
-      access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>
+      access={{ fullSettings: true, availableActions: fixtureActions(() => true, true), capture: { read: true, editRetention: true, enabled: true, enable: false, disable: true, start: true }, canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>
       <SettingsTab gs={snapshot} name="mc-survival" />
     </ResourceTargetProvider>;
     const view = baseRenderWithQuery(subject(gs({ status: { phase: "Starting" } })));
@@ -123,7 +139,7 @@ describe("SettingsTab", () => {
   it("requires reload without writing to a replacement server UID", async () => {
     let writes = 0;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
+      if (url.startsWith("/servers/mc-survival/template")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
       if (init?.method === "PUT") writes++;
       return jsonRes(gs({ metadata: { name: "mc-survival", uid: "replacement", resourceVersion: "200" } }));
     });
@@ -145,7 +161,7 @@ describe("SettingsTab", () => {
     const put = new Promise<Response>((resolve) => { finishPut = resolve; });
     let submitted: GameServer | undefined;
     fetchMock.mockImplementation((url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) return Promise.resolve(jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } }));
+      if (url.startsWith("/servers/mc-survival/template")) return Promise.resolve(jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } }));
       if (init?.method === "PUT") { submitted = JSON.parse(init.body as string) as GameServer; return put; }
       return get;
     });
@@ -160,7 +176,7 @@ describe("SettingsTab", () => {
     // change outside the disabled subtree. The parent must reject it too.
     fireEvent.change(description, { target: { value: "late edit" } });
     expect(description).toHaveValue("submitted");
-    fireEvent.click(screen.getByRole("tab", { name: /Environment/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Environment/i }));
     expect(screen.getByRole("button", { name: /Add variable/i })).toBeDisabled();
     await act(async () => finishGet(jsonRes(gs())));
     await waitFor(() => expect(submitted).toBeDefined());
@@ -188,7 +204,7 @@ describe("SettingsTab", () => {
   it("adds, removes, and toggles env-var rows", async () => {
     stubTemplate();
     renderWithQuery(<SettingsTab gs={gs()} name="mc-survival" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Environment/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Environment/i }));
 
     fireEvent.click(screen.getByRole("button", { name: /Add variable/i }));
     const nameInput = screen.getByPlaceholderText("VAR_NAME");
@@ -207,7 +223,7 @@ describe("SettingsTab", () => {
   it("flags duplicate env names as invalid", async () => {
     stubTemplate();
     renderWithQuery(<SettingsTab gs={gs()} name="mc-survival" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Environment/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Environment/i }));
 
     fireEvent.click(screen.getByRole("button", { name: /Add variable/i }));
     fireEvent.click(screen.getByRole("button", { name: /Add variable/i }));
@@ -216,12 +232,13 @@ describe("SettingsTab", () => {
     fireEvent.change(inputs[1], { target: { value: "FOO" } });
 
     expect(screen.getAllByText("Duplicate name")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("PUTs merged object that preserves unknown spec fields and uses latest resourceVersion", async () => {
     let putBody: unknown = null;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -270,7 +287,7 @@ describe("SettingsTab", () => {
   it("keeps concurrent stop and version edits when saving a description", async () => {
     let putBody: GameServer | null = null;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
+      if (url.startsWith("/servers/mc-survival/template")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
       if (url === "/servers/mc-survival" && init?.method === "PUT") {
         putBody = JSON.parse(init.body as string) as GameServer;
         return jsonRes(putBody);
@@ -290,7 +307,7 @@ describe("SettingsTab", () => {
   it("offers reload without writing when the same description changed concurrently", async () => {
     let writes = 0;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
+      if (url.startsWith("/servers/mc-survival/template")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
       if (init?.method === "PUT") writes++;
       return jsonRes(gs({ metadata: { name: "mc-survival", annotations: { "gameplane.local/description": "someone else's edit" } } }));
     });
@@ -305,7 +322,7 @@ describe("SettingsTab", () => {
   it("cannot save invalid game config after switching sections and recovers after correction", async () => {
     let writes = 0;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) return jsonRes({
+      if (url.startsWith("/servers/mc-survival/template")) return jsonRes({
         metadata: { name: "minecraft-java" },
         spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x", configSchema: [{ name: "MAX_PLAYERS", displayName: "Max players", type: "int", default: "16" }] },
       });
@@ -360,7 +377,7 @@ describe("SettingsTab", () => {
 
   it("surfaces a reload prompt on 409 conflict", async () => {
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -416,7 +433,7 @@ describe("SettingsTab", () => {
     stubTemplate();
     let putCalled = false;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -454,7 +471,7 @@ describe("SettingsTab", () => {
   it("shows error message on save failure (non-409)", async () => {
     stubTemplate();
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -519,7 +536,7 @@ describe("SettingsTab", () => {
   it("clears error when editing after error", async () => {
     stubTemplate();
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -593,7 +610,7 @@ describe("SettingsTab", () => {
     stubTemplate();
     let fetchCount = 0;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -628,7 +645,7 @@ describe("SettingsTab", () => {
     // override so both the mutation's internal GET and its PUT — plus the
     // GET the "Reload" button issues afterward — are handled.
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -670,7 +687,7 @@ describe("SettingsTab", () => {
     // 502 below is installed only for the *next* GET, which is the one the
     // "Reload" button issues.
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -713,7 +730,7 @@ describe("SettingsTab", () => {
 
   it("filters out version section when template has no versions", async () => {
     fetchMock.mockImplementation(async (url: string) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" },
@@ -731,7 +748,7 @@ describe("SettingsTab", () => {
 
   it("includes version section when template has versions", async () => {
     fetchMock.mockImplementation(async (url: string) => {
-      if (url.startsWith("/templates/")) {
+      if (url.startsWith("/servers/mc-survival/template")) {
         return jsonRes({
           metadata: { name: "minecraft-java" },
           spec: {
@@ -784,5 +801,5 @@ describe("SettingsTab", () => {
 
 function renderWithQuery(ui: ReactElement, options?: Parameters<typeof baseRenderWithQuery>[1]) {
   const props = ui.props as { name?: string; ns?: string };
-  return baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", name: props.name ?? "alpha", namespace: props.ns }} access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>{ui}</ResourceTargetProvider>, options);
+  return baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", name: props.name ?? "alpha", namespace: props.ns }} access={{ fullSettings: true, availableActions: fixtureActions(() => true, true), capture: { read: true, editRetention: true, enabled: true, enable: false, disable: true, start: true }, canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>{ui}</ResourceTargetProvider>, options);
 }

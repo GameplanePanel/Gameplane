@@ -1,25 +1,9 @@
-import { useResourceClient, useResourceAccess, useResourcePermissions, useResourceTarget, resourceCan, resourceKey } from "@/lib/resourceTarget";
-import { getServerTemplate } from "@/lib/serverTemplate";
+import { useResourceClient, useResourceAccess, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
+import { controlledTemplate } from "@/lib/contentConfig";
 import { useEffect, useMemo, useRef, useState, Suspense, lazy } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Tabs } from "@heroui/react";
-import {
-  AlertTriangle,
-  CalendarClock,
-  HardDrive,
-  Layers,
-  Link2,
-  Lock,
-  MapPin,
-  Network,
-  RadioTower,
-  Settings as SettingsIcon,
-  Sliders,
-  SlidersHorizontal,
-  Variable,
-} from "lucide-react";
-
-import type { GameServer } from "@/types";
+import type { GameServer, GameTemplate } from "@/types";
 import { APIError } from "@/lib/api";
 import { useMediaQuery } from "@/lib/media";
 import { errorTextIntl } from "@/lib/errors";
@@ -38,64 +22,20 @@ import { BackupsSection } from "./settings/Backups";
 import { NetworkCaptureSection } from "./settings/NetworkCapture";
 import { ShareLinksSection } from "./settings/ShareLinks";
 import { DangerSection } from "./settings/Danger";
-import { ScopedSettings } from "./settings/ScopedSettings";
+import { ScopedSettings, FieldEditor } from "./settings/ScopedSettings";
+import { useSettingsDrafts } from "./settings/useTypedSettings";
+import { useFullSettingsControls } from "./settings/useFullSettingsControls";
+import { visibleSections, sectionActions, type SectionKey } from "./settings/sections";
 import { BackupsTab } from "./Backups";
 import { CaptureWidget } from "@/components/CaptureWidget";
 import { SecuritySection, needsFileAccessWarning } from "./settings/Security";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { useModuleText } from "@/lib/i18n/moduleText";
-import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
+import type { IntlShape } from "react-intl";
 const PlacementSection = lazy(() =>
   import("./settings/Placement").then((m) => ({ default: m.PlacementSection })),
 );
-
-type SectionKey =
-  | "general"
-  | "version"
-  | "config"
-  | "resources"
-  | "networking"
-  | "env"
-  | "lifecycle"
-  | "backups"
-  | "capture"
-  | "placement"
-  | "security"
-  | "sharelinks"
-  | "danger";
-
-const SECTION_LABELS = defineMessages({
-  general: { id: "web.routes.tabs.settings.section_general", defaultMessage: "General", description: "Settings: name of the General section in the settings tab list" },
-  version: { id: "web.routes.tabs.settings.section_version", defaultMessage: "Version", description: "Settings: name of the Version section in the settings tab list" },
-  config: { id: "web.routes.tabs.settings.section_game_configuration", defaultMessage: "Game Configuration", description: "Settings: name of the Game configuration section in the settings tab list" },
-  resources: { id: "web.routes.tabs.settings.section_resources", defaultMessage: "Resources", description: "Settings: name of the Resources section in the settings tab list" },
-  networking: { id: "web.routes.tabs.settings.section_networking", defaultMessage: "Networking", description: "Settings: name of the Networking section in the settings tab list" },
-  env: { id: "web.routes.tabs.settings.section_environment", defaultMessage: "Environment", description: "Settings: name of the Environment section in the settings tab list" },
-  lifecycle: { id: "web.routes.tabs.settings.section_lifecycle", defaultMessage: "Lifecycle", description: "Settings: name of the Lifecycle section in the settings tab list" },
-  backups: { id: "web.routes.tabs.settings.section_scheduled_backups", defaultMessage: "Scheduled Backups", description: "Settings: name of the Scheduled backups section in the settings tab list" },
-  capture: { id: "web.routes.tabs.settings.section_network_capture", defaultMessage: "Network Capture", description: "Settings: name of the Network capture section in the settings tab list" },
-  placement: { id: "web.routes.tabs.settings.section_placement", defaultMessage: "Placement", description: "Settings: name of the Placement section in the settings tab list" },
-  security: { id: "web.routes.tabs.settings.section_security", defaultMessage: "Security", description: "Settings: name of the Security section in the settings tab list" },
-  sharelinks: { id: "web.routes.tabs.settings.section_share_links", defaultMessage: "Share Links", description: "Settings: name of the Share links section in the settings tab list" },
-  danger: { id: "web.routes.tabs.settings.section_danger_zone", defaultMessage: "Danger Zone", description: "Settings: name of the Danger zone section in the settings tab list" },
-});
-
-const SECTIONS: { key: SectionKey; label: MessageDescriptor; icon: typeof SettingsIcon }[] = [
-  { key: "general",    label: SECTION_LABELS.general,    icon: SettingsIcon },
-  { key: "version",    label: SECTION_LABELS.version,    icon: Layers },
-  { key: "config",     label: SECTION_LABELS.config,     icon: SlidersHorizontal },
-  { key: "resources",  label: SECTION_LABELS.resources,  icon: HardDrive },
-  { key: "networking", label: SECTION_LABELS.networking, icon: Network },
-  { key: "env",        label: SECTION_LABELS.env,        icon: Variable },
-  { key: "lifecycle",  label: SECTION_LABELS.lifecycle,  icon: Sliders },
-  { key: "backups",    label: SECTION_LABELS.backups,    icon: CalendarClock },
-  { key: "capture",    label: SECTION_LABELS.capture,    icon: RadioTower },
-  { key: "placement",  label: SECTION_LABELS.placement,  icon: MapPin },
-  { key: "security",   label: SECTION_LABELS.security,   icon: Lock },
-  { key: "sharelinks", label: SECTION_LABELS.sharelinks, icon: Link2 },
-  { key: "danger",     label: SECTION_LABELS.danger,     icon: AlertTriangle },
-];
 
 export interface SettingsTabProps {
   gs?: GameServer;
@@ -111,24 +51,9 @@ export function SettingsTab(props: SettingsTabProps) {
   // Leaving Settings must release the pause on the server's status poll.
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const target = useResourceTarget({ name: props.name, namespace: props.ns });
-  if (access?.availableActions !== undefined && access.fullSettings !== true) {
-    const sectionActions: Partial<Record<SectionKey, string>> = { config: "game", env: "environment" };
-    const sections = SECTIONS.filter(({ key }) => {
-      switch (key) {
-        case "danger":
-          return access.canDelete;
-        case "sharelinks":
-          return access.isOwner;
-        case "backups":
-          return access.availableActions?.includes("schedules.view");
-        case "capture":
-          return access.capture?.read ?? ["captures:manage", "captures:server:read", "captures:node:read"].some((k) =>
-            resourceCan(access.permissions ?? [], k),
-          );
-        default:
-          return access.availableActions?.includes("settings." + (sectionActions[key] ?? key) + ".view");
-      }
-    }).map(({ key, label }) => ({ key: sectionActions[key] ?? key, label }));
+  if (!access) return null;
+  if (access.fullSettings !== true || !access.canWrite) {
+    const sections = visibleSections(access).map(({ key, label }) => ({ key: sectionActions[key] ?? key, label }));
     const extraPanel = (key: string) => {
       switch (key) {
         case "danger":
@@ -153,7 +78,7 @@ export function SettingsTab(props: SettingsTabProps) {
       />
     );
   }
-  return <FullSettingsTab {...props} />;
+  return <FullSettingsTab key={JSON.stringify(target)} {...props} />;
 }
 
 function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChange }: SettingsTabProps) {
@@ -161,12 +86,11 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const access = useResourceAccess();
-  const permissions = useResourcePermissions();
-  const canSecurity = access?.permissions !== undefined && resourceCan(permissions, "servers:security");
+  const { drafts, changeDraft } = useSettingsDrafts();
   const resourceClient = useResourceClient(resourceTarget);
   const { Servers } = resourceClient;
   const qc = useQueryClient();
-  const [section, setSection] = useState<SectionKey>(initialSection);
+  const [selected, setSection] = useState<SectionKey>(initialSection);
   const [draft, setDraft] = useState<GameServer | null>(null);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -189,11 +113,9 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   // and handlers, never during render) instead of needing its `.current` in
   // a render-time computation.
   const [dirty, setDirty] = useState(false);
+  const [editedSchema, setEditedSchema] = useState<string>();
   const baselineRef = useRef<GameServer | null>(null);
-  // spec.config of the baseline, as state because the Game configuration
-  // section reads it during render; it must match what the draft was cloned
-  // from, not a newer `gs` that arrived while edits are unsaved.
-  const [baselineConfig, setBaselineConfig] = useState<Record<string, string> | undefined>(undefined);
+  const [baseline, setBaseline] = useState<GameServer | null>(null);
   const lastSeenRef = useRef<GameServer | undefined>(undefined);
 
   // Initialize / reset the draft whenever a fresh server arrives and
@@ -204,14 +126,17 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     if (!gs) return;
     if (gs === lastSeenRef.current) return;
     lastSeenRef.current = gs;
-    if (baselineRef.current && draft && isDirty(draft, baselineRef.current)) {
+    if (savingRef.current || (baselineRef.current && draft && isDirty(draft, baselineRef.current))) {
       // Local edits in flight — don't clobber.
       return;
     }
+    const sameSettings = baselineRef.current && !isDirty(gs, baselineRef.current);
     const clone = structuredClone(gs);
     baselineRef.current = clone;
-    setBaselineConfig(clone.spec.config);
+    setBaseline(clone);
     setDraft(clone);
+    if (sameSettings) return;
+    setEditedSchema(undefined);
     setConflict(false);
     setDirty(false);
     setSectionValidity({});
@@ -219,51 +144,64 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   }, [gs, draft]);
 
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange?.(dirty || Object.keys(drafts).length > 0);
+  }, [dirty, drafts, onDirtyChange]);
 
   const revision = draft?.metadata.annotations?.["gameplane.local/effective-template-revision"];
-  const { data: template } = useQuery({
-    queryKey: resourceKey(resourceTarget, "template", draft?.spec.templateRef.name, revision),
-    queryFn: ({ signal }) => revision
-      ? resourceClient.withSignal(signal).Servers.effectiveTemplate(name, ns)
-      : getServerTemplate(resourceClient.withSignal(signal), name, ns, draft!.spec.templateRef.name),
+  const source = useQuery({
+    queryKey: resourceKey(resourceTarget, "template", draft?.spec.templateRef.name, access?.availableActions, revision),
+    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.effectiveTemplate(name, ns),
     enabled: !!draft?.spec.templateRef.name,
+    retry: false,
+    refetchInterval: 10000,
   });
+  // The display projection omits the schema and the raw image. Its absence
+  // cannot prove that any existing key is obsolete.
+  const current = source.isSuccess ? source.data : undefined;
+  const schema = useMemo(() => current && schemaIdentity(current), [current]);
+  const schemaChanged = dirty && editedSchema !== undefined && editedSchema !== schema;
+  const raw = !schemaChanged && !!current?.spec.image;
+  const template = useMemo(() => schemaChanged ? undefined :
+    current && raw ? controlledTemplate(current, false) : current, [current, raw, schemaChanged]);
+  const controls = useFullSettingsControls(resourceTarget, selected, baseline, draft, raw ? template : undefined);
   const moduleText = useModuleText(draft?.spec.templateRef.name, resourceTarget.cluster);
 
   // Validate config from the shared draft even when its section is unmounted.
   // Other sections retain their reported validity across navigation, including
   // invalid editor text that has not yet been committed into the draft.
-  const draftValid = !!template && !!draft &&
-    settingsConfigErrors(template, draft, intl).length === 0 &&
+  const draftValid = controls.valid && !!template && !!draft &&
+    settingsConfigErrors(template, draft, intl, baseline?.spec.config).length === 0 &&
     Object.values(sectionValidity).every(Boolean);
+
+  if (!draftValid && fileWarnOpen) setFileWarnOpen(false);
 
   const save = useMutation({
     onMutate: () => { savingRef.current = true; },
     onSettled: () => { savingRef.current = false; },
     mutationFn: async (next: GameServer) => {
-      if (!template || settingsConfigErrors(template, next, intl).length > 0 ||
-        !Object.values(sectionValidity).every(Boolean)) {
+      if (!draftValid || !template) {
         throw new Error(intl.formatMessage({ id: "web.routes.tabs.settings.correct_invalid_before_saving", defaultMessage: "Correct invalid settings before saving.", description: "Settings: error shown when saving is attempted while some settings are invalid" }));
       }
       // Re-fetch latest to merge edits onto the freshest copy. This
       // keeps fields the UI doesn't model (e.g. operator-managed status,
       // newly-added spec keys) from being clobbered.
       const latest = await Servers.get(name, ns);
-      if (latest.metadata.annotations?.["gameplane.local/effective-template-revision"] !== revision) {
+      if (latest.spec.templateRef.name !== next.spec.templateRef.name ||
+          latest.metadata.annotations?.["gameplane.local/effective-template-revision"] !== revision) {
         throw new SettingsConflictError(intl);
       }
       const merged = mergeDraftOntoLatest(next, baselineRef.current!, latest, intl);
-      if (settingsConfigErrors(template, merged, intl).length > 0) throw new SettingsConflictError(intl);
+      if (settingsConfigErrors(template, merged, intl, latest.spec.config).length > 0) throw new SettingsConflictError(intl);
       return Servers.update(name, merged, ns);
     },
     onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
+      void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "typed-settings") });
       const clone = structuredClone(saved);
       baselineRef.current = clone;
-      setBaselineConfig(clone.spec.config);
+      setBaseline(clone);
       setDraft(clone);
+      setEditedSchema(undefined);
       setDirty(false);
       setConflict(false);
       setError(null);
@@ -282,11 +220,12 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     },
   });
 
-  if (!draft) {
+  if (!draft || !access) {
     return <div className="p-6 text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.loading", defaultMessage: "Loading…", description: "Settings tab: loading text shown while the settings are fetched or a settings section is still loading" })}</div>;
   }
 
   const reset = () => {
+    setEditedSchema(undefined);
     if (baselineRef.current) {
       setDraft(structuredClone(baselineRef.current));
       setDirty(false);
@@ -300,10 +239,12 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   const reload = async () => {
     try {
       const fresh = await Servers.get(name, ns);
+      if (resourceTarget.uid && fresh.metadata.uid !== resourceTarget.uid) throw new SettingsConflictError(intl);
       const clone = structuredClone(fresh);
       baselineRef.current = clone;
-      setBaselineConfig(clone.spec.config);
+      setBaseline(clone);
       setDraft(clone);
+      setEditedSchema(undefined);
       setDirty(false);
       setConflict(false);
       setError(null);
@@ -317,32 +258,24 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
 
   const onChangeDraft = (next: GameServer) => {
     if (savingRef.current) return;
+    const original = baselineRef.current?.spec;
+    const changed = JSON.stringify(next.spec.config) !== JSON.stringify(original?.config) ||
+      JSON.stringify(next.spec.env) !== JSON.stringify(original?.env) || next.spec.version !== original?.version;
+    setEditedSchema(changed ? editedSchema ?? schema : undefined);
     setDraft(next);
     setDirty(baselineRef.current ? isDirty(next, baselineRef.current) : false);
     if (savedAt) setSavedAt(null);
   };
 
-  // The Version section only exists for templates with a version catalog;
-  // Game configuration only for templates with a configSchema (or when the
-  // server still carries config keys that need removing, because the operator
-  // rejects unknown keys).
-  const sections = SECTIONS.filter((s) => {
-    if (s.key === "version") return (template?.spec.versions?.length ?? 0) > 0;
-    if (s.key === "config") {
-      return (
-        (template?.spec.configSchema?.length ?? 0) > 0 ||
-        Object.keys(draft.spec.config ?? {}).length > 0
-      );
-    }
-    return true;
-  });
-  // Without servers:write the Game configuration section is view-only and the
-  // footer shows a note instead of Discard/Save.
-  const readOnlyConfig = (section === "config" && !access?.canWrite) || (section === "security" && !canSecurity);
+  const sections = visibleSections(access, { draft, template, raw });
+  const section = sections.find(({key}) => key === selected)?.key ?? "general";
+  const typed = !raw ? sectionActions[section] : undefined;
+  const readOnlyConfig = section === "security" && controls.securityFields.length === 0;
 
   // Saving a changed run-as user or group on a server that already started
   // needs confirmation: existing files keep their old owner.
   const requestSave = () => {
+    if (!draftValid || savingRef.current) return;
     if (needsFileAccessWarning(baselineRef.current ?? undefined, draft)) {
       setFileWarnOpen(true);
       return;
@@ -374,12 +307,14 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
         {/* Share dialogs own their state independently of the settings draft.
             A status refresh must not discard a newly issued, one-time token. */}
         <fieldset key={section === "sharelinks" ? "sharelinks" : draftRevision} disabled={save.isPending} inert={save.isPending} className="min-w-0 flex-1 overflow-auto border-0 p-6 scrollbar-thin">
+          {typed && <FieldEditor key={typed} section={typed} target={resourceTarget} draft={drafts[typed]}
+            changeDraft={(next) => changeDraft(typed, next)} />}
           {section === "general"    && <GeneralSection    draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "version"    && <VersionSection    draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} />}
-          {section === "config"     && <GameConfigSection draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedConfig={baselineConfig} onValidityChange={validityCallbacks.config} />}
+          {section === "config" && raw && <GameConfigSection draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedConfig={baseline?.spec.config} locked={controls.locked} removalOnly={controls.removalOnly} onValidityChange={validityCallbacks.config} />}
           {section === "resources"  && <ResourcesSection  draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "networking" && <NetworkingSection draft={draft} onChange={onChangeDraft} template={template} onValidityChange={validityCallbacks.networking} />}
-          {section === "env"        && <EnvVarsSection    draft={draft} onChange={onChangeDraft} template={template} />}
+          {section === "env" && raw && <EnvVarsSection locked={controls.envLocked} aliases={controls.aliases} draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "lifecycle"  && <LifecycleSection  draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "backups"    && <BackupsSection    draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "capture"    && <NetworkCaptureSection draft={draft} onChange={onChangeDraft} template={template} onValidityChange={validityCallbacks.capture} />}
@@ -393,12 +328,12 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
               />
             </Suspense>
           )}
-          {section === "security"   && <SecuritySection   draft={draft} onChange={onChangeDraft} template={template} onValidityChange={validityCallbacks.security} />}
+          {section === "security"   && <SecuritySection editableFields={controls.securityFields} draft={draft} onChange={onChangeDraft} template={template} onValidityChange={validityCallbacks.security} />}
           {section === "sharelinks" && <ShareLinksSection name={name} ns={ns} />}
           {section === "danger"     && <DangerSection     name={name} ns={ns} />}
         </fieldset>
 
-        {section !== "danger" && section !== "sharelinks" && (
+        {!typed && section !== "danger" && section !== "sharelinks" && (
           <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-border bg-surface/30 px-6 py-3">
             <div className="min-w-0 text-xs">
               {conflict && !error && (
@@ -413,7 +348,10 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
                   )}
                 </span>
               )}
-              {!conflict && !error && dirty && (
+              {!conflict && !error && (schemaChanged || source.isError || dirty && !controls.valid && !controls.checking) && (
+                <span role="alert" className="text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.scoped.denied", defaultMessage: "This change is unavailable for the selected server.", description: "A server field or the operation required by the proposed value is unavailable." })}</span>
+              )}
+              {!conflict && !error && dirty && controls.valid && (
                 <span className="text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.unsaved_changes", defaultMessage: "Unsaved changes", description: "Settings tab: footer status text shown when the settings form has edits that are not saved yet" })}</span>
               )}
               {!conflict && !error && !dirty && savedAt && (
@@ -452,7 +390,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
           confirmLabel={intl.formatMessage({ id: "web.routes.server_settings.security_file_warning_confirm", defaultMessage: "Save anyway", description: "Settings: confirm button label in the run-as user or group warning, saving the change despite the existing files" })}
           onConfirm={() => {
             setFileWarnOpen(false);
-            save.mutate(draft);
+            if (draftValid && !savingRef.current) save.mutate(draft);
           }}
         />
       </div>
@@ -462,6 +400,13 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
 
 function isDirty(a: GameServer, b: GameServer): boolean {
   return JSON.stringify(serializeForDiff(a)) !== JSON.stringify(serializeForDiff(b));
+}
+
+// Ignore display-only changes and status polls. A changed field type could
+// otherwise present an unsaved password as a plain text field.
+function schemaIdentity(template: GameTemplate): string {
+  const { configSchema, capabilities, versions, image } = template.spec;
+  return JSON.stringify([template.metadata.uid, image, configSchema, capabilities?.mods, versions]);
 }
 
 // Strip status + resourceVersion before diffing so server-side updates

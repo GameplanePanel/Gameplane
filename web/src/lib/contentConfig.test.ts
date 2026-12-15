@@ -23,7 +23,7 @@ describe("configuration fields managed through content actions", () => {
       ],
     }});
     const fields = controlledTemplate(source,false).spec.configSchema!;
-    expect(fields.map(f=>f.contentControl)).toEqual(["mods","modpack","modpack","modpack","modpack",undefined,undefined]);
+    expect(fields.map(f=>f.contentControl)).toEqual(["mods","modpack","modpack","protected","modpack",undefined,undefined]);
     expect(fields[3].default).toBeUndefined();
     expect(source.spec.configSchema?.[0].contentControl).toBe("appendMods");
     expect(source.spec.configSchema?.[3].default).toBe("secret");

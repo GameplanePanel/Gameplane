@@ -6,9 +6,19 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
-export function EnvVarsSection({ draft, onChange }: SectionProps) {
+export function EnvVarsSection({ draft, onChange, locked, aliases }: SectionProps & {
+  locked?: boolean;
+  aliases?: ReadonlyMap<string, string>;
+}) {
   const intl = useOptionalIntl();
   const env = draft.spec.env ?? [];
+  if (locked) {
+    return <p role="status" className="text-sm text-muted">{intl.formatMessage({
+      id: "server.content.legacy_override",
+      defaultMessage: "Use the Mods or Modpacks controls. Ask a Kubernetes administrator to migrate legacy content overrides before copying or changing this selection.",
+      description: "A legacy setting would install or remove content outside the protected Mods or Modpacks workflow.",
+    })}</p>;
+  }
 
   const setEnv = (next: EnvVar[]) => {
     onChange({
@@ -60,6 +70,7 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                   const isSecret = !!v.valueFrom?.secretKeyRef;
                   const nameInvalid = v.name !== "" && !ENV_NAME.test(v.name);
                   const dup = v.name !== "" && dupes.has(v.name);
+                  const managed = aliases?.has(v.name);
                   return (
                     <Table.Row key={idx}>
                       <Table.Cell>
@@ -78,7 +89,7 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                         </Chip>
                       </Table.Cell>
                       <Table.Cell>
-                        <TextField isInvalid={nameInvalid || dup} className="space-y-1">
+                        <TextField isInvalid={nameInvalid || dup || managed} className="space-y-1">
                           <Input
                             aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.variable_name", defaultMessage: "Variable name", description: "Env vars: accessible label of the variable name box in a row of the environment variables table; not shown as text" })}
                             value={v.name}
@@ -92,6 +103,9 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                           )}
                           {dup && (
                             <FieldError className="text-xs">{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.duplicate_name", defaultMessage: "Duplicate name", description: "Env vars: validation error under the variable name box when another variable already uses that name" })}</FieldError>
+                          )}
+                          {managed && (
+                            <FieldError className="text-xs">{intl.formatMessage({ id: "web.lib.validation.content_managed", defaultMessage: "Managed through Mods or Modpacks.", description: "A template configuration field controlled through the content actions" })}</FieldError>
                           )}
                         </TextField>
                       </Table.Cell>

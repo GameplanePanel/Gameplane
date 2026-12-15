@@ -13,7 +13,7 @@ function configEnvName(field: ConfigField): string {
 }
 
 export function isJvmField(field: ConfigField): boolean {
-  if (field.target === "file") return false;
+  if (field.target === "file" || field.contentControl) return false;
   const name = configEnvName(field);
   if (name === "USE_AIKAR_FLAGS") return field.type === "bool";
   return field.type === "string" && ["INIT_MEMORY", "MAX_MEMORY", "JVM_OPTS", "JVM_XX_OPTS"].includes(name);
@@ -62,6 +62,7 @@ export function jvmStartup(template: GameTemplate | undefined, server: GameServe
   const resolveEnv = (name: string, fallback: string | null): string | null => {
     const supplied = [...(server.spec.env ?? [])].reverse().find((e) => e.name === name);
     const field = envField(name);
+    if (field?.contentControl) return null;
     let configured = field ? server.spec.config?.[field.name] ?? field.default ?? "" : "";
     if (!configured && field?.autoFromMemoryLimit) {
       const mib = Math.floor(limit * field.autoFromMemoryLimit.percent / 100 / 1024 ** 2);
@@ -97,9 +98,9 @@ export function jvmStartup(template: GameTemplate | undefined, server: GameServe
   return { fields, flags, errors };
 }
 
-export function settingsConfigErrors(template: GameTemplate, server: GameServer, intl: IntlShape): ConfigError[] {
+export function settingsConfigErrors(template: GameTemplate, server: GameServer, intl: IntlShape, stored?: Record<string, string>): ConfigError[] {
   return [
-    ...validateConfig(template.spec.configSchema ?? [], server.spec.config ?? {}, intl),
+    ...validateConfig(template.spec.configSchema ?? [], server.spec.config ?? {}, intl, stored),
     ...jvmStartup(template, server, intl).errors,
   ];
 }

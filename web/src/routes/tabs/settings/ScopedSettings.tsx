@@ -1,16 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Tabs } from "@heroui/react";
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { api, APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { useMediaQuery } from "@/lib/media";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
-import { httpAction, useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
+import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
 import { CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { ManagedContentField } from "@/components/server/ManagedContentField";
-import { plainLaunchArguments, type ContentControl } from "@/lib/contentConfig";
+import { plainLaunchArguments } from "@/lib/contentConfig";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
+import { editableControl, fieldPreview, useSettingsDrafts, useTypedSettings, type Draft, type Section } from "./useTypedSettings";
 
 const messages = defineMessages({
   save: {
@@ -63,33 +64,6 @@ const messages = defineMessages({
   },
 });
 
-interface Control {
-  kind: string;
-  label?: string;
-  choices?: string[];
-  editable: boolean;
-  contentControl?: ContentControl;
-  removalOnly?: boolean;
-}
-function editableControl(control?: Control, base?: Control): control is Control {
-  if (!control?.editable || !base?.editable || control.kind !== base.kind ||
-    control.contentControl !== base.contentControl || !!control.removalOnly !== !!base.removalOnly ||
-    JSON.stringify(control.choices) !== JSON.stringify(base.choices)) return false;
-  return control.contentControl === undefined || control.contentControl === "appendMods" ||
-    (control.removalOnly === true && ["mods", "modpack", "protected"].includes(control.contentControl));
-}
-interface Section {
-  uid: string;
-  resourceVersion: string;
-  fields: Record<string, unknown>;
-  controls?: Record<string, Control>;
-  securityStatus?: Record<string, { desired?: { value?: unknown }; applied?: { value?: unknown } }>;
-}
-interface Draft {
-  base: Section;
-  edits: Record<string, string>;
-}
-
 function displayInput(value: unknown, kind: string): string {
   if (value == null || value === CONFIG_REDACTED_MARKER) return "";
   if (kind === "security-id" && typeof value === "object") {
@@ -137,21 +111,13 @@ export function ScopedSettings({
   const intl = useOptionalIntl();
   const [selected, setSelected] = useState(initialSection);
   const mobile = useMediaQuery("(max-width: 767px)");
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const { drafts, changeDraft } = useSettingsDrafts();
   const section = sections.find((s) => s.key === selected)?.key ?? sections[0]?.key;
   const dirty = Object.keys(drafts).length > 0;
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
   if (!section) return null;
-  const changeDraft = (draft?: Draft) => {
-    setDrafts((previous) => {
-      const next = { ...previous };
-      if (draft && Object.keys(draft.edits).length) next[section] = draft;
-      else delete next[section];
-      return next;
-    });
-  };
   return (
     <div className="flex min-h-0 flex-col gap-4 p-4 md:flex-row">
       <nav className="overflow-x-auto md:w-52 md:shrink-0">
@@ -176,7 +142,7 @@ export function ScopedSettings({
             target={target}
             section={section}
             draft={drafts[section]}
-            changeDraft={changeDraft}
+            changeDraft={(draft) => changeDraft(section, draft)}
           />
         )}
       </div>
@@ -184,7 +150,7 @@ export function ScopedSettings({
   );
 }
 
-function FieldEditor({
+export function FieldEditor({
   target,
   section,
   draft,
@@ -197,21 +163,10 @@ function FieldEditor({
 }) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
-  const params = new URLSearchParams({ namespace: target.namespace ?? "", expectedUid: target.uid ?? "" });
-  const path =
-    "/servers/" + encodeURIComponent(target.name) + "/settings/" + encodeURIComponent(section) + "?" + params;
-  const queryKey = resourceKey(target, "typed-settings", section);
+  const { queryKey, query, data, path } = useTypedSettings(target, section);
   // Reopening this section while its PUT is in flight must not offer a second
   // edit that would then be cleared by the first request's success handler.
   const saving = useIsMutating({mutationKey: queryKey}) > 0;
-  const query = useQuery({
-    queryKey,
-    enabled: !!target.uid && !!target.namespace,
-    retry: false,
-    refetchInterval: 10000,
-    queryFn: ({ signal }) => api<Section>(path, { cluster: target.cluster, signal }),
-  });
-  const data = query.isError || query.data?.uid !== target.uid ? undefined : query.data;
   const baseline = draft?.base ?? data;
   const values: Record<string, unknown> = {};
   const requests: Record<string, ActionRequest> = {};
@@ -233,17 +188,7 @@ function FieldEditor({
       continue;
     }
     values[key] = parsed.value;
-    // Password values never enter query keys or cached query functions. The
-    // effective password schema validates length; the PUT rechecks the secret.
-    const previewValue =
-      ctrl.kind === "password" && typeof parsed.value === "string"
-        ? "x".repeat(new TextEncoder().encode(parsed.value).length)
-        : parsed.value;
-    requests[key] = {
-      ...httpAction("settings." + section + ".edit", "PUT /servers/{name}/settings/" + section),
-      selector: { field: key },
-      value: previewValue,
-    };
+    requests[key] = fieldPreview(section, key, parsed.value, ctrl.kind === "password");
   }
   const permitted = useServerActionDecisions(target, requests);
   const canSave =
@@ -262,7 +207,7 @@ function FieldEditor({
     onSuccess: async () => {
       changeDraft();
       await Promise.all([
-        qc.invalidateQueries({ queryKey }),
+        qc.invalidateQueries({ queryKey: resourceKey(target, "typed-settings") }),
         qc.invalidateQueries({ queryKey: resourceKey(target, "server") }),
       ]);
     },

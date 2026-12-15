@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
@@ -43,7 +43,11 @@ function gs(config?: Record<string, string>): GameServer {
 
 function stubTemplate(opts: { schema?: unknown[]; versions?: boolean } = {}, putBody?: { current: unknown }, latest?: GameServer) {
   fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
-    if (url.startsWith("/templates/")) {
+    if (url.startsWith("/servers/mc-survival/settings/game?")) return jsonRes({
+      uid: "original", resourceVersion: "100", fields: { MAX_PLAYERS: "24" },
+      controls: { MAX_PLAYERS: { kind: "numeric-string", label: "Max players", editable: false } },
+    });
+    if (url.startsWith("/servers/mc-survival/template")) {
       return jsonRes({
         metadata: { name: "minecraft-java" },
         spec: {
@@ -56,8 +60,8 @@ function stubTemplate(opts: { schema?: unknown[]; versions?: boolean } = {}, put
         },
       });
     }
-    if (url === "/servers/mc-survival" && (!init || init.method === "GET")) return jsonRes(latest ?? gs());
-    if (url === "/servers/mc-survival" && init?.method === "PUT") {
+    if (url === "/servers/mc-survival?namespace=games" && (!init || init.method === "GET")) return jsonRes(latest ?? gs());
+    if (url === "/servers/mc-survival?namespace=games" && init?.method === "PUT") {
       if (putBody) putBody.current = JSON.parse(init.body as string);
       return jsonRes(JSON.parse(init.body as string));
     }
@@ -68,8 +72,8 @@ function stubTemplate(opts: { schema?: unknown[]; versions?: boolean } = {}, put
 function renderTab(ui: ReactElement, canWrite = true) {
   return baseRenderWithQuery(
     <ResourceTargetProvider
-      target={{ cluster: "local", name: "mc-survival" }}
-      access={{ canWrite, canControl: canWrite, canConsole: canWrite, canDelete: canWrite, isOwner: canWrite, isCollaborator: false, permissions: canWrite ? ["*"] : ["servers:read"] }}
+      target={{ cluster: "local", name: "mc-survival", uid: "original", namespace: "games" }}
+      access={{ canWrite, fullSettings: canWrite, availableActions: ["settings.game.view", "settings.environment.view"], canControl: canWrite, canConsole: canWrite, canDelete: canWrite, isOwner: canWrite, isCollaborator: false, permissions: canWrite ? ["*"] : ["servers:read"] }}
     >
       {ui}
     </ResourceTargetProvider>,
@@ -77,6 +81,109 @@ function renderTab(ui: ReactElement, canWrite = true) {
 }
 
 describe("SettingsTab game configuration section", () => {
+  it("never reinterprets an unsaved password when the same template name changes schema", async () => {
+    let replacement = false;
+    const writes = vi.fn();
+    fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+      if (url.includes("/template")) return jsonRes({metadata:{name:"minecraft-java", uid:"same-installation"},
+        spec:{image:"image",configSchema: replacement ? [
+          {name:"SERVER_PASSWORD", type:"string", displayName:"Ordinary text"},
+        ] : SCHEMA}});
+      if (init?.method === "PUT") writes();
+      return jsonRes(gs());
+    });
+    const view = renderTab(<SettingsTab gs={gs()} name="mc-survival" />);
+    fireEvent.click(await screen.findByRole("tab", {name:"Game Configuration"}));
+    fireEvent.change(screen.getByLabelText(/Server password/i), {target:{value:"do-not-reveal"}});
+    expect(screen.getByRole("button", {name:"Save changes"})).toBeEnabled();
+    replacement = true;
+    await act(() => view.client.refetchQueries({queryKey:["resource","local","games","mc-survival","original","template"]}));
+    await waitFor(() => expect(screen.getByRole("button", {name:"Save changes"})).toBeDisabled());
+    expect(document.body.innerHTML).not.toContain("do-not-reveal");
+    expect(screen.queryByLabelText("Ordinary text")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name:"Discard"}));
+    fireEvent.click(await screen.findByRole("tab", {name:"Game Configuration"}));
+    expect(await screen.findByLabelText("Ordinary text")).toHaveValue("");
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("uses scoped controls when the schema is private and keeps unrelated config and env on a full save", async () => {
+    const original = gs({SECRET: CONFIG_REDACTED_MARKER, HIDDEN: "private", COUNT: "22"});
+    original.spec.env = [{ name: "PASSWORD", value: CONFIG_REDACTED_MARKER }];
+    const saved: GameServer[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+      if (url.startsWith("/servers/mc-survival/template")) {
+        expect(new Headers(init?.headers).get("X-Gameplane-Server-UID")).toBe("original");
+        return jsonRes({metadata:{ name:"minecraft-java" }, spec:{displayName:"Minecraft"}});
+      }
+      if (url.includes("/settings/game?") || url.includes("/settings/environment?")) {
+        return jsonRes({uid:"original", resourceVersion:"100", fields:{ COUNT:"22" },
+          controls:{COUNT:{label:"Visible count", kind:"numeric-string", editable:false}}});
+      }
+      if (url === "/servers/mc-survival?namespace=games") {
+        if (init?.method === "PUT") saved.push(JSON.parse(init.body as string) as GameServer);
+        return jsonRes(saved[0] ?? original);
+      }
+      throw new Error("Unexpected request");
+    });
+    renderTab(<SettingsTab gs={original} name="mc-survival" />);
+    for (const name of ["Game Configuration", "Environment"]) {
+      fireEvent.click(await screen.findByRole("tab", {name}));
+      expect(await screen.findByLabelText("Visible count")).toBeDisabled();
+      expect(document.body.innerHTML).not.toMatch(/SECRET|HIDDEN|PASSWORD|private|__gameplane_redacted__/);
+      expect(screen.queryByRole("button", {name:/^(Remove|Add variable|Add from Secret)$/i})).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("tab", { name:"General" }));
+    fireEvent.change(screen.getByPlaceholderText(/Long-standing/), {target:{value:"new description"}});
+    fireEvent.click(screen.getByRole("button", {name:"Save changes"}));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.spec.config).toEqual(original.spec.config);
+    expect(saved[0]?.spec.env).toEqual(original.spec.env);
+  });
+
+  it("requires explicit removal and a preview for a legacy content override", async () => {
+    const original = gs({WORKSHOP: "secret-collection", COUNT: "12"});
+    const saved: GameServer[] = [];
+    const previews: unknown[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
+      if (url.startsWith("/servers/mc-survival/template")) return jsonRes({
+        metadata:{name:"minecraft-java"}, spec:{image:"x", capabilities:{mods:{idList:{env:"ID_LIST"}}},
+          configSchema:[{name:"WORKSHOP", type:"string", envName:"ID_LIST", contentControl:"appendMods"},
+            {name:"COUNT", type:"int"}]},
+      });
+      if (url.includes("/settings/game?")) return jsonRes({uid:"original", resourceVersion:"100",
+        fields:{WORKSHOP:"secret-collection"}, controls:{WORKSHOP:{
+          editable:true, kind:"string", contentControl:"mods", removalOnly:true,
+        }}});
+      if (url.includes("/access/preview?")) {
+        previews.push(JSON.parse(init?.body as string));
+        return jsonRes([{status:"permitted"}]);
+      }
+      if (url === "/servers/mc-survival?namespace=games") {
+        if (init?.method === "PUT") saved.push(JSON.parse(init.body as string) as GameServer);
+        return jsonRes(saved[0] ?? original);
+      }
+      throw new Error("Unexpected request");
+    });
+    renderTab(<SettingsTab gs={original} name="mc-survival" />);
+    fireEvent.click(await screen.findByRole("tab", {name:"Game Configuration"}));
+    fireEvent.click(await screen.findByRole("button", {name:"Remove"}));
+    expect(screen.getByLabelText("WORKSHOP")).toHaveValue("Pending removal");
+    expect(document.body.innerHTML).not.toContain("secret-collection");
+    const save = screen.getByRole("button", {name:"Save changes"});
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(previews).toContainEqual({expectedUid:"original",requests:[{
+      action:"settings.game.edit", operation:{transport:"HTTP",name:"PUT /servers/{name}/settings/game"},
+      selector:{field:"WORKSHOP"}, value:null,
+    }]});
+    fireEvent.click(screen.getByRole("button", {name:"Undo"}));
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", {name:"Remove"}));
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(saved[0]?.spec.config).toEqual({COUNT:"12"}));
+  });
+
   it("appears after Version and before Resources when the template has a configSchema", async () => {
     stubTemplate({ schema: SCHEMA, versions: true });
     renderTab(<SettingsTab gs={gs()} name="mc-survival" />);
@@ -125,11 +232,11 @@ describe("SettingsTab game configuration section", () => {
     expect(screen.getByRole("button", { name: /Save changes/i })).toBeDisabled();
   });
 
-  it("is read-only without write access: note instead of Discard/Save", async () => {
+  it("uses the exact read-only projection without write access", async () => {
     stubTemplate({ schema: SCHEMA });
     renderTab(<SettingsTab gs={gs()} name="mc-survival" />, false);
     fireEvent.click(await screen.findByRole("tab", { name: /Game configuration/i }));
-    expect(await screen.findByText("You need permission to change this server's settings.")).toBeInTheDocument();
+    expect(await screen.findByLabelText(/Max players/)).toHaveValue("24");
     expect(screen.queryByRole("button", { name: /Save changes/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Discard/i })).toBeNull();
     expect(screen.getByLabelText(/Max players/)).toBeDisabled();

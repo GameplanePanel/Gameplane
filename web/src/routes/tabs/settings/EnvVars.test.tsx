@@ -5,6 +5,25 @@ import { EnvVarsSection } from "./EnvVars";
 import { makeServer } from "@/test/factories";
 
 describe("EnvVarsSection", () => {
+  it("does not expose legacy content aliases or reorder a masked credential", () => {
+    const draft = makeServer({spec:{env:[
+      {name:"API_KEY",value:"__gameplane_redacted__"},
+      {name:"PACK",value:"private-location"},
+      {name:"NORMAL",value:"unchanged"},
+    ]}});
+    const aliases = new Map([["PACK", "modpack"], ["API_KEY", "protected"]]);
+    render(<EnvVarsSection draft={draft} onChange={vi.fn()} aliases={aliases} locked/>);
+    expect(screen.getByText(/migrate legacy content overrides/i)).toBeVisible();
+    expect(document.body.innerHTML).not.toMatch(/__gameplane_redacted__|private-location/);
+    expect(screen.queryByRole("button", {name:/Add|Remove/})).toBeNull();
+  });
+
+  it("shows the content restriction when a newly entered name aliases a mod variable", () => {
+    const draft = makeServer({spec:{env:[{name:"MOD_LIST",value:""}]}});
+    render(<EnvVarsSection draft={draft} onChange={vi.fn()} aliases={new Map([["MOD_LIST","mods"]])}/>);
+    expect(screen.getByText("Managed through Mods or Modpacks.")).toBeVisible();
+  });
+
   it("renders the empty placeholder when no env vars", () => {
     render(<EnvVarsSection draft={makeServer()} onChange={() => {}} />);
     expect(screen.getByText(/No environment variables/i)).toBeInTheDocument();

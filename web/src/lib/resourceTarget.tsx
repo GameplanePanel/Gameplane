@@ -11,7 +11,7 @@ export interface ResourceTarget extends ResourceScope {
 }
 
 export interface ServerAccess {
-  capture?: { read: boolean; enabled?: boolean; enable: boolean; disable: boolean; start: boolean };
+  capture?: { read: boolean; enabled?: boolean; enable: boolean; disable: boolean; start: boolean; editRetention?: boolean };
   availableActions?: string[];
   fullSettings?: boolean;
   canViewMembers?: boolean;

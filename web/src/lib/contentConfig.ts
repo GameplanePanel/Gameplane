@@ -30,7 +30,7 @@ export function contentEnvironment(template: GameTemplate) {
       if (name == null || name === "") continue;
       if (typeof name !== "string") return;
       const previous = env.get(name);
-      env.set(name, previous && previous !== "modpack" ? "protected" : "modpack");
+      env.set(name, name === pack.apiKeyEnv || previous && previous !== "modpack" ? "protected" : "modpack");
     }
   }
   return env;

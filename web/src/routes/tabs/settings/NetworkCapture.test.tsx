@@ -14,8 +14,10 @@ const baseDraft = makeServer();
 
 function renderWithQuery(ui: ReactElement, permissions = ["captures:manage", "servers:write"]) {
   return renderQuery(
-    <ResourceTargetProvider target={{ cluster: "remote", namespace: "gameplane-games", name: "alpha" }}
-      access={{ canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false, permissions }}>
+    <ResourceTargetProvider target={{ cluster: "remote", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" }}
+      access={{ fullSettings: true, availableActions: ["schedules.view"],
+        capture: {read: true, editRetention: permissions.includes("captures:manage"), enable: true, disable: true, start: true},
+        canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false, permissions }}>
       {ui}
     </ResourceTargetProvider>,
   );
