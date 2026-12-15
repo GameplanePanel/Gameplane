@@ -68,7 +68,7 @@ export function ConsoleTab({ name, ns, revision }: { name: string; ns?: string; 
   // PTY supplies its own live output; RCON only replies to commands and uses
   // the separate read-only pod log stream for continuous game output.
   const outputPath = live && !(terminal && mode === "pty")
-    ? request.url(`/ws/servers/${encodeURIComponent(name)}/logs/pod?from=end`) : undefined;
+    ? client.Logs.podStreamPath(name, ns, "live") : undefined;
   const wsPath = terminal ? request.url(channel.replace("{name}", encodeURIComponent(name))) : undefined;
   const loadHistory = history && !outputPath
     ? (signal: AbortSignal) => client.withSignal(signal).Logs.history(name, "pod", "", ns).then((page) => page.text)

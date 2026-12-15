@@ -1275,14 +1275,14 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     downloadURL: (server: string, ns?: string) =>
       withCluster(withNS(`/servers/${encodeURIComponent(server)}/logs/download`, ns)),
     // Live tail of the configured game log file, via the agent (mTLS).
-    // Requests the last 500 lines before following new output.
-    fileStreamPath: (server: string, ns?: string) =>
-      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs?tail=500`, ns)),
+    // Request a tail only with log history authority.
+    fileStreamPath: (server: string, ns?: string, mode: "live" | "replay" = "replay") =>
+      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs?${mode === "live" ? "from=end" : "tail=500"}`, ns)),
     // Live stream of the game container's stdout via the pod-log API.
     // Shows download/config output during startup — before the game's own
     // log file exists — and works even when agent mTLS isn't configured.
-    podStreamPath: (server: string, ns?: string) =>
-      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs/pod?from=start`, ns)),
+    podStreamPath: (server: string, ns?: string, mode: "live" | "replay" = "replay") =>
+      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs/pod?from=${mode === "live" ? "end" : "start"}`, ns)),
   };
   return { Servers, Templates, Namespaces, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs, Captures: request.Captures, Shares: request.Shares };
 }

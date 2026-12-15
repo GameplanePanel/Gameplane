@@ -284,6 +284,8 @@ describe("ConsoleTab", () => {
     const url = new URL(socket.path, "http://test");
     expect(url.pathname).toBe("/ws/servers/alpha/logs/pod");
     expect(url.searchParams.get("expectedUID")).toBe(target.uid);
+    expect(url.searchParams.get("from")).toBe("end");
+    expect(url.searchParams.has("tail")).toBe(false);
     (socket.opts as WSOpts).onMessage?.("one\ntwo\n");
     expect(mocks.terms[0].write).toHaveBeenCalledWith("one\r\ntwo\r\n");
   });

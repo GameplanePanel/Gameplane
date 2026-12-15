@@ -199,6 +199,8 @@ describe("Modules / ModuleSources / Logs", () => {
   it("Logs stream paths are server-encoded", () => {
     expect(Logs.fileStreamPath("a b")).toBe("/ws/servers/a%20b/logs?tail=500");
     expect(Logs.podStreamPath("a b")).toBe("/ws/servers/a%20b/logs/pod?from=start");
+    expect(Logs.fileStreamPath("a b", "games", "live")).toBe("/ws/servers/a%20b/logs?from=end&namespace=games");
+    expect(Logs.podStreamPath("a b", "games", "live")).toBe("/ws/servers/a%20b/logs/pod?from=end&namespace=games");
   });
 });
 

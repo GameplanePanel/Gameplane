@@ -133,8 +133,21 @@ describe("LogsTab", () => {
     expect(screen.getByText("0 lines")).toBeVisible();
     expect(sockets[0].close).toHaveBeenCalledOnce();
     expect(sockets).toHaveLength(2);
+    expect(sockets[1].path).toBe("/ws/servers/alpha/logs/pod?from=end&namespace=games&expectedUID=alpha-uid");
     act(() => sockets[0].sendMsg("delayed response"));
     expect(screen.getByText("0 lines")).toBeVisible();
+  });
+
+  it("does not ask for a tail on a live-only file socket or when reconnecting after history is revoked", async () => {
+    const {rerender} = render(<GrantedLogs name="alpha" hasGameLog />);
+    await userEvent.click(screen.getByRole("tab",{name:"Game log"}));
+    const previous = sockets.at(-1)!;
+    expect(previous.path).toContain("?tail=500");
+    rerender(<GrantedLogs name="alpha" hasGameLog actions={["logs.live"]} />);
+    expect(previous.close).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("tab",{name:"Game log"}));
+    expect(sockets.at(-1)!.path).toBe("/ws/servers/alpha/logs?from=end&namespace=games&expectedUID=alpha-uid");
+    expect(sockets.slice(2).every(socket => !socket.path.includes("tail=") && !socket.path.includes("from=start"))).toBe(true);
   });
 
   it("drops a selected file when a new capability projection omits it", async () => {

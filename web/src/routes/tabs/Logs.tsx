@@ -112,8 +112,8 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
     setConnected(false);
     setStreamFailed(false);
     let disposed = false;
-    const path =
-      effectiveSource === "pod" ? Logs.podStreamPath(name, ns) : Logs.fileStreamPath(name, ns);
+    const mode = history ? "replay" : "live";
+    const path = effectiveSource === "pod" ? Logs.podStreamPath(name, ns, mode) : Logs.fileStreamPath(name, ns, mode);
     const sock = openWS(path, {
       onOpen: () => { if (!disposed) setConnected(true); },
       onClose: () => { if (!disposed) setConnected(false); },
@@ -138,7 +138,7 @@ function LogOutput({ name, ns, hasGameLog, phase, progressMessage, live, history
       },
     });
     return () => { disposed = true; sock.close(); };
-  }, [name, ns, effectiveSource, Logs, live]);
+  }, [name, ns, effectiveSource, Logs, live, history]);
 
   // Parse each line's level once; derive counts + the filtered view from it.
   const parsed = useMemo(
