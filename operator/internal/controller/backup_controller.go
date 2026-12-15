@@ -404,7 +404,7 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 		return ctrl.Result{}, err
 	}
-	if !matchesAccessPin(b.Annotations, accessDestinationUID, &repoSecret) {
+	if !approvedDestination(b.Annotations, &repoSecret) {
 		return r.fail(ctx, &b, "authorized backup destination was replaced")
 	}
 	// The Job mounts RESTIC_REPOSITORY / RESTIC_PASSWORD from keys "repo"
@@ -941,10 +941,7 @@ func (r *BackupReconciler) recordEvent(b *gameplanev1alpha1.Backup, eventType, r
 func missingRepoSecretKeys(s *corev1.Secret) []string {
 	var missing []string
 	for _, k := range []string{"repo", "password"} {
-		if len(s.Data[k]) > 0 {
-			continue
-		}
-		if _, ok := s.StringData[k]; ok {
+		if secretValue(s, k) != "" {
 			continue
 		}
 		missing = append(missing, k)
