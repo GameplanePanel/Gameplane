@@ -20,6 +20,16 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 New, cloned and CSI-restored servers start with capture off. Enable it on the target through its dedicated controls. Change a generated `<name>-auto` backup schedule in **Server Settings**. Direct edits and deletion through the schedules API are refused.
 
 The earlier `v0.7.0-beta.1` tag pins the daemon at `f16995e34` and the modules at `d33222bbe`, which contains CS2 1.1.0. Once the CS2 1.2.0 bundle is published, install it to review the proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
+Before upgrading clients, check these workflows.
+
+- Replace automation that sets collaborator annotations or calls the retired collaborator route. Use the membership preview and confirm the assignment against the current server UID.
+- For [account and server invitations](../standalone-panel.md#account-and-server-invitations), choose a panel role explicitly. The single-server form creates an account only when **Create account with Assigned servers only** is checked. Enable local sign-in and set `api.invitations.publicURL` for a setup link. Configure `api.invitations.smtpSecretName` for email delivery.
+- Check the [target repository](../disaster-recovery.md#restore-one-server) before using a panel Restic restore. A recovery point now requires a writable, approved destination on the target when `backups.preRestoreRecoveryPoint.enabled` is true. For installations using named Secret reads, include the destination in `nativeRBAC.backupDestinationNames` and select it in the target's backup policy.
+- Before cloning or restoring a server with mods, move legacy environment overrides to the server's mod list or pack selection. Check the selected provider, version and destination permissions. A new server starts with its own content request and no pending backup request from its source.
+- Update OIDC clients by adding a provider with a new name and a different Secret reference. Verify sign-in before retiring the old provider. Review module pull credentials as a primary administrator before linking them to a new source or recipient.
+
+### Prepare the inventory
+
 
 1. Notify users when dashboard, REST, MCP, Files and SFTP access will stop. Running games can stay online. Notify automation owners that manual invites require an explicit primary role. Choose **Assigned servers only** for an account whose workload access comes entirely from assignments. Send its API role ID `@assigned-servers-only`.
 2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Authenticate with a current browser session for a built-in primary administrator or the local recovery credential described below. The session examples use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep credentials out of command arguments, logs and shell history.
@@ -87,6 +97,8 @@ Start reset-aware replicas behind the fence. Check the primary administrator, an
 
 Review the outstanding assignments in the dashboard or through `GET /access/review`. A primary admin can select **Keep access removed**, choose an explicit direct role or custom grant on the verified UID, or assign an infrastructure role with optional inherited server roles on a verified scope. The direct and scope editors accept `reviewId` when replacing a matching pending assignment. Use a separate preview for a replacement UID. Keep offline or uncertain inventories open for investigation. There is no default replacement grant.
 
+For a replaced server, an existing Block can still hold a matching restriction for review. Check the original and new UIDs before removing or rebinding that Block. To review a template change, open **Users → Server Role Library → Game Template Roles**, then choose the cluster and game. Select **Use a running server’s template revision** when the deployed workload still uses another revision. Review the affected people and all matching installations. Select a replaced server again before confirming.
+
 When automating a scope-role or binding change, confirm with the same account and the token from that preview within 15 minutes. A verified new server can join under the reviewed inheritance rule. A changed namespace or server identity, a change in the reviewed rights, or an expired token requires a fresh preview. Treat an unknown inventory count as unresolved. The role library reports stored direct assignments separately from the current workloads it could verify.
 
 **Re-enroll each remote SFTP endpoint before reopening.** Only the local chart-seeded token is rebound automatically. Existing remote tokens and endpoint records lack a registration UID. Upgrading the daemon alone leaves those credentials unusable.
@@ -99,7 +111,7 @@ Open ingress only after verifying the deployment is using the reset-aware API, a
 
 Update archive automation to stage uploads and confirm the reviewed Restore separately. Confirmation sends the Restore UID and generation. Operators can delegate staging and overwrite to different accounts. [Archive procedure](../operator-operations.md#backup-archives-download-and-upload)
 
-Removing a cluster issuance permission stops future issuance. A previously issued node bootstrap token expires after 24 hours unless revoked earlier. The read kubeconfig requests a one-hour client certificate and the cluster controls its actual expiry and access. Revoke outstanding SFTP service tokens separately on their registration.
+Panel role changes that alter credential issuance require a matching issuance preview. Removing an issuance permission stops future issuance. A previously issued node bootstrap token expires after 24 hours unless revoked earlier. The read kubeconfig requests a one-hour client certificate and the cluster controls its actual expiry and access. Revoke outstanding SFTP service tokens separately on their registration.
 
 ## Reviewing a returning cluster
 

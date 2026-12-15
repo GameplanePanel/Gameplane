@@ -217,6 +217,14 @@ the Restore's Completed condition.
 Other operations wait until the restore completes. Existing data-PVC restores
 continue to require an observed stopped workload and drained writers.
 
+For panel restores, the requesting account owns the new CSI server. Select an
+unused name and check the intended template, content, schedule and destination
+at the new placement. The source's memberships, capture opt-in, pending pack
+backup and schedule approvals do not transfer. If the source still uses raw
+mod environment overrides, migrate its selections before restoring. Inspect
+the Restore status and the new server's data before enabling capture.
+
+
 If initial startup fails or the Restore is deleted, cleanup first retires its
 startup permission and suspends the target. The operation remains held until the
 StatefulSet has observed zero replicas and every live or terminating game/PVC
@@ -407,13 +415,12 @@ Operator notes:
   server stops, and the message names this value.
 - `backups.maxUploadSize` (default `20Gi`) caps an upload. Larger files are
   refused as soon as the upload starts, and nothing is stored.
-- Gameplane takes a recovery point of the server's current data before the
-  copy starts: into the server's own backup repository (its backup policy's
-  `repoRef`) when that Secret holds `repo` and `password`, else into the
-  namespace's backup destination (see
-  [restore one server](disaster-recovery.md#restore-one-server)). With neither
-  the upload restore runs without one, and the Restore's `RecoveryPoint`
-  condition says so.
+- With recovery points enabled, an archive restore first uses the server's
+  backup policy, then a usable namespace destination for an unpinned server.
+  If neither is available, the upload can continue and the `RecoveryPoint`
+  condition records the omission. A missing or replaced pinned repository
+  stops the restore. [Restoring one server](disaster-recovery.md#restore-one-server)
+  explains how the destination differs for stored Restic backups.
 - A failure during the final copy can leave the server's data partly replaced.
   The restore then ends Failed, the server stays stopped, and the message says
   so and names the recovery point, if one was taken. Check the data before
