@@ -172,6 +172,11 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	accept(second, http.StatusForbidden)
 	token := tokenFor(renew(id, http.StatusOK))
 	// The original issuer must retain the authority to grant the selected role.
+	exec(`INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,primary_role,targets)
+		SELECT id,(SELECT id FROM users WHERE username='general-admin'),'','','',COALESCE(email,''),session_epoch,role,'[]'
+		FROM users WHERE username='lead'`)
+	accept(token, http.StatusForbidden)
+	exec("DELETE FROM member_account_invitations WHERE user_id=(SELECT id FROM users WHERE username='lead')")
 	exec("INSERT INTO role_permissions(role_name,permission) VALUES ('account-reader','users:manage')")
 	accept(token, http.StatusForbidden)
 	renew(id, http.StatusForbidden)

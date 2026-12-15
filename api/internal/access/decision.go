@@ -27,7 +27,11 @@ type Target struct {
 }
 
 func (t Target) verified() bool {
-	return t.Cluster != "" && t.RegistrationUID != "" && t.Namespace != "" && t.NamespaceUID != "" && t.Name != "" && t.UID != ""
+	return t.verifiedPlacement() && t.UID != ""
+}
+
+func (t Target) verifiedPlacement() bool {
+	return t.Cluster != "" && t.RegistrationUID != "" && t.Namespace != "" && t.NamespaceUID != "" && t.Name != ""
 }
 
 // Request uses the catalog operation of the actual transport, including its
@@ -83,12 +87,20 @@ type Snapshot struct {
 	PrimaryAdmin bool
 	enabled      bool
 	prospective  bool
+	provision    bool
 	allows       []assignment
 	roles        map[string]bool
 	fleet        []fleetGrant
 	blocks       []block
 	Mismatches   []Suspension
 	approved     map[string]approved
+}
+
+func (s Snapshot) validTarget() bool {
+	if s.provision {
+		return s.Target.verifiedPlacement() && s.Target.UID == "" && s.Target.OwnerID == 0
+	}
+	return s.Target.verified()
 }
 
 // HasServerRole checks both direct and inherited assignments against the live target.
@@ -125,7 +137,7 @@ func (s Snapshot) Decide(req Request, gates Gates) Decision {
 
 func (s Snapshot) decide(req Request, gates Gates, visiting map[Request]bool) Decision {
 	d := Decision{Request: req, Status: Denied}
-	if !s.enabled || s.UserID <= 0 && !s.prospective || !s.Target.verified() || gates.Credential == nil || !gates.Credential(req) {
+	if !s.enabled || s.UserID <= 0 && !s.prospective || !s.validTarget() || gates.Credential == nil || !gates.Credential(req) {
 		return d
 	}
 	a, ok := sa.Lookup(req.Action)

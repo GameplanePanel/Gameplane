@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -13,6 +14,7 @@ import (
 type MemberSource struct {
 	Username    string `json:"username"`
 	Role        string `json:"role,omitempty"`
+	RoleID      string `json:"roleId,omitempty"`
 	Scope       string `json:"scope"`
 	Kind        string `json:"kind,omitempty"`
 	BindingRole string `json:"bindingRole,omitempty"`
@@ -24,7 +26,7 @@ func (out *MemberOptions) readMemberSources(ctx context.Context, q db.Reader, ac
 		var name string
 		err := q.QueryRowContext(ctx, "SELECT username FROM users WHERE id=?", t.OwnerID).Scan(&name)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return fmt.Errorf("read server owner: %w", err)
 		}
 		if err == nil {
 			out.Owner = &MemberSource{Username: name, Scope: t.Name}
@@ -33,17 +35,19 @@ func (out *MemberOptions) readMemberSources(ctx context.Context, q db.Reader, ac
 	out.Inherited = []MemberSource{}
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT u.id,u.username,r.id,r.name,b.namespace,r.template_identity,b.role_name FROM user_role_bindings b
 		JOIN users u ON u.id=b.user_id AND u.suspended=0
+		JOIN roles wr ON wr.name=b.role_name
 		JOIN workload_role_inheritance i ON i.role_name=b.role_name
 		JOIN server_access_roles r ON r.id=i.server_role_id
 		LEFT JOIN workload_role_scopes rs ON rs.role_name=b.role_name
 		WHERE r.target_server_uid='' AND b.binding_kind='workload' AND b.cluster=? AND b.registration_uid=?
+		AND NOT EXISTS(SELECT 1 FROM member_account_invitations p WHERE p.user_id=u.id)
 		AND (b.namespace='*' AND b.namespace_uid='' OR b.namespace=? AND b.namespace_uid=?)
 		AND (rs.role_name IS NULL OR rs.cluster=b.cluster AND rs.registration_uid=b.registration_uid AND
 			(rs.namespace='*' OR rs.namespace=b.namespace AND rs.namespace_uid=b.namespace_uid))
 		AND (r.template_identity='' OR r.template_identity=?)
 		ORDER BY u.username,r.name,r.id,b.namespace`, t.Cluster, t.RegistrationUID, t.Namespace, t.NamespaceUID, t.Template)
 	if err != nil {
-		return err
+		return fmt.Errorf("read inherited server membership sources: %w", err)
 	}
 	type row struct {
 		id                                                 int64
@@ -62,13 +66,13 @@ func (out *MemberOptions) readMemberSources(ctx context.Context, q db.Reader, ac
 	}
 	_ = rows.Close()
 	if err != nil {
-		return err
+		return fmt.Errorf("scan inherited server membership sources: %w", err)
 	}
 	for _, r := range records {
 		if !actor.PrimaryAdmin && r.id != actor.UserID {
 			rights, err := TransferSet(ctx, q, t, DirectAssignment{RoleIDs: []string{r.role}}, []string{r.role})
 			if err != nil {
-				return err
+				return fmt.Errorf("verify inherited server role visibility: %w", err)
 			}
 			if !actor.CanTransfer(rights) {
 				continue
@@ -77,7 +81,7 @@ func (out *MemberOptions) readMemberSources(ctx context.Context, q db.Reader, ac
 		if r.identity != "" && !t.TemplateRoles[r.role] {
 			continue
 		}
-		out.Inherited = append(out.Inherited, MemberSource{Username: r.username, Role: r.name, BindingRole: r.binding, Kind: bindingSourceKind(r.namespace), Scope: t.Cluster + "/" + r.namespace})
+		out.Inherited = append(out.Inherited, MemberSource{Username: r.username, Role: r.name, RoleID: r.role, BindingRole: r.binding, Kind: bindingSourceKind(r.namespace), Scope: t.Cluster + "/" + r.namespace})
 	}
 	return out.addFleetSources(ctx, q, actor)
 }
@@ -97,7 +101,8 @@ func (out *MemberOptions) addFleetSources(ctx context.Context, q db.Reader, acto
 		FROM user_role_bindings b JOIN users u ON u.id=b.user_id AND u.suspended=0
 		JOIN roles r ON r.name=b.role_name JOIN role_permissions p ON p.role_name=r.name
 		LEFT JOIN workload_role_scopes rs ON rs.role_name=r.name
-		WHERE ((b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*' AND u.role=r.name)
+		WHERE NOT EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
+		AND ((b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*' AND u.role=r.name)
 		OR (b.binding_kind='workload' AND b.cluster=? AND b.registration_uid=?
 		AND ((b.namespace='*' AND b.namespace_uid='') OR (b.namespace=? AND b.namespace_uid=?))
 		AND (rs.role_name IS NULL OR (rs.cluster=b.cluster AND rs.registration_uid=b.registration_uid
@@ -109,7 +114,7 @@ func (out *MemberOptions) addFleetSources(ctx context.Context, q db.Reader, acto
 	}
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
-		return err
+		return fmt.Errorf("read fleet membership sources: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	serverKeys := map[string]bool{"servers:inventory": true}
@@ -125,7 +130,7 @@ func (out *MemberOptions) addFleetSources(ctx context.Context, q db.Reader, acto
 		var username, role, kind, namespace, permission string
 		var builtin int
 		if err := rows.Scan(&username, &role, &builtin, &kind, &namespace, &permission); err != nil {
-			return err
+			return fmt.Errorf("scan fleet membership source: %w", err)
 		}
 		scope := t.Cluster + "/" + namespace
 		if kind == "primary" {
@@ -159,7 +164,13 @@ func (out *MemberOptions) addFleetSources(ctx context.Context, q db.Reader, acto
 		if a.BindingRole != b.BindingRole {
 			return a.BindingRole < b.BindingRole
 		}
-		return a.Role < b.Role
+		if a.Role != b.Role {
+			return a.Role < b.Role
+		}
+		return a.RoleID < b.RoleID
 	})
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate fleet membership sources: %w", err)
+	}
+	return nil
 }

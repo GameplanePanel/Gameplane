@@ -135,12 +135,51 @@ func TestAlexAndImmutableTargetsAcrossReplicas(t *testing.T) {
 	f.exec("DELETE FROM server_access_member_roles WHERE user_id=? AND server_uid=?", alex, survival.UID)
 	after := f.snap(survival)
 	diff := Preview(before, after, []Request{req("server.view"), req("power.restart")}, supported())
+	if len(diff) != 2 {
+		t.Fatalf("expected both revoked actions, got %+v", diff)
+	}
 	for _, d := range diff {
 		if d.Before.Status != Permitted || d.After.Status != Denied {
 			t.Fatalf("revoke diff: %+v", d)
 		}
 	}
 	status(t, f.snap(staging), field("settings.networking.edit", "hostname"), Permitted)
+}
+
+func TestPendingOwnerAndMemberCannotExerciseServerAuthority(t *testing.T) {
+	f := newPolicy(t)
+	member, owner := target("member"), target("owner")
+	f.direct(member, "power-user")
+	f.binding(member, "staff", member.Namespace, member.NamespaceUID, "viewer")
+	f.binding(member, "inventory", "*", "")
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES('inventory','servers:inventory')")
+	checkSources := func(want int) {
+		t.Helper()
+		var options MemberOptions
+		if err := options.readMemberSources(t.Context(), f.replica.DB, Snapshot{Target: member, UserID: 40, PrimaryAdmin: true}); err != nil {
+			t.Fatal(err)
+		}
+		if len(options.Inherited) != want {
+			t.Fatalf("inherited sources %+v, want %d", options.Inherited, want)
+		}
+	}
+	owner.OwnerID = alex
+	checkSources(2)
+	status(t, f.snap(member), req("power.restart"), Permitted)
+	status(t, f.snap(owner), req("members.view"), Permitted)
+	f.exec("INSERT INTO users(id,username,role) VALUES(40,'issuer','admin')")
+	f.exec(`INSERT INTO member_account_invitations
+		(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,primary_role,targets)
+		SELECT id,40,'','','',COALESCE(email,''),session_epoch,role,'[]' FROM users WHERE id=?`, alex)
+	status(t, f.snap(member), req("power.restart"), Denied)
+	status(t, f.snap(owner), req("members.view"), Denied)
+	checkSources(0)
+	preview, err := loadPolicy(t.Context(), f.replica.DB, alex, member, policyChange{previewReactivation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status(t, preview, req("power.restart"), Permitted)
+	status(t, f.snap(member), req("power.restart"), Denied)
 }
 
 func TestInheritedRolesBlocksAndReplacement(t *testing.T) {

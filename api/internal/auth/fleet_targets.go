@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
@@ -26,9 +27,9 @@ func SelectedFleetTargets(ctx context.Context, q db.Reader, userID int64, target
 	if target.Cluster == scope.DefaultCluster {
 		rows, err := q.QueryContext(ctx, `SELECT COALESCE(t.target_uid,'') FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role
    JOIN role_permissions p ON p.role_name=u.role LEFT JOIN workload_permission_targets t ON t.role_name=p.role_name AND t.permission=p.permission
-   WHERE u.id=? AND u.suspended=0 AND p.permission=? AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'`, userID, key)
+   WHERE u.id=? AND `+credentialAccount+` AND p.permission=? AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'`, userID, key)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read primary fleet target selections: %w", err)
 		}
 		var selected []string
 		found := false
@@ -36,7 +37,7 @@ func SelectedFleetTargets(ctx context.Context, q db.Reader, userID int64, target
 			var uid string
 			if err := rows.Scan(&uid); err != nil {
 				_ = rows.Close()
-				return nil, err
+				return nil, fmt.Errorf("scan primary fleet target selection: %w", err)
 			}
 			found = true
 			if uid != "" {
@@ -46,7 +47,7 @@ func SelectedFleetTargets(ctx context.Context, q db.Reader, userID int64, target
 		err = rows.Err()
 		_ = rows.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("iterate primary fleet target selections: %w", err)
 		}
 		if found {
 			add(selected)

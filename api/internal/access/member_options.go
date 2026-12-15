@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 
@@ -53,7 +54,7 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 	rows, err := q.QueryContext(ctx, "SELECT id,name,template_identity,target_server_uid FROM server_access_roles WHERE retired=0 AND (template_identity='' OR template_identity=?) AND "+db.ServerRoleOnTarget+" ORDER BY name,id",
 		t.Template, t.RegistrationUID, t.NamespaceUID, t.UID)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("read server role choices: %w", err)
 	}
 	var roles []RoleOption
 	for rows.Next() {
@@ -72,12 +73,12 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 	}
 	_ = rows.Close()
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("scan server role choices: %w", err)
 	}
 	for _, role := range roles {
 		rights, err := TransferSet(ctx, q, t, DirectAssignment{RoleIDs: []string{role.ID}}, nil)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("check transferable server role: %w", err)
 		}
 		role.Grants = rights
 		if actor.CanTransfer(rights) {
@@ -144,7 +145,7 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 	}
 	approved, err := actor.approvedPermissions(ctx, q)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("read approved template permission choices: %w", err)
 	}
 	ids := make([]string, 0, len(approved))
 	for id := range approved {
@@ -161,8 +162,10 @@ func Options(ctx context.Context, q db.Reader, server Server, actor Snapshot) (M
 			add(g, sel)
 		}
 	}
-	err = out.readMemberSources(ctx, q, actor)
-	return out, err
+	if err := out.readMemberSources(ctx, q, actor); err != nil {
+		return out, fmt.Errorf("read server membership sources: %w", err)
+	}
+	return out, nil
 }
 
 func memberAvailabilityHint(check string) string {

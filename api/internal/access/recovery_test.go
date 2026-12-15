@@ -79,6 +79,62 @@ func (f fixture) runtime(objects ...runtime.Object) Runtime {
 	return Runtime{Registry: reg, Store: f.replica}
 }
 
+func TestProvisionBindingOnlyUsesFuturePlacement(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	f := newPolicy(t)
+	old := target("survival")
+	old.Namespace = ns
+	prior := runtimeObject("GameServer", old.Name, old.UID)
+	prior.SetAnnotations(map[string]string{"gameplane.local/owner-id": "39"})
+	rt := f.runtime(prior)
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	f.direct(old, "power-user")
+	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}}}
+	check := func(name, want string) {
+		t.Helper()
+		b, err := rt.ProvisionBinding(ctx, alex, old.Cluster, ns, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := b.Server.Target
+		if target.UID != "" || target.OwnerID != 0 || target.RegistrationUID != old.RegistrationUID ||
+			target.NamespaceUID != old.NamespaceUID || target.Name != name || b.Snapshot.HasServerRole("power-user") {
+			t.Fatalf("wrong future identity or existing assignment: %+v", b)
+		}
+		d := RecoveryDecision(ctx, b, "schedules.create", Projection("schedules.create"), job, true)
+		if d.Status != want {
+			t.Fatalf("create schedule on %q: got %+v, want %s", name, d, want)
+		}
+	}
+	check(old.Name, Denied)
+	f.exec("INSERT INTO server_access_roles(id,name,grants) VALUES('backup-jobs','Backup jobs',?)", grantsJSON(t, []sa.Grant{
+		{Action: "server.view"}, {Action: "backups.view"}, {Action: "backups.create"}, {Action: "schedules.view"},
+	}))
+	f.binding(old, "backups", ns, old.NamespaceUID, "backup-jobs")
+	check(old.Name, Denied)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES('backups','schedules:write')")
+	check(old.Name, Permitted)
+	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('old',?,'local','registration-a',?,'namespace-a',?,?,'backups.create','[]')`, alex, ns, old.Name, old.UID)
+	check(old.Name, Denied)
+	check("other", Permitted)
+	f.exec(`INSERT INTO access_blocks(id,subject_role,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+		VALUES('all','backup-jobs','local','registration-a',?,'namespace-a','schedules.view','[]')`, ns)
+	check("other", Denied)
+	f.exec("DELETE FROM access_blocks")
+	f.exec("UPDATE user_role_bindings SET namespace_uid='replaced' WHERE binding_kind='workload'")
+	check("other", Denied)
+	for _, bad := range []struct {
+		user         int64
+		cl, ns, name string
+	}{{alex + 1, old.Cluster, ns, "other"}, {alex, "unknown", ns, "other"}, {alex, old.Cluster, "*", "other"},
+		{alex, old.Cluster, "other", "other"}, {alex, old.Cluster, ns, ""}, {alex, old.Cluster, ns, "other/invalid"}} {
+		if _, err := rt.ProvisionBinding(ctx, bad.user, bad.cl, bad.ns, bad.name); err == nil {
+			t.Fatalf("invalid placement accepted: %+v", bad)
+		}
+	}
+}
+
 func TestRestoreChildUsesVerifiedCSISourceOnlyBeforeDestinationEstablished(t *testing.T) {
 	const ns = scope.DefaultNamespace
 	ctx := t.Context()

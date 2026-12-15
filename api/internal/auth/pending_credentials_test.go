@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 func pendingCredentialFixture(t *testing.T, store *db.Store, id int64) {
@@ -22,6 +23,49 @@ func pendingCredentialFixture(t *testing.T, store *db.Store, id int64) {
 		(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,primary_role,targets)
 		SELECT id,?,'','','',email,session_epoch,role,'[]' FROM users WHERE id=?`, issuer, id); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPendingSetupDoesNotConveyPrivileges(t *testing.T) {
+	ctx := t.Context()
+	store := newAuthDB(t)
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO roles(name) VALUES('maintainer')"); err != nil {
+		t.Fatal(err)
+	}
+	seedUser(t, store, "alice", "old-password", "maintainer")
+	for _, statement := range []string{
+		"INSERT INTO role_permissions(role_name,permission) VALUES('maintainer','servers:security')",
+		"INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid) VALUES(1,'viewer','remote','*','workload','reg-2')",
+	} {
+		if _, err := store.DB.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, 1, "local", "maintainer"); err != nil {
+		t.Fatal(err)
+	}
+	target := scope.WorkloadIdentity{Cluster: "local", RegistrationUID: "reg-1", Namespace: "games", NamespaceUID: "ns-1"}
+	check := func(live bool) {
+		t.Helper()
+		perms, err := LoadPrimaryPerms(ctx, store.DB, 1)
+		if err != nil || (&User{Perms: perms}).Can("servers:security", true, "local", "games") != live {
+			t.Fatalf("primary permission live=%v: %v %v", live, perms, err)
+		}
+		grants, err := ReadWorkloadGrants(ctx, store.DB, 1)
+		if err != nil || (len(grants) != 0) != live {
+			t.Fatalf("workload permission live=%v: %v %v", live, grants, err)
+		}
+		targets, err := SelectedFleetTargets(ctx, store.DB, 1, target, "servers:security")
+		if err != nil || targets["runAsUser"] != live {
+			t.Fatalf("field selection live=%v: %v %v", live, targets, err)
+		}
+	}
+	check(true)
+	pendingCredentialFixture(t, store, 1)
+	check(false)
+	perms, grants, err := PreviewReactivationGrants(ctx, store.DB, 1)
+	if err != nil || !(&User{Perms: perms}).Can("servers:security", true, "local", "games") || len(grants) != 1 {
+		t.Fatalf("missing prospective grants: %v %v %v", perms, grants, err)
 	}
 }
 

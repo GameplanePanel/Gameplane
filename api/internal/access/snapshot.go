@@ -30,6 +30,10 @@ func Load(ctx context.Context, store *db.Store, userID int64, target Target) (Sn
 
 // Tentative inventory candidates must not persist suspensions from a stale page.
 func readSnapshot(ctx context.Context, store *db.Store, userID int64, target Target) (Snapshot, error) {
+	return readPolicy(ctx, store, userID, target, policyChange{})
+}
+
+func readPolicy(ctx context.Context, store *db.Store, userID int64, target Target, change policyChange) (Snapshot, error) {
 	opts := sql.TxOptions{ReadOnly: true}
 	if store.Driver == "postgres" {
 		opts.Isolation = sql.LevelRepeatableRead
@@ -39,7 +43,7 @@ func readSnapshot(ctx context.Context, store *db.Store, userID int64, target Tar
 		return Snapshot{}, fmt.Errorf("begin access snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	s, err := LoadIn(ctx, tx, userID, target)
+	s, err := loadPolicy(ctx, tx, userID, target, change)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -126,6 +130,7 @@ func (s *Snapshot) addPrimaryFleetGrant(role, key string) {
 }
 
 type policyChange struct {
+	provision           bool
 	membership          *DirectAssignment
 	role                *db.LiveServerRole
 	publication         *Publication
@@ -139,27 +144,29 @@ func PreviewRole(ctx context.Context, q db.Reader, userID int64, target Target, 
 }
 
 func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, change policyChange) (Snapshot, error) {
-	s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}}
-	if !target.verified() || userID <= 0 {
+	s := Snapshot{Target: target, UserID: userID, roles: map[string]bool{}, provision: change.provision}
+	if !s.validTarget() || userID <= 0 {
 		return s, nil
 	}
 	var primary sql.NullString
-	var suspended, active int
-	err := q.QueryRowContext(ctx, `SELECT u.role,u.suspended,r.active FROM users u
-		CROSS JOIN access_reset_state r WHERE u.id=? AND r.id=1`, userID).Scan(&primary, &suspended, &active)
+	var dormant bool
+	var active int
+	err := q.QueryRowContext(ctx, `SELECT u.role,
+		u.suspended<>0 OR EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id),r.active
+		FROM users u CROSS JOIN access_reset_state r WHERE u.id=? AND r.id=1`, userID).Scan(&primary, &dormant, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, nil
 	}
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read account and cutover state: %w", err)
 	}
-	if (suspended != 0 && !change.previewReactivation) || active != 1 {
+	if (dormant && !change.previewReactivation) || active != 1 {
 		return s, nil
 	}
 	s.enabled = true
 	var perms map[string]map[string]map[string]struct{}
 	var work []auth.WorkloadGrants
-	if suspended != 0 {
+	if dormant {
 		perms, work, err = auth.PreviewReactivationGrants(ctx, q, userID)
 	} else {
 		perms, err = auth.LoadPrimaryPerms(ctx, q, userID)
@@ -195,10 +202,10 @@ func loadPolicy(ctx context.Context, q db.Reader, userID int64, target Target, c
 			return Snapshot{}, err
 		}
 	}
-	if change.membership == nil {
-		err = s.readMembership(ctx, q)
-	} else {
+	if change.membership != nil {
 		err = s.proposedMembership(ctx, q, *change.membership)
+	} else if !change.provision {
+		err = s.readMembership(ctx, q)
 	}
 	if err != nil {
 		return Snapshot{}, err

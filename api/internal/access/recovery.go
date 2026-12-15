@@ -8,11 +8,14 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // The API stamps pins only after checking live UIDs. Controllers verify them
@@ -134,6 +137,34 @@ func (rt Runtime) CanViewFailedRestore(ctx context.Context, actor int64, cl, ns 
 	b := Binding{Server: Server{Target: t}, Snapshot: snap}
 	op := sa.Operation{Transport: "HTTP", Name: "GET /fleet/restores"}
 	return RecoveryDecision(ctx, b, "restores.view", op, nil, true).Status == Permitted
+}
+
+// ProvisionBinding evaluates effects of provisioning a new GameServer. Its UID
+// does not exist yet. Only fleet and inherited grants apply, and a Block on a
+// previous UID with the requested name must still hold for the replacement.
+func (rt Runtime) ProvisionBinding(ctx context.Context, actor int64, cl, ns, name string) (Binding, error) {
+	caller := auth.UserFromContext(ctx)
+	if rt.Registry == nil || rt.Store == nil || caller == nil || caller.ID != actor || actor <= 0 ||
+		ns == "*" || len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return Binding{}, db.ErrAccessConflict
+	}
+	id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
+	if err != nil {
+		return Binding{}, fmt.Errorf("verify provisioning scope: %w", err)
+	}
+	target := Target{Cluster: cl, RegistrationUID: id.RegistrationUID, Namespace: ns, NamespaceUID: id.NamespaceUID, Name: name}
+	snap, err := readPolicy(ctx, rt.Store, actor, target, policyChange{provision: true})
+	if err != nil {
+		return Binding{}, fmt.Errorf("read provisioning permissions: %w", err)
+	}
+	current, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
+	if err != nil || current != id {
+		return Binding{}, db.ErrAccessConflict
+	}
+	obj := &unstructured.Unstructured{Object: map[string]any{}}
+	obj.SetName(name)
+	obj.SetNamespace(ns)
+	return Binding{Server: Server{Target: target, Object: obj}, Snapshot: snap}, nil
 }
 
 // RecoveryDecision enforces static post-Block dependencies plus the inspected

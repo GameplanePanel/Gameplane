@@ -19,7 +19,8 @@ func TestMemberOptionsIdentifyVisibleSources(t *testing.T) {
 	f.binding(tgt, "scorekeepers", "*", "")
 	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('scorekeepers','servers:inventory')")
 	f.exec("INSERT INTO server_access_roles(id,name,grants) SELECT 'match-viewer','Match viewer',grants FROM server_access_roles WHERE id='viewer'")
-	f.binding(tgt, "namespace-staff", tgt.Namespace, tgt.NamespaceUID, "match-viewer")
+	f.exec("INSERT INTO server_access_roles(id,name,grants) SELECT 'match-observer','Match viewer',grants FROM server_access_roles WHERE id='viewer'")
+	f.binding(tgt, "namespace-staff", tgt.Namespace, tgt.NamespaceUID, "match-viewer", "match-observer")
 	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('namespace-staff','servers:read')")
 	f.binding(tgt, "stale", tgt.Namespace, "replaced-namespace", "viewer")
 	f.exec("INSERT INTO users(id,username,role) VALUES (49,'Admin','admin')")
@@ -37,7 +38,8 @@ func TestMemberOptionsIdentifyVisibleSources(t *testing.T) {
 	}
 	self := []MemberSource{
 		{Username: "Alex", Role: "scorekeepers", BindingRole: "scorekeepers", Kind: "cluster", Scope: "chicago/*"},
-		{Username: "Alex", Role: "Match viewer", BindingRole: "namespace-staff", Kind: "namespace", Scope: "chicago/games"},
+		{Username: "Alex", Role: "Match viewer", RoleID: "match-observer", BindingRole: "namespace-staff", Kind: "namespace", Scope: "chicago/games"},
+		{Username: "Alex", Role: "Match viewer", RoleID: "match-viewer", BindingRole: "namespace-staff", Kind: "namespace", Scope: "chicago/games"},
 	}
 	check(f.snap(tgt), self)
 	check(Snapshot{UserID: 49, Target: tgt, PrimaryAdmin: true}, append([]MemberSource{
